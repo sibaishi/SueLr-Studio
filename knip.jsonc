@@ -16,6 +16,8 @@
   "ignoreDependencies": [
     "@fontsource-variable/inter",
     "@fontsource-variable/jetbrains-mono",
+    // 用户显式安装，保留供后续界面接入。
+    "glisse",
     "tailwindcss"
   ]
 }

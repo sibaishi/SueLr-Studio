@@ -6,7 +6,7 @@ BEFORE writing any code, read and apply every rule below. These are hard constra
 
 ## Project Identity
 
-SueLr-Studio: Electron 41 + React 19 + TypeScript 5.9 + Vite 8 + Tailwind CSS 4.3 + Zustand 5 + Express 5.
+SueLr-Studio: Electron 42 + React 19 + TypeScript 5.9 + Vite 8 + Tailwind CSS 4.3 + Zustand 5 + Express 5.
 
 - Chinese-first UI
 - All Chinese text must remain UTF-8

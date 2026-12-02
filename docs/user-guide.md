@@ -142,6 +142,8 @@ npm run electron:dist
 - the desktop app is single-window by design
 - launching the packaged app a second time should focus the existing window instead of opening a second main window
 
+桌面版会尝试发送工作流完成或失败的系统通知，点击通知可聚焦窗口。macOS 版需要已签名的应用及系统通知权限；未签名的本地构建可能无法显示通知。通知不可用不影响工作流结果，可在画布运行记录中查看。
+
 Default local addresses:
 
 - Frontend: `http://localhost:5173`

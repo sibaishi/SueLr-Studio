@@ -289,11 +289,13 @@ function getDispatcher(strategy: ProxyStrategy): Dispatcher | null {
     return cached;
   }
 
+  // Preserve CONNECT tunneling for HTTP targets after the Undici security update.
   const dispatcher =
     strategy.mode === 'env'
-      ? new EnvHttpProxyAgent()
+      ? new EnvHttpProxyAgent({ proxyTunnel: true })
       : new ProxyAgent({
           uri: strategy.proxyUrl,
+          proxyTunnel: true,
         });
   dispatcherCache.set(cacheKey, dispatcher);
   return dispatcher;

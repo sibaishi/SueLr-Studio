@@ -23,19 +23,25 @@ function ensureSW(): Promise<ServiceWorkerRegistration | null> {
 
 export function notifyWorkflowComplete(title: string, body: string) {
   if (typeof window === 'undefined') return;
+  if (!('Notification' in window)) return;
 
   // Electron：渲染进程 HTML5 Notification，onclick 回调中 focus 窗口
   if (window.electronAPI) {
-    const n = new Notification(title, { body });
-    n.onclick = () => {
-      window.electronAPI?.focusWindow();
-    };
+    // Electron 42 的 macOS 原生通知要求应用签名；通知失败不应中断工作流收尾。
+    const onFailure = () => console.warn('系统通知不可用，请在画布运行记录中查看执行结果。');
+    try {
+      const n = new Notification(title, { body });
+      n.onclick = () => {
+        window.electronAPI?.focusWindow();
+      };
+      n.onerror = onFailure;
+    } catch {
+      onFailure();
+    }
     return;
   }
 
   // 浏览器
-  if (!('Notification' in window)) return;
-
   if (Notification.permission === 'denied') return;
 
   if (Notification.permission === 'default') {

@@ -611,6 +611,10 @@ For an unpacked desktop inspection build:
 
 Desktop shell maintenance rules:
 
+- 2026-12-02：桌面运行时升级为 Electron 42（最低 `42.11.18`）。`npm ci` 不再自动下载 Electron 二进制；`npm run electron:install` 显式下载，`electron:pack` 与 `electron:dist` 的前置脚本自动执行该步骤，`electron:dev` 首次启动按需下载。
+- 打包工具链中的 `app-builder-lib` 与 `@electron/universal` 定向覆盖 `minimatch` 为 `11.0.10`；不要全局覆盖其他主版本的消费者。`tar` 保持上游版本：node-gyp 仍使用 Node 流解包接口，不能直接覆盖成已移除该接口的 tar 8。当前剩余 tar 安全告警属于打包工具链，后续需随兼容修补或上游适配处理。
+- Electron 42 的 macOS 系统通知要求应用签名。渲染进程保留 HTML5 Notification 的点击聚焦行为，并处理构造与异步投递失败，避免影响工作流收尾；画布运行记录仍是执行结果的可靠入口。
+
 - keep `electron/main.cjs` as a thin CommonJS composition entrypoint
 - move single-instance, window lifecycle, and embedded-backend orchestration into dedicated `electron/*.cjs` helper modules when they grow beyond trivial wiring
 - preserve the single-window contract unless a later milestone explicitly expands desktop scope
@@ -642,6 +646,8 @@ The launcher may choose the next free frontend or backend port. Treat `5173` and
 The backend binds to loopback addresses only. Media downloads validate the destination at each redirect and enforce the byte limit while reading the response stream. JSON saves use a temporary file in the same directory followed by an atomic rename. The workflow library logs unreadable entries and preserves the original files for recovery.
 
 Workflow executions resolve model connections through the same scoped settings service. Proxied requests use the fetch implementation supplied by the same Undici package as the proxy dispatcher. Video submission and polling report phase-specific HTTP errors without surfacing raw upstream response bodies.
+
+Updated 2026-12-02: after the Undici security update, both environment and app-configured proxy agents explicitly set `proxyTunnel: true`. This preserves the existing CONNECT tunnel behavior for HTTP model endpoints as well as HTTPS endpoints; do not rely on Undici's changing default. The image-generation proxy integration test exercises the HTTP CONNECT path.
 
 ## Asset library
 
