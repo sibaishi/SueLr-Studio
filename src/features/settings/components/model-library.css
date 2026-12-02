@@ -5,19 +5,20 @@
 .model-library-browser {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr) minmax(0, 1.6fr);
-  gap: 8px;
+  gap: var(--ui-space-2);
 }
 
 .model-library-column,
 .model-library-details {
   min-width: 0;
   border: 1px solid var(--color-border);
-  border-radius: 12px;
+  border-radius: var(--ui-radius-control);
+  corner-shape: var(--ui-corner-shape);
   background: var(--color-bg-secondary);
 }
 
 .model-library-column-label {
-  padding: 9px 11px;
+  padding: var(--ui-space-2) var(--ui-space-3);
   border-bottom: 1px solid var(--color-border);
   color: var(--color-text-secondary);
   font-size: 12px;
@@ -27,10 +28,10 @@
 .model-library-options {
   display: grid;
   align-content: start;
-  gap: 3px;
-  min-height: 54px;
+  gap: var(--ui-space-1);
+  min-height: var(--ui-space-14);
   max-height: min(340px, 42vh);
-  padding: 5px;
+  padding: var(--ui-space-1);
   overflow: auto;
   scrollbar-width: thin;
 }
@@ -51,6 +52,8 @@
   height: 7px;
   flex: none;
   border-radius: 50%;
+  corner-shape: round;
+  --lg-corner-shape: round;
   background: var(--color-text-tertiary);
 }
 
@@ -63,15 +66,15 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 12px;
-  padding: 12px;
+  gap: var(--ui-space-3);
+  padding: var(--ui-space-3);
 }
 
 .model-library-details header,
 .model-library-details label {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ui-space-2);
 }
 
 .model-library-details header {
@@ -89,7 +92,7 @@
   display: grid;
   width: 100%;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 132px), 1fr));
-  gap: 10px;
+  gap: var(--ui-space-3);
 }
 
 @container (max-width: 420px) {
@@ -107,7 +110,7 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--ui-space-2);
 }
 
 .model-library-import-actions > div {
@@ -124,26 +127,27 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 7px;
+  gap: var(--ui-space-2);
 }
 
 .model-library-batch {
   justify-content: space-between;
-  padding: 8px;
+  padding: var(--ui-space-2);
   border: 1px solid var(--color-border);
-  border-radius: 10px;
+  border-radius: var(--ui-radius-control);
+  corner-shape: var(--ui-corner-shape);
   background: var(--color-bg-secondary);
   font-size: 12px;
 }
 
 .model-library-batch strong {
-  padding-inline: 4px;
+  padding-inline: var(--ui-space-1);
   color: var(--color-text-primary);
 }
 
 .model-library-config-actions {
   display: flex;
-  gap: 8px;
+  gap: var(--ui-space-2);
 }
 
 .model-library-edit-path,
@@ -153,5 +157,5 @@
 }
 
 .model-library-edit-path {
-  margin-bottom: 6px;
+  margin-bottom: var(--ui-space-2);
 }

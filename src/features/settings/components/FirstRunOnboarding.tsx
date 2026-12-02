@@ -287,21 +287,21 @@ export function FirstRunOnboarding({
           </header>
           <main className="studio-onboarding__panels">
             <GlassHost as="section" className="studio-onboarding__panel modal-inset-panel">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--ui-space-3)', marginBottom: 'var(--ui-space-4)' }}>
                 <FolderOpen size={18} color={T.blue} />
                 <h2 style={{ margin: 0, fontSize: 18, letterSpacing: 0 }}>数据保存位置</h2>
               </div>
 
               <div
                 style={{
-                  borderRadius: 8,
+                  borderRadius: 'var(--ui-radius-small)',
                   border: `1px solid ${T.border}`,
                   background: T.card2,
-                  padding: 12,
-                  marginBottom: 12,
+                  padding: 'var(--ui-space-3)',
+                  marginBottom: 'var(--ui-space-3)',
                 }}
               >
-                <div style={{ fontSize: 12, color: T.text3, marginBottom: 8 }}>
+                <div style={{ fontSize: 12, color: T.text3, marginBottom: 'var(--ui-space-2)' }}>
                   {isServerRuntime ? '当前浏览器下载目录' : '当前生效路径'}
                 </div>
                 <div style={{ fontSize: 13, lineHeight: 1.6, color: T.text, overflowWrap: 'anywhere' }}>
@@ -316,9 +316,9 @@ export function FirstRunOnboarding({
                 style={{
                   display: 'grid',
                   gridTemplateColumns: 'minmax(0, 1fr) auto',
-                  gap: 12,
+                  gap: 'var(--ui-space-3)',
                   alignItems: 'center',
-                  marginBottom: 12,
+                  marginBottom: 'var(--ui-space-3)',
                 }}
               >
                 <TextInput
@@ -339,11 +339,11 @@ export function FirstRunOnboarding({
                 />
               </div>
               {isServerRuntime ? (
-                <div style={{ fontSize: 12, color: T.text2, lineHeight: 1.6, marginBottom: 12 }}>
+                <div style={{ fontSize: 12, color: T.text2, lineHeight: 1.6, marginBottom: 'var(--ui-space-3)' }}>
                   这里只管理当前浏览器接收生成结果时的本地自动下载目录，不会修改服务器宿主机路径。
                 </div>
               ) : null}
-              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+              <div style={{ display: 'flex', gap: 'var(--ui-space-3)', flexWrap: 'wrap', alignItems: 'center' }}>
                 <Button
                   label={
                     storageBusy
@@ -389,7 +389,7 @@ export function FirstRunOnboarding({
             </GlassHost>
 
             <GlassHost as="section" className="studio-onboarding__panel modal-inset-panel">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--ui-space-3)', marginBottom: 'var(--ui-space-4)' }}>
                 <Key size={18} color={T.green} />
                 <h2 style={{ margin: 0, fontSize: 18, letterSpacing: 0 }}>模型服务配置</h2>
               </div>
@@ -398,8 +398,8 @@ export function FirstRunOnboarding({
                 style={{
                   display: 'grid',
                   gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.4fr)',
-                  gap: 12,
-                  marginBottom: 12,
+                  gap: 'var(--ui-space-3)',
+                  marginBottom: 'var(--ui-space-3)',
                 }}
               >
                 <div>
@@ -430,7 +430,7 @@ export function FirstRunOnboarding({
                 </div>
               </div>
 
-              <div style={{ marginBottom: 12 }}>
+              <div style={{ marginBottom: 'var(--ui-space-3)' }}>
                 <FieldLabel htmlFor="onboarding-key">API Key</FieldLabel>
                 <TextInput
                   id="onboarding-key"
@@ -447,7 +447,7 @@ export function FirstRunOnboarding({
                 />
               </div>
 
-              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', marginBottom: 12 }}>
+              <div style={{ display: 'flex', gap: 'var(--ui-space-3)', flexWrap: 'wrap', alignItems: 'center', marginBottom: 'var(--ui-space-3)' }}>
                 <Button
                   label={testing ? '测试中...' : '测试连接并发现模型'}
                   onClick={() => {
@@ -463,15 +463,15 @@ export function FirstRunOnboarding({
               {guidance && (
                 <div
                   style={{
-                    borderRadius: 8,
+                    borderRadius: 'var(--ui-radius-small)',
                     border: `1px solid ${canComplete ? themeTint(T.green, 27) : themeTint(T.orange, 27)}`,
                     background: canComplete ? themeTint(T.green, 7) : themeTint(T.orange, 7),
-                    padding: 12,
-                    marginBottom: 12,
+                    padding: 'var(--ui-space-3)',
+                    marginBottom: 'var(--ui-space-3)',
                   }}
                 >
                   <div
-                    style={{ fontSize: 12, fontWeight: 700, color: canComplete ? T.green : T.orange, marginBottom: 8 }}
+                    style={{ fontSize: 12, fontWeight: 700, color: canComplete ? T.green : T.orange, marginBottom: 'var(--ui-space-2)' }}
                   >
                     {canComplete ? '下一步' : '处理建议'}
                   </div>
@@ -480,7 +480,7 @@ export function FirstRunOnboarding({
               )}
 
               <div
-                style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 12, marginBottom: 16 }}
+                style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 'var(--ui-space-3)', marginBottom: 'var(--ui-space-4)' }}
               >
                 {[
                   ['对话', chatCount, T.blue],
@@ -490,10 +490,10 @@ export function FirstRunOnboarding({
                 ].map(([label, count, color]) => (
                   <div
                     key={label}
-                    style={{ borderRadius: 8, border: `1px solid ${T.border}`, background: T.card2, padding: 12 }}
+                    style={{ borderRadius: 'var(--ui-radius-small)', border: `1px solid ${T.border}`, background: T.card2, padding: 'var(--ui-space-3)' }}
                   >
                     <div style={{ fontSize: 12, color: T.text3 }}>{label}</div>
-                    <div style={{ marginTop: 8, fontSize: 24, fontWeight: 800, color: color as string }}>{count}</div>
+                    <div style={{ marginTop: 'var(--ui-space-2)', fontSize: 24, fontWeight: 800, color: color as string }}>{count}</div>
                   </div>
                 ))}
               </div>
@@ -503,7 +503,7 @@ export function FirstRunOnboarding({
                   display: 'flex',
                   justifyContent: 'space-between',
                   alignItems: 'center',
-                  gap: 12,
+                  gap: 'var(--ui-space-3)',
                   flexWrap: 'wrap',
                 }}
               >
@@ -511,7 +511,7 @@ export function FirstRunOnboarding({
                   style={{
                     display: 'flex',
                     alignItems: 'center',
-                    gap: 8,
+                    gap: 'var(--ui-space-2)',
                     fontSize: 12,
                     color: canComplete ? T.green : T.text3,
                   }}
@@ -524,7 +524,7 @@ export function FirstRunOnboarding({
                   onClick={() => onComplete(true)}
                   disabled={!canComplete}
                   small
-                  style={{ width: 'auto', padding: '8px 16px' }}
+                  style={{ width: 'auto', padding: 'var(--ui-space-2) var(--ui-space-4)' }}
                 />
               </div>
             </GlassHost>
@@ -542,9 +542,9 @@ export function FirstRunOnboarding({
                 cursor: 'pointer',
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: 8,
+                gap: 'var(--ui-space-2)',
                 fontSize: 12,
-                padding: 8,
+                padding: 'var(--ui-space-2)',
               }}
             >
               我稍后再配置

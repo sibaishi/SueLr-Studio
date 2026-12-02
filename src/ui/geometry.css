@@ -1,0 +1,55 @@
+/* Geometry contract: 4px steps; 12/24/36/48px are the primary levels.
+   Keep typography, borders, shadows and drawing coordinates independent. */
+:root {
+  --ui-space-1: 4px;
+  --ui-space-2: 8px;
+  --ui-space-3: 12px;
+  --ui-space-4: 16px;
+  --ui-space-5: 20px;
+  --ui-space-6: 24px;
+  --ui-space-7: 28px;
+  --ui-space-8: 32px;
+  --ui-space-9: 36px;
+  --ui-space-10: 40px;
+  --ui-space-11: 44px;
+  --ui-space-12: 48px;
+  --ui-space-13: 52px;
+  --ui-space-14: 56px;
+  --ui-space-15: 60px;
+  --ui-space-16: 64px;
+  --ui-space-17: 68px;
+  --ui-space-18: 72px;
+  --ui-space-19: 76px;
+  --ui-space-20: 80px;
+  --ui-space-21: 84px;
+  --ui-space-22: 88px;
+  --ui-space-23: 92px;
+  --ui-space-24: 96px;
+  --ui-radius-detail: 4px;
+  --ui-radius-small: 8px;
+  --ui-radius-control: 12px;
+  --ui-radius-surface: 24px;
+  --ui-radius-large: 36px;
+  --ui-radius-hero: 48px;
+  --ui-radius-pill: 999px;
+  --ui-control-small-size: var(--ui-space-6);
+  --ui-control-compact-size: var(--ui-space-8);
+  --ui-control-size: var(--ui-space-9);
+  --ui-control-large-size: var(--ui-space-12);
+  --ui-corner-shape: round;
+  --lg-corner-shape: var(--ui-corner-shape);
+}
+
+@supports (corner-shape: squircle) {
+  :root { --ui-corner-shape: squircle; }
+}
+
+/* Inline geometry and media inheriting a clipped parent use the same contour. */
+:where([style*="border-radius"], .rounded-\[inherit\]) {
+  corner-shape: var(--ui-corner-shape);
+}
+:where([style*="border-radius: 50%"], [style*="border-radius: 999"]) {
+  --lg-corner-shape: round;
+  corner-shape: round;
+}
+.rounded-\[inherit\] { corner-shape: inherit; }

@@ -66,17 +66,17 @@
   display: flex;
   align-items: center;
   min-height: 32px;
-  gap: 8px;
+  gap: var(--ui-space-2);
   color: var(--node-card-muted);
 }
 
 .node-port--input {
-  padding: 4px 12px 4px 48px;
+  padding: var(--ui-space-1) var(--ui-space-3) var(--ui-space-1) var(--ui-space-12);
 }
 
 .node-port--output {
   justify-content: flex-end;
-  padding: 4px 48px 4px 12px;
+  padding: var(--ui-space-1) var(--ui-space-12) var(--ui-space-1) var(--ui-space-3);
 }
 
 .node-port__label {
@@ -93,8 +93,10 @@
 
 .node-port__type {
   margin-left: auto;
-  border-radius: 999px;
-  padding: 4px 8px;
+  border-radius: var(--ui-radius-pill);
+  corner-shape: round;
+  --lg-corner-shape: round;
+  padding: var(--ui-space-1) var(--ui-space-2);
   color: var(--port-color);
   background: color-mix(in srgb, var(--port-color) 10%, transparent);
   border: 1px solid color-mix(in srgb, var(--port-color) 16%, transparent);
@@ -146,11 +148,11 @@
 }
 
 :root {
-  --node-shell-radius: 12px;
-  --node-card-radius: 24px;
-  --node-shell-gap: 12px;
-  --node-shell-padding: 12px;
-  --node-header-height: 36px;
+  --node-shell-radius: var(--ui-radius-control);
+  --node-card-radius: var(--ui-radius-surface);
+  --node-shell-gap: var(--ui-space-3);
+  --node-shell-padding: var(--ui-space-3);
+  --node-header-height: var(--ui-control-size);
 }
 [data-theme="dark"] {
   --node-state-running: #ffb340;
@@ -167,7 +169,7 @@
   --node-state-color: var(--node-color);
   --node-tint: color-mix(in srgb, var(--node-color) 14%, transparent);
   --node-tint-strong: color-mix(in srgb, var(--node-color) 24%, transparent);
-  --appendix-gap: 12px;
+  --appendix-gap: var(--ui-space-3);
   --node-card-shadow: 0 2px 10px var(--lg-drop);
   --node-card-shadow-lift: 0 4px 16px var(--lg-drop);
   display: flex;
@@ -175,6 +177,7 @@
   box-sizing: border-box;
   position: relative;
   border-radius: var(--node-shell-radius);
+  corner-shape: var(--ui-corner-shape);
   border: 1px solid var(--node-card-line);
   isolation: isolate;
   background: transparent;
@@ -192,6 +195,7 @@
 .workflow-node-shell[data-variant="card"],
 .workflow-node-shell[data-variant="group"] {
   border-radius: var(--node-card-radius);
+  corner-shape: var(--ui-corner-shape);
 }
 .workflow-node-shell:hover {
   box-shadow: 0 0 12px 4px var(--node-tint), var(--node-card-shadow-lift);
@@ -245,11 +249,12 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: 8px;
+  gap: var(--ui-space-2);
   flex-shrink: 0;
   min-height: var(--node-header-height);
-  padding: 4px 8px;
-  border-radius: 12px;
+  padding: var(--ui-space-1) var(--ui-space-2);
+  border-radius: var(--ui-radius-control);
+  corner-shape: var(--ui-corner-shape);
   background: var(--node-card-panel-strong);
   border: 1px solid var(--node-card-line);
   box-shadow: inset 3px 0 0 var(--node-color);
@@ -257,13 +262,15 @@
 .workflow-node-status {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--ui-space-1);
   min-height: 36px;
-  padding: 8px 12px;
+  padding: var(--ui-space-2) var(--ui-space-3);
   font-size: 13px;
   font-weight: 500;
   line-height: 1.4;
-  border-radius: 999px;
+  border-radius: var(--ui-radius-pill);
+  corner-shape: round;
+  --lg-corner-shape: round;
   white-space: nowrap;
   flex-shrink: 0;
   color: var(--node-card-muted);
@@ -288,13 +295,14 @@
   width: 28px;
   min-width: 28px;
   height: 28px;
-  border-radius: 8px;
+  border-radius: var(--ui-radius-small);
+  corner-shape: var(--ui-corner-shape);
 }
 .workflow-node-shell[data-variant="group"] .workflow-node-header {
-  padding-inline: 12px;
+  padding-inline: var(--ui-space-3);
 }
 .workflow-node-shell .flow-node-v2__frame {
-  padding: 4px;
+  padding: var(--ui-space-1);
 }
 .workflow-node-shell .node-v2-appendix-bar {
   height: 40px;
@@ -302,14 +310,16 @@
 .workflow-node-shell .node-v2-appendix-btn {
   width: 32px;
   height: 32px;
-  border-radius: 8px;
+  border-radius: var(--ui-radius-small);
+  corner-shape: var(--ui-corner-shape);
 }
 .workflow-node-shell .node-v2-appendix-label {
-  gap: 8px;
-  padding: 0 12px 0 8px;
+  gap: var(--ui-space-2);
+  padding: 0 var(--ui-space-3) 0 var(--ui-space-2);
 }
 .workflow-node-shell .node-v2-appendix-label-input {
-  border-radius: 8px;
+  border-radius: var(--ui-radius-small);
+  corner-shape: var(--ui-corner-shape);
 }
 .workflow-node-shell :is(button, input):focus-visible {
   outline: 2px solid var(--ui-focus-color);
@@ -374,7 +384,7 @@
 .workflow-node-shell[data-variant="card"] .workflow-node-status {
   height: 40px;
   min-height: 40px;
-  padding: 0 12px;
+  padding: 0 var(--ui-space-3);
   line-height: 1;
   border: .5px solid var(--node-card-line);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
@@ -406,6 +416,8 @@
   box-shadow: none;
   margin-inline: 0;
   border-radius: 0;
+  corner-shape: round;
+  --lg-corner-shape: round;
   padding: 0;
   overflow: hidden;
 }
@@ -413,8 +425,9 @@
 .workflow-content-frame {
   flex: 1;
   min-height: 0;
-  margin: 8px;
-  border-radius: 16px;
+  margin: var(--ui-space-2);
+  border-radius: var(--ui-radius-control);
+  corner-shape: var(--ui-corner-shape);
   background: var(--node-card-bg-soft);
   border: 1px solid var(--node-card-line);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
@@ -442,7 +455,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
+  gap: var(--ui-space-3);
   color: var(--node-card-faint);
   opacity: 0.52;
 }
@@ -455,17 +468,17 @@
 
 .workflow-content-frame[data-layout="empty"] {
   flex-direction: column;
-  gap: 8px;
+  gap: var(--ui-space-2);
 }
 .workflow-content-frame[data-layout="text"] {
-  padding: 12px;
+  padding: var(--ui-space-3);
 }
 .workflow-content-frame[data-layout="list"] {
-  padding: 8px;
+  padding: var(--ui-space-2);
   flex-direction: column;
   align-items: stretch;
   justify-content: flex-start;
-  gap: 8px;
+  gap: var(--ui-space-2);
   overflow-y: auto;
 }
 .workflow-text-preview {
@@ -484,8 +497,9 @@
   overflow: auto;
 }
 .workflow-text-preview[data-variant="snippet"] {
-  padding: 4px 8px;
-  border-radius: 8px;
+  padding: var(--ui-space-1) var(--ui-space-2);
+  border-radius: var(--ui-radius-small);
+  corner-shape: var(--ui-corner-shape);
   border: 1px solid transparent;
   font-size: 10px;
   line-height: 1.5;
@@ -503,7 +517,7 @@
 .workflow-thumbnail-list {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--ui-space-1);
 }
 .workflow-image-preview {
   display: block;
@@ -520,7 +534,8 @@
   width: 56px;
   height: 56px;
   flex-shrink: 0;
-  border-radius: 8px;
+  border-radius: var(--ui-radius-small);
+  corner-shape: var(--ui-corner-shape);
   overflow: hidden;
   background: var(--node-card-bg-soft);
   border: 1px solid var(--node-card-line);
@@ -565,7 +580,8 @@
   max-width: 100%;
   min-width: 0;
   border: 1px solid var(--workflow-node-border);
-  border-radius: var(--ui-space-3);
+  border-radius: var(--ui-radius-control);
+  corner-shape: var(--ui-corner-shape);
   background: var(--node-card-bg-soft);
   color: var(--workflow-node-text);
   font-size: 11px;
@@ -594,7 +610,8 @@
   justify-content: center;
   overflow: hidden;
   border: 1px solid var(--workflow-node-border);
-  border-radius: var(--ui-space-2);
+  border-radius: var(--ui-radius-small);
+  corner-shape: var(--ui-corner-shape);
   background: var(--node-card-bg);
   color: var(--workflow-node-text);
   font-size: 9px;
@@ -621,7 +638,8 @@
   height: 24px;
   padding: 0;
   border: 0;
-  border-radius: var(--ui-space-2);
+  border-radius: var(--ui-radius-small);
+  corner-shape: var(--ui-corner-shape);
   background: transparent;
   color: var(--workflow-node-text);
   cursor: pointer;

@@ -216,7 +216,7 @@ export default function WorkflowLibraryModal({
                     style={{
                       display: 'flex',
                       alignItems: 'center',
-                      gap: 8,
+                      gap: 'var(--ui-space-2)',
                       minWidth: 0,
                     }}
                   >
@@ -268,11 +268,11 @@ export default function WorkflowLibraryModal({
 
                   <div
                     style={{
-                      paddingTop: 8,
+                      paddingTop: 'var(--ui-space-2)',
                       background: workflow.coverUrl
                         ? `linear-gradient(transparent, ${coverDarkness[workflow.coverUrl] ? 'rgba(0,0,0,0.65)' : 'rgba(0,0,0,0.25)'})`
                         : 'transparent',
-                      borderRadius: workflow.coverUrl ? '0 0 20px 20px' : 0,
+                      borderRadius: workflow.coverUrl ? '0 0 var(--ui-radius-surface) var(--ui-radius-surface)' : 0,
                     }}
                   >
                     <div className="workflow-library-modal__card-actions" style={{ marginTop: 0 }}>

@@ -11,7 +11,7 @@ export function mutedPanelStyle(): CSSProperties {
   return {
     background: 'var(--color-bg-secondary)',
     border: '1px solid var(--color-border)',
-    borderRadius: 5,
+    borderRadius: 'var(--ui-radius-small)',
   };
 }
 

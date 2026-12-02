@@ -225,7 +225,7 @@ export function V2WorkflowNodeShell({
           handleStyle={{
             width: 14,
             height: 14,
-            borderRadius: 7,
+            borderRadius: 'var(--ui-radius-small)',
             backgroundColor: nodeColor,
             border: '2px solid var(--color-bg-primary)',
             boxShadow: '0 1px 4px rgba(0,0,0,0.3)',

@@ -40,6 +40,27 @@ test('real canvas group backgrounds and node frames frost and refract the grid',
       const shell = page.locator(`.workflow-node-shell[data-variant="${variant}"]`).first();
       const material = shell.locator(':scope > .ui-glass-backdrop');
       await expect(material).toHaveCSS('backdrop-filter', /blur\(8px\).*url/);
+      // The material and its highlight must have the host's actual contour.
+      const contour = await shell.evaluate((element) => {
+        const host = getComputedStyle(element);
+        const glass = element.querySelector(':scope > .ui-glass-backdrop')!;
+        const material = getComputedStyle(glass);
+        const highlight = getComputedStyle(glass, '::before');
+        return {
+          host: host.getPropertyValue('corner-shape'),
+          material: material.getPropertyValue('corner-shape'),
+          highlight: highlight.getPropertyValue('corner-shape'),
+          finish: getComputedStyle(glass, '::after').getPropertyValue('corner-shape'),
+          hostRadius: host.borderTopLeftRadius,
+          glassRadius: material.borderTopLeftRadius,
+        };
+      });
+      expect(contour.host).toMatch(/squircle|superellipse\(2\)/);
+      expect(contour.material).toBe(contour.host);
+      expect(contour.highlight).toBe(contour.host);
+      expect(contour.finish).toBe(contour.host);
+      expect(contour.glassRadius).toBe(contour.hostRadius);
+
       // Identical blur, brightness and saturation: only the lens is removed here.
       const lens = await shell.screenshot({ animations: 'disabled' });
       await material.evaluate((element: HTMLElement) => element.style.setProperty('backdrop-filter', 'blur(8px) brightness(1) saturate(1.5)', 'important'));

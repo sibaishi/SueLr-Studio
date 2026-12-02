@@ -558,7 +558,7 @@ export default function IoStylePanel() {
 
       {/* ── Upstream locked indicator ── */}
       {hasUpstream && (
-        <div style={{ padding: '4px 10px', fontSize: 11, color: 'var(--t-text3)' }}>
+        <div style={{ padding: 'var(--ui-space-1) var(--ui-space-3)', fontSize: 11, color: 'var(--t-text3)' }}>
           上游 {rawInputs.length} 项数据，锁定中
         </div>
       )}

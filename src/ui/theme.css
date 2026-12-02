@@ -85,12 +85,12 @@
 /* ==================== Component-Scoped Tokens (Tier 3) ==================== */
 
 :root {
-  --card-radius: 18px;
-  --card-padding: 16px;
+  --card-radius: var(--ui-radius-surface);
+  --card-padding: var(--ui-space-4);
   --card-transition: transform 0.3s ease, box-shadow 0.3s ease;
   --toast-font-size: 13px;
   --toast-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
-  --chip-radius: 14px;
-  --modal-radius: 20px;
+  --chip-radius: var(--ui-radius-control);
+  --modal-radius: var(--ui-radius-surface);
   --modal-backdrop: rgba(7, 9, 13, 0.24);
 }

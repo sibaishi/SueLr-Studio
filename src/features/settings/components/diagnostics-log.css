@@ -36,7 +36,7 @@
   grid-template-columns: 8ch auto minmax(0, 1fr);
   align-items: baseline;
   gap: var(--ui-space-2);
-  padding-block: 2px;
+  padding-block: var(--ui-space-1);
   color: var(--color-text-secondary);
   overflow-wrap: anywhere;
 }

@@ -189,7 +189,7 @@ export default function ResultsPanel({ motionState = 'entering', onOpenSettings 
       logsLabel={formatLogsTabLabel(readableExecutionLogCount, executionLogs.length)}
     >
       {isServerRuntime && tab === 'results' && generatedOutputs.length > 0 ? (
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 10 }}>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 'var(--ui-space-3)' }}>
           <PanelButton
             onClick={() => {
               void handleClearGeneratedOutputs();

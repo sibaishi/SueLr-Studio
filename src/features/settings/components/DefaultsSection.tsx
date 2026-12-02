@@ -54,9 +54,9 @@ export function DefaultsSection({ actions, view }: Props) {
     : `留空时可点击“恢复默认”。默认路径：${defaultRootLabel}`;
 
   return (
-    <div className="flex-col" style={{ gap: 16 }}>
+    <div className="flex-col" style={{ gap: 'var(--ui-space-4)' }}>
       <SectionCard title="主题与界面偏好" description="切换当前工作室的颜色主题和连线风格。">
-        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 'var(--ui-space-4)', flexWrap: 'wrap' }}>
           <div style={{ flex: '1 1 180px', minWidth: 160 }}>
             <FieldLabel>颜色主题</FieldLabel>
             <SegmentedControl
@@ -85,7 +85,7 @@ export function DefaultsSection({ actions, view }: Props) {
         title="工作流执行"
         description="控制工作流节点、逐项执行和多图生成是否并发，以及同一时间最多启动多少个任务。"
       >
-        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+        <div style={{ display: 'flex', gap: 'var(--ui-space-4)', flexWrap: 'wrap', alignItems: 'flex-start' }}>
           <div style={{ flex: '1 1 140px', minWidth: 120 }}>
             <FieldLabel>并发执行</FieldLabel>
             <SegmentedControl
@@ -121,7 +121,7 @@ export function DefaultsSection({ actions, view }: Props) {
       </SectionCard>
 
       <SectionCard title="网络代理" description="出站请求代理配置。选择「跟随系统」将自动读取系统代理。">
-        <div className="flex-col" style={{ gap: 12 }}>
+        <div className="flex-col" style={{ gap: 'var(--ui-space-3)' }}>
           <div style={{ maxWidth: 360 }}>
             <FieldLabel>代理模式</FieldLabel>
             <SegmentedControl
@@ -136,7 +136,7 @@ export function DefaultsSection({ actions, view }: Props) {
             />
           </div>
           {view.outboundProxySettings.outboundProxy?.mode === 'custom' && (
-            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 'var(--ui-space-3)', flexWrap: 'wrap' }}>
               <div style={{ flex: '1 1 180px', minWidth: 160 }}>
                 <FieldLabel>HTTP Proxy</FieldLabel>
                 <TextInput
@@ -174,24 +174,24 @@ export function DefaultsSection({ actions, view }: Props) {
             : '配置工作流、日志、上传文件等数据的存放位置。保存后可能需要重启后端生效。'
         }
       >
-        <div className="flex-col" style={{ gap: 12 }}>
-          <div data-testid="settings-runtime-storage-mode" style={{ ...mutedPanelStyle(), padding: 14 }}>
+        <div className="flex-col" style={{ gap: 'var(--ui-space-3)' }}>
+          <div data-testid="settings-runtime-storage-mode" style={{ ...mutedPanelStyle(), padding: 'var(--ui-space-4)' }}>
             <div style={eyebrowStyle()}>运行模式</div>
-            <div style={{ fontSize: 13, lineHeight: 1.6, color: 'var(--color-text-primary)', marginTop: 8 }}>
+            <div style={{ fontSize: 13, lineHeight: 1.6, color: 'var(--color-text-primary)', marginTop: 'var(--ui-space-2)' }}>
               {formatRuntimeModeLabel(view.runtimeCapabilities?.mode)}
             </div>
             {isServerRuntime ? (
-              <div style={{ fontSize: 12, lineHeight: 1.6, color: 'var(--color-text-secondary)', marginTop: 8 }}>
+              <div style={{ fontSize: 12, lineHeight: 1.6, color: 'var(--color-text-secondary)', marginTop: 'var(--ui-space-2)' }}>
                 服务器宿主机存储路径不会显示在这里。这里仅管理当前浏览器的自动下载偏好。
               </div>
             ) : !canManageStoragePath ? (
-              <div style={{ fontSize: 12, lineHeight: 1.6, color: 'var(--color-text-secondary)', marginTop: 8 }}>
+              <div style={{ fontSize: 12, lineHeight: 1.6, color: 'var(--color-text-secondary)', marginTop: 'var(--ui-space-2)' }}>
                 {selectDirectoryHint}
               </div>
             ) : null}
           </div>
 
-          <div style={{ ...mutedPanelStyle(), padding: 14 }}>
+          <div style={{ ...mutedPanelStyle(), padding: 'var(--ui-space-4)' }}>
             <div style={eyebrowStyle()}>{isServerRuntime ? '当前下载目录' : '当前生效路径'}</div>
             <div
               data-testid="settings-storage-effective-root"
@@ -199,17 +199,17 @@ export function DefaultsSection({ actions, view }: Props) {
                 fontSize: 13,
                 lineHeight: 1.6,
                 color: 'var(--color-text-primary)',
-                marginTop: 8,
+                marginTop: 'var(--ui-space-2)',
                 overflowWrap: 'anywhere',
               }}
             >
               {view.storageSettingsLoading ? '正在读取...' : effectiveRootLabel}
             </div>
-            <div style={{ fontSize: 12, lineHeight: 1.6, color: 'var(--color-text-secondary)', marginTop: 8 }}>
+            <div style={{ fontSize: 12, lineHeight: 1.6, color: 'var(--color-text-secondary)', marginTop: 'var(--ui-space-2)' }}>
               来源：{storageSourceLabel}
             </div>
             {!isServerRuntime && view.storageSettings?.envOverride ? (
-              <div style={{ fontSize: 12, lineHeight: 1.6, color: 'var(--color-text-tertiary)', marginTop: 6 }}>
+              <div style={{ fontSize: 12, lineHeight: 1.6, color: 'var(--color-text-tertiary)', marginTop: 'var(--ui-space-2)' }}>
                 当前存在 `APP_CONFIG_DIR` 环境变量覆盖，界面保存后不会立刻接管，需要先移除该环境变量。
               </div>
             ) : null}
@@ -217,7 +217,7 @@ export function DefaultsSection({ actions, view }: Props) {
 
           <div>
             <FieldLabel>{pathTitle}</FieldLabel>
-            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: 10, alignItems: 'center' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: 'var(--ui-space-3)', alignItems: 'center' }}>
               <TextInput
                 value={view.storagePathDraft}
                 onChange={actions.setStoragePathDraft}
@@ -240,11 +240,11 @@ export function DefaultsSection({ actions, view }: Props) {
                 style={{ width: 'auto', whiteSpace: 'nowrap' }}
               />
             </div>
-            <div style={{ fontSize: 12, lineHeight: 1.6, color: 'var(--color-text-secondary)', marginTop: 8 }}>
+            <div style={{ fontSize: 12, lineHeight: 1.6, color: 'var(--color-text-secondary)', marginTop: 'var(--ui-space-2)' }}>
               {pathDescription}
             </div>
             {!isServerRuntime && !canManageStoragePath ? (
-              <div style={{ fontSize: 12, lineHeight: 1.6, color: 'var(--color-text-secondary)', marginTop: 8 }}>
+              <div style={{ fontSize: 12, lineHeight: 1.6, color: 'var(--color-text-secondary)', marginTop: 'var(--ui-space-2)' }}>
                 {selectDirectoryHint}
               </div>
             ) : null}
@@ -255,11 +255,11 @@ export function DefaultsSection({ actions, view }: Props) {
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'flex-end',
-              gap: 12,
+              gap: 'var(--ui-space-3)',
               flexWrap: 'wrap',
             }}
           >
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 'var(--ui-space-3)', flexWrap: 'wrap' }}>
               <Button
                 label={view.storageSettingsSaving ? '保存中...' : isServerRuntime ? '应用目录' : '保存路径'}
                 onClick={() => {

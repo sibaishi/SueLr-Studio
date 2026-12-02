@@ -15,13 +15,13 @@ export function ConnectionSettingsSection({ T, actions, view }: Props) {
   const hasApiKey = Boolean(view.apiKey || view.activeConfig?.apiKeySet);
 
   return (
-    <div className="flex-col" style={{ gap: 16 }}>
+    <div className="flex-col" style={{ gap: 'var(--ui-space-4)' }}>
       <SectionCard
         title="配置身份"
         description="切换当前工作室使用的 API 配置，并管理配置生命周期。禁用的配置不会参与模型发现与工作流执行。"
       >
-        <div className="flex-col" style={{ gap: 14 }}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        <div className="flex-col" style={{ gap: 'var(--ui-space-4)' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--ui-space-2)' }}>
             {view.apiConfigs.map((config) => {
               const isEnabled = config.enabled !== false;
               const isActive = config.id === view.activeConfigId;
@@ -43,7 +43,7 @@ export function ConnectionSettingsSection({ T, actions, view }: Props) {
               );
             })}
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 'var(--ui-space-3)' }}>
             <div style={{ minWidth: 0 }} data-testid="settings-config-name-field">
               <FieldLabel>配置名称</FieldLabel>
               <TextInput value={view.activeConfig?.name || ''} onChange={actions.setActiveConfigName} />
@@ -55,7 +55,7 @@ export function ConnectionSettingsSection({ T, actions, view }: Props) {
                 style={{
                   ...mutedPanelStyle(),
                   minHeight: 44,
-                  padding: '10px 12px',
+                  padding: 'var(--ui-space-3) var(--ui-space-3)',
                   color: 'var(--color-text-secondary)',
                   fontSize: 13,
                   overflow: 'hidden',
@@ -67,7 +67,7 @@ export function ConnectionSettingsSection({ T, actions, view }: Props) {
               </div>
             </div>
           </div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: 'var(--ui-space-2)', flexWrap: 'wrap', alignItems: 'center' }}>
             <Button
               small
               label="测试连接"
@@ -89,7 +89,7 @@ export function ConnectionSettingsSection({ T, actions, view }: Props) {
       </SectionCard>
 
       <SectionCard title="连接参数" description="基础地址和密钥是大多数模型能力的入口。">
-        <div className="flex-col" style={{ gap: 12 }}>
+        <div className="flex-col" style={{ gap: 'var(--ui-space-3)' }}>
           <div data-testid="settings-base-url-field">
             <FieldLabel>接口地址</FieldLabel>
             <TextInput value={view.base} onChange={actions.setConnectionBase} placeholder="https://..." />
@@ -122,8 +122,8 @@ export function ConnectionSettingsSection({ T, actions, view }: Props) {
         description="对接非标准 OpenAI 兼容接口时，在这里微调请求协议。"
         action={<Gear size={14} color={T.text3} />}
       >
-        <div className="flex-col" style={{ gap: 12 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12 }}>
+        <div className="flex-col" style={{ gap: 'var(--ui-space-3)' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 'var(--ui-space-3)' }}>
             <div>
               <FieldLabel>认证方式</FieldLabel>
               <Select
@@ -146,7 +146,7 @@ export function ConnectionSettingsSection({ T, actions, view }: Props) {
             </div>
           </div>
           {view.providerConfig.authType === 'custom' && (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 'var(--ui-space-3)' }}>
               <div>
                 <FieldLabel>Header 名称</FieldLabel>
                 <TextInput

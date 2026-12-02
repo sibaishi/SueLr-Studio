@@ -200,12 +200,12 @@ export function ModelsSection({ T, actions, view }: Props) {
   };
 
   return (
-    <div className="flex-col" style={{ gap: 16 }}>
+    <div className="flex-col" style={{ gap: 'var(--ui-space-4)' }}>
       <SectionCard
         title="项目模型库"
         description="管理当前工作室在对话、图像、视频等场景下可用的模型资产。"
         action={
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--ui-space-2)' }}>
             <Button
               small
               variant="secondary"
@@ -228,7 +228,7 @@ export function ModelsSection({ T, actions, view }: Props) {
           </div>
         }
       >
-        <div className="flex-col model-library-content" style={{ gap: 12 }}>
+        <div className="flex-col model-library-content" style={{ gap: 'var(--ui-space-3)' }}>
           <SegmentedControl
             label="模型列表"
             value={isImportView ? 'import' : 'project'}
@@ -279,11 +279,11 @@ export function ModelsSection({ T, actions, view }: Props) {
             >
               <div
                 style={{
-                  padding: 14,
+                  padding: 'var(--ui-space-4)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  gap: 12,
+                  gap: 'var(--ui-space-3)',
                   borderBottom: '1px solid var(--color-border)',
                 }}
               >
@@ -292,15 +292,15 @@ export function ModelsSection({ T, actions, view }: Props) {
                     style={{
                       display: 'flex',
                       alignItems: 'center',
-                      gap: 9,
+                      gap: 'var(--ui-space-2)',
                       flexWrap: 'wrap',
                     }}
                   >
                     <div
                       style={{
-                        width: 30,
-                        height: 30,
-                        borderRadius: 10,
+                        width: 'var(--ui-control-compact-size)',
+                        height: 'var(--ui-control-compact-size)',
+                        borderRadius: 'var(--ui-radius-control)',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
@@ -325,7 +325,7 @@ export function ModelsSection({ T, actions, view }: Props) {
                       fontSize: 12,
                       lineHeight: 1.5,
                       color: 'var(--color-text-secondary)',
-                      marginTop: 8,
+                      marginTop: 'var(--ui-space-2)',
                     }}
                   >
                     适用于不提供模型列表接口的渠道，直接录入模型标识与类型。
@@ -334,17 +334,17 @@ export function ModelsSection({ T, actions, view }: Props) {
               </div>
               <div
                 style={{
-                  padding: 12,
+                  padding: 'var(--ui-space-3)',
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: 10,
+                  gap: 'var(--ui-space-3)',
                 }}
               >
                 <div
                   style={{
                     display: 'grid',
                     gridTemplateColumns: 'minmax(0, 1fr) 120px auto',
-                    gap: 10,
+                    gap: 'var(--ui-space-3)',
                     alignItems: 'end',
                   }}
                 >
@@ -362,7 +362,7 @@ export function ModelsSection({ T, actions, view }: Props) {
                       <option value="midjourney">Midjourney</option>
                     </Select>
                   </div>
-                  <div style={{ display: 'flex', gap: 8, paddingBottom: 2 }}>
+                  <div style={{ display: 'flex', gap: 'var(--ui-space-2)', paddingBottom: 'var(--ui-space-1)' }}>
                     <Button
                       small
                       label="添加"
@@ -379,7 +379,7 @@ export function ModelsSection({ T, actions, view }: Props) {
             </div>
           )}
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--ui-space-3)' }}>
             {!isImportView && batchMode && (
               <div className="model-library-batch" role="group" aria-label="批量操作">
                 <div>
@@ -580,7 +580,7 @@ export function ModelsSection({ T, actions, view }: Props) {
               </div>
             )}
             {isImportView && visibleImports.length === 0 && (
-              <div className="flex-col" style={{ gap: 8, alignItems: 'flex-start' }}>
+              <div className="flex-col" style={{ gap: 'var(--ui-space-2)', alignItems: 'flex-start' }}>
                 <EmptyStateCard
                   title={view.importableModels.length > 0 ? '没有匹配的待导入模型' : '暂无待导入模型'}
                   body={
