@@ -1,7 +1,8 @@
 import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode } from 'react';
+import { GlassBackdrop, GlassSurface } from './GlassSurface';
 
 export function FloatingSurface({ className = '', ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={`ui-floating-surface ${className}`} {...props} />;
+  return <GlassSurface className={`ui-floating-surface ${className}`} {...props} />;
 }
 
 interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -34,9 +35,10 @@ export function IconButton({
       data-active={active || undefined}
       data-testid={testId}
       data-tone={tone}
-      className={`ui-icon-button ${compact ? 'ui-icon-button--compact' : ''} ${className}`}
+      className={`ui-icon-button ${compact ? 'ui-icon-button--compact' : ''} ${className.includes('ui-foreground-surface') ? 'ui-glass-host' : ''} ${className}`}
       {...props}
     >
+      {className.includes('ui-foreground-surface') && <GlassBackdrop />}
       <span aria-hidden="true">{icon}</span>
     </button>
   );

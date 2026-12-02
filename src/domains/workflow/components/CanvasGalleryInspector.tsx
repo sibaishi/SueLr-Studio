@@ -1,5 +1,6 @@
-import { ActionButton, FloatingSurface, IconButton } from '@/ui/CanvasPrimitives';
+import { ActionButton, IconButton } from '@/ui/CanvasPrimitives';
 import { Checkbox, Select, TextInput } from '@/ui/FormPrimitives';
+import { GlassSurface } from '@/ui/GlassSurface';
 import { ArrowCounterClockwise, Moon, SlidersHorizontal, Sun, X } from '@phosphor-icons/react';
 import type { GalleryContent, GalleryData, GalleryNode } from './WorkflowGalleryNode';
 import type { GalleryPanelScenario, GallerySidePanel } from './WorkflowGallerySidePanels';
@@ -209,7 +210,7 @@ export function CanvasGalleryTools({
   onReset: () => void;
 }) {
   return (
-    <FloatingSurface
+    <GlassSurface
       className="canvas-gallery-header-actions"
       data-side-panel={docked || undefined}
       aria-label="组件库检查工具"
@@ -229,6 +230,6 @@ export function CanvasGalleryTools({
         onClick={() => onToggleInspector()}
       />
       <IconButton compact label="重置示例" icon={<ArrowCounterClockwise size={16} />} onClick={onReset} />
-    </FloatingSurface>
+    </GlassSurface>
   );
 }

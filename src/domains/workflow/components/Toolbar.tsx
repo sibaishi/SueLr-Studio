@@ -1,8 +1,8 @@
-import { FloatingSurface } from '@/ui/CanvasPrimitives';
-import CanvasRunControls from './CanvasRunControls';
 import type { WorkflowListItem } from '@/domains/workflow/lib/api';
+import { GlassBackdrop, GlassSurface } from '@/ui/GlassSurface';
 import { ShareNetwork } from '@phosphor-icons/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import CanvasRunControls from './CanvasRunControls';
 
 interface ToolbarProps {
   workflowName: string;
@@ -67,7 +67,7 @@ export default function Toolbar({
 
   return (
     <>
-      <FloatingSurface className="workflow-canvas-identity">
+      <GlassSurface className="workflow-canvas-identity">
         <div className="workflow-toolbar__badge">
           <ShareNetwork size={16} />
         </div>
@@ -95,16 +95,17 @@ export default function Toolbar({
             </button>
           )}
         </div>
-      </FloatingSurface>
+      </GlassSurface>
 
       <button
         type="button"
-        className="workflow-library-fab ui-floating-surface"
+        className="workflow-library-fab ui-floating-surface ui-glass-host"
         onClick={onOpenWorkflowLibrary}
         data-testid="workflow-open-library"
         title={`工作流库 · ${workflows.length}`}
         aria-label="打开工作流库"
       >
+        <GlassBackdrop />
         <ShareNetwork size={18} />
         {workflows.length > 0 && <span className="workflow-library-fab__badge">{workflows.length}</span>}
       </button>

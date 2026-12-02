@@ -911,8 +911,8 @@
   font-size: 9px;
   font-weight: 700;
   line-height: 1;
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
+
+
 }
 
 .workflow-image-preview-modal__text-viewer {
@@ -933,8 +933,8 @@
   background: color-mix(in srgb, var(--glass-bg) 70%, transparent);
   border: 1px solid var(--glass-border);
   border-radius: 12px;
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
+
+
   overflow: hidden;
 }
 
@@ -1309,7 +1309,7 @@
   color: var(--ui-panel-media-fg);
   font-size: 11px;
   line-height: 1;
-  backdrop-filter: blur(8px);
+
 }
 
 .workflow-results__media--compact,
@@ -1793,8 +1793,8 @@
   border: 1px solid var(--glass-border) !important;
   box-shadow: var(--glass-shadow) !important;
   background: var(--glass-bg) !important;
-  backdrop-filter: var(--glass-blur) !important;
-  -webkit-backdrop-filter: var(--glass-blur) !important;
+
+
 }
 
 .react-flow__controls-button {
@@ -1825,8 +1825,8 @@
   overflow: hidden;
   border: 1px solid var(--glass-border) !important;
   box-shadow: var(--glass-shadow) !important;
-  backdrop-filter: var(--glass-blur) !important;
-  -webkit-backdrop-filter: var(--glass-blur) !important;
+
+
 }
 
 .react-flow__minimap-node {
@@ -1851,8 +1851,8 @@
   border-radius: 0 !important;
   box-shadow: none !important;
   background: transparent !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
+
+
   margin: 0 !important;
 }
 
@@ -2126,20 +2126,8 @@ input[type="range"]::-moz-range-thumb {
   padding: 8px;
   gap: 12px;
   border-radius: 24px;
-  border: 1px solid var(--t-border);
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.18);
   z-index: 30;
   cursor: default;
-}
-.workflow-style-panel-shell::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  background: var(--t-card);
-  backdrop-filter: blur(40px);
-  pointer-events: none;
 }
 .workflow-style-panel-shell [data-style-panel-resize-handle] {
   position: absolute;

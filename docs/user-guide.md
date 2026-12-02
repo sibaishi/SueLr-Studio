@@ -21,6 +21,8 @@ Current product status:
 
 ## Canvas Appearance
 
+更新于 2026-12-02：画布的标题栏、工作流库与弧光入口、左侧工具栏、小地图、底部文档栏、节点编辑浮层、节点工具条（含通用节点与专用节点）和状态条、画布右键与参数／文件来源菜单，以及结果和弧光侧栏统一采用 Glisse Liquid Glass，随深浅主题切换。节点组背景和各类节点外壳也使用同一玻璃材质，直接对背后的网格与画布内容产生模糊和折射，底色减淡以避免分组与子节点叠成厚白板，并采用轻量玻璃阴影，保留选中、锁定和执行状态的彩色边框；节点内的图片、文字和输入区域仍保留各自内容底板。节点编辑浮窗在覆盖图片、节点或连线时也会折射其背后的画布内容。执行／停止按钮保留蓝色／红色实底。公共弹窗、设置和首次启动面板、资源库、工作流库、画板编辑器及图层菜单、图片／文本预览和图片尺寸／操作浮层也使用同一套材质。共用玻璃材质的背景模糊为 8px、折射强度为 2、色散为 0.6，并叠加 0.5px 细高光。执行时禁用执行按钮并启用停止按钮，空闲时相反；原有执行、停止逻辑和 `Ctrl+Shift+Enter` 快捷键保持不变。开发演示页 `/?view=canvas-components` 可预览这组按钮，并通过执行、停止切换本地演示状态，不会调用模型。
+
 Updated 2026-11-22: dark and light themes share the same canvas control geometry and a unified frosted floating surface. The title, workflow-library entry, tool rail, minimap, execution controls, document bar, and results panel use theme-specific surface colors, borders, shadows, and control feedback. Light mode also has a softer mouse glow and minimap mask. Its primary execution button uses a saturated blue-to-violet gradient calibrated independently from dark mode.
 
 Canvas layout follows a 4px step, preferring 12px rhythm where practical: 24px outer insets, 36px standard controls, 32px compact controls, and 24px panel radii. Tool and document containers use 8px padding; a 36px control therefore fits a 52px container. Hairline borders, typography, and optical drawing details are exceptions. Selected toggles and pending-save actions have a tinted background; disabled controls have no hover response. Existing workflow commands and shortcuts are unchanged.

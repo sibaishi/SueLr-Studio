@@ -733,7 +733,7 @@
   justify-content: center;
   padding: 24px;
   background: rgba(0, 0, 0, 0.72);
-  backdrop-filter: blur(8px);
+
 }
 
 .image-split-preview-modal__dialog {
@@ -1181,7 +1181,7 @@
   color: #fff;
   font-size: 10px;
   line-height: 1;
-  backdrop-filter: blur(6px);
+
 }
 
 .node-v2-media-preview--video {
@@ -1282,7 +1282,7 @@
   color: #fff;
   font-size: 10px;
   line-height: 1;
-  backdrop-filter: blur(6px);
+
 }
 
 .node-v2-mini-action {
@@ -1386,10 +1386,6 @@
   height: 38px;
   padding: 4px;
   border-radius: 999px;
-  background: var(--node-card-bg);
-  backdrop-filter: blur(40px);
-  border: 0.5px solid var(--node-card-line);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
 }
 
 .node-v2-appendix-divider {

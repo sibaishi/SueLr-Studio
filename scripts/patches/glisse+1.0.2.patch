@@ -1,0 +1,44 @@
+diff --git a/node_modules/glisse/dist/index.cjs b/node_modules/glisse/dist/index.cjs
+index b9538c1..b1de5b2 100644
+--- a/node_modules/glisse/dist/index.cjs
++++ b/node_modules/glisse/dist/index.cjs
+@@ -3661,7 +3661,7 @@ function useRefraction(ref, selection = false, bendsBackdrop = true) {
+ 		const whole = extent(element) ?? element;
+ 		const over = (source) => source ? bend(element, source) : refitting(element, () => {
+ 			paintRim(element);
+-			if (bendsBackdrop && !flat(element) && refractsBackdrop() && whole.offsetWidth * whole.offsetHeight <= VAST) {
++			if (bendsBackdrop && !flat(element) && refractsBackdrop() && (whole.offsetWidth * whole.offsetHeight <= VAST || element.hasAttribute("data-glisse-large"))) {
+ 				fitBackdropLens(element, GLASS, whole);
+ 				across = whole.offsetWidth;
+ 				down = whole.offsetHeight;
+@@ -3676,7 +3676,7 @@ function useRefraction(ref, selection = false, bendsBackdrop = true) {
+ 				across = down = 0;
+ 			}
+ 		}, true, whole !== element);
+-		const behind = () => bendsBackdrop && !flat(element) && !element.hasAttribute("data-within") && !element.closest("dialog[data-over]") ? findBackdrop(element) : null;
++		const behind = () => bendsBackdrop && !element.hasAttribute("data-glisse-native") && !flat(element) && !element.hasAttribute("data-within") && !element.closest("dialog[data-over]") ? findBackdrop(element) : null;
+ 		let source = null;
+ 		let left = null;
+ 		let fitting = NONE;
+diff --git a/node_modules/glisse/dist/index.js b/node_modules/glisse/dist/index.js
+index 712cbef..99541c7 100644
+--- a/node_modules/glisse/dist/index.js
++++ b/node_modules/glisse/dist/index.js
+@@ -3660,7 +3660,7 @@ function useRefraction(ref, selection = false, bendsBackdrop = true) {
+ 		const whole = extent(element) ?? element;
+ 		const over = (source) => source ? bend(element, source) : refitting(element, () => {
+ 			paintRim(element);
+-			if (bendsBackdrop && !flat(element) && refractsBackdrop() && whole.offsetWidth * whole.offsetHeight <= VAST) {
++			if (bendsBackdrop && !flat(element) && refractsBackdrop() && (whole.offsetWidth * whole.offsetHeight <= VAST || element.hasAttribute("data-glisse-large"))) {
+ 				fitBackdropLens(element, GLASS, whole);
+ 				across = whole.offsetWidth;
+ 				down = whole.offsetHeight;
+@@ -3675,7 +3675,7 @@ function useRefraction(ref, selection = false, bendsBackdrop = true) {
+ 				across = down = 0;
+ 			}
+ 		}, true, whole !== element);
+-		const behind = () => bendsBackdrop && !flat(element) && !element.hasAttribute("data-within") && !element.closest("dialog[data-over]") ? findBackdrop(element) : null;
++		const behind = () => bendsBackdrop && !element.hasAttribute("data-glisse-native") && !flat(element) && !element.hasAttribute("data-within") && !element.closest("dialog[data-over]") ? findBackdrop(element) : null;
+ 		let source = null;
+ 		let left = null;
+ 		let fitting = NONE;

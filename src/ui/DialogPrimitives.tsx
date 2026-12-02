@@ -1,6 +1,7 @@
 import { X } from '@phosphor-icons/react';
 import type { ComponentProps, ReactNode } from 'react';
 import { IconButton } from './CanvasPrimitives';
+import { GlassBackdrop } from './GlassSurface';
 
 export function DialogHeader({
   title,
@@ -18,7 +19,10 @@ export function DialogHeader({
   className?: string;
 }) {
   return (
-    <header className={`ui-dialog-header ${className}`}>
+    <header
+      className={`ui-dialog-header ${className.includes('modal-inset-panel') ? 'ui-glass-host' : ''} ${className}`}
+    >
+      {className.includes('modal-inset-panel') && <GlassBackdrop />}
       <div className="ui-dialog-heading">
         {eyebrow && <div className="ui-dialog-eyebrow">{eyebrow}</div>}
         <h2 className="ui-dialog-title">
@@ -36,6 +40,14 @@ export function DialogCloseButton({ label = '关闭', onClick }: { label?: strin
   return <IconButton compact className="ui-dialog-close" label={label} icon={<X size={18} />} onClick={onClick} />;
 }
 
-export function DialogFooter({ className = '', ...props }: ComponentProps<'footer'>) {
-  return <footer className={`ui-dialog-footer ${className}`} {...props} />;
+export function DialogFooter({ className = '', children, ...props }: ComponentProps<'footer'>) {
+  return (
+    <footer
+      className={`ui-dialog-footer ${className.includes('modal-inset-panel') ? 'ui-glass-host' : ''} ${className}`}
+      {...props}
+    >
+      {className.includes('modal-inset-panel') && <GlassBackdrop />}
+      {children}
+    </footer>
+  );
 }

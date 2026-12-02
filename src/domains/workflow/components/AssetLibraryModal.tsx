@@ -2,6 +2,7 @@ import { IconButton } from '@/ui/CanvasPrimitives';
 import { DialogCloseButton, DialogHeader } from '@/ui/DialogPrimitives';
 import { StatusNotice } from '@/ui/FeedbackPrimitives';
 import { Button, Checkbox, Select, TextInput } from '@/ui/FormPrimitives';
+import { GlassHost } from '@/ui/GlassSurface';
 import { MediaPlayer } from '@/ui/MediaPlayer';
 import { SearchInput } from '@/ui/MenuPrimitives';
 import { ModalSurface } from '@/ui/ModalSurface';
@@ -376,7 +377,7 @@ export function AssetLibraryView({
           event.target.value = '';
         }}
       />
-      <div className="asset-library__filters modal-inset-panel">
+      <GlassHost as="div" className="asset-library__filters modal-inset-panel">
         <SearchInput
           className="asset-library__search"
           icon={<MagnifyingGlass size={14} />}
@@ -469,7 +470,7 @@ export function AssetLibraryView({
           <Star weight={favorite ? 'fill' : 'regular'} />
           仅收藏
         </Button>
-      </div>
+      </GlassHost>
       {(error || loadError) && (
         <StatusNotice tone="error" role="alert">
           {error || loadError}
@@ -477,7 +478,7 @@ export function AssetLibraryView({
       )}
       {notice && <StatusNotice role="status">{notice}</StatusNotice>}
       <div className="asset-library__body">
-        <main className="asset-library__results modal-inset-panel" aria-busy={loading}>
+        <GlassHost as="main" className="asset-library__results modal-inset-panel" aria-busy={loading}>
           <div className="asset-library__section-heading">
             <div>
               <div className="asset-library__eyebrow">素材浏览</div>
@@ -611,8 +612,8 @@ export function AssetLibraryView({
               下一页
             </Button>
           </footer>
-        </main>
-        <aside className="asset-library__details modal-inset-panel">
+        </GlassHost>
+        <GlassHost as="aside" className="asset-library__details modal-inset-panel">
           <div className="asset-library__details-heading">
             <div>
               <div className="asset-library__eyebrow">资产详情</div>
@@ -695,7 +696,7 @@ export function AssetLibraryView({
               </p>
             </div>
           )}
-        </aside>
+        </GlassHost>
       </div>
     </ModalSurface>
   );

@@ -1,9 +1,10 @@
+import { GlassSurface } from '@/ui/GlassSurface';
+import { MenuGroup, MenuItem } from '@/ui/MenuPrimitives';
 import { FolderOpen, HardDrive } from '@phosphor-icons/react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { LibraryAsset } from '../lib/api/assets';
 import AssetLibraryModal from './AssetLibraryModal';
-import { MenuGroup, MenuItem } from '@/ui/MenuPrimitives';
 
 export default function FileSourceButton({
   children,
@@ -24,7 +25,7 @@ export default function FileSourceButton({
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
-  const [position, setPosition] = useState<{ left: number; top: number; above: boolean }>();
+  const [position, setPosition] = useState<{ left: number; top: number; above: boolean; theme?: string }>();
   const [library, setLibrary] = useState(false);
 
   useEffect(() => {
@@ -68,6 +69,7 @@ export default function FileSourceButton({
             left: Math.max(8, Math.min(rect.left, window.innerWidth - 188)),
             top: above ? rect.top - 8 : rect.bottom + 8,
             above,
+            theme: event.currentTarget.closest('[data-theme]')?.getAttribute('data-theme') ?? undefined,
           });
         }}
       >
@@ -75,10 +77,11 @@ export default function FileSourceButton({
       </button>
       {position &&
         createPortal(
-          <div
+          <GlassSurface
             ref={menu}
             role="group"
             aria-label="文件来源"
+            data-theme={position.theme}
             className="workflow-file-source menu-surface"
             style={{
               left: position.left,
@@ -114,7 +117,7 @@ export default function FileSourceButton({
                 <HardDrive size={16} /> 从本地添加文件
               </MenuItem>
             </MenuGroup>
-          </div>,
+          </GlassSurface>,
           document.body,
         )}
       {library &&

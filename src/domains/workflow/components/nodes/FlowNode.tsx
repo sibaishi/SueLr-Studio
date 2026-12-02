@@ -1,4 +1,3 @@
-import { COLLAPSED_GROUP_INPUT_ANCHOR, COLLAPSED_GROUP_OUTPUT_ANCHOR } from '../flowCanvasRenderModel';
 import {
   GRID_SIZE,
   getExpandedNodeOutputs,
@@ -10,9 +9,9 @@ import {
 import { formatDurationSeconds } from '@/domains/workflow/lib/executionFormat';
 import {
   GROUP_COLLAPSED_LAYOUT,
-  GROUP_EXPANDED_LAYOUT,
   GROUP_CONTENT_INSET_BOTTOM,
   GROUP_CONTENT_INSET_X,
+  GROUP_EXPANDED_LAYOUT,
   enforceGroupLayout,
   getCollapsedGroupNodeSize,
   getEffectiveNodeSize,
@@ -21,14 +20,16 @@ import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import { isNodeLockedWithAncestors } from '@/domains/workflow/lib/store/editorShared';
 import type { PortDef } from '@/domains/workflow/lib/types';
 import { NodeAppendix } from '@/shared/ui/NodeAppendix';
+import { GlassSurface } from '@/ui/GlassSurface';
 import { Copy, LockOpen, LockSimple, Play, Prohibit } from '@phosphor-icons/react';
 import { Handle, NodeResizer, Position, useUpdateNodeInternals } from '@xyflow/react';
 import { type CSSProperties, memo, useEffect, useMemo, useState } from 'react';
+import { COLLAPSED_GROUP_INPUT_ANCHOR, COLLAPSED_GROUP_OUTPUT_ANCHOR } from '../flowCanvasRenderModel';
 import { NodeContent } from './NodeContent';
 import { InputPort, OutputPort } from './NodePorts';
-import { WorkflowNodeSurface, WorkflowNodeHeader, WorkflowNodeStatus } from './WorkflowNodePrimitives';
-import { WorkflowGroupSurface, WorkflowGroupHeader, WorkflowNodeFrame } from './WorkflowGroupPresentation';
+import { WorkflowGroupHeader, WorkflowGroupSurface, WorkflowNodeFrame } from './WorkflowGroupPresentation';
 import { WorkflowNodeIcon } from './WorkflowNodeIcon';
+import { WorkflowNodeHeader, WorkflowNodeStatus, WorkflowNodeSurface } from './WorkflowNodePrimitives';
 import { useBufferedStringField } from './useBufferedStringField';
 import './node.css';
 import './nodeAnimations.css';
@@ -221,57 +222,59 @@ function FlowNode({ id, type, data, selected, isConnectable }: FlowNodeProps) {
       )}
       {!isGroupNode && (
         <>
-          <NodeAppendix position="top" className="menu-surface">
-            <div className="menu-group flow-node__toolbar-actions">
-              <button
-                type="button"
-                className="flow-node__toolbar-action"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  updateNodeData(id, { disabled: !isDisabled });
-                }}
-                title={isDisabled ? '启用' : '禁用'}
-                aria-label={isDisabled ? '启用' : '禁用'}
-              >
-                <Prohibit size={15} style={{ color: isDisabled ? 'var(--t-red)' : undefined }} />
-              </button>
-              <button
-                type="button"
-                className="flow-node__toolbar-action"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  toggleNodesLocked([id], !isDirectlyLocked);
-                }}
-                title={isLocked ? '解锁' : '锁定'}
-                aria-label={isLocked ? '解锁' : '锁定'}
-              >
-                {isLocked ? <LockSimple size={15} /> : <LockOpen size={15} />}
-              </button>
-              <button
-                type="button"
-                className="flow-node__toolbar-action"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  duplicateNode(id);
-                }}
-                title="复制"
-                aria-label="复制"
-              >
-                <Copy size={15} />
-              </button>
-              <button
-                type="button"
-                className="flow-node__toolbar-action"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  executeWorkflowToNode(id);
-                }}
-                title="执行到此节点"
-                aria-label="执行到此节点"
-              >
-                <Play size={15} />
-              </button>
-            </div>
+          <NodeAppendix position="top">
+            <GlassSurface className="menu-surface">
+              <div className="menu-group flow-node__toolbar-actions">
+                <button
+                  type="button"
+                  className="flow-node__toolbar-action"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    updateNodeData(id, { disabled: !isDisabled });
+                  }}
+                  title={isDisabled ? '启用' : '禁用'}
+                  aria-label={isDisabled ? '启用' : '禁用'}
+                >
+                  <Prohibit size={15} style={{ color: isDisabled ? 'var(--t-red)' : undefined }} />
+                </button>
+                <button
+                  type="button"
+                  className="flow-node__toolbar-action"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleNodesLocked([id], !isDirectlyLocked);
+                  }}
+                  title={isLocked ? '解锁' : '锁定'}
+                  aria-label={isLocked ? '解锁' : '锁定'}
+                >
+                  {isLocked ? <LockSimple size={15} /> : <LockOpen size={15} />}
+                </button>
+                <button
+                  type="button"
+                  className="flow-node__toolbar-action"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    duplicateNode(id);
+                  }}
+                  title="复制"
+                  aria-label="复制"
+                >
+                  <Copy size={15} />
+                </button>
+                <button
+                  type="button"
+                  className="flow-node__toolbar-action"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    executeWorkflowToNode(id);
+                  }}
+                  title="执行到此节点"
+                  aria-label="执行到此节点"
+                >
+                  <Play size={15} />
+                </button>
+              </div>
+            </GlassSurface>
           </NodeAppendix>
           {(isDisabled || hasWarning || execStatus !== 'idle') && (
             <NodeAppendix position="bottom" showOnHover={false}>

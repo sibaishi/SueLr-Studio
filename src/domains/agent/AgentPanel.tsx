@@ -1,11 +1,12 @@
-import { StatusNotice } from '@/ui/FeedbackPrimitives';
-import { Select, ToggleSwitch } from '@/ui/FormPrimitives';
-import { MediaPlayer } from '@/ui/MediaPlayer';
 import FileSourceButton from '@/domains/workflow/components/FileSourceButton';
 import { useWorkflowConfirm } from '@/domains/workflow/components/WorkflowConfirmDialog';
 import { readLibraryFile } from '@/domains/workflow/lib/addIoFiles';
 import type { CanvasPlan, CanvasPlanTarget } from '@/domains/workflow/lib/agentCanvasPlan';
 import { loadJSON, saveJSON } from '@/shared/runtime';
+import { StatusNotice } from '@/ui/FeedbackPrimitives';
+import { Select, ToggleSwitch } from '@/ui/FormPrimitives';
+import { GlassSurface } from '@/ui/GlassSurface';
+import { MediaPlayer } from '@/ui/MediaPlayer';
 import { PanelButton, PanelSurface } from '@/ui/PanelPrimitives';
 import {
   ArrowUp,
@@ -443,6 +444,7 @@ export default function AgentPanel({
 
   return (
     <PanelSurface
+      glass
       ref={agentWindow.panel}
       hidden={hidden}
       inert={hidden || motionState === 'leaving'}
@@ -875,7 +877,11 @@ export default function AgentPanel({
             <PuzzlePiece size={18} />
           </button>
           {openMenu === 'models' && !hidden && (
-            <section className="menu-surface ui-menu-popover agent-panel__popover" aria-label="模型配置">
+            <GlassSurface
+              role="region"
+              className="menu-surface ui-menu-popover agent-panel__popover"
+              aria-label="模型配置"
+            >
               {modelOrder.map((kind) => (
                 <label key={kind} className="menu-group ui-menu-group agent-panel__model-group">
                   <span className="ui-menu-group-label">{modelKinds[kind]}</span>
@@ -895,10 +901,11 @@ export default function AgentPanel({
                   </span>
                 </label>
               ))}
-            </section>
+            </GlassSurface>
           )}
           {openMenu === 'skills' && !hidden && (
-            <section
+            <GlassSurface
+              role="region"
               className="menu-surface ui-menu-popover agent-panel__popover agent-skills-popover"
               aria-label="Skills 清单"
             >
@@ -953,7 +960,7 @@ export default function AgentPanel({
                 </button>
               </div>
               {skillError && <p role="alert">{skillError}</p>}
-            </section>
+            </GlassSurface>
           )}
           <input
             type="file"

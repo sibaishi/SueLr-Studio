@@ -280,6 +280,7 @@ function VirtualCanvas({
           )}
           <div className={`workflow-flow-area ${docked ? 'workflow-flow-area--with-results' : ''}`}>
             <ReactFlow
+              data-glisse-backdrop=""
               nodes={(() => {
                 const output = batchOutputNode(renderedNodes.map((node) => ({ ...node, type: node.data.kind })));
                 return output

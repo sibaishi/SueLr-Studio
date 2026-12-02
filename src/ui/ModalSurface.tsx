@@ -1,15 +1,16 @@
-import { containDialogTab } from './dialogKeyboard';
 import {
+  type HTMLAttributes,
   type MouseEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
-  type HTMLAttributes,
   type Ref,
   useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
 } from 'react';
+import { GlassHost } from './GlassSurface';
+import { containDialogTab } from './dialogKeyboard';
 
 const openDialogs: HTMLDivElement[] = [];
 
@@ -145,7 +146,7 @@ export function ModalSurface({
           onClick={onClose}
         />
       )}
-      <div
+      <GlassHost
         {...panelProps}
         {...(dialogOnPanel && dialogProps)}
         ref={assignPanelRef}
@@ -157,7 +158,7 @@ export function ModalSurface({
         }}
       >
         {children}
-      </div>
+      </GlassHost>
     </div>
   );
 }

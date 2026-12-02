@@ -1,6 +1,7 @@
+import type { NODE_REGISTRY } from '@/domains/workflow/lib/constants';
+import { GlassSurface } from '@/ui/GlassSurface';
 import { MenuItem } from '@/ui/MenuPrimitives';
 import { type ComponentProps, type ReactNode, useLayoutEffect, useRef } from 'react';
-import type { NODE_REGISTRY } from '@/domains/workflow/lib/constants';
 import { WorkflowNodeIcon } from './nodes/WorkflowNodeIcon';
 
 function CanvasMenuSurface({ className, onDismiss, ...props }: ComponentProps<'div'> & { onDismiss: () => void }) {
@@ -20,7 +21,7 @@ function CanvasMenuSurface({ className, onDismiss, ...props }: ComponentProps<'d
   }, []);
 
   return (
-    <div
+    <GlassSurface
       {...props}
       ref={surfaceRef}
       className={`menu-surface ui-menu-surface workflow-context-menu ${className}`}

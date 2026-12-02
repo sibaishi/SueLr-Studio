@@ -1,8 +1,19 @@
-import type { ComponentProps, CSSProperties, HTMLAttributes, ReactNode } from 'react';
+import type { CSSProperties, ComponentProps, HTMLAttributes, ReactNode } from 'react';
+import { GlassBackdrop } from './GlassSurface';
 
 /** 结果、助手等侧栏共用的展示组件；数据与操作由领域模块注入。 */
-export function PanelSurface({ className = '', ...props }: ComponentProps<'aside'>) {
-  return <aside className={`ui-panel ui-floating-surface ${className}`} {...props} />;
+export function PanelSurface({
+  className = '',
+  glass = true,
+  children,
+  ...props
+}: ComponentProps<'aside'> & { glass?: boolean }) {
+  return (
+    <aside className={`ui-panel ui-floating-surface ${glass ? 'ui-glass-host' : ''} ${className}`} {...props}>
+      {glass && <GlassBackdrop />}
+      {children}
+    </aside>
+  );
 }
 
 export function PanelHeader({

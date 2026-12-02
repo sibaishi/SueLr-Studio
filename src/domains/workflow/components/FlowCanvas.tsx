@@ -709,26 +709,8 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
         if (isCanvasPointerEvent(event)) edgeCut.onCanvasPointerUpCapture(event);
       }}
     >
-      <GridDots
-        gap={GRID_SIZE}
-        size={1.5}
-        hoverSize={2}
-        color="var(--color-grid-dot)"
-        glowColor="var(--canvas-grid-glow)"
-        glowRadius={GRID_SIZE * 4}
-        containerWidth={containerSize.width}
-        containerHeight={containerSize.height}
-        mouseFlowPos={lastMouseFlow}
-        fadeOut={fadeOut}
-      />
-      <GridGlow
-        radius={GRID_SIZE * 4}
-        containerWidth={containerSize.width}
-        containerHeight={containerSize.height}
-        mouseScreenPos={mouseScreenPos}
-        fadeOut={fadeOut}
-      />
       <ReactFlow
+        data-glisse-backdrop=""
         nodes={(() => {
           const output = batchOutputNode(renderNodes);
           return output ? [...renderNodes, output] : renderNodes;
@@ -795,6 +777,26 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
         selectionOnDrag={!spaceHeld && !edgeCut.edgeCuttingActive}
         selectNodesOnDrag={!spaceHeld && !edgeCut.edgeCuttingActive}
       >
+        {/* Keep grid pixels inside the backdrop root filtered by Glisse. */}
+        <GridDots
+          gap={GRID_SIZE}
+          size={1.5}
+          hoverSize={2}
+          color="var(--color-grid-dot)"
+          glowColor="var(--canvas-grid-glow)"
+          glowRadius={GRID_SIZE * 4}
+          containerWidth={containerSize.width}
+          containerHeight={containerSize.height}
+          mouseFlowPos={lastMouseFlow}
+          fadeOut={fadeOut}
+        />
+        <GridGlow
+          radius={GRID_SIZE * 4}
+          containerWidth={containerSize.width}
+          containerHeight={containerSize.height}
+          mouseScreenPos={mouseScreenPos}
+          fadeOut={fadeOut}
+        />
         <CanvasNavigation nodeColor={miniMapNodeColor} />
       </ReactFlow>
 

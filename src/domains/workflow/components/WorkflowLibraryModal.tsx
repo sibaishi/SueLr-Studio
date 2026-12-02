@@ -1,12 +1,13 @@
-import { DialogCloseButton, DialogHeader } from '@/ui/DialogPrimitives';
-import { IconButton } from '@/ui/CanvasPrimitives';
-import { Button, TextInput } from '@/ui/FormPrimitives';
 import { useWorkflowConfirm } from '@/domains/workflow/components/WorkflowConfirmDialog';
 import type { WorkflowListItem } from '@/domains/workflow/lib/api';
-import { Badge, Eyebrow, PanelEmptyState } from '@/ui/PanelPrimitives';
+import { IconButton } from '@/ui/CanvasPrimitives';
+import { DialogCloseButton, DialogHeader } from '@/ui/DialogPrimitives';
 import { StatusNotice } from '@/ui/FeedbackPrimitives';
+import { Button, TextInput } from '@/ui/FormPrimitives';
+import { GlassHost } from '@/ui/GlassSurface';
 import { SearchInput } from '@/ui/MenuPrimitives';
 import { ModalSurface } from '@/ui/ModalSurface';
+import { Badge, Eyebrow, PanelEmptyState } from '@/ui/PanelPrimitives';
 import { Copy, FolderOpen, MagnifyingGlass, NotePencil, ShareNetwork, Trash } from '@phosphor-icons/react';
 import { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -152,7 +153,7 @@ export default function WorkflowLibraryModal({
         actions={<DialogCloseButton label="关闭工作流库" onClick={onClose} />}
       />
 
-      <div className="workflow-library-modal__toolbar modal-inset-panel">
+      <GlassHost as="div" className="workflow-library-modal__toolbar modal-inset-panel">
         <SearchInput
           className="workflow-library-modal__search"
           icon={<MagnifyingGlass size={14} />}
@@ -162,7 +163,7 @@ export default function WorkflowLibraryModal({
           placeholder="搜索名称或 ID"
         />
         <Badge>{workflows.length} 个已保存</Badge>
-      </div>
+      </GlassHost>
 
       {errorMessage && (
         <StatusNotice tone="error" role="alert">
@@ -170,7 +171,7 @@ export default function WorkflowLibraryModal({
         </StatusNotice>
       )}
 
-      <section className="workflow-library-modal__content modal-inset-panel" aria-label="已保存的工作流">
+      <GlassHost as="section" className="workflow-library-modal__content modal-inset-panel" aria-label="已保存的工作流">
         <div>
           <Eyebrow>工作流浏览</Eyebrow>
           <h3 className="workflow-library-modal__section-title">已保存的工作流</h3>
@@ -348,7 +349,7 @@ export default function WorkflowLibraryModal({
           )}
         </div>
         <div className="workflow-library-modal__summary">共 {filteredWorkflows.length} 个匹配工作流</div>
-      </section>
+      </GlassHost>
     </ModalSurface>,
     document.body,
   );

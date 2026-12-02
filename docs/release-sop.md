@@ -117,3 +117,5 @@ This document defines the standard release workflow for SueLr Studio. The active
 
 
 2026-11-22：后端执行器与前端共用 `src/shared/types/generation.ts` 中的生成记录契约和参数白名单。Electron 打包 files 清单须包含该文件，避免安装包内后端运行时缺少导入模块。生成元信息通过运行时存储解析器持久化，不写入安装目录。
+
+更新于 2026-12-02：根项目安装依赖时会通过 `postinstall` 应用 `scripts/patches/glisse+1.0.2.patch`（`patch-package --patch-dir scripts/patches --error-on-fail`），为项目显式标记的玻璃表面启用大面积折射。打包前须正常安装开发依赖且应用补丁；不要跳过安装脚本后直接构建。升级 Glisse 时需重新验证或移除此补丁，并检查大弹窗、画板编辑器的实际折射与滚动／缩放性能。

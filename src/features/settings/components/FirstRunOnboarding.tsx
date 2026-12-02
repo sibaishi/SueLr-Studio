@@ -14,6 +14,7 @@ import type { StorageSettingsPayload } from '@/features/settings';
 import { DEFAULT_PROVIDER_CONFIG } from '@/shared/providers';
 import type { ApiConfig, ModelInfo } from '@/shared/types';
 import { Button, FieldLabel, TextInput } from '@/ui/FormPrimitives';
+import { GlassHost } from '@/ui/GlassSurface';
 import { StudioWelcome } from '@/ui/StudioWelcome';
 import { themeColors as T, themeTint } from '@/ui/theme';
 import { ArrowRight, CheckCircle, Database, FolderOpen, Key } from '@phosphor-icons/react';
@@ -285,7 +286,7 @@ export function FirstRunOnboarding({
             <p>完成以下两项设置，或稍后在工作室设置中继续。</p>
           </header>
           <main className="studio-onboarding__panels">
-            <section className="studio-onboarding__panel modal-inset-panel">
+            <GlassHost as="section" className="studio-onboarding__panel modal-inset-panel">
               <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
                 <FolderOpen size={18} color={T.blue} />
                 <h2 style={{ margin: 0, fontSize: 18, letterSpacing: 0 }}>数据保存位置</h2>
@@ -385,9 +386,9 @@ export function FirstRunOnboarding({
                 ) : null}
                 <span style={{ fontSize: 12, color: T.text3 }}>之后也可以在设置里修改。</span>
               </div>
-            </section>
+            </GlassHost>
 
-            <section className="studio-onboarding__panel modal-inset-panel">
+            <GlassHost as="section" className="studio-onboarding__panel modal-inset-panel">
               <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
                 <Key size={18} color={T.green} />
                 <h2 style={{ margin: 0, fontSize: 18, letterSpacing: 0 }}>模型服务配置</h2>
@@ -526,7 +527,7 @@ export function FirstRunOnboarding({
                   style={{ width: 'auto', padding: '8px 16px' }}
                 />
               </div>
-            </section>
+            </GlassHost>
           </main>
 
           <div className="studio-onboarding__footer">

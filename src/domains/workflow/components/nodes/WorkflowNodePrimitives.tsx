@@ -1,6 +1,7 @@
-import { Handle } from '@xyflow/react';
+import { GlassBackdrop, GlassSurface } from '@/ui/GlassSurface';
 import { Warning } from '@phosphor-icons/react';
-import type { ComponentProps, CSSProperties, HTMLAttributes, ReactNode } from 'react';
+import { Handle } from '@xyflow/react';
+import type { CSSProperties, ComponentProps, HTMLAttributes, ReactNode } from 'react';
 import './node-foundations.css';
 
 type ExecutionStatus = 'idle' | 'running' | 'success' | 'error';
@@ -28,6 +29,7 @@ export function WorkflowNodeSurface({
   selected,
   className = '',
   style,
+  children,
   ...props
 }: WorkflowNodeSurfaceProps) {
   return (
@@ -41,7 +43,10 @@ export function WorkflowNodeSurface({
       data-selected={selected || undefined}
       style={{ '--node-color': color, ...style } as CSSProperties}
       {...props}
-    />
+    >
+      <GlassBackdrop />
+      {children}
+    </div>
   );
 }
 
@@ -69,9 +74,9 @@ export function WorkflowNodeStatus({
   duration?: string;
 }) {
   const pill = (state: string, text: ReactNode, title?: string) => (
-    <span className="workflow-node-status" data-state={state} title={title}>
+    <GlassSurface className="workflow-node-status" data-state={state} title={title}>
       {text}
-    </span>
+    </GlassSurface>
   );
   return (
     <>

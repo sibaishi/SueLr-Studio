@@ -1,5 +1,3 @@
-import { StatusNotice } from '@/ui/FeedbackPrimitives';
-import { Select } from '@/ui/FormPrimitives';
 import AgentMarkdown from '@/domains/agent/AgentMarkdown';
 import {
   AgentComposer,
@@ -14,6 +12,9 @@ import { builtinSkills } from '@/domains/agent/builtinSkills';
 import { agentResizeEdges, useAgentWindow } from '@/domains/agent/useAgentWindow';
 import type { ExecutionLogEntry } from '@/domains/workflow/lib/store/types';
 import { IconButton } from '@/ui/CanvasPrimitives';
+import { StatusNotice } from '@/ui/FeedbackPrimitives';
+import { Select } from '@/ui/FormPrimitives';
+import { GlassSurface } from '@/ui/GlassSurface';
 import { MenuGroup } from '@/ui/MenuPrimitives';
 import { PanelButton, PanelSurface } from '@/ui/PanelPrimitives';
 import { ArrowUp, Crosshair, Graph, Paperclip, PuzzlePiece, Stop } from '@phosphor-icons/react';
@@ -176,6 +177,7 @@ export function GalleryAgentPanel({
   const busy = scenario === 'loading' && !stopped;
   return (
     <PanelSurface
+      glass
       ref={window.panel}
       className={`workflow-panel agent-panel ${floating ? 'agent-panel--floating' : 'workflow-results'}`}
       style={bounds ? { left: bounds.x, top: bounds.y, width: bounds.width, height: bounds.height } : undefined}
@@ -344,7 +346,11 @@ export function GalleryAgentPanel({
             onClick={() => setMenu(menu === 'skills' ? null : 'skills')}
           />
           {menu === 'models' && (
-            <section className="menu-surface ui-menu-popover agent-panel__popover" aria-label="模型配置">
+            <GlassSurface
+              role="region"
+              className="menu-surface ui-menu-popover agent-panel__popover"
+              aria-label="模型配置"
+            >
               <MenuGroup label="对话模型">
                 <label className="agent-panel__model-group">
                   <Select aria-label="演示对话模型" value={model} onChange={setModel}>
@@ -353,10 +359,11 @@ export function GalleryAgentPanel({
                   </Select>
                 </label>
               </MenuGroup>
-            </section>
+            </GlassSurface>
           )}
           {menu === 'skills' && (
-            <section
+            <GlassSurface
+              role="region"
               className="menu-surface ui-menu-popover agent-panel__popover agent-skills-popover"
               aria-label="Skills 清单"
             >
@@ -369,7 +376,7 @@ export function GalleryAgentPanel({
                 onSave={() => notify('技能保存入口演示，不保存设置。')}
                 onRemove={() => notify('技能移除入口演示，不删除技能。')}
               />
-            </section>
+            </GlassSurface>
           )}
           {busy ? (
             <button type="button" className="agent-panel__send" aria-label="停止回复" onClick={() => setStopped(true)}>

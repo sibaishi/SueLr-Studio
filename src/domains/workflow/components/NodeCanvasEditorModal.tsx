@@ -1,58 +1,38 @@
-import { Button, Checkbox, ColorInput, RangeInput, Select, TextInput } from '@/ui/FormPrimitives';
+import { useWorkflowConfirm } from '@/domains/workflow/components/WorkflowConfirmDialog';
+import { loadWorkflowImage } from '@/domains/workflow/lib/browserImage';
 import { IconButton } from '@/ui/CanvasPrimitives';
 import { DialogCloseButton, DialogFooter, DialogHeader } from '@/ui/DialogPrimitives';
+import { Button, Checkbox, ColorInput, RangeInput, Select, TextInput } from '@/ui/FormPrimitives';
+import { GlassHost } from '@/ui/GlassSurface';
 import { MenuGroup, MenuItem } from '@/ui/MenuPrimitives';
-import FileSourceButton from './FileSourceButton';
-import { readLibraryFile } from '../lib/addIoFiles';
 import { ModalSurface } from '@/ui/ModalSurface';
-import {
-  isolateWorkflowModalKey,
-  stopWorkflowModalEvent,
-  useWorkflowModalIsolation,
-  workflowModalPointerBoundary,
-} from './workflowModalIsolation';
-import { useWorkflowConfirm } from '@/domains/workflow/components/WorkflowConfirmDialog';
-import {
-  type CanvasPoint,
-  type CanvasRect,
-  type CanvasTransform,
-  type TransformHandle,
-  dragTransform,
-  drawTransformed,
-  findInkBounds,
-  snapCanvasMove,
-  snapCanvasPoint,
-  snapCanvasResize,
-  transformBounds,
-} from './nodeCanvasTransform';
-import { loadWorkflowImage } from '@/domains/workflow/lib/browserImage';
 import {
   ArrowClockwise,
   ArrowCounterClockwise,
+  ArrowDown,
+  ArrowUp,
+  BoundingBox,
   Check,
-  Magnet,
+  CircleDashed,
+  Copy,
+  DotsThree,
   Eraser,
-  Hand,
   Eye,
   EyeSlash,
+  Gradient,
+  Hand,
+  Lasso,
   LockSimple,
   LockSimpleOpen,
-  Plus,
-  Copy,
-  UploadSimple,
-  ArrowUp,
-  ArrowDown,
-  DotsThree,
-  Selection,
-  CircleDashed,
-  Lasso,
-  PaintBucket,
-  Gradient,
-  BoundingBox,
+  Magnet,
   NotePencil,
-  Shapes,
+  PaintBucket,
+  Plus,
   ScribbleLoop,
+  Selection,
+  Shapes,
   Trash,
+  UploadSimple,
 } from '@phosphor-icons/react';
 import {
   type CSSProperties,
@@ -67,6 +47,8 @@ import {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { readLibraryFile } from '../lib/addIoFiles';
+import FileSourceButton from './FileSourceButton';
 import {
   type Marquee,
   type SelectionMode,
@@ -84,6 +66,25 @@ import {
   shapePath,
   smoothPointer,
 } from './nodeCanvasShapes';
+import {
+  type CanvasPoint,
+  type CanvasRect,
+  type CanvasTransform,
+  type TransformHandle,
+  dragTransform,
+  drawTransformed,
+  findInkBounds,
+  snapCanvasMove,
+  snapCanvasPoint,
+  snapCanvasResize,
+  transformBounds,
+} from './nodeCanvasTransform';
+import {
+  isolateWorkflowModalKey,
+  stopWorkflowModalEvent,
+  useWorkflowModalIsolation,
+  workflowModalPointerBoundary,
+} from './workflowModalIsolation';
 import './NodeCanvasEditorModal.css';
 
 type ToolMode = 'brush' | 'eraser' | 'selection' | 'fill' | 'gradient' | 'shape' | 'recognize';
@@ -107,10 +108,10 @@ interface NodeCanvasEditorModalProps {
 type CanvasDimensions = { width: number; height: number };
 function lassoMarquee(points: CanvasPoint[]): Marquee | null {
   if (points.length < 3) return null;
-  let left = Infinity;
-  let top = Infinity;
-  let right = -Infinity;
-  let bottom = -Infinity;
+  let left = Number.POSITIVE_INFINITY;
+  let top = Number.POSITIVE_INFINITY;
+  let right = Number.NEGATIVE_INFINITY;
+  let bottom = Number.NEGATIVE_INFINITY;
   for (const point of points) {
     left = Math.min(left, point.x);
     top = Math.min(top, point.y);
@@ -1744,7 +1745,7 @@ export function NodeCanvasEditorModal({
       </div>
 
       <div className="canvas-workspace">
-        <nav className="canvas-tools glass" aria-label="画板工具">
+        <GlassHost as="nav" className="canvas-tools" aria-label="画板工具">
           <h3 className="canvas-tools__title">工具</h3>
           <div className="canvas-tools__list">
             {(
@@ -1827,8 +1828,8 @@ export function NodeCanvasEditorModal({
               <ArrowClockwise size={18} />
             </button>
           </div>
-        </nav>
-        <div className="canvas-stage glass">
+        </GlassHost>
+        <GlassHost as="div" className="canvas-stage">
           <div className="canvas-stage__bar">
             <span>{imageDimensions ? `${imageDimensions.width} × ${imageDimensions.height} px` : '画布'}</span>
             <div>
@@ -2185,10 +2186,10 @@ export function NodeCanvasEditorModal({
               <div className="node-canvas-editor-modal__loading">{error ? '无法打开源图' : '正在加载源图...'}</div>
             )}
           </div>
-        </div>
+        </GlassHost>
         {snapshot && activeLayer && imageDimensions && (
           <aside className="canvas-inspector" aria-label="画板面板">
-            <section className="canvas-panel glass">
+            <GlassHost as="section" className="canvas-panel">
               <div className="canvas-panel__heading">
                 <h3>画布属性</h3>
                 <span>{isSketch ? '白色背景' : '透明背景'}</span>
@@ -2242,8 +2243,8 @@ export function NodeCanvasEditorModal({
               ) : (
                 <p className="canvas-size-hint">当前图层没有可缩放的像素。</p>
               )}
-            </section>
-            <section className="canvas-panel canvas-panel--layers glass">
+            </GlassHost>
+            <GlassHost as="section" className="canvas-panel canvas-panel--layers">
               <div className="canvas-panel__heading">
                 <h3>
                   图层 <small>{snapshot.layers.length}</small>
@@ -2258,9 +2259,10 @@ export function NodeCanvasEditorModal({
                     onClick={() => setMenuOpen(!menuOpen)}
                   />
                   {menuOpen && !isBusy && (
-                    <div
+                    <GlassHost
+                      as="div"
                       className="canvas-layer-menu__items menu-surface ui-menu-surface"
-                      onBlur={(event) => {
+                      onBlur={(event: import('react').FocusEvent<HTMLDivElement>) => {
                         if (!event.currentTarget.parentElement?.contains(event.relatedTarget)) setMenuOpen(false);
                       }}
                     >
@@ -2319,7 +2321,7 @@ export function NodeCanvasEditorModal({
                           图层下移
                         </MenuItem>
                       </MenuGroup>
-                    </div>
+                    </GlassHost>
                   )}
                 </div>
               </div>
@@ -2492,7 +2494,7 @@ export function NodeCanvasEditorModal({
                   }}
                 />
               </div>
-            </section>
+            </GlassHost>
           </aside>
         )}
       </div>

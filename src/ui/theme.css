@@ -32,7 +32,6 @@
   --glass-border: var(--t-border);
   --glass-shadow: 0 14px 40px rgba(0, 0, 0, 0.24);
   --glass-shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.34);
-  --glass-blur: blur(36px) saturate(180%);
 }
 
 [data-theme="light"] {
@@ -67,7 +66,6 @@
   --glass-border: var(--t-border);
   --glass-shadow: 0 14px 40px rgba(15, 23, 42, 0.08);
   --glass-shadow-lg: 0 24px 60px rgba(15, 23, 42, 0.14);
-  --glass-blur: blur(36px) saturate(180%);
 }
 
 /* Repeat the aliases at theme boundaries so nested previews resolve locally. */

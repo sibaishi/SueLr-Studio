@@ -1,5 +1,6 @@
 import { CaretDown, Eye, EyeSlash } from '@phosphor-icons/react';
-import { type ComponentProps, type CSSProperties, type ReactNode, useState } from 'react';
+import { type CSSProperties, type ComponentProps, type ReactNode, useState } from 'react';
+import { GlassBackdrop } from './GlassSurface';
 
 type ButtonProps = ComponentProps<'button'> & {
   accent?: string;
@@ -22,11 +23,12 @@ export function Button({
     <button
       type="button"
       {...props}
-      className={`ui-button ${className}`}
+      className={`ui-button ${className.includes('ui-foreground-surface') ? 'ui-glass-host' : ''} ${className}`}
       data-size={small ? 'compact' : undefined}
       data-variant={variant}
       style={accent ? ({ '--ui-button-accent': accent, ...style } as CSSProperties) : style}
     >
+      {className.includes('ui-foreground-surface') && <GlassBackdrop />}
       {children ?? label}
     </button>
   );

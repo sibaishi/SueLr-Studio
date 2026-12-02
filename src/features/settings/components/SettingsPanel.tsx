@@ -13,6 +13,7 @@ import type {
 } from '@/features/settings';
 import { useToast } from '@/providers/ToastContext';
 import type { ApiConfig, ModelInfo, ProjectModel, ProviderConfig } from '@/shared/types';
+import { GlassHost } from '@/ui/GlassSurface';
 import { Badge } from '@/ui/PanelPrimitives';
 import { themeColors as T, themeTint } from '@/ui/theme';
 import { Database, Gauge, Key, Stack, Target } from '@phosphor-icons/react';
@@ -754,7 +755,7 @@ export function SettingsPanel({
         padding: 10,
       }}
     >
-      <div className="settings-panel__header modal-inset-panel">
+      <GlassHost as="div" className="settings-panel__header modal-inset-panel">
         <div className="settings-panel__identity">
           <div style={eyebrowStyle()}>Studio Settings</div>
           <h2 style={{ ...sectionTitleStyle(), marginTop: 6 }}>工作室设置</h2>
@@ -773,7 +774,7 @@ export function SettingsPanel({
             <Badge accent={models.length > 0 ? T.blue : undefined}>{models.length} 个已发现</Badge>
           </div>
         </div>
-      </div>
+      </GlassHost>
 
       <div
         className="workflow-shell"
@@ -787,7 +788,8 @@ export function SettingsPanel({
           padding: 0,
         }}
       >
-        <aside
+        <GlassHost
+          as="aside"
           className="modal-inset-panel"
           style={{
             padding: 12,
@@ -897,9 +899,9 @@ export function SettingsPanel({
               </div>
             </div>
           </div>
-        </aside>
+        </GlassHost>
 
-        <main className="modal-inset-panel" style={{ padding: 12, overflow: 'auto', minWidth: 0 }}>
+        <GlassHost as="main" className="modal-inset-panel" style={{ padding: 12, overflow: 'auto', minWidth: 0 }}>
           <div className="flex-col" style={{ gap: 10 }}>
             <div
               style={{
@@ -918,10 +920,11 @@ export function SettingsPanel({
             </div>
             {workspaceContent}
           </div>
-        </main>
+        </GlassHost>
 
         <aside style={{ display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, overflow: 'hidden' }}>
-          <div
+          <GlassHost
+            as="div"
             className="modal-inset-panel"
             style={{ padding: 12, flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}
           >
@@ -956,7 +959,7 @@ export function SettingsPanel({
                 当前工作室显示风格
               </div>
             </div>
-          </div>
+          </GlassHost>
         </aside>
       </div>
     </div>

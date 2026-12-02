@@ -168,27 +168,30 @@
   --node-tint: color-mix(in srgb, var(--node-color) 14%, transparent);
   --node-tint-strong: color-mix(in srgb, var(--node-color) 24%, transparent);
   --appendix-gap: 12px;
+  --node-card-shadow: 0 2px 10px var(--lg-drop);
+  --node-card-shadow-lift: 0 4px 16px var(--lg-drop);
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
   position: relative;
   border-radius: var(--node-shell-radius);
   border: 1px solid var(--node-card-line);
-  background: var(--node-card-bg);
+  isolation: isolate;
+  background: transparent;
   box-shadow: var(--node-card-shadow);
   overflow: visible;
   transition: border-color 160ms ease, box-shadow 160ms ease, opacity 160ms ease;
 }
+.workflow-node-shell > .ui-glass-backdrop.lg-glass {
+  /* Group and child shells overlap; avoid accumulating opaque white plates. */
+  background-color: color-mix(in srgb, var(--lg-glass) 45%, transparent);
+}
 .workflow-node-shell[data-variant="standard"] {
-  background: linear-gradient(180deg, color-mix(in srgb, var(--node-color) 5%, transparent), transparent 44px),
-    var(--node-card-bg);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--node-color) 5%, transparent), transparent 44px);
 }
 .workflow-node-shell[data-variant="card"],
 .workflow-node-shell[data-variant="group"] {
   border-radius: var(--node-card-radius);
-}
-.workflow-node-shell[data-variant="group"] {
-  background: color-mix(in srgb, var(--node-card-bg-soft) 66%, transparent);
 }
 .workflow-node-shell:hover {
   box-shadow: 0 0 12px 4px var(--node-tint), var(--node-card-shadow-lift);
@@ -261,9 +264,6 @@
   font-weight: 500;
   line-height: 1.4;
   border-radius: 999px;
-  background: var(--node-card-bg);
-  backdrop-filter: var(--ui-surface-blur);
-  box-shadow: inset 0 0 0 1px var(--node-card-line), var(--ui-surface-shadow);
   white-space: nowrap;
   flex-shrink: 0;
   color: var(--node-card-muted);
@@ -333,7 +333,7 @@
 }
 
 .workflow-node-shell[data-variant="group"].flow-node--collapsed {
-  background: var(--node-card-bg);
+  background: transparent;
 }
 
 /* Hover-only appendices also remain visible while their controls have keyboard focus. */
@@ -341,15 +341,14 @@
   opacity: 1;
 }
 
-/* AI/IO retain the current card treatment; the generic/group shell is not their visual baseline. */
+/* AI/IO keep their geometry and state cues with the shared glass elevation. */
 .workflow-node-shell[data-variant="card"] {
-  --node-rest-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 16px rgba(0, 0, 0, 0.06), 0 12px 40px rgba(0, 0, 0, 0.08);
+  --node-rest-shadow: var(--node-card-shadow);
   border: .5px solid var(--node-card-line);
   box-shadow: var(--node-rest-shadow);
 }
 .workflow-node-shell[data-variant="card"]:hover {
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 6px 24px rgba(0, 0, 0, 0.08), 0 16px 48px rgba(0, 0, 0, 0.1), 0 0 12px
-    4px var(--node-tint);
+  box-shadow: var(--node-card-shadow-lift), 0 0 12px 4px var(--node-tint);
 }
 .workflow-node-shell[data-variant="card"][data-locked="true"] {
   border-color: color-mix(in srgb, var(--node-color) 36%, var(--node-card-line-strong));

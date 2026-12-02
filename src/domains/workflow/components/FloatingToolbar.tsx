@@ -1,7 +1,8 @@
 import { THEME_LABELS } from '@/app/theme/constants';
 import { ArcIcon } from '@/domains/agent/ArcIcon';
 import type { ThemeMode } from '@/shared/types';
-import { IconButton as FloatingToolbarButton, ToolGroup } from '@/ui/CanvasPrimitives';
+import { IconButton as FloatingToolbarButton } from '@/ui/CanvasPrimitives';
+import { GlassBackdrop, GlassSurface } from '@/ui/GlassSurface';
 import { FolderOpen, Gear, GridNine, Monitor, Moon, Plus, Sun } from '@phosphor-icons/react';
 import { ArrangeNodesIcon, ResultsSidebarIcon } from './CanvasToolIcons';
 
@@ -41,16 +42,17 @@ export default function FloatingToolbar({
     <div className="workflow-floating-tools">
       <button
         type="button"
-        className="workflow-agent-launcher ui-floating-surface"
+        className="workflow-agent-launcher ui-floating-surface ui-glass-host"
         aria-label={agentOpen ? '收起弧光' : '打开弧光'}
         title={agentOpen ? '收起弧光' : '打开弧光'}
         data-testid="workflow-toggle-agent"
         aria-pressed={agentOpen}
         onClick={onToggleAgent}
       >
+        <GlassBackdrop />
         <ArcIcon size={20} />
       </button>
-      <ToolGroup vertical className="workflow-floating-toolbar" label="工作流工具">
+      <GlassSurface className="workflow-floating-toolbar" role="group" aria-label="工作流工具">
         <FloatingToolbarButton
           icon={<Plus size={16} />}
           label="添加节点"
@@ -95,7 +97,7 @@ export default function FloatingToolbar({
           onClick={onToggleTheme}
           testId="workflow-toggle-theme"
         />
-      </ToolGroup>
+      </GlassSurface>
     </div>
   );
 }

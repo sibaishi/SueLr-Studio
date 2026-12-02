@@ -11,7 +11,6 @@
   --ui-control-compact-size: 32px;
   --ui-surface-padding: var(--ui-space-2);
   --ui-surface-radius: 24px;
-  --ui-surface-blur: blur(36px) saturate(180%);
   --ui-surface-bg: rgba(24, 26, 32, 0.8);
   --ui-surface-border: rgba(255, 255, 255, 0.12);
   --ui-surface-shadow: 0 12px 36px rgba(0, 0, 0, 0.24);
@@ -44,12 +43,8 @@
 }
 
 .ui-floating-surface {
-  /* An inset hairline keeps borders out of the 4px layout arithmetic. */
   border: 0;
-  background: var(--ui-surface-bg);
-  box-shadow: inset 0 0 0 1px var(--ui-surface-border), var(--ui-surface-shadow);
-  backdrop-filter: var(--ui-surface-blur);
-  -webkit-backdrop-filter: var(--ui-surface-blur);
+
 }
 
 .ui-icon-button {
@@ -174,7 +169,7 @@
   min-height: 0;
   border: 1px solid var(--overlay-border);
   border-radius: 16px;
-  background: var(--modal-panel-bg);
+  background: color-mix(in srgb, var(--lg-foreground) 4%, transparent);
 }
 
 .text-composer:has(> textarea:focus) {
@@ -811,20 +806,17 @@
 /* Shared dialog and menu surfaces. */
 .modal-surface,
 .menu-surface {
-  border: 1px solid var(--overlay-border);
-  box-shadow: var(--overlay-shadow);
+  border: 0;
 }
 
 .modal-surface {
   border-radius: var(--modal-radius);
-  background: var(--modal-glass-bg);
-  backdrop-filter: blur(24px) saturate(145%);
+
 }
 
 .modal-inset-panel,
 .menu-group {
-  background: var(--modal-panel-bg);
-  backdrop-filter: blur(16px) saturate(130%);
+  background: color-mix(in srgb, var(--lg-foreground) 4%, transparent);
 }
 
 .modal-inset-panel {
@@ -835,8 +827,7 @@
 .menu-surface {
   padding: 6px;
   border-radius: var(--radius-md);
-  background: var(--menu-glass-bg);
-  backdrop-filter: blur(28px) saturate(145%);
+  background: var(--lg-glass);
 }
 
 .menu-group {
@@ -1200,18 +1191,17 @@
 .ui-foreground-surface,
 .ui-button[data-variant="secondary"].ui-foreground-surface,
 .ui-icon-button.ui-foreground-surface {
-  border: 1px solid var(--glass-border);
+  border: 1px solid transparent;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--glass-bg) 88%, transparent);
+  background: transparent;
   color: var(--color-text-primary);
-  box-shadow: var(--glass-shadow-lg);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
+
+
 }
 .ui-button[data-variant="secondary"].ui-foreground-surface:hover:where(:not(:disabled)),
 .ui-icon-button.ui-foreground-surface:hover:where(:not(:disabled)) {
   border-color: color-mix(in srgb, var(--color-accent) 34%, var(--glass-border));
-  background: var(--glass-bg-hover);
+  background: transparent;
 }
 .ui-button[data-variant="secondary"].ui-foreground-surface[aria-pressed="true"],
 .ui-icon-button.ui-foreground-surface[aria-pressed="true"] {
@@ -1514,7 +1504,7 @@
   padding: 12px;
   border: 1px solid var(--color-border);
   border-radius: 12px;
-  background: var(--modal-panel-bg);
+  background: color-mix(in srgb, var(--lg-foreground) 4%, transparent);
   font-size: 12px;
 }
 

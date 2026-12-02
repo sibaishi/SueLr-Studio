@@ -1,10 +1,10 @@
-import { StatusBadge, StatusNotice } from '@/ui/FeedbackPrimitives';
-import { MediaPlayer } from '@/ui/MediaPlayer';
 import type { ExecutionHistoryEntry } from '@/domains/workflow/lib/api/execution';
 import type { GeneratedOutputFile } from '@/domains/workflow/lib/api/files';
 import { getNodeDef } from '@/domains/workflow/lib/constants';
 import { formatDurationSeconds } from '@/domains/workflow/lib/executionFormat';
 import type { ExecutionLogEntry } from '@/domains/workflow/lib/store/types';
+import { StatusBadge, StatusNotice } from '@/ui/FeedbackPrimitives';
+import { MediaPlayer } from '@/ui/MediaPlayer';
 import { PanelButton, PanelEmptyState, PanelHeader, PanelSurface, PanelTabs } from '@/ui/PanelPrimitives';
 import {
   CaretDown,
@@ -56,6 +56,7 @@ export function ResultsPanelView({
 }) {
   return (
     <PanelSurface
+      glass
       className={`workflow-panel workflow-results workflow-results--${motionState}`}
       aria-label="结果与经过"
     >

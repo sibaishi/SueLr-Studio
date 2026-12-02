@@ -1,7 +1,7 @@
 {
   "name": "suelr-studio",
   "private": true,
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Local-first multimodal AI studio",
   "author": "SueLr",
   "license": "UNLICENSED",
@@ -50,7 +50,8 @@
     "check:version": "node scripts/sync-version.mjs --check",
     "electron:install": "install-electron --no",
     "preelectron:pack": "npm run electron:install",
-    "preelectron:dist": "npm run electron:install"
+    "preelectron:dist": "npm run electron:install",
+    "postinstall": "patch-package --patch-dir scripts/patches --error-on-fail"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.2.8",
@@ -78,6 +79,7 @@
     "electron": "^42.11.18",
     "electron-builder": "^26.18.1",
     "knip": "^6.18.0",
+    "patch-package": "^8.0.1",
     "tailwindcss": "^4.3.1",
     "typescript": "5.9.3",
     "vite": "^8.4.1",

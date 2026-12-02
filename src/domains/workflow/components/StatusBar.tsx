@@ -1,5 +1,7 @@
 import { APP_VERSION } from '@/domains/workflow/lib/constants';
 import type { WorkflowDocument } from '@/domains/workflow/lib/store';
+import { IconButton as StatusbarIconButton } from '@/ui/CanvasPrimitives';
+import { GlassSurface } from '@/ui/GlassSurface';
 import {
   ArrowClockwise,
   ArrowCounterClockwise,
@@ -10,7 +12,6 @@ import {
   Trash,
   Upload,
 } from '@phosphor-icons/react';
-import { FloatingSurface, IconButton as StatusbarIconButton } from '@/ui/CanvasPrimitives';
 import CanvasDocumentTab from './CanvasDocumentTab';
 
 interface StatusBarProps {
@@ -52,7 +53,7 @@ export default function StatusBar({
 }: StatusBarProps) {
   return (
     <div className="workflow-statusbar">
-      <FloatingSurface className="workflow-statusbar__frame">
+      <GlassSurface className="workflow-statusbar__frame">
         <div className="workflow-document-tabs" data-testid="workflow-document-tabs">
           {documents.map((document) => (
             <CanvasDocumentTab
@@ -113,7 +114,7 @@ export default function StatusBar({
         <div className="workflow-statusbar__version">
           <span className="workflow-statusbar__version-pill">SueLr Studio v{APP_VERSION}</span>
         </div>
-      </FloatingSurface>
+      </GlassSurface>
     </div>
   );
 }

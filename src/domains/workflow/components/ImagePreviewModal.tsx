@@ -1,15 +1,10 @@
-import { TextComposer } from '@/ui/TextComposer';
-import { IconButton } from '@/ui/CanvasPrimitives';
-import { Button } from '@/ui/FormPrimitives';
-import { ModalSurface } from '@/ui/ModalSurface';
-import {
-  isolateWorkflowModalKey,
-  stopWorkflowModalEvent,
-  useWorkflowModalIsolation,
-  workflowModalPointerBoundary,
-} from './workflowModalIsolation';
 import { ImageSizeLabel } from '@/domains/workflow/components/ImageSizeLabel';
 import { loadWorkflowImage } from '@/domains/workflow/lib/browserImage';
+import { IconButton } from '@/ui/CanvasPrimitives';
+import { Button } from '@/ui/FormPrimitives';
+import { GlassHost } from '@/ui/GlassSurface';
+import { ModalSurface } from '@/ui/ModalSurface';
+import { TextComposer } from '@/ui/TextComposer';
 import { CaretLeft, CaretRight, Columns, Copy, Download, Minus, PaintBrush, Plus, X } from '@phosphor-icons/react';
 import {
   type CSSProperties,
@@ -23,6 +18,12 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { NodeCanvasEditorModal } from './NodeCanvasEditorModal';
+import {
+  isolateWorkflowModalKey,
+  stopWorkflowModalEvent,
+  useWorkflowModalIsolation,
+  workflowModalPointerBoundary,
+} from './workflowModalIsolation';
 
 const FIT_VIEW = { zoom: 1, x: 0, y: 0 };
 const MAX_ZOOM = 8;
@@ -384,7 +385,7 @@ export function ImagePreviewModal({
     >
       {textContent != null ? (
         <div className="workflow-image-preview-modal__text-viewer">
-          <div className="workflow-image-preview-modal__text-card">
+          <GlassHost as="div" className="workflow-image-preview-modal__text-card">
             <div className="workflow-image-preview-modal__text-toolbar">
               <span className="workflow-image-preview-modal__text-mode">{onTextChange ? '编辑中' : '文本'}</span>
               {title && <span className="workflow-image-preview-modal__text-title">{title}</span>}
@@ -419,7 +420,7 @@ export function ImagePreviewModal({
             ) : (
               <pre className="workflow-image-preview-modal__text-content">{localText}</pre>
             )}
-          </div>
+          </GlassHost>
         </div>
       ) : (
         <>
@@ -624,7 +625,11 @@ export function ImagePreviewModal({
                         onClick={() => handleCompareSelect(index)}
                       >
                         <img src={item.thumbnailSrc || item.src} alt="" draggable={false} />
-                        {slot && <span className="workflow-image-preview-modal__thumb-badge">{slot}</span>}
+                        {slot && (
+                          <GlassHost as="span" className="workflow-image-preview-modal__thumb-badge">
+                            {slot}
+                          </GlassHost>
+                        )}
                       </button>
                     );
                   })}

@@ -1,4 +1,5 @@
 import { readWorkflowImageDimensions } from '@/domains/workflow/lib/browserImage';
+import { GlassHost } from '@/ui/GlassSurface';
 import { useEffect, useState } from 'react';
 
 export function useImageDimensions(src: string) {
@@ -39,9 +40,9 @@ export function ImageSizeLabel({
 }) {
   if (typeof width === 'number' && width > 0 && typeof height === 'number' && height > 0) {
     return (
-      <span className={className}>
+      <GlassHost as="span" className={className}>
         {width} x {height}
-      </span>
+      </GlassHost>
     );
   }
 
@@ -49,8 +50,8 @@ export function ImageSizeLabel({
   if (!dimensions) return null;
 
   return (
-    <span className={className}>
+    <GlassHost as="span" className={className}>
       {dimensions.width} x {dimensions.height}
-    </span>
+    </GlassHost>
   );
 }

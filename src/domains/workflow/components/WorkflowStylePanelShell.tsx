@@ -1,3 +1,4 @@
+import { GlassSurface } from '@/ui/GlassSurface';
 import { MenuTrigger } from '@/ui/MenuPrimitives';
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
 
@@ -47,10 +48,10 @@ export function WorkflowStylePanelShell({
   }, [dragging]);
 
   return (
-    <div className="workflow-style-panel-shell" style={{ height }}>
+    <GlassSurface className="workflow-style-panel-shell" style={{ height }}>
       <div data-style-panel-resize-handle onPointerDown={handleDragStart} />
       {children}
-    </div>
+    </GlassSurface>
   );
 }
 
@@ -105,7 +106,7 @@ export function StylePanelPopoverButton({
         className="nodrag"
       />
       {open && (
-        <div
+        <GlassSurface
           id={popoverId}
           className="nodrag nowheel menu-surface ui-menu-popover workflow-panel-popover"
           data-direction={direction}
@@ -116,7 +117,7 @@ export function StylePanelPopoverButton({
             <span>{label}</span>
           </div>
           <div className="menu-group workflow-panel-popover-content">{children}</div>
-        </div>
+        </GlassSurface>
       )}
     </div>
   );

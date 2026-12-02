@@ -1,7 +1,8 @@
-import type { ComponentProps, ReactNode } from 'react';
-import { Position } from '@xyflow/react';
-import { Copy, LockOpen, LockSimple, Play, Prohibit } from '@phosphor-icons/react';
 import { NodeAppendix } from '@/shared/ui/NodeAppendix';
+import { GlassSurface } from '@/ui/GlassSurface';
+import { Copy, LockOpen, LockSimple, Play, Prohibit } from '@phosphor-icons/react';
+import { Position } from '@xyflow/react';
+import type { ComponentProps, ReactNode } from 'react';
 import { WorkflowNodeHandle, WorkflowNodeStatus, WorkflowNodeSurface } from './WorkflowNodePrimitives';
 import './node-v2.css';
 
@@ -96,7 +97,7 @@ export function WorkflowCardToolbar({
   ];
   return (
     <NodeAppendix position="top">
-      <div className="node-v2-appendix-bar">
+      <GlassSurface className="node-v2-appendix-bar">
         {children}
         {actions.map((action) => (
           <div key={action.label} style={{ display: 'contents' }}>
@@ -115,7 +116,7 @@ export function WorkflowCardToolbar({
             </button>
           </div>
         ))}
-      </div>
+      </GlassSurface>
     </NodeAppendix>
   );
 }

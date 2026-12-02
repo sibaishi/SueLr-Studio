@@ -1,0 +1,18 @@
+.canvas-run-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 999px;
+}
+
+.canvas-run-controls > .lg-button {
+  --lg-control-size: var(--ui-control-size);
+  --lg-control-font: 12px;
+  font-weight: 700;
+}
+
+.canvas-run-controls > .lg-button > svg {
+  width: 14px;
+  height: 14px;
+}
