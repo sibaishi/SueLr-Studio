@@ -154,12 +154,15 @@
   --node-shell-padding: var(--ui-space-3);
   --node-header-height: var(--ui-control-size);
 }
+:root,
 [data-theme="dark"] {
+  --workflow-group-bg: #1c1c20;
   --node-state-running: #ffb340;
   --node-state-error: #ff6961;
   --node-state-success: #30d158;
 }
 [data-theme="light"] {
+  --workflow-group-bg: #eceef3;
   --node-state-running: #a65400;
   --node-state-error: #c82b30;
   --node-state-success: #167b3b;
@@ -185,9 +188,8 @@
   overflow: visible;
   transition: border-color 160ms ease, box-shadow 160ms ease, opacity 160ms ease;
 }
-.workflow-node-shell > .ui-glass-backdrop.lg-glass {
-  /* Group and child shells overlap; avoid accumulating opaque white plates. */
-  background-color: color-mix(in srgb, var(--lg-glass) 45%, transparent);
+.workflow-node-shell[data-variant="group"] > .ui-glass-backdrop {
+  background-color: var(--workflow-group-bg);
 }
 .workflow-node-shell[data-variant="standard"] {
   background: linear-gradient(180deg, color-mix(in srgb, var(--node-color) 5%, transparent), transparent 44px);

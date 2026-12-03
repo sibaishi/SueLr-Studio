@@ -1,10 +1,10 @@
-import { Glass } from 'glisse';
 import { type ComponentProps, type ElementType, createElement } from 'react';
+import 'glisse/styles.css';
 import './GlassSurface.css';
 
 /** A visual surface only; callers retain layout, semantics and interactions. */
 export function GlassSurface({ className = '', ...props }: ComponentProps<'div'>) {
-  return <Glass variant="regular" data-glisse-large="" className={`ui-glass-surface ${className}`} {...props} />;
+  return <div className={`lg-glass ui-glass-surface ${className}`} {...props} />;
 }
 
 /** Preserve native semantics, focus and refs while drawing glass behind the content. */
@@ -19,5 +19,5 @@ export function GlassHost<T extends ElementType = 'div'>({
 
 /** Decorative material for native buttons, asides and React Flow's own panels. */
 export function GlassBackdrop() {
-  return <GlassSurface aria-hidden="true" data-glisse-native="" className="ui-glass-backdrop" />;
+  return <GlassSurface aria-hidden="true" className="ui-glass-backdrop" />;
 }

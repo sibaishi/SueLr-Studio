@@ -1,6 +1,5 @@
 import { GlassSurface } from '@/ui/GlassSurface';
 import { Play, Stop } from '@phosphor-icons/react';
-import { Button } from 'glisse';
 import './CanvasRunControls.css';
 
 interface CanvasRunControlsProps {
@@ -18,27 +17,33 @@ export default function CanvasRunControls({
 }: CanvasRunControlsProps) {
   return (
     <GlassSurface role="group" aria-label="工作流执行" className={`canvas-run-controls ${className ?? ''}`}>
-      <Button
-        variant="filled"
-        tint="var(--color-accent)"
-        icon={<Play size={14} weight="fill" aria-hidden="true" />}
+      <button
+        type="button"
+        className="lg-glass lg-button"
+        data-variant="filled"
+        data-tint=""
+        data-icon=""
         onClick={onExecute}
         disabled={isExecuting}
         data-testid="workflow-execute"
         title="执行工作流（Ctrl+Shift+Enter）"
       >
+        <Play size={14} weight="fill" aria-hidden="true" />
         执行
-      </Button>
-      <Button
-        variant="filled"
-        tint="var(--color-danger)"
-        icon={<Stop size={13} weight="fill" aria-hidden="true" />}
+      </button>
+      <button
+        type="button"
+        className="lg-glass lg-button canvas-run-controls__stop"
+        data-variant="filled"
+        data-tint=""
+        data-icon=""
         onClick={onCancelExecution}
         disabled={!isExecuting}
         data-testid="workflow-cancel-execution"
       >
+        <Stop size={13} weight="fill" aria-hidden="true" />
         停止
-      </Button>
+      </button>
     </GlassSurface>
   );
 }

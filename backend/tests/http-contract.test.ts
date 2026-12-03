@@ -2,8 +2,11 @@
 import { APP_VERSION } from '../src/platform/runtime/version.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
 import fs from 'fs';
 import path from 'path';
+import sharp from 'sharp';
 import { ConflictError } from '../src/app/errors/app-error.ts';
 import {
   assertEnvelopeShape,
@@ -13,6 +16,90 @@ import {
 
 const createTestServer = (name, options = {}) =>
   createRuntimeTestServer(name, { prefix: 'http-contract', queryKey: 'httpContract', ...options });
+
+test('HTTP contract: Seedream has its own JSON and multipart requests', async (t) => {
+  const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: '#0066ff' } }).png().toBuffer();
+  const b64 = png.toString('base64');
+  const requests = [];
+  const upstream = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const raw = Buffer.concat(chunks);
+    const contentType = req.headers['content-type'];
+    const body = contentType?.startsWith('multipart/')
+      ? await new Response(raw, { headers: { 'Content-Type': contentType } }).formData()
+      : JSON.parse(raw.toString('utf8'));
+    requests.push({ path: req.url, body });
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ data: [{ b64_json: b64 }] }));
+  });
+  await once(upstream.listen(0, '127.0.0.1'), 'listening');
+  t.after(() => new Promise((resolve) => upstream.close(resolve)));
+  const { server, baseUrl, restoreEnv } = await createTestServer('seedream');
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    restoreEnv();
+  });
+  const settings = await requestJson(baseUrl, '/api/settings/studio', {
+    method: 'PUT',
+    body: JSON.stringify({
+      runtime: {
+        activeConfigId: 'relay',
+        outboundProxy: { mode: 'direct' },
+        configs: [{
+          id: 'relay', name: 'Relay', base: `http://127.0.0.1:${upstream.address().port}`, apiKey: 'test-key',
+          providerConfig: { imageEndpoint: '/relay/generate', imageEditEndpoint: '/relay/edit' },
+          projectModels: [{ modelId: 'seedream-5.5', type: 'image', endpointMode: 'category', endpointCategory: 'image' }],
+        }],
+      },
+    }),
+  });
+  assert.equal(settings.status, 200);
+  const route = '/api/images/seedream-5.5';
+  const common = { model: 'seedream-5.5', prompt: 'test image' };
+  const sendJson = (fields) => requestJson(baseUrl, route, {
+    method: 'POST',
+    body: JSON.stringify({ ...common, ...fields }),
+  });
+
+  const sized = await sendJson({ size: '2048x1152', quality: 'standard' });
+  assert.equal(sized.status, 200, JSON.stringify(sized.body));
+  assert.equal(sized.body.data.b64_json, b64);
+  assert.equal(requests[0].path, '/relay/generate');
+  assert.deepEqual(requests[0].body, { ...common, ratio: '16:9', n: 1, response_format: 'b64_json' });
+  const archived = await fetch(baseUrl + sized.body.data.images[0]);
+  assert.equal(archived.status, 200);
+  assert.deepEqual(Buffer.from(await archived.arrayBuffer()), png);
+
+  const defaults = await sendJson({ response_format: 'url' });
+  assert.equal(defaults.status, 200);
+  assert.equal(defaults.body.data.b64_json, undefined);
+  assert.equal(requests[1].body.ratio, '1:1');
+
+  const form = new FormData();
+  for (const [key, value] of Object.entries(common)) form.set(key, value);
+  form.set('aspect_ratio', 'auto');
+  const file = new Blob([png], { type: 'image/png' });
+  form.append('image[]', file, 'one.png');
+  form.append('image', file, 'two.png');
+  const edit = await fetch(baseUrl + route, { method: 'POST', body: form });
+  const editResult = await edit.json();
+  assert.equal(edit.status, 200, JSON.stringify(editResult));
+  assert.equal(editResult.data.b64_json, b64);
+  assert.equal(requests[2].path, '/relay/edit');
+  assert.equal(requests[2].body.get('ratio'), 'auto');
+  assert.equal(requests[2].body.get('response_format'), 'b64_json');
+  assert.equal(requests[2].body.getAll('image').length, 2);
+
+  for (const invalid of [{ ratio: 'auto', size: '1024x1024' }, { size: '1792x1024' }, { n: 2 }, { mask: 'obsolete' }]) {
+    assert.equal((await sendJson(invalid)).status, 400);
+  }
+  form.delete('image[]');
+  form.set('image', new Blob(['invalid PNG'], { type: 'image/png' }), 'bad.png');
+  const corrupt = await fetch(baseUrl + route, { method: 'POST', body: form });
+  assert.equal(corrupt.status, 400);
+  assert.equal(requests.length, 3);
+});
 
 test('HTTP contract: settings endpoints use unified envelope', async () => {
   const { server, baseUrl } = await createTestServer('settings');

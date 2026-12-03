@@ -9,9 +9,14 @@
 }
 
 .canvas-run-controls > .lg-button {
+  --lg-tint: var(--color-accent);
   --lg-control-size: var(--ui-control-size);
   --lg-control-font: 12px;
   font-weight: 700;
+}
+
+.canvas-run-controls > .canvas-run-controls__stop {
+  --lg-tint: var(--color-danger);
 }
 
 .canvas-run-controls > .lg-button > svg {

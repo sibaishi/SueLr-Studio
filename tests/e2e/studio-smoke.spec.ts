@@ -1456,27 +1456,30 @@ test('Arc retains conversation history with canvas reference off and on', async 
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(runId);
 });
 
-test('settings and asset library share layered glass in both themes', async ({ page }) => {
+test('settings, asset library and menus use solid surfaces in both themes', async ({ page }) => {
   await clearLocalState(page);
   const themes = [
-    { name: 'dark', frame: 'rgba(40, 40, 40, 0.62)' },
-    { name: 'light', frame: 'rgba(255, 255, 255, 0.6)' },
+    { name: 'dark', frame: 'rgb(40, 40, 40)', inset: 'rgb(48, 48, 52)' },
+    { name: 'light', frame: 'rgb(255, 255, 255)', inset: 'rgb(245, 245, 247)' },
   ];
   for (const theme of themes) {
     await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme.name);
     await openSettings(page);
     const settings = page.locator('.ui-workspace-dialog__panel');
     await expect(settings.locator(':scope > .ui-glass-backdrop')).toHaveCSS('background-color', theme.frame);
-    await expect(settings.locator(':scope > .ui-glass-backdrop')).toHaveCSS('backdrop-filter', /blur\(8px\).*url/);
-    await expect(settings.locator('main.modal-inset-panel > .ui-glass-backdrop')).toHaveCSS('backdrop-filter', /blur\(8px\).*url/);
-    await expect(page.locator('.react-flow[data-glisse-backdrop]')).toHaveCSS('filter', /url/);
+    await expect(settings.locator(':scope > .ui-glass-backdrop')).toHaveCSS('backdrop-filter', 'none');
+    await expect(settings.locator('main.modal-inset-panel > .ui-glass-backdrop')).toHaveCSS('background-color', theme.inset);
+    await expect(settings.locator('main.modal-inset-panel > .ui-glass-backdrop')).toHaveCSS('backdrop-filter', 'none');
+    await expect(page.locator('.react-flow')).toHaveCSS('filter', 'none');
     await page.keyboard.press('Escape');
     await expect(settings).toBeHidden();
 
     await page.getByRole('button', { name: '打开资产库' }).click();
     const assets = page.locator('.ui-workspace-dialog__panel.asset-library');
     await expect(assets.locator(':scope > .ui-glass-backdrop')).toHaveCSS('background-color', theme.frame);
-    await expect(assets.locator('main.modal-inset-panel > .ui-glass-backdrop')).toHaveCSS('backdrop-filter', /blur\(8px\).*url/);
+    const assetsInset = assets.locator('main.modal-inset-panel > .ui-glass-backdrop');
+    await expect(assetsInset).toHaveCSS('background-color', theme.inset);
+    await expect(assetsInset).toHaveCSS('backdrop-filter', 'none');
     const typeFilter = assets.getByRole('combobox', { name: '资产类型' });
     const filtered = page.waitForResponse((response) => {
       const url = new URL(response.url());
@@ -1489,8 +1492,8 @@ test('settings and asset library share layered glass in both themes', async ({ p
     await page.getByTestId('workflow-add-node').click();
     const menu = page.locator('.workflow-context-menu--panel');
     await expect(menu).toHaveCSS('background-color', theme.frame);
-    await expect(menu).toHaveCSS('backdrop-filter', /blur\(8px\)/);
-    await expect(page.locator('.react-flow[data-glisse-backdrop]')).toHaveCSS('filter', /url/);
+    await expect(menu).toHaveCSS('backdrop-filter', 'none');
+    await expect(page.locator('.react-flow')).toHaveCSS('filter', 'none');
     await expect(menu.locator('.menu-group')).toHaveCSS('backdrop-filter', 'none');
     await page.getByTestId('workflow-node-catalog-item-io').click();
     await expect(menu).toBeHidden();
@@ -1568,24 +1571,16 @@ test('canvas component gallery includes new-node and context menus in light them
   await expect(gallery.getByRole('group', { name: '画布右键菜单' }).getByRole('button', { name: '粘贴节点' })).toBeDisabled();
 });
 
-test('large canvas editor panels refract their marked backdrop', async ({ page }) => {
+test('large canvas editor panels leave the canvas and their backdrops unfiltered', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/?view=canvas-components');
   const panel = page.locator('.workflow-style-panel-shell');
   await expect(panel).toBeVisible();
   expect(await panel.evaluate((element) => element.clientWidth * element.clientHeight)).toBeGreaterThan(80_000);
 
-  // Cover the image fixture so this exercises a visible lens, not glass over empty space.
-  await panel.evaluate((element) => { element.style.bottom = '350px'; });
-  const backdrop = page.locator('.react-flow[data-glisse-backdrop]');
-  await expect.poll(() => backdrop.evaluate((element) => {
-    const id = /#([^"\)]+)/.exec(getComputedStyle(element).filter)?.[1];
-    return id ? document.getElementById(id)?.querySelectorAll('feDisplacementMap').length ?? 0 : 0;
-  })).toBeGreaterThan(0);
-  const filtered = await panel.screenshot();
-  await backdrop.evaluate((element) => element.style.setProperty('filter', 'none', 'important'));
-  const flat = await panel.screenshot();
-  expect(filtered.equals(flat)).toBe(false);
+  await expect(panel).toHaveCSS('backdrop-filter', 'none');
+  await expect(page.locator('.react-flow')).toHaveCSS('filter', 'none');
+  await expect(page.locator('[data-glisse-backdrop], feDisplacementMap')).toHaveCount(0);
 });
 
 test('canvas gallery exercises workflow library, import and export using local fixtures', async ({ page }) => {
@@ -1694,7 +1689,7 @@ test('canvas gallery opens the real image editor with a themed layer menu', asyn
   await trigger.click();
   const layerActions = editor.getByRole('group', { name: '图层操作' });
   await expect(layerActions).toBeVisible();
-  await expect(layerActions.locator('..').locator(':scope > .ui-glass-backdrop')).toHaveCSS('backdrop-filter', /blur\(8px\).*url/);
+  await expect(layerActions.locator('..').locator(':scope > .ui-glass-backdrop')).toHaveCSS('backdrop-filter', 'none');
   await layerActions.getByRole('button', { name: '复制图层' }).focus();
   await page.keyboard.press('Escape');
   await expect(layerActions).toBeHidden();
@@ -1739,8 +1734,8 @@ test('studio component gallery uses shared form controls and workspace dialogs i
   const trigger = gallery.getByRole('button', { name: '打开工作区弹窗' });
   const dialog = gallery.getByRole('dialog', { name: '工作区弹窗演示' });
   for (const [label, tone, background] of [
-    ['深色', 'dark', 'rgba(40, 40, 40, 0.62)'],
-    ['浅色', 'light', 'rgba(255, 255, 255, 0.6)'],
+    ['深色', 'dark', 'rgb(40, 40, 40)'],
+    ['浅色', 'light', 'rgb(255, 255, 255)'],
   ]) {
     const toggle = gallery.getByRole('button', { name: label });
     await toggle.click();
@@ -1750,8 +1745,7 @@ test('studio component gallery uses shared form controls and workspace dialogs i
     const material = dialog.locator('.modal-surface > .ui-glass-backdrop');
     await expect(material).toHaveCSS('background-color', background);
     expect(await material.evaluate((element) => element.clientWidth * element.clientHeight)).toBeGreaterThan(80_000);
-    // No marked backdrop exists here: the large-surface fallback must generate its own lens.
-    await expect(material).toHaveCSS('backdrop-filter', /blur\(8px\).*url/);
+    await expect(material).toHaveCSS('backdrop-filter', 'none');
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
     await expect(trigger).toBeFocused();

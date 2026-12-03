@@ -19,11 +19,20 @@ Current product status:
 - Image, video, chat, and Midjourney generation are routed through enabled project models
 - The workflow canvas and workflow library are the primary product surfaces
 
+## Seedream 5.5 图片接口
+
+在工作室设置中启用接入 Seedream 5.5 中转的连接，并将 `seedream-5.5` 配置为图片模型。使用 `POST /api/images/seedream-5.5`，可用 `configId` 选择连接，省略时使用当前连接。
+
+- 文生图提交 JSON，例如 `{"model":"seedream-5.5","prompt":"海边日落","size":"2048x1152"}`。
+- 图生图提交 multipart/form-data。使用相同的模型、提示词和比例字段，并通过 `image` 或 `image[]` 上传 1 至 10 张 PNG、JPEG 或 WebP，每张最多 20 MiB。
+- `size`、`ratio`、`aspect_ratio` 最多提供一个。支持 `auto`、`1:1`、`16:9`、`9:16`、`4:3`、`3:4`、`3:2`、`2:3`。尺寸只用于换算比例。省略比例时为 `1:1`。
+- 提示词最多 4000 个字符，每次生成一张图。归档后的访问路径通过 `data.images[0]` 返回。默认还返回 `data.b64_json`，指定 `response_format: "url"` 时返回归档路径。
+
 ## Canvas Appearance
 
-更新于 2026-12-02：画布的标题栏、工作流库与弧光入口、左侧工具栏、小地图、底部文档栏、节点编辑浮层、节点工具条（含通用节点与专用节点）和状态条、画布右键与参数／文件来源菜单，以及结果和弧光侧栏统一采用 Glisse Liquid Glass，随深浅主题切换。节点组背景和各类节点外壳也使用同一玻璃材质，直接对背后的网格与画布内容产生模糊和折射，底色减淡以避免分组与子节点叠成厚白板，并采用轻量玻璃阴影，保留选中、锁定和执行状态的彩色边框；节点内的图片、文字和输入区域仍保留各自内容底板。节点编辑浮窗在覆盖图片、节点或连线时也会折射其背后的画布内容。执行／停止按钮保留蓝色／红色实底。公共弹窗、设置和首次启动面板、资源库、工作流库、画板编辑器及图层菜单、图片／文本预览和图片尺寸／操作浮层也使用同一套材质。共用玻璃材质的背景模糊为 8px、折射强度为 2、色散为 0.6，并叠加 0.5px 细高光。执行时禁用执行按钮并启用停止按钮，空闲时相反；原有执行、停止逻辑和 `Ctrl+Shift+Enter` 快捷键保持不变。开发演示页 `/?view=canvas-components` 可预览这组按钮，并通过执行、停止切换本地演示状态，不会调用模型。
+2026-12-03 更新。画布上的节点、分组、工具栏、菜单、侧栏和弹窗都使用随深浅主题切换的实色底板。节点、分组和弹窗内层使用不同的色阶。背景模糊、折射和色散全局关闭，圆角、轮廓和状态提示仍可见。执行／停止按钮使用蓝色／红色实底。
 
-Updated 2026-11-22: dark and light themes share the same canvas control geometry and a unified frosted floating surface. The title, workflow-library entry, tool rail, minimap, execution controls, document bar, and results panel use theme-specific surface colors, borders, shadows, and control feedback. Light mode also has a softer mouse glow and minimap mask. Its primary execution button uses a saturated blue-to-violet gradient calibrated independently from dark mode.
+Updated 2026-11-22: dark and light themes share the same canvas control geometry and floating-surface layout. The title, workflow-library entry, tool rail, minimap, execution controls, document bar, and results panel use theme-specific surface colors, borders, shadows, and control feedback. Light mode also has a softer mouse glow and minimap mask. Its primary execution button uses a saturated blue-to-violet gradient calibrated independently from dark mode.
 
 Canvas layout follows a 4px step, preferring 12px rhythm where practical: 24px outer insets, 36px standard controls, 32px compact controls, and 24px panel radii. Tool and document containers use 8px padding; a 36px control therefore fits a 52px container. Hairline borders, typography, and optical drawing details are exceptions. Selected toggles and pending-save actions have a tinted background; disabled controls have no hover response. Existing workflow commands and shortcuts are unchanged.
 
@@ -434,7 +443,7 @@ AI 能力节点的文本、图像、视频和 Midjourney 模式使用统一的�
 
 修改显示名称不会重命名原文件或改变现有工作流引用。资产库展示的是本机现存文件；从数据目录手动删除文件后，对应资产及工作流引用将不可用。
 
-资产库沿用设置弹窗的固定尺寸和毛玻璃底板，内部以独立面板区分顶部信息、搜索筛选、资产浏览和详情整理。尺寸仅随窗口适配，不随资产数量、搜索结果或选择状态变化；未选择资产时详情区显示引导，选择后在同一区域显示预览与整理表单。点击详情区的图片可打开大图预览。选中文本或 JSON 数据资产后，可在详情区滚动查看原文。超过 2 MB 的文件可下载查看。详情区的表单独立滚动，底部“资产操作”卡片提供回填、下载和删除入口。选中资产后点击“删除资产”，再点击“确认删除”，该条目会从资产库移除。原文件和已有画布引用会保留。浅色和深色主题的内部面板均叠加近乎不透明的毛玻璃，底板在面板间留出的间距中可见。
+资产库沿用设置弹窗的固定尺寸和毛玻璃底板，内部以独立面板区分顶部信息、搜索筛选、资产浏览和详情整理。尺寸仅随窗口适配，不随资产数量、搜索结果或选择状态变化；未选择资产时详情区显示引导，选择后在同一区域显示预览与整理表单。点击详情区的图片可打开大图预览。选中文本或 JSON 数据资产后，可在详情区滚动查看原文。超过 2 MB 的文件可下载查看。详情区的表单独立滚动，底部“资产操作”卡片提供回填、下载和删除入口。选中资产后点击“删除资产”，再点击“确认删除”，该条目会从资产库移除。原文件和已有画布引用会保留。浅色和深色主题的内部面板均使用实色底板，外层底板在面板间的留白中可见。
 
 在资产列表点击“多选”，可逐项选择或“全选本页”。右侧支持批量删除，也可修改分类、替换标签，勾选字段后留空会清除该字段。切换分页或筛选条件会清除当前选择。
 

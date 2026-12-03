@@ -28,6 +28,10 @@ Repository note:
 - the active trunk in this repository is currently `main`
 - release-planning docs may still describe a future or cross-repo `main` model, but maintenance work in this repo should follow the actual local branch layout
 
+## Seedream 5.5 图片入口
+
+`POST /api/images/seedream-5.5` 由 `backend/src/modules/images/seedream.ts` 实现。JSON 用于文生图，multipart 文件用于图生图。入口按请求范围读取已启用连接，使用连接的文生图与图生图路径，或模型明确定义的自定义路径。尺寸按精确比例换算，参考图临时落盘并在请求结束时清理。上游统一请求 `b64_json`，结果通过现有生成文件存储归档。通用图片入口仍使用各自的请求规则。
+
 ## Canvas Visual Foundations
 
 ### 2026-12-02：几何尺度与连续曲率
@@ -36,10 +40,10 @@ Repository note:
 
 圆角变量按用途分为 detail 4、small 8、control 12、surface 24、large 36、hero 48px，圆形与胶囊单独使用 round 轮廓。主题、Tailwind 的旧半径名及节点、面板别名指向这套基础变量；圆角不直接引用间距变量。嵌套容器优先采用外圆角 24、内缩 12、内圆角 12 的组合，结合实际内容密度调整。
 
-支持 `corner-shape: squircle` 时统一启用连续曲率，否则保留普通圆角。每个声明圆角的表面同时声明自身轮廓；`inherit` 圆角的媒体和装饰层继承父轮廓。Glisse 使用 `--lg-corner-shape` 跟随同一尺度，圆形/胶囊表面局部覆写为 round，确保玻璃折射、裁切与高光一致。不要全局裁切外层容器，节点端口、外置工具栏、焦点框仍需正常溢出。工作流 smoothstep 连线、SVG 图标和画布绘制图形的转角参数保持独立。
+支持 `corner-shape: squircle` 时统一启用连续曲率，否则保留普通圆角。每个声明圆角的表面同时声明自身轮廓；`inherit` 圆角的媒体和装饰层继承父轮廓。Glisse 使用 `--lg-corner-shape` 跟随同一尺度，圆形/胶囊表面局部覆写为 round，确保裁切与高光一致。不要全局裁切外层容器，节点端口、外置工具栏、焦点框仍需正常溢出。工作流 smoothstep 连线、SVG 图标和画布绘制图形的转角参数保持独立。
 
 
-更新于 2026-12-02：画布玻璃材质由 `src/ui/GlassSurface.tsx` 和 `GlassSurface.css` 统一提供，使用 Glisse `Glass` 并继承最近的主题边界，集中维护模糊 8px、折射 2、色散 0.6 和额外 0.5px 边缘高光。`GlassSurface` 替换画布悬浮容器；原生按钮、侧栏与 React Flow `Panel` 保留自身 DOM 和布局，在 `ui-glass-host` 内放置装饰性的 `GlassBackdrop`。`PanelSurface` 默认启用该材质，可用 `glass={false}` 显式选择普通表面。装饰性材质层不接收指针事件，不参与布局；玻璃组件不接管图状态或快捷键。正式画布的网格与光晕必须位于 React Flow 根元素内部，与节点处于同一滤镜背景根；若作为外部兄弟层，根上的背景源滤镜会隔断节点玻璃对网格的采样。正式画布和组件演示的 React Flow 根元素显式标记 `data-glisse-backdrop`，让外部编辑浮窗通过 Glisse 的背景源折射路径处理节点内容，避免普通 backdrop-filter 路径超过 80,000 像素后自动停用折射。不可仅凭 CSS 参数存在判断折射生效；须检查背景源上的 SVG 滤镜并用重叠图案验证。文件来源菜单通过 portal 渲染时，携带打开菜单时触发器的最近主题。画布标题、入口、工具栏、导航、文档栏、节点编辑浮层、节点工具／状态条、画布菜单和侧栏使用这套材质；公共弹窗与设置／资源库内层、画板编辑器、图片预览控件和尺寸标签均使用同一材质；`WorkflowNodeSurface` 为标准、卡片和节点组外壳添加装饰性 `GlassBackdrop`，用自身隔离层承载玻璃，外壳底色以共享玻璃色的 45% 混入透明色，常态与悬浮阴影使用 Glisse 的 `--lg-drop`；保留边框、状态提示和运行动画，不使用会清除边框的 `ui-glass-host`；节点内容卡片保留各自内容表面。`GlassHost` 保留原生标签、ref、事件与布局，只增加不接收指针的 `GlassBackdrop`。原生按钮与图标按钮的 `ui-foreground-surface` 也走装饰层；菜单分组使用透明分区，不重复模糊。旧 CSS 模糊声明、无调用的玻璃工具类与设置 `panelStyle()` 已清理。Glisse 1.0.2 的面积限制通过 `scripts/patches/glisse+1.0.2.patch` 扩展为显式 `data-glisse-large` 选择加入，ESM/CJS 同步；装饰层还显式使用 `data-glisse-native`，优先折射当前元素实际背后的像素，避免图片预览里的按钮错误采样远处的主画布。安装后由 `patch-package --error-on-fail` 应用，避免未指定背景源的大弹窗无折射。执行按钮的尺寸与布局保留在领域组件 `CanvasRunControls.css` 中；玻璃参数不再分散在该文件。此前关于“无组件样式文件”的说明仅描述当时的布局组织。
+2026-12-03 更新。`src/ui/GlassSurface.tsx` 与 `GlassSurface.css` 提供共享实色表面。深浅主题分别定义不透明的底板色和内层色，分组使用独立底色。Glisse 提供基础样式。应用从样式包导入 CSS，使用原生 DOM 渲染底板与执行按钮。共享样式统一关闭背景滤镜，画布保留常规网格和光晕渲染。装饰层继承宿主的圆角和轮廓，并使用 `pointer-events: none`。节点状态边框、内容底板和按钮布局由各自的领域组件控制。
 
 Updated 2026-11-22: `src/ui/foundations.css` owns the reusable floating-surface and icon-button styles (`ui-floating-surface`, `ui-icon-button`) and their dark/light semantic tokens. It is imported by the workflow stylesheet. New consumers should reuse these foundations instead of declaring per-component blur, border, shadow, hover, active, or disabled colors. The surface uses an inset hairline so borders do not alter layout dimensions. Both themes define their own surface and control colors; the shared default is dark.
 
@@ -218,7 +222,7 @@ Current cleanup and ownership notes:
   - regular node handles. Canvas groups have no handles
 - `src/domains/workflow/components/NodeCanvasEditorModal.tsx`
   - 图片与草图共用的画板。编辑会话管理画布尺寸、位图图层、矩形、椭圆和自由手绘套索选区。绘画辅助在 `nodeCanvasShapes.ts` 中处理指针平滑、形状路径与手绘识别，应用后写入图层像素。选区布尔运算与羽化在 `nodeCanvasSelection.ts` 中生成透明度蒙版。自由变换的预览保存在会话状态，应用时只提交一条历史；几何与位图绘制在 `nodeCanvasTransform.ts`。撤销历史复用未修改的图层位图。预览与 PNG 输出使用同一合成画布，保存回调接收 PNG 文件。
-  - 画板、图片预览和长文本使用与工作室设置、资产库相同的 `ModalSurface` 和遮罩样式。弹窗与浮层菜单分别使用 `modal-surface` 和 `menu-surface`，共用主题边框与阴影。弹窗底板使用半透明毛玻璃，设置、资产库和工作流库的内部模块使用高不透明度的 `modal-inset-panel`，浮层菜单以 `menu-surface` 使用浓度更高的毛玻璃底板，`menu-group` 为菜单选项和控件叠加高不透明度的玻璃。画板、预览、长文本和确认弹窗共用 `workflowModalIsolation.ts` 管理键盘焦点，并用 inert 暂停工作区和下层弹窗的交互。工作流快捷键和粘贴入口在这些弹窗打开时暂停。
+  - 画板、图片预览和长文本使用与工作室设置、资产库相同的 `ModalSurface` 和遮罩样式。弹窗与浮层菜单分别使用 `modal-surface` 和 `menu-surface`，共用主题边框与阴影。弹窗与菜单使用实色底板，设置、资产库和工作流库的 `modal-inset-panel` 使用不同的实色色阶，`menu-group` 在同一底板上区分菜单选项和控件。画板、预览、长文本和确认弹窗共用 `workflowModalIsolation.ts` 管理键盘焦点，并用 inert 暂停工作区和下层弹窗的交互。工作流快捷键和粘贴入口在这些弹窗打开时暂停。
 - `src/domains/workflow/components/ResultsPanel.tsx`
   - outputs, logs, and run diagnostics
 - `src/domains/workflow/lib/groupLayout.ts`

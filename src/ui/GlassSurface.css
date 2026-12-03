@@ -1,20 +1,13 @@
-.ui-glass-surface.lg-glass {
-  --lg-blur: 8px;
-  --lg-glass-bend: 2;
-  --lg-glass-dispersion: 0.6;
+/* Keep the theme colors and outlines without sampling the backdrop. */
+:root .lg-glass {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 
 .ui-glass-surface.lg-glass.menu-surface {
   border: 0;
   background-color: var(--lg-glass);
   box-shadow: 0 1px 3px var(--lg-drop);
-  -webkit-backdrop-filter: blur(var(--lg-blur)) var(--lg-filter, var(--lg-finish));
-  backdrop-filter: blur(var(--lg-blur)) var(--lg-filter, var(--lg-finish));
-}
-
-.ui-glass-surface .menu-group {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
 }
 
 .ui-glass-surface.lg-glass::before,
@@ -49,8 +42,6 @@
 .ui-glass-host.ui-floating-surface {
   background: transparent;
   box-shadow: none;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
 }
 
 .ui-glass-backdrop.lg-glass {
@@ -62,11 +53,13 @@
   pointer-events: none;
 }
 
+.modal-inset-panel > .ui-glass-backdrop {
+  background-color: var(--modal-panel-bg);
+}
+
 .ui-glass-surface.lg-glass.ui-floating-surface {
   background-color: var(--lg-glass);
   box-shadow: 0 1px 3px var(--lg-drop);
-  -webkit-backdrop-filter: blur(var(--lg-blur)) var(--lg-filter, var(--lg-finish));
-  backdrop-filter: blur(var(--lg-blur)) var(--lg-filter, var(--lg-finish));
 }
 
 .ui-foreground-surface:is(:hover, [aria-pressed="true"]):not(:disabled) > .ui-glass-backdrop {

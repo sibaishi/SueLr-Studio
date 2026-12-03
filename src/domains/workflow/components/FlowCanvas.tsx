@@ -710,7 +710,6 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
       }}
     >
       <ReactFlow
-        data-glisse-backdrop=""
         nodes={(() => {
           const output = batchOutputNode(renderNodes);
           return output ? [...renderNodes, output] : renderNodes;
@@ -777,7 +776,6 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
         selectionOnDrag={!spaceHeld && !edgeCut.edgeCuttingActive}
         selectNodesOnDrag={!spaceHeld && !edgeCut.edgeCuttingActive}
       >
-        {/* Keep grid pixels inside the backdrop root filtered by Glisse. */}
         <GridDots
           gap={GRID_SIZE}
           size={1.5}

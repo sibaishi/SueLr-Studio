@@ -17,7 +17,7 @@
   --t-menu-bg: #1c1c1e;
   --t-chat: #30d158;
   --modal-glass-bg: rgba(28, 30, 36, 0.68);
-  --modal-panel-bg: rgba(39, 41, 48, 0.92);
+  --modal-panel-bg: #303034;
   --menu-glass-bg: rgba(28, 30, 36, 0.94);
   --overlay-border: rgba(255, 255, 255, 0.13);
   --overlay-shadow: 0 18px 48px rgba(0, 0, 0, 0.38);
@@ -26,7 +26,9 @@
   --color-bg-tertiary: rgba(255, 255, 255, 0.075);
   --color-text-quaternary: rgba(255, 255, 255, 0.24);
   --color-border-strong: rgba(255, 255, 255, 0.12);
-  --glass-bg: var(--t-card);
+  --lg-glass: #282828;
+  --lg-glass-active: #414145;
+  --glass-bg: var(--lg-glass);
   --glass-bg-hover: rgba(255, 255, 255, 0.1);
   --glass-bg-active: rgba(255, 255, 255, 0.16);
   --glass-border: var(--t-border);
@@ -52,7 +54,7 @@
   --t-chat: #30d158;
   --card-shadow: 0 14px 40px rgba(15, 23, 42, 0.08);
   --modal-glass-bg: rgba(234, 237, 244, 0.59);
-  --modal-panel-bg: rgba(255, 255, 255, 0.91);
+  --modal-panel-bg: #f5f5f7;
   --menu-glass-bg: rgba(234, 237, 244, 0.94);
   --overlay-border: rgba(15, 23, 42, 0.12);
   --overlay-shadow: 0 18px 48px rgba(15, 23, 42, 0.16);
@@ -60,7 +62,9 @@
   --color-bg-tertiary: rgba(255, 255, 255, 0.58);
   --color-text-quaternary: rgba(15, 23, 42, 0.24);
   --color-border-strong: rgba(15, 23, 42, 0.12);
-  --glass-bg: var(--t-card);
+  --lg-glass: #ffffff;
+  --lg-glass-active: #e7e7eb;
+  --glass-bg: var(--lg-glass);
   --glass-bg-hover: rgba(255, 255, 255, 0.82);
   --glass-bg-active: rgba(255, 255, 255, 0.94);
   --glass-border: var(--t-border);
