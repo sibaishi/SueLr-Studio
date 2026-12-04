@@ -154,7 +154,7 @@ export function MediaPreview({
           }}
         />
         <ImageSizeLabel
-          src={resolvedPreviewValue}
+          src={value || resolvedPreviewValue}
           width={imageWidth}
           height={imageHeight}
           className="node-media-preview__size"

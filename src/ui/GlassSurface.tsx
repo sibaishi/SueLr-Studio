@@ -1,5 +1,4 @@
 import { type ComponentProps, type ElementType, createElement } from 'react';
-import 'glisse/styles.css';
 import './GlassSurface.css';
 
 /** A visual surface only; callers retain layout, semantics and interactions. */

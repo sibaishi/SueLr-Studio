@@ -1,3 +1,5 @@
+@import "glisse/styles.css" layer(glisse);
+
 /* Keep the theme colors and outlines without sampling the backdrop. */
 :root .lg-glass {
   -webkit-backdrop-filter: none !important;

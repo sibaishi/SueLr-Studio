@@ -16,6 +16,8 @@
   "ignoreDependencies": [
     "@fontsource-variable/inter",
     "@fontsource-variable/jetbrains-mono",
+    // Glisse is imported through a CSS cascade layer.
+    "glisse",
     "tailwindcss"
   ]
 }

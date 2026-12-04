@@ -665,6 +665,14 @@
   justify-self: end;
 }
 
+.workflow-media-badge {
+  border-radius: var(--ui-radius-pill);
+  corner-shape: round;
+  background: #25252b;
+  color: #fff;
+  white-space: nowrap;
+}
+
 .workflow-image-preview-modal__size-badge {
   display: inline-flex;
   align-items: center;
@@ -949,11 +957,6 @@
   justify-content: center;
   width: 16px;
   height: 16px;
-  border-radius: var(--ui-radius-pill);
-  corner-shape: round;
-  --lg-corner-shape: round;
-  background: rgba(15, 23, 42, 0.78);
-  color: #fff;
   font-size: 9px;
   font-weight: 700;
   line-height: 1;
@@ -1362,12 +1365,7 @@
   right: 12px;
   bottom: 12px;
   z-index: 1;
-  border-radius: var(--ui-radius-pill);
-  corner-shape: round;
-  --lg-corner-shape: round;
   padding: var(--ui-space-2) var(--ui-space-3);
-  background: var(--ui-panel-media-bg);
-  color: var(--ui-panel-media-fg);
   font-size: 11px;
   line-height: 1;
 
@@ -2233,11 +2231,12 @@ input[type="range"]::-moz-range-thumb {
   margin: 0 var(--ui-space-2) var(--ui-space-2);
 }
 .workflow-panel-popover-root {
+  position: relative;
   min-width: 0;
 }
-.workflow-panel-popover[data-direction="down"] {
-  bottom: auto;
-  top: calc(100% + 8px);
+.workflow-panel-popover.ui-menu-popover {
+  left: 0;
+  right: auto;
 }
 .workflow-panel-popover-heading {
   display: flex;

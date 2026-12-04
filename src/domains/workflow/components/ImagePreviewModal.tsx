@@ -430,7 +430,7 @@ export function ImagePreviewModal({
             ) : (
               <ImageSizeLabel
                 src={displaySrc}
-                className="ui-foreground-surface workflow-image-preview-modal__size-badge"
+                className="workflow-image-preview-modal__size-badge"
               />
             )}
             <div className="workflow-image-preview-modal__zoom" role="group" aria-label="图片缩放">
@@ -626,9 +626,9 @@ export function ImagePreviewModal({
                       >
                         <img src={item.thumbnailSrc || item.src} alt="" draggable={false} />
                         {slot && (
-                          <GlassHost as="span" className="workflow-image-preview-modal__thumb-badge">
+                          <span className="workflow-media-badge workflow-image-preview-modal__thumb-badge">
                             {slot}
-                          </GlassHost>
+                          </span>
                         )}
                       </button>
                     );

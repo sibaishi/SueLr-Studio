@@ -43,7 +43,7 @@ Repository note:
 支持 `corner-shape: squircle` 时统一启用连续曲率，否则保留普通圆角。每个声明圆角的表面同时声明自身轮廓；`inherit` 圆角的媒体和装饰层继承父轮廓。Glisse 使用 `--lg-corner-shape` 跟随同一尺度，圆形/胶囊表面局部覆写为 round，确保裁切与高光一致。不要全局裁切外层容器，节点端口、外置工具栏、焦点框仍需正常溢出。工作流 smoothstep 连线、SVG 图标和画布绘制图形的转角参数保持独立。
 
 
-2026-12-03 更新。`src/ui/GlassSurface.tsx` 与 `GlassSurface.css` 提供共享实色表面。深浅主题分别定义不透明的底板色和内层色，分组使用独立底色。Glisse 提供基础样式。应用从样式包导入 CSS，使用原生 DOM 渲染底板与执行按钮。共享样式统一关闭背景滤镜，画布保留常规网格和光晕渲染。装饰层继承宿主的圆角和轮廓，并使用 `pointer-events: none`。节点状态边框、内容底板和按钮布局由各自的领域组件控制。
+2026-12-04 更新。`src/ui/GlassSurface.tsx` 与 `GlassSurface.css` 提供共享实色表面。深浅主题分别定义不透明的底板色和内层色，分组使用独立底色。Glisse 的基础样式放在独立的 CSS 层中，组件自身的定位和尺寸优先。应用使用原生 DOM 渲染底板与执行按钮。共享样式统一关闭背景滤镜，画布保留常规网格和光晕渲染。装饰层继承宿主的圆角和轮廓，并使用 `pointer-events: none`。节点状态边框、内容底板和按钮布局由各自的领域组件控制。
 
 Updated 2026-11-22: `src/ui/foundations.css` owns the reusable floating-surface and icon-button styles (`ui-floating-surface`, `ui-icon-button`) and their dark/light semantic tokens. It is imported by the workflow stylesheet. New consumers should reuse these foundations instead of declaring per-component blur, border, shadow, hover, active, or disabled colors. The surface uses an inset hairline so borders do not alter layout dimensions. Both themes define their own surface and control colors; the shared default is dark.
 

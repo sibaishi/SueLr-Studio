@@ -383,7 +383,7 @@ function ImageResult({
     >
       <img src={thumbnailSrc || src} alt="" className="h-full w-full object-cover" />
       <ImageSizeLabel
-        src={thumbnailSrc || src}
+        src={src}
         width={width}
         height={height}
         className="workflow-results__media-size"

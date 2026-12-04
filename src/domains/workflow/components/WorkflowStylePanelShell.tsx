@@ -1,6 +1,6 @@
 import { GlassSurface } from '@/ui/GlassSurface';
 import { MenuTrigger } from '@/ui/MenuPrimitives';
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 
 export const STYLE_PANEL_MIN_HEIGHT = 152;
 export const STYLE_PANEL_MAX_HEIGHT = 300;
@@ -60,7 +60,6 @@ export function StylePanelPopoverButton({
   label,
   valueHint,
   open,
-  direction = 'up',
   onToggle,
   children,
 }: {
@@ -68,13 +67,57 @@ export function StylePanelPopoverButton({
   label: string;
   valueHint?: string;
   open: boolean;
-  direction?: 'up' | 'down';
   onToggle: () => void;
   children: ReactNode;
 }) {
   const popoverId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const anchor = rootRef.current;
+    const trigger = triggerRef.current;
+    const popover = popoverRef.current;
+    if (!open || !anchor || !trigger || !popover) return;
+
+    const canvas = anchor.closest('.workflow-canvas-surface, .canvas-gallery-editor-area');
+    const panel = anchor.closest('.workflow-style-panel-shell');
+    const position = () => {
+      const inset = 8;
+      const bounds = canvas?.getBoundingClientRect();
+      const left = Math.max(0, bounds?.left ?? 0) + inset;
+      const right = Math.min(window.innerWidth, bounds?.right ?? window.innerWidth) - inset;
+      const top = Math.max(0, bounds?.top ?? 0) + inset;
+      const bottom = Math.min(window.innerHeight, bounds?.bottom ?? window.innerHeight) - inset;
+      const button = trigger.getBoundingClientRect();
+      const anchorBox = anchor.getBoundingClientRect();
+      const roomAbove = Math.max(0, button.top - top - inset);
+      const roomBelow = Math.max(0, bottom - button.bottom - inset);
+      const menuHeight = Math.min(400, popover.scrollHeight + popover.offsetHeight - popover.clientHeight);
+      const opensDown = roomBelow >= menuHeight || roomBelow >= roomAbove;
+
+      popover.dataset.direction = opensDown ? 'down' : 'up';
+      popover.style.top = opensDown ? `${button.bottom - anchorBox.top + inset}px` : 'auto';
+      popover.style.bottom = opensDown ? 'auto' : `${anchorBox.bottom - button.top + inset}px`;
+      popover.style.maxHeight = `${Math.min(400, opensDown ? roomBelow : roomAbove)}px`;
+      popover.style.maxWidth = `${Math.max(0, right - left)}px`;
+      const menuLeft = Math.max(left, Math.min(button.left, right - popover.offsetWidth));
+      popover.style.left = `${menuLeft - anchorBox.left}px`;
+    };
+
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(trigger);
+    observer.observe(popover);
+    if (canvas) observer.observe(canvas);
+    if (panel) observer.observe(panel);
+    window.addEventListener('resize', position);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', position);
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -108,8 +151,8 @@ export function StylePanelPopoverButton({
       {open && (
         <GlassSurface
           id={popoverId}
+          ref={popoverRef}
           className="nodrag nowheel menu-surface ui-menu-popover workflow-panel-popover"
-          data-direction={direction}
           onPointerDown={(event) => event.stopPropagation()}
         >
           <div className="menu-group workflow-panel-popover-heading">

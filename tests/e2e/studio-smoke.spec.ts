@@ -585,6 +585,10 @@ test.describe('studio smoke', () => {
     await expect(zoom(100)).toBeVisible();
 
     await button('对比').click();
+    const thumbBadges = preview.locator('.workflow-image-preview-modal__thumb-badge');
+    await expect(thumbBadges).toHaveText(['A', 'B']);
+    await expect(thumbBadges.first()).toHaveCSS('background-color', 'rgb(37, 37, 43)');
+    await expect(thumbBadges.first()).toHaveCSS('color', 'rgb(255, 255, 255)');
     const slider = preview.getByRole('slider', { name: '对比分割线' });
     const bounds = (await stage.boundingBox())!;
     const y = bounds.y + bounds.height / 2;
@@ -1454,6 +1458,97 @@ test('Arc retains conversation history with canvas reference off and on', async 
   await history.getByRole('button', { name: '复制运行 ID' }).click();
   await expect(history.getByRole('status')).toHaveText('已复制');
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(runId);
+});
+
+test('result image size labels stay readable and use the original image dimensions', async ({ page }) => {
+  const source = '/api/outputs/images/layout-source.png';
+  const thumbnail = '/api/outputs/images/layout-thumbnail.png';
+  await page.route('**/api/files/generated', (route) =>
+    route.fulfill({
+      json: {
+        success: true,
+        data: [{
+          id: 'layout-source', name: 'layout-source.png', relativePath: 'images/layout-source.png',
+          url: source, thumbnailUrl: thumbnail, type: 'image', mimeType: 'image/png', size: 100, modifiedAt: Date.now(),
+        }],
+      },
+    }),
+  );
+  for (const [url, width, height] of [[source, 1600, 900], [thumbnail, 160, 90]] as const) {
+    await page.route(`**${url}`, (route) =>
+      route.fulfill({
+        contentType: 'image/svg+xml',
+        body: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="orange"/></svg>`,
+      }),
+    );
+  }
+  await page.addInitScript(() => localStorage.setItem('suelr_onboarding_dismissed', 'true'));
+  await page.goto('/');
+  await page.getByTestId('workflow-toggle-right-panel').click();
+  const image = page.getByRole('button', { name: '预览结果图片' });
+  await expect(image.locator('img')).toHaveAttribute('src', thumbnail);
+  const badge = image.locator('.workflow-results__media-size');
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+    await expect(badge).toHaveText('1600 × 900');
+    await expect(badge).toHaveCSS('color', 'rgb(255, 255, 255)');
+    await expect(badge).toHaveCSS('background-color', 'rgb(37, 37, 43)');
+  }
+});
+
+test('image parameter menus stay anchored without moving the toolbar', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await page.addInitScript(() => localStorage.setItem('suelr_onboarding_dismissed', 'true'));
+  await page.goto('/');
+  await page.getByTestId('workflow-import-file').setInputFiles({
+    name: 'layout-menu.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({
+      id: 'layout-menu', name: 'layout-menu', version: 1, edges: [], settings: {},
+      nodes: [{ id: 'layout-ai', type: 'ai', position: { x: 180, y: 50 }, data: { mode: 'image', model: 'nano-banana-2.1', ratio: '3:2' } }],
+    })),
+  });
+  await page.getByRole('dialog', { name: '工作流导入结果' }).getByRole('button', { name: '关闭', exact: true }).click();
+  await page.getByRole('button', { name: 'layout-menu，未保存', exact: true }).click();
+  await page.getByRole('button', { name: 'Fit View', exact: true }).click();
+  await page.locator('.react-flow__node-ai').click();
+  const toolbar = page.getByRole('group', { name: '图像生成参数' });
+  const controls = toolbar.locator('.workflow-panel-popover-root > .ui-menu-trigger');
+  const ratio = toolbar.getByRole('button', { name: /比例/ });
+  const popover = toolbar.locator('.workflow-panel-popover');
+  const readPositions = () =>
+    controls.evaluateAll((buttons) => buttons.map((button) => {
+      const { x, y } = button.getBoundingClientRect();
+      return [x, y];
+    }));
+  const closed = await readPositions();
+  await ratio.click();
+  await expect(popover).toHaveCSS('position', 'absolute');
+  await expect(popover).toHaveAttribute('data-direction', 'up');
+  expect(await readPositions()).toEqual(closed);
+  const triggerBox = (await ratio.boundingBox())!;
+  const menuBox = (await popover.boundingBox())!;
+  expect(Math.abs(menuBox.x - triggerBox.x)).toBeLessThan(1);
+  expect(triggerBox.y - menuBox.y - menuBox.height).toBeCloseTo(8, 0);
+  await popover.getByRole('button', { name: '16:9', exact: true }).focus();
+  await page.keyboard.press('Escape');
+  await expect(popover).toBeHidden();
+  await expect(ratio).toBeFocused();
+
+  await page.setViewportSize({ width: 520, height: 720 });
+  const format = toolbar.getByRole('button', { name: /格式/ });
+  await format.click();
+  await expect(popover).toBeVisible();
+  const narrowMenu = (await popover.boundingBox())!;
+  expect(narrowMenu.x).toBeGreaterThanOrEqual(8);
+  expect(narrowMenu.x + narrowMenu.width).toBeLessThanOrEqual(512);
+  await format.press('Escape');
+
+  await page.locator('.workflow-style-panel-shell').evaluate((element: HTMLElement) => { element.style.bottom = '400px'; });
+  await ratio.click();
+  await expect(popover).toHaveAttribute('data-direction', 'down');
+  const topButton = (await ratio.boundingBox())!;
+  const lowerMenu = (await popover.boundingBox())!;
+  expect(lowerMenu.y - topButton.y - topButton.height).toBeCloseTo(8, 0);
 });
 
 test('settings, asset library and menus use solid surfaces in both themes', async ({ page }) => {

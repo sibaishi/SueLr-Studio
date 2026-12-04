@@ -1,17 +1,16 @@
 import { readWorkflowImageDimensions } from '@/domains/workflow/lib/browserImage';
-import { GlassHost } from '@/ui/GlassSurface';
 import { useEffect, useState } from 'react';
 
 export function useImageDimensions(src: string) {
-  const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(null);
+  const [dimensions, setDimensions] = useState<{ src: string; width: number; height: number } | null>(null);
 
   useEffect(() => {
+    if (!src) return;
     let cancelled = false;
-    setDimensions(null);
 
     void readWorkflowImageDimensions(src)
       .then((nextDimensions) => {
-        if (!cancelled) setDimensions(nextDimensions);
+        if (!cancelled) setDimensions({ src, ...nextDimensions });
       })
       .catch(() => {
         if (!cancelled) setDimensions(null);
@@ -22,36 +21,36 @@ export function useImageDimensions(src: string) {
     };
   }, [src]);
 
-  return dimensions;
+  return dimensions?.src === src ? dimensions : null;
 }
 
 export function ImageSizeLabel({
   src,
   className = '',
-  dimensionSrc,
   width,
   height,
 }: {
   src: string;
   className?: string;
-  dimensionSrc?: string;
   width?: number;
   height?: number;
 }) {
-  if (typeof width === 'number' && width > 0 && typeof height === 'number' && height > 0) {
-    return (
-      <GlassHost as="span" className={className}>
-        {width} x {height}
-      </GlassHost>
-    );
-  }
-
-  const dimensions = useImageDimensions(dimensionSrc || src);
+  const metadata =
+    typeof width === 'number' &&
+    Number.isFinite(width) &&
+    width > 0 &&
+    typeof height === 'number' &&
+    Number.isFinite(height) &&
+    height > 0
+      ? { width, height }
+      : null;
+  const measured = useImageDimensions(metadata ? '' : src);
+  const dimensions = metadata ?? measured;
   if (!dimensions) return null;
 
   return (
-    <GlassHost as="span" className={className}>
-      {dimensions.width} x {dimensions.height}
-    </GlassHost>
+    <span className={`workflow-media-badge ${className}`}>
+      {dimensions.width} × {dimensions.height}
+    </span>
   );
 }

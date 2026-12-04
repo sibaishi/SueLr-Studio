@@ -988,12 +988,7 @@
   right: 0;
   bottom: 0;
   margin: var(--ui-space-2);
-  border-radius: var(--ui-radius-pill);
-  corner-shape: round;
-  --lg-corner-shape: round;
   padding: var(--ui-space-1) var(--ui-space-2);
-  background: rgba(15, 23, 42, 0.72);
-  color: #fff;
   font-size: 10px;
   line-height: 1;
 
