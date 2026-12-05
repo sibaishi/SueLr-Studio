@@ -1,5 +1,7 @@
-import { fileRawStore } from '@/domains/workflow/components/nodes/io/fileRawStore';
+import { fileRawStore, uploadUrlStore } from '@/domains/workflow/components/nodes/io/fileRawStore';
 import { uploadFile } from '@/domains/workflow/lib/api/files';
+import { resolveWorkflowConnections } from './executionGraph';
+import { useWorkflowStore } from './store';
 
 export interface IoImageFileEntry {
   file: File;
@@ -42,6 +44,23 @@ export function uploadIoImageFileEntry(
     .catch(() => {
       // Keep the local raw-store object URL usable for the current session.
     });
+}
+
+export function saveUploadedIoFile(fileId: number, url: string, name: string) {
+  uploadUrlStore.set(fileId, url);
+  const store = useWorkflowStore.getState();
+  const connected = new Set(resolveWorkflowConnections(store.nodes, store.edges).map((edge) => edge.target));
+  for (const node of store.nodes) {
+    if (node.type !== 'io' || connected.has(node.id) || !Array.isArray(node.data._fileIds)) continue;
+    const index = node.data._fileIds.indexOf(fileId);
+    if (index < 0) continue;
+    const content = Array.isArray(node.data.content) ? [...node.data.content] : [];
+    const names = Array.isArray(node.data._fileNames) ? [...node.data._fileNames] : [];
+    if (content[index] === url && names[index] === name) continue;
+    content[index] = url;
+    names[index] = name;
+    store.updateNodeData(node.id, { content, _fileNames: names });
+  }
 }
 
 export function imageFileNameFromUrl(src: string, mimeType = 'image/png') {

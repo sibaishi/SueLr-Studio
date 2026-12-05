@@ -504,11 +504,9 @@ export function createWorkflowExecutionActions(
             } else {
               // fileRawStore is empty after page refresh; fall back to server URL
               const url = content[idx];
-              if (
-                url &&
-                typeof url === 'string' &&
-                (url.startsWith('/api/files/') || (url.startsWith('http') && !url.startsWith('blob:')))
-              ) {
+              if (typeof url === 'string' && url.startsWith('data:')) {
+                rawFiles.push(url);
+              } else if (typeof url === 'string' && /^(\/api\/(files|outputs)\/|https?:\/\/)/.test(url)) {
                 try {
                   const response = await fetch(url);
                   if (response.ok) {

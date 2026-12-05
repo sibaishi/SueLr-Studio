@@ -23,6 +23,7 @@ import {
   removeGroupPortLinksReferencingNodes,
 } from '@/domains/workflow/lib/store/editorGraphGroupEdges';
 import { buildRemovedNodesGraphState } from '@/domains/workflow/lib/store/editorGraphNodeRemoval';
+import { buildIoFilePatch, findEditableIoNode, findIoFile, insertIoNodeFile, readIoNodeFiles } from '@/domains/workflow/lib/ioNodeFiles';
 import {
   autoArrangeNodes,
   compactDynamicInputEdges,
@@ -41,6 +42,7 @@ type WorkflowStoreGraphEditorActions = Pick<
   | 'duplicateNode'
   | 'autoArrangeWorkflow'
   | 'updateNodeData'
+  | 'editIoImage'
   | 'toggleGroupCollapsed'
   | 'updateGroupPort'
   | 'setNodeSize'
@@ -336,6 +338,80 @@ export function createWorkflowGraphEditorActions(
           workflowWarningMessage: null,
           hasUnsavedChanges: true,
         };
+      });
+    },
+
+    editIoImage: (nodeId, reference, edit) => {
+      const state = get();
+      const { nodes, edges } = state;
+      const source = findEditableIoNode(nodeId, nodes, edges);
+      if (!source) return;
+
+      const files = readIoNodeFiles(source.data);
+      const image = findIoFile(files, reference);
+      if (!image || image.kind !== 'image' || !image.src) return;
+
+      if (edit.type === 'reorder') {
+        const images = files.filter((file) => file.kind === 'image' && file.src);
+        const target = findIoFile(images, edit.target);
+        if (!target || image === target) return;
+        const targetIndex = images.indexOf(target);
+        images.splice(images.indexOf(image), 1);
+        images.splice(targetIndex, 0, image);
+        let index = 0;
+        state.updateNodeData(nodeId, buildIoFilePatch(files.map((file) =>
+          file.kind === 'image' && file.src ? images[index++] : file,
+        )));
+        return;
+      }
+
+      const remaining = files.filter((file) => file !== image);
+      if (edit.type === 'transfer') {
+        if (edit.targetNodeId === nodeId) return;
+        const target = findEditableIoNode(edit.targetNodeId, nodes, edges);
+        if (!target) return;
+        const sourceData = buildIoFilePatch(remaining);
+        const targetData = insertIoNodeFile(target.data, image, edit.before);
+        const updatedNodes = nodes.map((node) => {
+          const patch = node === source ? sourceData : node === target ? targetData : undefined;
+          return patch ? { ...node, data: { ...node.data, ...patch, ...extractOwnUpdates(patch) } } : node;
+        });
+        const withSource = propagateIoData(updatedNodes, edges, nodeId);
+        set({
+          nodes: normalizeEditorNodes(propagateIoData(withSource, edges, target.id), edges),
+          nodeWarnings: {},
+          workflowWarningMessage: null,
+          hasUnsavedChanges: true,
+        });
+        return;
+      }
+
+      const data = buildIoFilePatch(remaining);
+      if (edit.type === 'remove') {
+        state.updateNodeData(nodeId, data);
+        return;
+      }
+
+      const newNodeId = `node_${gid()}`;
+      const updatedNodes = nodes.map((node) => ({
+        ...node,
+        selected: false,
+        data: node === source ? { ...node.data, ...data, ...extractOwnUpdates(data) } : node.data,
+      }));
+      const newNode: Node = {
+        id: newNodeId,
+        type: 'io',
+        position: edit.position,
+        selected: true,
+        data: { ...getDefaultData('io'), ...buildIoFilePatch([image]) },
+      };
+
+      set({
+        nodes: normalizeEditorNodes([...propagateIoData(updatedNodes, edges, nodeId), newNode], edges),
+        selectedNodeId: newNodeId,
+        nodeWarnings: {},
+        workflowWarningMessage: null,
+        hasUnsavedChanges: true,
       });
     },
 

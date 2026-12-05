@@ -1,5 +1,6 @@
 import type { WorkflowListItem } from '@/domains/workflow/lib/api/workflows';
 import type { GroupPort, GroupPortSide } from '@/domains/workflow/lib/groupPorts';
+import type { IoFileReference, IoImageEdit } from '@/domains/workflow/lib/ioNodeFiles';
 import type {
   PersistedWorkflow,
   WorkflowImportError,
@@ -154,6 +155,7 @@ export interface WorkflowState {
   addNode: (type: string, position: { x: number; y: number }, data?: Record<string, unknown>) => string;
   duplicateNode: (nodeId: string) => string | null;
   updateNodeData: (nodeId: string, data: Record<string, unknown>) => void;
+  editIoImage: (nodeId: string, image: IoFileReference, edit: IoImageEdit) => void;
   setNodeSize: (nodeId: string, size: { width: number; height: number }) => void;
   resetNodeSize: (nodeId: string) => void;
   removeNode: (nodeId: string) => void;

@@ -9,6 +9,8 @@ import { inferImageThumbnailUrl } from '@/domains/workflow/components/nodes/Node
 import { resolveStylePanelInput } from '@/domains/workflow/components/stylePanelInputResolver';
 import { uploadFile } from '@/domains/workflow/lib/api/files';
 import { getNodeDef } from '@/domains/workflow/lib/constants';
+import { saveUploadedIoFile } from '@/domains/workflow/lib/ioImageFiles';
+import { buildIoFilePatch, readIoNodeFiles } from '@/domains/workflow/lib/ioNodeFiles';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import { type InputOrderMap, expandAiInputSlots, readInputOrder } from '@/domains/workflow/lib/store/helpers';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -44,7 +46,7 @@ type InputThumb = {
 
 function isPersistentFileUrl(value: unknown) {
   const str = String(value || '');
-  return str.startsWith('/api/files/') || (str.startsWith('http') && !str.startsWith('blob:'));
+  return /^(\/api\/|https?:\/\/|data:)/.test(str);
 }
 
 function buildPersistentContentSignature(value: unknown) {
@@ -138,39 +140,21 @@ export default function IoStylePanel() {
   // Migrate execution-format data.content to upstream IO format:
   // extract text → data.text, split file URLs → data.content with proper _fileKinds.
   const migrateContent = useCallback(() => {
-    const content = Array.isArray(nodeData.content) ? (nodeData.content as string[]) : [];
-    const files: string[] = [];
-    const fileKinds: string[] = [];
-    const existingText = String(nodeData.text || '');
-    // Discard existing text if it looks like a media URL (leaked from execution)
-    const preservedText = /^(https?:\/\/|\/api\/|data:|blob:)/.test(existingText) ? '' : existingText;
-    const textParts: string[] = [];
-
-    for (const item of content) {
-      const s = String(item);
-      if (!s || !s.trim()) continue;
-      if (/^(https?:\/\/|\/api\/|data:|blob:)/.test(s)) {
-        files.push(s);
-        let kind: FileKind = 'image';
-        if (s.startsWith('data:video/') || /\.(mp4|webm|mov)(\?|$)/i.test(s)) kind = 'video';
-        else if (s.startsWith('data:audio/') || /\.(mp3|wav|ogg)(\?|$)/i.test(s)) kind = 'audio';
-        fileKinds.push(kind);
-      } else {
-        textParts.push(s);
-      }
+    const storedFiles = readIoNodeFiles(nodeData);
+    const media = [];
+    const textParts = [];
+    for (const file of storedFiles) {
+      if (!file.src || /^(https?:\/\/|\/api\/|data:|blob:)/.test(file.src)) media.push(file);
+      else textParts.push(file.src);
     }
-
-    // Prefer text extracted from content; fall back to preserved existing text
-    const text = textParts.length > 0 ? textParts.join('\n') : preservedText;
+    const existingText = String(nodeData.text || '');
+    const preservedText = /^(https?:\/\/|\/api\/|data:|blob:)/.test(existingText) ? '' : existingText;
 
     setData({
-      text: text || '',
-      content: files,
-      _fileIds: [],
-      _fileKinds: fileKinds,
-      _fileNames: files.map(() => ''),
+      text: textParts.length ? textParts.join('\n') : preservedText,
+      ...buildIoFilePatch(media),
     });
-  }, [nodeData.content, nodeData.text, nodeData._fileKinds, setData]);
+  }, [nodeData, setData]);
 
   // Run migration when transitioning from midstream to upstream
   useEffect(() => {
@@ -202,7 +186,7 @@ export default function IoStylePanel() {
       }
       return {
         _id: fid,
-        name: rec?.name || fileNames[idx] || '',
+        name: fileNames[idx] || rec?.name || '',
         kind,
         thumbnail: entry,
         objectUrl: rec?.objectUrl || '',
@@ -238,33 +222,29 @@ export default function IoStylePanel() {
       const latestData = (latestNode?.data || {}) as Record<string, unknown>;
       const existingContent: string[] = Array.isArray(latestData.content) ? (latestData.content as string[]) : [];
       const existingNames: string[] = Array.isArray(latestData._fileNames) ? (latestData._fileNames as string[]) : [];
+      const existingIds = Array.isArray(latestData._fileIds) ? latestData._fileIds : [];
 
       const sorted = sortFilesByOrder(currentFiles, (latestData._fileOrder as number[]) || []);
-      const fileUrls: string[] = sorted.map((f, i) => {
+      const fileUrls: string[] = sorted.map((f) => {
         const serverUrl = uploadUrlStore.get(f._id);
         if (serverUrl) return serverUrl;
-        // Keep existing /api/files/ or http URL if present (survives refresh)
-        const prev = existingContent[i];
-        if (isPersistentFileUrl(prev)) return prev;
-        // Don't persist blob URLs — they break after refresh
-        if (f.objectUrl && !f.objectUrl.startsWith('blob:')) return f.objectUrl;
-        // Wait for upload to complete; keep previous value or leave empty
-        return prev || '';
+        return f._id < 0 ? f.thumbnail : existingContent[existingIds.indexOf(f._id)] || '';
       });
-      const fileNames: string[] = sorted.map((f, i) => {
-        if (f.name) return f.name;
-        // Preserve existing name from prior save
-        const prev = existingNames[i];
-        if (prev) return prev;
-        return '';
-      });
-      setData({
+      const fileNames = sorted.map((f) => f.name || existingNames[existingIds.indexOf(f._id)] || '');
+      const patch = {
         text: currentTextValue || '',
         content: fileUrls,
         _fileIds: sorted.filter((f) => f._id >= 0).map((f) => f._id),
         _fileKinds: sorted.map((f) => f.kind),
         _fileNames: fileNames,
+      };
+      const changed = Object.entries(patch).some(([key, value]) => {
+        const existing = latestData[key];
+        return Array.isArray(value)
+          ? !Array.isArray(existing) || existing.length !== value.length || value.some((item, i) => item !== existing[i])
+          : value !== existing;
       });
+      if (changed) setData(patch);
     }, 300);
     return () => {
       if (syncTimerRef.current !== null) clearTimeout(syncTimerRef.current);
@@ -310,7 +290,7 @@ export default function IoStylePanel() {
       uploadFile(file)
         .then((result) => {
           if (result.success && result.url) {
-            uploadUrlStore.set(id, result.url);
+            saveUploadedIoFile(id, result.url, result.fileName || file.name);
             // trigger sync timer via files reference change so it picks up the URL
             setFiles((prev) => [...prev]);
           }

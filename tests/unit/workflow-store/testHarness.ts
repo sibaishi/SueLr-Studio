@@ -99,6 +99,7 @@ export function createBaseWorkflowState(overrides: Partial<WorkflowState> = {}):
     addNode: () => '',
     duplicateNode: () => null,
     updateNodeData: () => undefined,
+    editIoImage: () => undefined,
     setNodeSize: () => undefined,
     resetNodeSize: () => undefined,
     removeNode: () => undefined,

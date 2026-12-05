@@ -13,9 +13,7 @@ let nextId = Date.now();
 /**
  * Module-level map of fileRawStore id → uploaded server URL.
  *
- * All upload paths (manual click, paste, canvas drop, panel drop) write here.
- * The IoStylePanel sync timer is the single consumer that persists URLs into
- * nodeData.content — no other code writes content directly.
+ * Keep completed uploads available by file ID, including while switching documents.
  */
 export const uploadUrlStore = new Map<number, string>();
 

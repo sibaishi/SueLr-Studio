@@ -19,6 +19,7 @@ import {
   type IoImageFileEntry,
   createIoImageFileEntryFromUrl,
   imageFileNameFromUrl,
+  saveUploadedIoFile,
   uploadIoImageFileEntry,
 } from '@/domains/workflow/lib/ioImageFiles';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
@@ -167,10 +168,7 @@ export default function ResultsPanel({ motionState = 'entering', onOpenSettings 
         _fileNames: [entry.fileName],
       });
       uploadIoImageFileEntry(entry, (uploadedUrl, resultFileName) => {
-        updateNodeData(nodeId, {
-          content: [uploadedUrl],
-          _fileNames: [resultFileName || entry.fileName],
-        });
+        saveUploadedIoFile(entry.fileId, uploadedUrl, resultFileName || entry.fileName);
       });
       selectNode(nodeId);
       setPreviewImage(null);

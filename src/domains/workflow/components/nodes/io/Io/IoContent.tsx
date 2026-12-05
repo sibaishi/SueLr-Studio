@@ -16,6 +16,7 @@ import { uploadFile } from '@/domains/workflow/lib/api/files';
 import {
   createIoImageFileEntry,
   imageFileNameFromUrl,
+  saveUploadedIoFile,
   uploadIoImageFileEntry,
 } from '@/domains/workflow/lib/ioImageFiles';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
@@ -26,7 +27,15 @@ import {
   sortSlotsByInputOrder,
 } from '@/domains/workflow/lib/store/helpers';
 import type { ParamDef } from '@/domains/workflow/lib/types';
-import { Stack } from '@phosphor-icons/react';
+import {
+  type IoFileReference,
+  buildIoFilePatch,
+  classifyIoValue,
+  findIoFile,
+  readIoNodeFiles,
+} from '@/domains/workflow/lib/ioNodeFiles';
+import { endIoImageDrag, getIoImageDrag, startIoImageDrag } from '../ioImageDrag';
+import { Stack, X } from '@phosphor-icons/react';
 import type { CSSProperties } from 'react';
 import { useMemo, useRef, useState } from 'react';
 import { fileRawStore } from '../fileRawStore';
@@ -38,23 +47,6 @@ interface IoContentProps {
   data: Record<string, unknown>;
   outerStyle: CSSProperties;
   onChange: (paramId: string, value: unknown) => void;
-}
-
-function classifyItemValue(value: unknown): 'image' | 'video' | 'audio' | 'text' {
-  // Reject nested arrays before coercing to string (multiple upstream edges combine into one IO)
-  if (Array.isArray(value)) return 'text';
-  const str = String(value);
-  if (str.startsWith('blob:')) {
-    if (str.includes('/image/') || /\.(png|jpg|jpeg|gif|webp|avif)/i.test(str)) return 'image';
-    if (str.includes('/video/') || /\.(mp4|webm|mov)/i.test(str)) return 'video';
-    if (str.includes('/audio/') || /\.(mp3|wav|ogg)/i.test(str)) return 'audio';
-    return 'image';
-  }
-  if (str.startsWith('data:video/') || /\.(mp4|webm|mov)(\?|$)/i.test(str)) return 'video';
-  if (str.startsWith('data:audio/') || /\.(mp3|wav|ogg)(\?|$)/i.test(str)) return 'audio';
-  if (str.startsWith('data:image/') || str.startsWith('http') || /\.(png|jpg|jpeg|gif|webp|avif)(\?|$)/i.test(str))
-    return 'image';
-  return 'text';
 }
 
 /** Flatten nested arrays from multi-edge combined IO outputs into a flat string list */
@@ -70,8 +62,6 @@ function flattenNestedOutput(arr: unknown[]): string[] {
   return out;
 }
 
-// Upstream items use expandIoInputSlots for type classification instead of classifyItemValue
-
 export function IoContent({ params: _params, nodeId, data, outerStyle, onChange: _onChange }: IoContentProps) {
   const nodeOutputs = useWorkflowStore((s) => s.nodeOutputs);
   const canvasEdges = useWorkflowStore((s) => s.edges);
@@ -81,7 +71,8 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
   const [fileError, setFileError] = useState('');
   const [isSketchOpen, setIsSketchOpen] = useState(false);
   const [previewIdx, setPreviewIdx] = useState<number>(-1);
-  const [resizedSrcs, setResizedSrcs] = useState<Record<number, string>>({});
+  const [draggedImageKey, setDraggedImageKey] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<number | 'append' | null>(null);
   const [textModalIdx, setTextModalIdx] = useState<number | null>(null);
   const updateNodeData = useWorkflowStore((s) => s.updateNodeData);
 
@@ -97,31 +88,6 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
     const hasPerType = Object.entries(inputOrder).some(([k, v]) => k !== '_legacy' && Array.isArray(v) && v.length > 0);
     return hasPerType ? sortSlotsByInputOrder(expanded, inputOrder) : expanded;
   }, [nodeId, edges, nodes]);
-
-  // Source-mode content: combine text + file URLs, same as panel display
-  const sourceContent = useMemo(() => {
-    const text = data.text;
-    const rawFiles = data.content;
-    const fileOrder: number[] = Array.isArray(data._fileOrder) ? (data._fileOrder as number[]) : [];
-    const fileIds: number[] = Array.isArray(data._fileIds) ? (data._fileIds as number[]) : [];
-
-    // Sort files by _fileOrder so the node card reflects the same order as IoStylePanel drag reorder
-    let files = rawFiles;
-    if (Array.isArray(rawFiles) && rawFiles.length > 0 && fileOrder.length > 0) {
-      const orderMap = new Map(fileOrder.map((fid, i) => [fid, i]));
-      const withOrder = rawFiles.map((url, idx) => ({
-        url,
-        order: orderMap.get(fileIds[idx]) ?? 9999,
-        idx,
-      }));
-      files = withOrder.sort((a, b) => a.order - b.order || a.idx - b.idx).map((e) => e.url);
-    }
-
-    if (text && Array.isArray(files) && files.length > 0) return [text, ...files];
-    if (Array.isArray(files) && files.length > 0) return files;
-    if (text) return text;
-    return null;
-  }, [data.text, data.content, data._fileOrder, data._fileIds]);
 
   // Resolve slot values (same logic as AiStylePanel input thumbnails)
   // Also handle data.content fallback: when upstream IO has file URLs but no _fileIds
@@ -179,7 +145,7 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
       return values.filter(Boolean).map((value, valueIndex) => {
         let itemType = type;
         if (value) {
-          const inferred = classifyItemValue(value);
+          const inferred = classifyIoValue(value);
           if (inferred !== 'text' || itemType === 'text') itemType = inferred;
         }
         return {
@@ -211,7 +177,7 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
 
       for (const url of content) {
         if (!url || typeof url !== 'string') continue;
-        const type = classifyItemValue(url);
+        const type = classifyIoValue(url);
         expanded.push({
           value: url,
           type,
@@ -224,61 +190,41 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
 
     return expanded.filter((item) => item.value);
   }, [upstreamSlots, nodes, nodeOutputs, edges]);
-  // Source mode: read from persisted node data (panel-aligned).
-  const rawContent = upstreamItems?.length ? upstreamItems.map((item) => item.value) : sourceContent;
-  const effectiveContent =
-    typeof rawContent === 'string' && rawContent.trim() === ''
-      ? undefined
-      : Array.isArray(rawContent) && rawContent.length === 0
-        ? undefined
-        : rawContent;
-  const items: unknown[] = Array.isArray(effectiveContent)
-    ? flattenNestedOutput(effectiveContent)
-    : effectiveContent != null
-      ? [String(effectiveContent)]
-      : [];
+  const sourceFiles = readIoNodeFiles(data);
+  const ownItems = sourceFiles.flatMap((file) => {
+    if (Array.isArray(file.content)) {
+      return flattenNestedOutput(file.content).map((value, index) => ({
+        key: `legacy-${file.index}-${index}`, value, type: classifyIoValue(value),
+      }));
+    }
+    if (!file.src.trim()) return [];
+    return [{
+      key: file.id === undefined ? `file-${file.index}` : `file-${file.id}-${file.index}`,
+      type: file.kind,
+      value: file.src,
+      file,
+    }];
+  });
+  const ownText = data.text ? String(data.text) : '';
+  const items: { key: string; value: string; type: string; file?: IoFileReference }[] =
+    upstreamItems?.length
+      ? upstreamItems.map((item) => ({ ...item, key: item.slotId }))
+      : [...(ownText.trim() ? [{ key: 'text', value: ownText, type: classifyIoValue(ownText) }] : []), ...ownItems];
   const hasContent = items.length > 0;
+  const images = items.filter((item) => item.type === 'image');
+  const textItems = items.filter((item) => item.type === 'text').map((item) => item.value);
+  const videoItems = items.filter((item) => item.type === 'video');
+  const audioItems = items.filter((item) => item.type === 'audio');
+  const previewImage = images[previewIdx];
+  const editable = Boolean(nodeId && !isNodeLockedWithAncestors(nodeId, nodes));
+  const canEditSourceImages = editable && !upstreamSlots;
+  const canDrawSketch = canEditSourceImages && !hasContent && !data.fileUrl;
 
-  const typedUpstreamItems = upstreamItems?.length ? upstreamItems : null;
-  const useUpstreamTypes = typedUpstreamItems !== null;
-
-  const imageItems: string[] = typedUpstreamItems
-    ? typedUpstreamItems.filter((s) => s.type === 'image').map((s) => s.value)
-    : items.filter((item) => classifyItemValue(item) === 'image').map(String);
-  const textItems: string[] = typedUpstreamItems
-    ? typedUpstreamItems.filter((s) => s.type === 'text').map((s) => s.value)
-    : items.filter((item) => classifyItemValue(item) === 'text').map(String);
-  const videoItems: string[] = typedUpstreamItems
-    ? typedUpstreamItems.filter((s) => s.type === 'video').map((s) => s.value)
-    : items.filter((item) => classifyItemValue(item) === 'video').map(String);
-
-  const audioItems = typedUpstreamItems
-    ? typedUpstreamItems.filter((item) => item.type === 'audio').map((item) => item.value)
-    : items.filter((item) => classifyItemValue(item) === 'audio').map(String);
-
-  const previewable: { idx: number; value: string; type: string; fileId?: number }[] = typedUpstreamItems
-    ? typedUpstreamItems
-        .map((item, i) => ({ idx: i, value: item.value, type: item.type, fileId: item.fileId }))
-        .filter((p) => p.type === 'image' || p.type === 'video')
-    : (() => {
-        const contentArr: string[] = Array.isArray(data.content) ? (data.content as string[]) : [];
-        const fileIds: number[] = Array.isArray(data._fileIds) ? (data._fileIds as number[]) : [];
-        return items
-          .map((value, idx) => {
-            const sv = String(value);
-            const cIdx = contentArr.indexOf(sv);
-            return { idx, value: sv, type: classifyItemValue(value), fileId: cIdx >= 0 ? fileIds[cIdx] : undefined };
-          })
-          .filter((p) => p.type === 'image' || p.type === 'video');
-      })();
-  const imagePreviewItems = previewable
-    .filter((item) => item.type === 'image')
-    .map((item) => ({ src: resizedSrcs[item.idx] || item.value }));
-  const canEditSourceImages = !useUpstreamTypes && imagePreviewItems.length > 0;
-
-  const canDrawSketch = Boolean(
-    nodeId && !isNodeLockedWithAncestors(nodeId, nodes) && !upstreamSlots && !hasContent && !data.fileUrl,
-  );
+  const resetImageDrag = () => {
+    endIoImageDrag();
+    setDraggedImageKey(null);
+    setDropTarget(null);
+  };
 
   const appendBoardImage = async (file: File) => {
     const { activeDocumentId } = useWorkflowStore.getState();
@@ -296,29 +242,36 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
       throw new Error('当前 IO 节点已发生变化，请重新打开画板。');
     }
 
-    const data = node.data;
-    const content = Array.isArray(data.content) ? data.content : [];
-    const ids = Array.isArray(data._fileIds) ? data._fileIds : [];
-    const kinds = Array.isArray(data._fileKinds) ? data._fileKinds : [];
-    const names = Array.isArray(data._fileNames) ? data._fileNames : [];
-    const order = Array.isArray(data._fileOrder) ? data._fileOrder : [];
-    const count = Math.max(content.length, ids.length);
-    const fileIds = Array.from({ length: count }, (_, index) => ids[index] ?? fileRawStore.reserveId());
-    const orderedIds = new Set([...order.filter((id) => fileIds.includes(id)), ...fileIds]);
-    store.updateNodeData(nodeId, {
-      content: [...Array.from({ length: count }, (_, index) => content[index] ?? ''), uploaded.url],
-      _fileIds: [...fileIds, entry.fileId],
-      _fileKinds: [...fileIds.map((_, index) => kinds[index] ?? classifyItemValue(content[index])), 'image'],
-      _fileOrder: [...orderedIds, entry.fileId],
-      _fileNames: [
-        ...fileIds.map((_, index) => names[index] ?? (content[index] ? imageFileNameFromUrl(content[index]) : '')),
-        uploaded.fileName || entry.fileName,
-      ],
-    });
+    const files = readIoNodeFiles(node.data);
+    store.updateNodeData(nodeId, buildIoFilePatch([...files, {
+      index: files.length,
+      id: entry.fileId,
+      kind: 'image',
+      name: uploaded.fileName || entry.fileName,
+      content: uploaded.url,
+      src: uploaded.url,
+    }]));
   };
 
   return (
-    <NodeContentSurface style={{ ...outerStyle, overflow: 'hidden' }}>
+    <NodeContentSurface
+      style={{ ...outerStyle, overflow: 'hidden' }}
+      data-io-image-drop-enabled={canEditSourceImages || undefined}
+      data-io-image-drop-append={dropTarget === 'append' || undefined}
+      onDragOver={(event) => {
+        const drag = getIoImageDrag(event.dataTransfer);
+        if (!canEditSourceImages || !drag || drag.documentId !== useWorkflowStore.getState().activeDocumentId) return;
+        const index = event.target instanceof Element
+          ? event.target.closest<HTMLElement>('[data-io-file-index]')?.dataset.ioFileIndex
+          : undefined;
+        setDropTarget(index !== undefined ? Number(index) : drag.nodeId !== nodeId ? 'append' : null);
+      }}
+      onDragLeave={(event) => {
+        if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+        setDropTarget(null);
+      }}
+      onDrop={() => setDropTarget(null)}
+    >
       {!hasContent ? (
         <NodeContentFrame layout="empty">
           <NodeEmptyState icon={<Stack size={32} weight="light" />}>待输入</NodeEmptyState>
@@ -363,18 +316,54 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
       ) : (
         <NodeContentFrame layout="list">
           {/* Image thumbnails */}
-          {imageItems.length > 0 && (
+          {images.length > 0 && (
             <div className="workflow-thumbnail-list">
-              {imageItems.map((img, idx) => {
-                const previewIndex = previewable.findIndex((item) => item.type === 'image' && item.value === img);
+              {images.map((image, idx) => {
+                const canMove = Boolean(canEditSourceImages && image.file);
+                const canDrag = canMove || Boolean(editable && upstreamItems?.length);
                 return (
-                  <NodeImagePreview
-                    key={idx}
-                    thumbnail
-                    src={String(img)}
-                    alt={`输入图片 ${idx + 1}`}
-                    onPreview={() => setPreviewIdx(previewIndex)}
-                  />
+                  <div
+                    key={image.key}
+                    className="workflow-io-thumbnail nodrag nopan"
+                    draggable={canDrag}
+                    data-dragging={draggedImageKey === image.key || undefined}
+                    data-io-file-index={canMove ? image.file?.index : undefined}
+                    data-drop-target={(canMove && dropTarget === image.file?.index) || undefined}
+                    onDragStart={(event) => {
+                      if (!nodeId || !canDrag) return;
+                      event.stopPropagation();
+                      const origin = { documentId: useWorkflowStore.getState().activeDocumentId, nodeId };
+                      startIoImageDrag(event.dataTransfer, canMove && image.file
+                        ? { ...origin, type: 'own', file: image.file }
+                        : { ...origin, type: 'upstream', src: image.value });
+                      setDraggedImageKey(image.key);
+                    }}
+                    onDragEnd={resetImageDrag}
+                  >
+                    <NodeImagePreview
+                      thumbnail
+                      draggable={false}
+                      src={image.value}
+                      alt={`输入图片 ${idx + 1}`}
+                      onPreview={() => setPreviewIdx(idx)}
+                    />
+                    {canMove && (
+                      <button
+                        type="button"
+                        className="workflow-attachment-remove workflow-io-thumbnail-remove nodrag nopan"
+                        aria-label={`移除图片 ${idx + 1}`}
+                        title="移除图片"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          if (nodeId && image.file) {
+                            useWorkflowStore.getState().editIoImage(nodeId, image.file, { type: 'remove' });
+                          }
+                        }}
+                      >
+                        <X size={12} weight="bold" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
                 );
               })}
             </div>
@@ -392,114 +381,55 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
             </NodeTextPreview>
           ))}
 
-          {audioItems.map((src, index) => (
-            <NodeMediaPreview key={index} kind="audio" src={src} />
+          {audioItems.map(({ key, value }) => (
+            <NodeMediaPreview key={key} kind="audio" src={value} />
           ))}
 
-          {videoItems.map((src, index) => (
-            <NodeMediaPreview key={index} kind="video" src={src} />
+          {videoItems.map(({ key, value }) => (
+            <NodeMediaPreview key={key} kind="video" src={value} />
           ))}
 
           {/* Modal viewer */}
-          {previewIdx >= 0 && previewIdx < previewable.length && (
+          {previewImage && (
             <ImagePreviewModal
-              src={resizedSrcs[previewable[previewIdx].idx] || previewable[previewIdx].value}
-              images={imagePreviewItems}
-              initialIndex={Math.max(
-                0,
-                imagePreviewItems.findIndex(
-                  (item) => item.src === (resizedSrcs[previewable[previewIdx].idx] || previewable[previewIdx].value),
-                ),
-              )}
+              src={previewImage.value}
+              images={images.map((image) => ({ src: image.value }))}
+              initialIndex={previewIdx}
               onClose={() => setPreviewIdx(-1)}
               showEditActions={canEditSourceImages}
-              onExportLayer={nodeId && !upstreamSlots ? appendBoardImage : undefined}
-              onSaveBoardImage={(url, blob, activeItem) => {
-                const activePreviewIdx = activeItem?.src
-                  ? previewable.findIndex(
-                      (item) => item.type === 'image' && (resizedSrcs[item.idx] || item.value) === activeItem.src,
-                    )
-                  : previewIdx;
-                const targetPreviewIdx = activePreviewIdx >= 0 ? activePreviewIdx : previewIdx;
-                const item = previewable[targetPreviewIdx];
-                if (!item) return;
-                const fid = item.fileId;
-                if (!nodeId) return;
-                return createIoImageFileEntry(blob, imageFileNameFromUrl(item.value, blob.type)).then((entry) => {
-                  const store = useWorkflowStore.getState();
-                  const nd = (store.nodes.find((n) => n.id === nodeId)?.data || {}) as Record<string, unknown>;
-                  const fileIds: number[] = Array.isArray(nd._fileIds) ? [...(nd._fileIds as number[])] : [];
-                  const fileKinds: string[] = Array.isArray(nd._fileKinds) ? [...(nd._fileKinds as string[])] : [];
-                  const fileOrder: number[] = Array.isArray(nd._fileOrder) ? [...(nd._fileOrder as number[])] : [];
-                  const content: string[] = Array.isArray(nd.content) ? [...(nd.content as string[])] : [];
-                  const fileNames: string[] = Array.isArray(nd._fileNames) ? [...(nd._fileNames as string[])] : [];
-
-                  if (fid !== undefined) {
-                    // Replace existing fileRawStore entry
-                    fileRawStore.remove(fid);
-                  }
-                  const newId = entry.fileId;
-                  const newUrl = entry.objectUrl || url;
-
-                  // Find or create index: match by old URL in content, or append
-                  let idx = fid !== undefined ? fileIds.indexOf(fid) : -1;
-                  if (idx < 0) idx = content.indexOf(item.value);
-                  if (idx >= 0) {
-                    while (content.length <= idx) content.push('');
-                    while (fileIds.length <= idx) fileIds.push(newId);
-                    while (fileKinds.length <= idx) fileKinds.push('image');
-                    fileIds[idx] = newId;
-                    content[idx] = newUrl;
-                    fileKinds[idx] = 'image';
-                    if (fid !== undefined) {
-                      const oi = fileOrder.indexOf(fid);
-                      if (oi >= 0) fileOrder[oi] = newId;
-                    } else if (!fileOrder.includes(newId)) {
-                      fileOrder.push(newId);
-                    }
-                  } else {
-                    idx = fileIds.length;
-                    fileIds.push(newId);
-                    fileKinds.push('image');
-                    fileOrder.push(newId);
-                    content.push(newUrl);
-                  }
-
-                  // Keep name aligned with array positions after possible shifts
-                  while (fileNames.length < fileIds.length) fileNames.push('');
-                  fileNames[idx >= 0 ? idx : fileIds.length - 1] = entry.fileName;
-
-                  store.updateNodeData(nodeId, {
-                    content,
-                    _fileIds: fileIds,
-                    _fileKinds: fileKinds,
-                    _fileOrder: fileOrder,
-                    _fileNames: fileNames,
-                  });
-                  setResizedSrcs((prev) => ({ ...prev, [item.idx]: newUrl }));
-
-                  uploadIoImageFileEntry(entry, (uploadedUrl, resultFileName) => {
-                    const latestStore = useWorkflowStore.getState();
-                    const latestNodeData = (latestStore.nodes.find((n) => n.id === nodeId)?.data || {}) as Record<
-                      string,
-                      unknown
-                    >;
-                    const latestFileIds: number[] = Array.isArray(latestNodeData._fileIds)
-                      ? [...(latestNodeData._fileIds as number[])]
-                      : [];
-                    const latestContent: string[] = Array.isArray(latestNodeData.content)
-                      ? [...(latestNodeData.content as string[])]
-                      : [];
-                    const latestFileNames: string[] = Array.isArray(latestNodeData._fileNames)
-                      ? [...(latestNodeData._fileNames as string[])]
-                      : [];
-                    const latestIndex = latestFileIds.indexOf(newId);
-                    if (latestIndex < 0) return;
-                    latestContent[latestIndex] = uploadedUrl;
-                    while (latestFileNames.length < latestFileIds.length) latestFileNames.push('');
-                    latestFileNames[latestIndex] = resultFileName || entry.fileName;
-                    latestStore.updateNodeData(nodeId, { content: latestContent, _fileNames: latestFileNames });
-                  });
+              onExportLayer={nodeId && canEditSourceImages ? appendBoardImage : undefined}
+              onSaveBoardImage={async (url, blob, _activeItem, activeIndex) => {
+                const item = images[activeIndex ?? previewIdx];
+                if (!nodeId || !item) return;
+                const { activeDocumentId } = useWorkflowStore.getState();
+                const entry = await createIoImageFileEntry(blob, imageFileNameFromUrl(item.value, blob.type));
+                const store = useWorkflowStore.getState();
+                const node = store.nodes.find((n) => n.id === nodeId && n.type === 'io');
+                const files = readIoNodeFiles(node?.data ?? {});
+                const previous = item.file ? findIoFile(files, item.file) : undefined;
+                if (
+                  !node || activeDocumentId !== store.activeDocumentId || (item.file && !previous) ||
+                  isNodeLockedWithAncestors(nodeId, store.nodes) ||
+                  resolveWorkflowConnections(store.nodes, store.edges).some((edge) => edge.target === nodeId)
+                ) {
+                  fileRawStore.remove(entry.fileId);
+                  throw new Error('当前 IO 节点已发生变化，请重新打开画板。');
+                }
+                const src = entry.objectUrl || url;
+                const savedImage = {
+                  index: previous?.index ?? files.length,
+                  id: entry.fileId,
+                  kind: 'image',
+                  name: entry.fileName,
+                  content: src,
+                  src,
+                };
+                const nextFiles = previous
+                  ? files.map((file) => file === previous ? savedImage : file)
+                  : [...files, savedImage];
+                store.updateNodeData(nodeId, buildIoFilePatch(nextFiles));
+                uploadIoImageFileEntry(entry, (uploadedUrl, resultFileName) => {
+                  saveUploadedIoFile(entry.fileId, uploadedUrl, resultFileName || entry.fileName);
                 });
               }}
             />

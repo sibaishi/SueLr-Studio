@@ -49,6 +49,7 @@ export type WorkflowStoreEditorActions = Pick<
   | 'duplicateNode'
   | 'autoArrangeWorkflow'
   | 'updateNodeData'
+  | 'editIoImage'
   | 'setNodeSize'
   | 'resetNodeSize'
   | 'removeNode'

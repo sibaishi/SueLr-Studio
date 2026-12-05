@@ -1,5 +1,19 @@
-import { fileRawStore, uploadUrlStore } from '@/domains/workflow/components/nodes/io/fileRawStore';
+import { fileRawStore } from '@/domains/workflow/components/nodes/io/fileRawStore';
 import { uploadFile } from '@/domains/workflow/lib/api/files';
+import {
+  createIoImageFileEntryFromUrl,
+  imageFileNameFromUrl,
+  saveUploadedIoFile,
+  uploadIoImageFileEntry,
+} from '@/domains/workflow/lib/ioImageFiles';
+import { isNodeLockedWithAncestors } from '@/domains/workflow/lib/store/editorShared';
+import { endIoImageDrag, getIoImageDrag } from '../nodes/io/ioImageDrag';
+import {
+  buildIoFilePatch,
+  findEditableIoNode,
+  insertIoNodeFile,
+  readIoNodeFiles,
+} from '@/domains/workflow/lib/ioNodeFiles';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import type { Node as FlowNodeType } from '@xyflow/react';
 import type { DragEvent } from 'react';
@@ -78,38 +92,29 @@ function getTopNodeAtPosition(nodes: FlowNodeType[], position: { x: number; y: n
   return undefined;
 }
 
-function uploadDroppedMediaFile(nodeId: string, mediaFile: DroppedMediaFile) {
+function uploadDroppedMediaFile(mediaFile: DroppedMediaFile) {
   uploadFile(mediaFile.file)
     .then((result) => {
-      if (!result.success || !result.url) return;
-
-      // Write uploaded URL to shared module-level store.
-      // The IoStylePanel sync timer is the single consumer that persists URLs
-      // into nodeData.content — no other code writes content directly.
-      uploadUrlStore.set(mediaFile.id, result.url);
-
-      // Refresh _fileNames from server response (may differ via mojibake decode).
-      // This store update also triggers IoStylePanel re-render so the sync timer
-      // picks up the new URL from uploadUrlStore.
-      const latestState = useWorkflowStore.getState();
-      const node = latestState.nodes.find((item) => item.id === nodeId);
-      if (!node) return;
-      const nodeData = (node.data || {}) as Record<string, unknown>;
-      const fileIds = Array.isArray(nodeData._fileIds) ? (nodeData._fileIds as number[]) : [];
-      const index = fileIds.indexOf(mediaFile.id);
-      if (index < 0) return;
-
-      const newName = result.fileName || mediaFile.name;
-      const fileNames = Array.isArray(nodeData._fileNames) ? [...(nodeData._fileNames as string[])] : [];
-      while (fileNames.length < fileIds.length) fileNames.push('');
-      if (fileNames[index] === newName) return;
-
-      fileNames[index] = newName;
-      latestState.updateNodeData(nodeId, { _fileNames: fileNames });
+      if (result.success && result.url) {
+        saveUploadedIoFile(mediaFile.id, result.url, result.fileName || mediaFile.name);
+      }
     })
     .catch(() => {
       // Keep the local raw-store object URL usable for the current session.
     });
+}
+
+function getIoImageDropTarget(event: DragEvent, sourceNodeId: string, type: 'own' | 'upstream') {
+  const element = event.target;
+  if (!(element instanceof Element)) return null;
+  if (element.matches('.react-flow__pane')) return { type: 'canvas' as const };
+
+  const card = element.closest<HTMLElement>('.react-flow__node-io');
+  const nodeId = card?.dataset.id;
+  if (!nodeId || !card.querySelector('[data-io-image-drop-enabled]')) return null;
+  const index = element.closest<HTMLElement>('[data-io-file-index]')?.dataset.ioFileIndex;
+  if (nodeId === sourceNodeId && (type !== 'own' || index === undefined)) return null;
+  return { type: 'io' as const, nodeId, beforeIndex: index === undefined ? undefined : Number(index) };
 }
 
 export function useFlowFileDrop({ store, reactFlow, closeContextMenu }: UseFlowFileDropDeps) {
@@ -156,33 +161,26 @@ export function useFlowFileDrop({ store, reactFlow, closeContextMenu }: UseFlowF
         const node = latestState.nodes.find((item) => item.id === targetNodeId);
         const currentData = (node?.data || {}) as Record<string, unknown>;
         const currentText = String(currentData.text || '');
-        const currentContent = Array.isArray(currentData.content) ? (currentData.content as string[]) : [];
-        const currentFileIds = Array.isArray(currentData._fileIds) ? (currentData._fileIds as number[]) : [];
-        const currentFileKinds = Array.isArray(currentData._fileKinds) ? (currentData._fileKinds as string[]) : [];
-        const currentFileOrder = Array.isArray(currentData._fileOrder) ? (currentData._fileOrder as number[]) : [];
-        const currentFileNames = Array.isArray(currentData._fileNames) ? (currentData._fileNames as string[]) : [];
-        const currentThumbnails =
-          typeof currentData._thumbnails === 'object' && currentData._thumbnails !== null
-            ? (currentData._thumbnails as Record<number, string>)
-            : {};
-
-        // Content URLs: write empty initially (no blob URLs).
-        // Rendering falls back to fileRawStore.objectUrl until upload completes.
-        const newUrls = mediaFiles.map(() => '');
+        if (!node) return;
+        const currentFiles = readIoNodeFiles(currentData);
+        const addedFiles = mediaFiles.map((file, index) => ({
+          index: currentFiles.length + index,
+          id: file.id,
+          kind: file.kind,
+          name: file.name,
+          content: '',
+          src: fileRawStore.getObjectUrl(file.id) || '',
+          thumbnail: thumbnails[file.id],
+        }));
 
         latestState.updateNodeData(targetNodeId, {
           text: [...(currentText ? [currentText] : []), ...textParts].join('\n'),
-          content: [...currentContent, ...newUrls],
-          _fileIds: [...currentFileIds, ...mediaFiles.map((f) => f.id)],
-          _fileKinds: [...currentFileKinds, ...mediaFiles.map((f) => f.kind)],
-          _fileOrder: [...currentFileOrder, ...mediaFiles.map((f) => f.id)],
-          _fileNames: [...currentFileNames, ...mediaFiles.map((f) => f.name)],
-          _thumbnails: { ...currentThumbnails, ...thumbnails },
+          ...(addedFiles.length ? buildIoFilePatch([...currentFiles, ...addedFiles]) : {}),
         });
         latestState.selectNode(targetNodeId);
 
         for (const mediaFile of mediaFiles) {
-          uploadDroppedMediaFile(targetNodeId, mediaFile);
+          uploadDroppedMediaFile(mediaFile);
         }
       })();
     },
@@ -190,6 +188,14 @@ export function useFlowFileDrop({ store, reactFlow, closeContextMenu }: UseFlowF
   );
 
   const onDragOver = useCallback((event: DragEvent) => {
+    const image = getIoImageDrag(event.dataTransfer);
+    if (image) {
+      event.preventDefault();
+      const target = getIoImageDropTarget(event, image.nodeId, image.type);
+      const sameDocument = useWorkflowStore.getState().activeDocumentId === image.documentId;
+      event.dataTransfer.dropEffect = target && sameDocument ? (image.type === 'own' ? 'move' : 'copy') : 'none';
+      return;
+    }
     event.preventDefault();
     event.dataTransfer.dropEffect = event.dataTransfer.types.includes('Files') ? 'copy' : 'move';
   }, []);
@@ -202,6 +208,72 @@ export function useFlowFileDrop({ store, reactFlow, closeContextMenu }: UseFlowF
         x: event.clientX,
         y: event.clientY,
       });
+
+      const image = getIoImageDrag(event.dataTransfer);
+      if (image) {
+        endIoImageDrag();
+        const state = useWorkflowStore.getState();
+        const destination = getIoImageDropTarget(event, image.nodeId, image.type);
+        if (!destination || state.activeDocumentId !== image.documentId) return;
+
+        const targetPosition = getCenteredPosition('io', position);
+        const targetNode =
+          destination.type === 'io' ? findEditableIoNode(destination.nodeId, state.nodes, state.edges) : undefined;
+        if (destination.type === 'io' && !targetNode) return;
+        const before =
+          targetNode && destination.type === 'io' && destination.beforeIndex !== undefined
+            ? readIoNodeFiles(targetNode.data).find(
+                (file) => file.index === destination.beforeIndex && file.kind === 'image',
+              )
+            : undefined;
+        if (image.type === 'own') {
+          if (destination.type === 'canvas') {
+            state.editIoImage(image.nodeId, image.file, { type: 'move', position: targetPosition });
+          } else if (destination.nodeId !== image.nodeId) {
+            state.editIoImage(image.nodeId, image.file, { type: 'transfer', targetNodeId: destination.nodeId, before });
+          } else if (before) {
+            state.editIoImage(image.nodeId, image.file, { type: 'reorder', target: before });
+          }
+          return;
+        }
+
+        const placeImage = (id: number, src: string, name: string) => {
+          const current = useWorkflowStore.getState();
+          if (
+            current.activeDocumentId !== image.documentId ||
+            !current.nodes.some((node) => node.id === image.nodeId && node.type === 'io') ||
+            isNodeLockedWithAncestors(image.nodeId, current.nodes)
+          )
+            return false;
+          const file = { index: 0, id, kind: 'image', name, content: src, src };
+          if (destination.type === 'canvas') {
+            current.addNode('io', targetPosition, buildIoFilePatch([file]));
+          } else {
+            const target = findEditableIoNode(destination.nodeId, current.nodes, current.edges);
+            if (!target) return false;
+            current.updateNodeData(target.id, insertIoNodeFile(target.data, file, before));
+          }
+          return true;
+        };
+
+        if (image.src.startsWith('blob:')) {
+          void createIoImageFileEntryFromUrl(image.src)
+            .then((entry) => {
+              if (!placeImage(entry.fileId, entry.objectUrl, entry.fileName)) {
+                fileRawStore.remove(entry.fileId);
+                return;
+              }
+              uploadIoImageFileEntry(entry, (url, name) =>
+                saveUploadedIoFile(entry.fileId, url, name || entry.fileName),
+              );
+            })
+            .catch(console.warn);
+        } else {
+          const name = image.src.startsWith('data:') ? 'image.png' : imageFileNameFromUrl(image.src);
+          placeImage(fileRawStore.reserveId(), image.src, name);
+        }
+        return;
+      }
 
       if (nodeType && !FLOW_DISABLED_NEW_NODE_TYPES.has(nodeType)) {
         store.addNode(nodeType, position, buildDefaultData(nodeType));
