@@ -82,7 +82,7 @@ const ALLOWED_FORMAT = new Set(['png', 'jpeg', 'webp']);
 const ALLOWED_IMAGE_RESOLUTION = new Set(['auto', '512px', '1k', '2k', '4k', '8k']);
 
 const REMOTE_IMAGE_DOWNLOAD_TIMEOUT_MS = 60_000;
-const REMOTE_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
+const REMOTE_IMAGE_MAX_BYTES = 64 * 1024 * 1024;
 const DEFAULT_IMAGE_ENDPOINT = '/v1/images/generations';
 function cleanText(value: DynamicValue): string {
   return String(value || '').trim();

@@ -6,17 +6,24 @@ import {
 import { describe, expect, it } from 'vitest';
 
 describe('image model capabilities', () => {
-  it('adds 8K only for Nano Banana 3 and Gemini 3 image models', () => {
+  it('adds 8K for Nano Banana 3 aliases', () => {
     for (const modelId of [
       'nano-banana-3',
       'nano-banana-3-pro',
       'google/nano_banana_3',
-      'gemini-3-pro-image-preview',
-      'gemini-3.0-image',
+      'gemini-nano-banana-3',
+      'gemini-nano-banana-3-preview',
     ]) {
       expect(supportsImage8k(modelId)).toBe(true);
       expect(resolveImageModelCapabilities(modelId).resolutions).toContain('8k');
       expect(supportsImageResolution(modelId, '8k')).toBe(true);
+    }
+  });
+
+  it('does not offer 8K for regular Gemini 3 image models', () => {
+    for (const modelId of ['gemini-3-pro-image-preview', 'gemini-3.1-flash-image-preview', 'gemini-3.0-image']) {
+      expect(supportsImage8k(modelId)).toBe(false);
+      expect(supportsImageResolution(modelId, '8k')).toBe(false);
     }
   });
 

@@ -22,15 +22,10 @@ export function normalizeImageModelId(modelId: unknown): string {
     .trim();
 }
 
-/** Nano Banana 3 / Gemini 3 图像模型支持 8K 输出。 */
+/** 目前只有 Nano Banana 3（Gemini 侧的 8K 图像模型）支持 8K 输出。 */
 export function supportsImage8k(modelId: unknown): boolean {
   const id = normalizeImageModelId(modelId);
-  return (
-    /nano[-_.]?banana[-_.]?3/.test(id) ||
-    /nano[-_.]?banana3/.test(id) ||
-    /gemini[-_.]?3.*image/.test(id) ||
-    /gemini[-_.]?3[-_.]?pro[-_.]?image/.test(id)
-  );
+  return /(?:^|[^a-z])nano[-_.]?banana[-_.]?3/.test(id) || /gemini[-_.]?nano[-_.]?banana[-_.]?3/.test(id);
 }
 
 export function resolveImageModelCapabilities(modelId: unknown): ImageModelCapabilities {

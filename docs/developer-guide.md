@@ -409,7 +409,7 @@ Cross-runtime contracts remain independently typed at each runtime boundary. Beh
   - capability-routed chat, image, video, and Midjourney execution
   - 音频项目模型使用 `audio` 类型和端点分类，分类默认路由至 `/v1/audio/speech`，自定义路径沿用模型路由。AI 节点的音频模式发送兼容的语音合成请求，校验 MP3 后交给现有 IO 节点持久化。
   - 视频服务以供应商请求 URL 解析相对结果地址，通过远程下载校验重定向和媒体内容，再向工作流返回视频数据。
-  - AI 能力节点将图像输出档位保存为 `imageResolution`，旧节点读取 `resolution` 时只接受有效的图像档位。`src/shared/workflow/image-capabilities.ts` 负责按模型收敛档位：默认最高 4K，Nano Banana 3 / Gemini 3 图像模型额外提供 8K；后端 `ALLOWED_IMAGE_RESOLUTION` 同步接受 `8k`。视频能力接口仍忽略旧请求中的 `resolution`；视频分辨率使用节点字段 `videoResolution`，仅在所选模型支持时写入上游任务。
+  - AI 能力节点将图像输出档位保存为 `imageResolution`，旧节点读取 `resolution` 时只接受有效的图像档位。`src/shared/workflow/image-capabilities.ts` 负责按模型收敛档位：默认最高 4K，仅 Nano Banana 3（含 `gemini-nano-banana-3` 别名）额外提供 8K；后端 `ALLOWED_IMAGE_RESOLUTION` 同步接受 `8k`，Gemini 路线通过 `imageConfig.imageSize = "8K"` 传给上游，其他路线仍用 `resolution` 字段。视频能力接口仍忽略旧请求中的 `resolution`；视频分辨率使用节点字段 `videoResolution`，仅在所选模型支持时写入上游任务。
 - `backend/src/engine/nodes/cleanModelText.ts`
   - model-output cleanup used by the maintained execution chain
 - `backend/src/engine/helpers/imageGeneration.ts`

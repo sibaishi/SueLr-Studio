@@ -2103,3 +2103,57 @@ test('generateImages sends chat image resolution through base model body', async
     globalThis.fetch = originalFetch;
   }
 });
+
+test('generateImages maps 8k to Gemini imageSize 8K for Nano Banana 3', async () => {
+  const originalFetch = globalThis.fetch;
+  let requestUrl = '';
+  let requestBody = null;
+
+  globalThis.fetch = async (url, options = {}) => {
+    requestUrl = String(url);
+    requestBody = JSON.parse(String(options.body));
+    return new Response(JSON.stringify({
+      candidates: [
+        {
+          content: {
+            parts: [
+              { inlineData: { mimeType: 'image/png', data: 'YWJj' } },
+            ],
+          },
+        },
+      ],
+    }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  };
+
+  try {
+    const result = await generateImages({
+      model: 'gemini-nano-banana-3',
+      prompt: 'macro mechanical hummingbird 8k detail',
+      ratio: '16:9',
+      resolution: '8k',
+    }, createRuntimeConfig({
+      projectModels: [
+        {
+          id: 'gemini-nano-banana-3',
+          modelId: 'gemini-nano-banana-3',
+          type: 'image',
+          enabled: true,
+          endpointMode: 'category',
+          endpointCategory: 'gemini-generate-content',
+        },
+      ],
+    }));
+
+    assertGeneratedPngOutput(result);
+    assert.equal(requestUrl, 'https://example.com/v1beta/models/gemini-nano-banana-3:generateContent?key=demo-key');
+    assert.deepEqual(requestBody.generationConfig.imageConfig, {
+      aspectRatio: '16:9',
+      imageSize: '8K',
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

@@ -14,6 +14,7 @@ const GEMINI_IMAGE_SIZE_BY_RESOLUTION = {
   '1k': '1K',
   '2k': '2K',
   '4k': '4K',
+  '8k': '8K',
 };
 
 function buildGeminiImagePromptText(prompt: DynamicValue): string {
