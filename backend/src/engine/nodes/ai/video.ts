@@ -1,3 +1,10 @@
+import {
+  resolveSeedanceVersion,
+  resolveVideoModelCapabilities,
+  supportsVideoDuration,
+  supportsVideoRatio,
+  supportsVideoResolution,
+} from '../../../../../src/shared/workflow/video-capabilities.ts';
 import { type VideoResultTask, executeVideoGeneration } from '../../../platform/ai/video-service.ts';
 import type { resolveRuntimeApiConfig } from '../../helpers/apiConfig.ts';
 import type { DynamicValue, ProgressCallback, RuntimeApiConfig } from '../types.ts';
@@ -6,14 +13,35 @@ import { recordGenerationResult } from './generation-record.ts';
 export async function executeVideoMode(
   prompt: string,
   images: DynamicValue[],
-  video: DynamicValue | undefined,
-  audio: DynamicValue | undefined,
+  videos: DynamicValue[],
+  audios: DynamicValue[],
   nodeData: Record<string, unknown>,
   runtimeConfig: ReturnType<typeof resolveRuntimeApiConfig>,
   apiConfig: RuntimeApiConfig,
   sendProgress: ProgressCallback,
   nodeId: string,
 ) {
+  const model = String(runtimeConfig.model || nodeData.model || 'cogvideox');
+  const capabilities = resolveVideoModelCapabilities(model);
+  const firstLastFrame = Boolean(nodeData.firstLastFrame) && capabilities.firstLastFrame && images.length >= 2;
+  const firstFrame = firstLastFrame ? images[0] : undefined;
+  const lastFrame = firstLastFrame ? images[1] : undefined;
+  const referenceImages = firstLastFrame ? images.slice(2) : images;
+
+  const requestedDuration = Number(nodeData.duration ?? 5);
+  const duration = supportsVideoDuration(model, requestedDuration)
+    ? requestedDuration
+    : (capabilities.durations?.[0] ?? Math.min(5, capabilities.durationMax));
+  let aspectRatio = supportsVideoRatio(model, nodeData.ratio) ? String(nodeData.ratio) : 'auto';
+  // 官方文档：Seedance-2.5 的首帧/首尾帧任务仅支持 ratio=adaptive。
+  const isSingleFrameTask = !firstLastFrame && images.length === 1;
+  if (resolveSeedanceVersion(model) === '2.5' && (firstLastFrame || isSingleFrameTask)) {
+    aspectRatio = 'adaptive';
+  }
+  const resolution = supportsVideoResolution(model, nodeData.videoResolution) ? nodeData.videoResolution : undefined;
+  const watermark = capabilities.watermark ? nodeData.watermark : undefined;
+  const generateAudio = capabilities.generateAudio ? nodeData.generateAudio : undefined;
+
   const vConfig = {
     ...runtimeConfig,
     baseUrl: String(runtimeConfig.baseUrl || ''),
@@ -31,13 +59,18 @@ export async function executeVideoMode(
   if (!vConfig.apiKey) throw new Error('未配置 API Key，请在工作室设置的「连接」中填写。');
   const videoResult = await executeVideoGeneration(
     {
-      model: String(runtimeConfig.model || nodeData.model || 'cogvideox'),
+      model,
       prompt,
-      reference: images,
-      video,
-      audio,
-      duration: (nodeData.duration as number) || 5,
-      aspect_ratio: String(nodeData.ratio || 'auto'),
+      reference: referenceImages,
+      video: videos.length > 0 ? videos : undefined,
+      audio: audios.length > 0 ? audios : undefined,
+      duration,
+      aspect_ratio: aspectRatio,
+      resolution,
+      watermark,
+      generate_audio: generateAudio,
+      first_frame: firstFrame,
+      last_frame: lastFrame,
     },
     vConfig,
     sendProgress,
@@ -46,15 +79,19 @@ export async function executeVideoMode(
     { result: videoResult.video },
     {
       mode: 'video',
-      model: runtimeConfig.model || nodeData.model || 'cogvideox',
+      model,
       prompt,
-      duration: nodeData.duration || 5,
-      ratio: nodeData.ratio || 'auto',
+      duration,
+      ratio: aspectRatio,
+      ...(resolution && resolution !== 'auto' ? { videoResolution: resolution } : {}),
+      ...(watermark !== undefined ? { watermark } : {}),
+      ...(generateAudio !== undefined ? { generateAudio } : {}),
+      ...(firstLastFrame ? { firstLastFrame: true } : {}),
     },
     [
-      ...images.map((url) => ({ url: String(url), kind: 'image' as const })),
-      ...(typeof video === 'string' ? [{ url: video, kind: 'video' as const }] : []),
-      ...(typeof audio === 'string' ? [{ url: audio, kind: 'audio' as const }] : []),
+      ...referenceImages.map((url) => ({ url: String(url), kind: 'image' as const })),
+      ...videos.map((url) => ({ url: String(url), kind: 'video' as const })),
+      ...audios.map((url) => ({ url: String(url), kind: 'audio' as const })),
     ],
     nodeData,
     apiConfig,

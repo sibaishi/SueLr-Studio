@@ -73,8 +73,8 @@ export async function execute(
   // Process per-type with independent edge ordering
   let prompt = '';
   const images: DynamicValue[] = [];
-  let video: DynamicValue | undefined;
-  let audio: DynamicValue | undefined;
+  const videos: DynamicValue[] = [];
+  const audios: DynamicValue[] = [];
 
   for (const idx of getOrderedEdgeIndices('text')) {
     for (const t of edgeItems[idx].texts) {
@@ -83,17 +83,17 @@ export async function execute(
   }
   for (const idx of getOrderedEdgeIndices('image')) {
     for (const img of edgeItems[idx].images) {
-      if (images.length < 9) images.push(img as DynamicValue);
+      if (images.length < 30) images.push(img as DynamicValue);
     }
   }
   for (const idx of getOrderedEdgeIndices('video')) {
     for (const vid of edgeItems[idx].videos) {
-      if (!video) video = vid as DynamicValue;
+      if (videos.length < 10) videos.push(vid as DynamicValue);
     }
   }
   for (const idx of getOrderedEdgeIndices('audio')) {
     for (const aud of edgeItems[idx].audios) {
-      if (!audio) audio = aud as DynamicValue;
+      if (audios.length < 10) audios.push(aud as DynamicValue);
     }
   }
 
@@ -118,8 +118,8 @@ export async function execute(
     return executeVideoMode(
       prompt,
       images,
-      video,
-      audio,
+      videos,
+      audios,
       nodeData,
       runtimeConfig,
       generationConfig,

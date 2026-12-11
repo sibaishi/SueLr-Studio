@@ -11,6 +11,18 @@ import { getNodeDef } from '@/domains/workflow/lib/constants';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import { type InputOrderMap, filterAiInputSlots, readInputOrder } from '@/domains/workflow/lib/store/helpers';
 import { loadJSON } from '@/shared/runtime';
+import {
+  resolveImageModelCapabilities,
+  supportsImageResolution,
+} from '@/shared/workflow/image-capabilities';
+import {
+  getVideoDurationValues,
+  resolveSeedanceVersion,
+  resolveVideoModelCapabilities,
+  supportsVideoDuration,
+  supportsVideoRatio,
+  supportsVideoResolution,
+} from '@/shared/workflow/video-capabilities';
 import type { ApiConfig } from '@/shared/types';
 import {
   Clock,
@@ -39,43 +51,10 @@ const RATIO_OPTIONS = [
   { label: '2:3', value: '2:3' },
 ];
 
-const RESOLUTION_OPTIONS = [
-  { label: 'auto', value: 'auto' },
-  { label: '512PX', value: '512px' },
-  { label: '1K', value: '1k' },
-  { label: '2K', value: '2k' },
-  { label: '4K', value: '4k' },
-];
-
 const FORMAT_OPTIONS = [
   { label: 'PNG', value: 'png' },
   { label: 'JPEG', value: 'jpeg' },
   { label: 'WEBP', value: 'webp' },
-];
-
-const VIDEO_DURATION_OPTIONS = [
-  { label: '自动', value: '-1' },
-  { label: '4 秒', value: '4' },
-  { label: '5 秒', value: '5' },
-  { label: '6 秒', value: '6' },
-  { label: '7 秒', value: '7' },
-  { label: '8 秒', value: '8' },
-  { label: '9 秒', value: '9' },
-  { label: '10 秒', value: '10' },
-  { label: '11 秒', value: '11' },
-  { label: '12 秒', value: '12' },
-  { label: '13 秒', value: '13' },
-  { label: '14 秒', value: '14' },
-  { label: '15 秒', value: '15' },
-];
-
-const VIDEO_RATIO_OPTIONS = [
-  { label: 'auto', value: 'auto' },
-  { label: '16:9', value: '16:9' },
-  { label: '9:16', value: '9:16' },
-  { label: '1:1', value: '1:1' },
-  { label: '4:3', value: '4:3' },
-  { label: '3:4', value: '3:4' },
 ];
 
 const MIDJOURNEY_MODE_OPTIONS = [
@@ -190,15 +169,48 @@ export default function AiStylePanel() {
     [availableModels],
   );
 
+  const imageResolutionOptions = useMemo(
+    () =>
+      resolveImageModelCapabilities(selectedModel).resolutions.map((value) => ({
+        label: value === 'auto' ? 'auto' : value.toUpperCase(),
+        value,
+      })),
+    [selectedModel],
+  );
+
   const currentMode = (nodeData.mode as string) || determineMode(selectedModel);
 
   const handleModelChange = useCallback(
     (value: string) => {
       const mode = determineMode(value);
-      setData({ model: value, mode });
+      if (mode === 'image' && !supportsImageResolution(value, nodeData.imageResolution)) {
+        setData({ model: value, mode, imageResolution: 'auto' });
+        setOpenPopover(null);
+        return;
+      }
+      if (mode !== 'video') {
+        setData({ model: value, mode });
+        setOpenPopover(null);
+        return;
+      }
+      const capabilities = resolveVideoModelCapabilities(value);
+      const patch: Record<string, unknown> = { model: value, mode };
+      if (!supportsVideoDuration(value, Number(nodeData.duration ?? 5))) {
+        patch.duration = capabilities.durations?.[0] ?? 5;
+      }
+      if (!supportsVideoRatio(value, String(nodeData.ratio ?? 'auto'))) {
+        patch.ratio = 'auto';
+      }
+      if (!supportsVideoResolution(value, String(nodeData.videoResolution ?? 'auto'))) {
+        patch.videoResolution = 'auto';
+      }
+      if (!capabilities.firstLastFrame && nodeData.firstLastFrame) {
+        patch.firstLastFrame = false;
+      }
+      setData(patch);
       setOpenPopover(null);
     },
-    [determineMode, setData],
+    [determineMode, nodeData, setData],
   );
 
   // ── type labels (used in both rawInputs & typeGroups, hoist before early return) ──
@@ -334,7 +346,8 @@ export default function AiStylePanel() {
   const storedImageResolution = String(nodeData.imageResolution ?? nodeData.resolution ?? '')
     .trim()
     .toLowerCase();
-  const imageResolution = RESOLUTION_OPTIONS.find(({ value }) => value === storedImageResolution)?.value || 'auto';
+  const imageResolution =
+    imageResolutionOptions.find(({ value }) => value === storedImageResolution)?.value || 'auto';
   const imageFormat = String(nodeData.output_format || 'png');
   const sizeHint =
     nodeData.width || nodeData.height ? `${nodeData.width || '自动'} × ${nodeData.height || '自动'}` : '自动';
@@ -342,9 +355,42 @@ export default function AiStylePanel() {
     imageResolution === 'auto'
       ? imageFormat.toUpperCase()
       : `${imageResolution.toUpperCase()} · ${imageFormat.toUpperCase()}`;
-  const videoDuration = String(nodeData.duration || 5);
+  const videoCapabilities = useMemo(() => resolveVideoModelCapabilities(selectedModel), [selectedModel]);
+  const videoDurationOptions = useMemo(() => {
+    const values = getVideoDurationValues(selectedModel).map((value) => ({
+      label: `${value} 秒`,
+      value: String(value),
+    }));
+    return videoCapabilities.allowAutoDuration ? [{ label: '自动', value: '-1' }, ...values] : values;
+  }, [selectedModel, videoCapabilities]);
+  const videoRatioOptions = useMemo(
+    () => videoCapabilities.ratios.map((value) => ({ label: value === 'auto' ? '自动' : value, value })),
+    [videoCapabilities],
+  );
+  const videoResolutionOptions = useMemo(
+    () =>
+      videoCapabilities.resolutions.map((value) => ({
+        label: value === 'auto' ? '自动' : value.toUpperCase(),
+        value,
+      })),
+    [videoCapabilities],
+  );
+  const videoDuration = String(nodeData.duration ?? 5);
   const durationHint =
-    VIDEO_DURATION_OPTIONS.find(({ value }) => value === videoDuration)?.label || `${videoDuration} 秒`;
+    videoDurationOptions.find(({ value }) => value === videoDuration)?.label || `${videoDuration} 秒`;
+  const videoRatio = String(nodeData.ratio ?? 'auto');
+  const videoResolution = String(nodeData.videoResolution ?? 'auto');
+  const videoResolutionHint = videoResolution === 'auto' ? '自动' : videoResolution.toUpperCase();
+  const videoWatermark = nodeData.watermark === true ? 'on' : nodeData.watermark === false ? 'off' : 'default';
+  const videoGenerateAudio =
+    nodeData.generateAudio === true ? 'on' : nodeData.generateAudio === false ? 'off' : 'default';
+  const videoFirstLastFrame = nodeData.firstLastFrame === true;
+  const imageInputCount = (typeGroups.image || []).reduce((sum, group) => sum + group.items.length, 0);
+  const isSeedance25 = resolveSeedanceVersion(selectedModel) === '2.5';
+  const videoInputCount = (typeGroups.video || []).reduce((sum, group) => sum + group.items.length, 0);
+  const audioInputCount = (typeGroups.audio || []).reduce((sum, group) => sum + group.items.length, 0);
+  const hasAdvancedVideoParams =
+    videoCapabilities.watermark || videoCapabilities.generateAudio || videoCapabilities.firstLastFrame;
   const mjMode = String(nodeData.mjMode || 'fast');
   const mjModeHint = MIDJOURNEY_MODE_OPTIONS.find(({ value }) => value === mjMode)?.label || mjMode;
   const mjAr = String(nodeData.mjAr || '1:1');
@@ -490,7 +536,7 @@ export default function AiStylePanel() {
             >
               <ParameterChoices
                 label="输出档位"
-                options={RESOLUTION_OPTIONS}
+                options={imageResolutionOptions}
                 value={imageResolution}
                 onChange={(imageResolution) => setData({ imageResolution })}
               />
@@ -540,7 +586,7 @@ export default function AiStylePanel() {
             >
               <ParameterChoices
                 label="视频时长"
-                options={VIDEO_DURATION_OPTIONS}
+                options={videoDurationOptions}
                 value={videoDuration}
                 onChange={(duration) => setData({ duration: Number(duration) })}
               />
@@ -548,18 +594,128 @@ export default function AiStylePanel() {
             <StylePanelPopoverButton
               icon={<GridNine size={15} />}
               label="比例"
-              valueHint={ratioHint || '自动'}
+              valueHint={videoRatio === 'auto' ? '自动' : videoRatio}
               open={openPopover === 'ratio'}
               onToggle={() => setOpenPopover(openPopover === 'ratio' ? null : 'ratio')}
             >
               <ParameterChoices
                 label="画面比例"
-                options={VIDEO_RATIO_OPTIONS}
-                value={String(nodeData.ratio || 'auto')}
+                options={videoRatioOptions}
+                value={videoRatio}
                 onChange={(ratio) => setData({ ratio })}
                 showRatio
               />
             </StylePanelPopoverButton>
+            {videoCapabilities.resolutions.length > 0 && (
+              <StylePanelPopoverButton
+                icon={<Ruler size={15} />}
+                label="分辨率"
+                valueHint={videoResolutionHint}
+                open={openPopover === 'resolution'}
+                onToggle={() => setOpenPopover(openPopover === 'resolution' ? null : 'resolution')}
+              >
+                <ParameterChoices
+                  label="视频分辨率"
+                  options={videoResolutionOptions}
+                  value={videoResolution}
+                  onChange={(resolution) => setData({ videoResolution: resolution })}
+                />
+              </StylePanelPopoverButton>
+            )}
+            {hasAdvancedVideoParams && (
+              <StylePanelPopoverButton
+                icon={<SlidersHorizontal size={15} />}
+                label="更多"
+                open={openPopover === 'advanced'}
+                onToggle={() => setOpenPopover(openPopover === 'advanced' ? null : 'advanced')}
+              >
+                {videoCapabilities.firstLastFrame && (
+                  <ChoiceGroup
+                    label="首尾帧"
+                    options={[
+                      { label: '关闭', value: 'off' },
+                      { label: '开启', value: 'on' },
+                    ]}
+                    value={videoFirstLastFrame ? 'on' : 'off'}
+                    onChange={(value) => setData({ firstLastFrame: value === 'on' })}
+                  />
+                )}
+                {imageInputCount > videoCapabilities.maxReferenceImages && (
+                  <p className="workflow-video-param-hint">
+                    当前模型最多接收 {videoCapabilities.maxReferenceImages} 张图片，执行时会报错。
+                  </p>
+                )}
+                {videoInputCount > videoCapabilities.maxReferenceVideos && (
+                  <p className="workflow-video-param-hint">
+                    当前模型最多接收 {videoCapabilities.maxReferenceVideos} 个参考视频，执行时会报错。
+                  </p>
+                )}
+                {videoCapabilities.referenceAudio
+                  ? audioInputCount > videoCapabilities.referenceAudio.maxCount && (
+                      <p className="workflow-video-param-hint">
+                        当前模型最多接收 {videoCapabilities.referenceAudio.maxCount} 段参考音频，执行时会报错。
+                      </p>
+                    )
+                  : audioInputCount > 0 && (
+                      <p className="workflow-video-param-hint">当前模型不支持参考音频，执行时会报错。</p>
+                    )}
+                {videoFirstLastFrame && imageInputCount < 2 && (
+                  <p className="workflow-video-param-hint">
+                    首尾帧需要连接至少 2 张图片，当前仍按参考图处理。
+                  </p>
+                )}
+                {videoFirstLastFrame && imageInputCount > 2 && (
+                  <p className="workflow-video-param-hint">
+                    首尾帧只使用前两张图片；首帧、首尾帧与参考图/视频/音频互斥，请减少输入后执行。
+                  </p>
+                )}
+                {videoFirstLastFrame && (videoInputCount > 0 || audioInputCount > 0) && (
+                  <p className="workflow-video-param-hint">
+                    首尾帧不能与参考视频或参考音频同时使用，执行时会报错。
+                  </p>
+                )}
+                {isSeedance25 && (videoFirstLastFrame || imageInputCount === 1) && (
+                  <p className="workflow-video-param-hint">
+                    Seedance 2.5 的首帧/首尾帧任务固定使用自适应比例，所选比例不会生效。
+                  </p>
+                )}
+                {videoCapabilities.referenceAudio && audioInputCount > 0 && (
+                  <p className="workflow-video-param-hint">
+                    参考音频最多 {videoCapabilities.referenceAudio.maxCount} 段，单段{' '}
+                    {videoCapabilities.referenceAudio.minSeconds}–{videoCapabilities.referenceAudio.maxSeconds} 秒，合计不超过{' '}
+                    {videoCapabilities.referenceAudio.maxTotalSeconds} 秒。
+                  </p>
+                )}
+                {videoCapabilities.watermark && (
+                  <ChoiceGroup
+                    label="水印"
+                    options={[
+                      { label: '默认', value: 'default' },
+                      { label: '开启', value: 'on' },
+                      { label: '关闭', value: 'off' },
+                    ]}
+                    value={videoWatermark}
+                    onChange={(value) =>
+                      setData({ watermark: value === 'default' ? undefined : value === 'on' })
+                    }
+                  />
+                )}
+                {videoCapabilities.generateAudio && (
+                  <ChoiceGroup
+                    label="生成音频"
+                    options={[
+                      { label: '默认', value: 'default' },
+                      { label: '开启', value: 'on' },
+                      { label: '关闭', value: 'off' },
+                    ]}
+                    value={videoGenerateAudio}
+                    onChange={(value) =>
+                      setData({ generateAudio: value === 'default' ? undefined : value === 'on' })
+                    }
+                  />
+                )}
+              </StylePanelPopoverButton>
+            )}
           </div>
         </TextComposer>
       )}

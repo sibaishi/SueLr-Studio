@@ -92,7 +92,7 @@ test('submitVideoGeneration uses Ark contents generation tasks endpoint and payl
     assert.equal(Object.hasOwn(requestBody, 'resolution'), false);
     assert.deepEqual(requestBody.content, [
       { type: 'text', text: 'a cinematic sunrise' },
-      { type: 'image_url', image_url: { url: 'data:image/png;base64,YWJj' }, role: 'reference_image' },
+      { type: 'image_url', image_url: { url: 'data:image/png;base64,YWJj' } },
     ]);
   } finally {
     globalThis.fetch = originalFetch;
@@ -504,4 +504,458 @@ test('video workflow refreshes an expired result link without submitting a secon
   assert.match(result.video, /^data:video\/mp4;base64,/);
   assert.equal(submits, 1);
   assert.equal(polls, 2);
+});
+
+test('submitVideoGeneration forwards Seedance 2.0 controls to the Ark task payload', async () => {
+  const originalFetch = globalThis.fetch;
+  let requestBody = null;
+
+  globalThis.fetch = async (_url, options = {}) => {
+    requestBody = JSON.parse(String(options.body));
+    return Response.json({ id: 'cgt-controls' });
+  };
+
+  try {
+    await submitVideoGeneration({
+      ...createRuntime(),
+      model: 'doubao-seedance-2-0-260128',
+      prompt: 'a coffee commercial',
+      duration: 8,
+      aspect_ratio: '21:9',
+      resolution: '1080p',
+      watermark: false,
+      generate_audio: true,
+    });
+
+    assert.equal(requestBody.duration, 8);
+    assert.equal(requestBody.ratio, '21:9');
+    assert.equal(requestBody.resolution, '1080p');
+    assert.equal(requestBody.watermark, false);
+    assert.equal(requestBody.generate_audio, true);
+    assert.equal(Object.hasOwn(requestBody, 'seed'), false);
+    assert.equal(Object.hasOwn(requestBody, 'camera_fixed'), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('submitVideoGeneration maps first and last frames to Ark content roles', async () => {
+  const originalFetch = globalThis.fetch;
+  let requestBody = null;
+  const firstFrame = 'data:image/png;base64,YWJj';
+  const lastFrame = 'data:image/png;base64,ZGVm';
+
+  globalThis.fetch = async (_url, options = {}) => {
+    requestBody = JSON.parse(String(options.body));
+    return Response.json({ id: 'cgt-first-last' });
+  };
+
+  try {
+    await submitVideoGeneration({
+      ...createRuntime(),
+      model: 'doubao-seedance-2-0-260128',
+      prompt: 'a sunrise over the sea',
+      duration: 5,
+      aspect_ratio: '16:9',
+      first_frame: firstFrame,
+      last_frame: lastFrame,
+    });
+
+    assert.deepEqual(requestBody.content, [
+      { type: 'text', text: 'a sunrise over the sea' },
+      { type: 'image_url', image_url: { url: firstFrame }, role: 'first_frame' },
+      { type: 'image_url', image_url: { url: lastFrame }, role: 'last_frame' },
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('executeVideoGeneration keeps reference image roles when messages are also built', async (t) => {
+  const videoBytes = Buffer.from('0000ftypisom');
+  let requestBody = null;
+  t.mock.method(globalThis, 'fetch', async (_url, options = {}) => {
+    requestBody = JSON.parse(String(options.body));
+    return Response.json({ video_url: `data:video/mp4;base64,${videoBytes.toString('base64')}` });
+  });
+
+  const runtime = createRuntime({ persistGeneratedOutputs: false });
+  await executeVideoGeneration(
+    {
+      model: 'doubao-seedance-2-0-260128',
+      prompt: 'two references',
+      reference: ['data:image/png;base64,YWJj', 'data:image/png;base64,ZGVm'],
+      duration: 5,
+      aspect_ratio: '16:9',
+    },
+    runtime,
+  );
+
+  assert.deepEqual(
+    requestBody.content.filter((part) => part.type === 'image_url'),
+    [
+      { type: 'image_url', image_url: { url: 'data:image/png;base64,YWJj' }, role: 'reference_image' },
+      { type: 'image_url', image_url: { url: 'data:image/png;base64,ZGVm' }, role: 'reference_image' },
+    ],
+  );
+});
+
+test('submitVideoGeneration keeps multiple reference audios for Seedance 2.0', async () => {
+  const originalFetch = globalThis.fetch;
+  let requestBody = null;
+
+  globalThis.fetch = async (_url, options = {}) => {
+    requestBody = JSON.parse(String(options.body));
+    return Response.json({ id: 'cgt-audio-refs' });
+  };
+
+  try {
+    await submitVideoGeneration({
+      ...createRuntime(),
+      model: 'doubao-seedance-2-0-260128',
+      prompt: 'two audio references',
+      duration: 5,
+      input_audios: [
+        { data: 'YXVkaW8x', format: 'mp3' },
+        { data: 'YXVkaW8y', format: 'wav' },
+      ],
+    });
+
+    const audios = requestBody.content.filter((part) => part.type === 'audio_url');
+    assert.deepEqual(audios, [
+      {
+        type: 'audio_url',
+        audio_url: { url: 'data:audio/mp3;base64,YXVkaW8x' },
+        role: 'reference_audio',
+      },
+      {
+        type: 'audio_url',
+        audio_url: { url: 'data:audio/wav;base64,YXVkaW8y' },
+        role: 'reference_audio',
+      },
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('video parameter validation rejects values outside model capabilities', async () => {
+  const runtime = createRuntime({
+    projectModels: [
+      {
+        id: 'doubao-seedance-1-0-lite-i2v-250428',
+        modelId: 'doubao-seedance-1-0-lite-i2v-250428',
+        type: 'video',
+        enabled: true,
+        endpointMode: 'custom',
+        customEndpoint: '/contents/generations/tasks',
+        configured: true,
+      },
+      {
+        id: 'doubao-seedance-2-0-260128',
+        modelId: 'doubao-seedance-2-0-260128',
+        type: 'video',
+        enabled: true,
+        endpointMode: 'category',
+        endpointCategory: 'video',
+        configured: true,
+      },
+    ],
+  });
+  const lite = 'doubao-seedance-1-0-lite-i2v-250428';
+
+  await assert.rejects(submitVideoGeneration({ ...runtime, model: lite, prompt: 'x', duration: 7 }), {
+    code: 'VIDEO_PARAM_UNSUPPORTED',
+  });
+  await assert.rejects(submitVideoGeneration({ ...runtime, model: lite, prompt: 'x', duration: 5, resolution: '1080p' }), {
+    code: 'VIDEO_PARAM_UNSUPPORTED',
+  });
+  await assert.rejects(
+    submitVideoGeneration({
+      ...runtime,
+      model: lite,
+      prompt: 'x',
+      duration: 5,
+      first_frame: 'data:image/png;base64,YWJj',
+    }),
+    { code: 'VIDEO_PARAM_UNSUPPORTED' },
+  );
+  await assert.rejects(
+    submitVideoGeneration({ ...runtime, model: 'doubao-seedance-2-0-260128', prompt: 'x', duration: 16 }),
+    { code: 'VIDEO_PARAM_UNSUPPORTED' },
+  );
+  await assert.rejects(
+    submitVideoGeneration({
+      ...runtime,
+      model: 'doubao-seedance-2-0-260128',
+      prompt: 'x',
+      duration: 8,
+      last_frame: 'data:image/png;base64,ZGVm',
+    }),
+    { code: 'VIDEO_PARAM_INVALID' },
+  );
+  await assert.rejects(
+    submitVideoGeneration({
+      ...runtime,
+      model: 'doubao-seedance-2-0-260128',
+      prompt: 'x',
+      duration: 8,
+      input_audios: ['a', 'b', 'c', 'd'],
+    }),
+    { code: 'VIDEO_PARAM_UNSUPPORTED' },
+  );
+  await assert.rejects(
+    submitVideoGeneration({
+      ...runtime,
+      model: lite,
+      prompt: 'x',
+      duration: 5,
+      input_audio: 'data:audio/mpeg;base64,YWJj',
+    }),
+    { code: 'VIDEO_PARAM_UNSUPPORTED' },
+  );
+});
+
+test('aborting a running Ark task asks the provider to cancel it', async (t) => {
+  const controller = new AbortController();
+  const requests = [];
+
+  t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
+    requests.push(`${options.method || 'GET'} ${String(url)}`);
+    if ((options.method || 'GET') === 'POST') {
+      controller.abort();
+      return Response.json({ id: 'task-abort' });
+    }
+    return Response.json({ status: 'processing' });
+  });
+
+  const runtime = createRuntime({ persistGeneratedOutputs: false });
+  await assert.rejects(
+    executeVideoGeneration(
+      { model: 'doubao-seedance-2-0-260128', prompt: 'aborted video', duration: 5 },
+      { ...runtime, abortSignal: controller.signal },
+    ),
+    /工作流已手动停止|abort/i,
+  );
+
+  assert.ok(
+    requests.some((request) =>
+      request.startsWith(
+        'DELETE https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks/task-abort',
+      ),
+    ),
+  );
+});
+
+test('recognizes Volcengine Ark hosts outside the Beijing region', async () => {
+  const originalFetch = globalThis.fetch;
+  let requestUrl = '';
+  globalThis.fetch = async (url) => {
+    requestUrl = String(url);
+    return Response.json({ id: 'cgt-region' });
+  };
+
+  try {
+    await submitVideoGeneration({
+      ...createRuntime({ baseUrl: 'https://ark.cn-shanghai.volces.com/api/v3' }),
+      model: 'doubao-seedance-2-0-260128',
+      prompt: 'regional ark host',
+      duration: 5,
+    });
+    assert.equal(requestUrl, 'https://ark.cn-shanghai.volces.com/api/v3/contents/generations/tasks');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('covers Seedance 2.0 fast and 2.5 variants with their own resolution sets', async () => {
+  const originalFetch = globalThis.fetch;
+  const requestedBodies = [];
+  const runtime = createRuntime({
+    projectModels: [
+      {
+        id: 'doubao-seedance-2-0-fast-260128',
+        modelId: 'doubao-seedance-2-0-fast-260128',
+        type: 'video',
+        enabled: true,
+        endpointMode: 'category',
+        endpointCategory: 'video',
+        configured: true,
+      },
+      {
+        id: 'doubao-seedance-2-5-260101',
+        modelId: 'doubao-seedance-2-5-260101',
+        type: 'video',
+        enabled: true,
+        endpointMode: 'category',
+        endpointCategory: 'video',
+        configured: true,
+      },
+      {
+        id: 'doubao-seedance-2-5-flash-260101',
+        modelId: 'doubao-seedance-2-5-flash-260101',
+        type: 'video',
+        enabled: true,
+        endpointMode: 'category',
+        endpointCategory: 'video',
+        configured: true,
+      },
+    ],
+  });
+
+  globalThis.fetch = async (_url, options = {}) => {
+    requestedBodies.push(JSON.parse(String(options.body)));
+    return Response.json({ id: 'cgt-variants' });
+  };
+
+  try {
+    await submitVideoGeneration({
+      ...runtime,
+      model: 'doubao-seedance-2-0-fast-260128',
+      prompt: 'fast variant',
+      duration: 5,
+      resolution: '720p',
+    });
+    assert.equal(requestedBodies[0].resolution, '720p');
+    await assert.rejects(
+      submitVideoGeneration({
+        ...runtime,
+        model: 'doubao-seedance-2-0-fast-260128',
+        prompt: 'fast variant',
+        duration: 5,
+        resolution: '1080p',
+      }),
+      { code: 'VIDEO_PARAM_UNSUPPORTED' },
+    );
+
+    await submitVideoGeneration({
+      ...runtime,
+      model: 'doubao-seedance-2-5-260101',
+      prompt: 'newer variant',
+      duration: 30,
+      resolution: '4k',
+      generate_audio: true,
+    });
+    assert.equal(requestedBodies[1].resolution, '4k');
+    assert.equal(requestedBodies[1].duration, 30);
+    assert.equal(requestedBodies[1].generate_audio, true);
+
+    await assert.rejects(
+      submitVideoGeneration({
+        ...runtime,
+        model: 'doubao-seedance-2-5-flash-260101',
+        prompt: 'flash variant',
+        duration: 5,
+        resolution: '1080p',
+      }),
+      { code: 'VIDEO_PARAM_UNSUPPORTED' },
+    );
+    await assert.rejects(
+      submitVideoGeneration({
+        ...runtime,
+        model: 'doubao-seedance-2-5-260101',
+        prompt: 'too long',
+        duration: 31,
+      }),
+      { code: 'VIDEO_PARAM_UNSUPPORTED' },
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('first and last frames cannot be mixed with reference media for Seedance', async () => {
+  const runtime = createRuntime();
+  await assert.rejects(
+    submitVideoGeneration({
+      ...runtime,
+      model: 'doubao-seedance-2-0-260128',
+      prompt: 'mixed scenarios',
+      duration: 5,
+      first_frame: 'data:image/png;base64,YWJj',
+      image_urls: ['data:image/png;base64,ZGVm'],
+    }),
+    { code: 'VIDEO_PARAM_INVALID' },
+  );
+  await assert.rejects(
+    submitVideoGeneration({
+      ...runtime,
+      model: 'doubao-seedance-2-0-260128',
+      prompt: 'mixed scenarios',
+      duration: 5,
+      first_frame: 'data:image/png;base64,YWJj',
+      input_audios: [{ data: 'YXVkaW8=', format: 'mp3' }],
+    }),
+    { code: 'VIDEO_PARAM_INVALID' },
+  );
+});
+
+test('enforces per-variant reference image limits', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ id: 'cgt-image-limit' });
+  const images = Array.from({ length: 10 }, (_, index) => `data:image/png;base64,YWJj${index}`);
+  const runtime = createRuntime({
+    projectModels: [
+      {
+        id: 'doubao-seedance-2-5-260101',
+        modelId: 'doubao-seedance-2-5-260101',
+        type: 'video',
+        enabled: true,
+        endpointMode: 'category',
+        endpointCategory: 'video',
+        configured: true,
+      },
+      {
+        id: 'doubao-seedance-2-0-260128',
+        modelId: 'doubao-seedance-2-0-260128',
+        type: 'video',
+        enabled: true,
+        endpointMode: 'category',
+        endpointCategory: 'video',
+        configured: true,
+      },
+    ],
+  });
+
+  try {
+    await submitVideoGeneration({
+      ...runtime,
+      model: 'doubao-seedance-2-5-260101',
+      prompt: 'many references',
+      duration: 5,
+      image_urls: images,
+    });
+    await assert.rejects(
+      submitVideoGeneration({
+        ...runtime,
+        model: 'doubao-seedance-2-0-260128',
+        prompt: 'too many references',
+        duration: 5,
+        image_urls: images,
+      }),
+      { code: 'VIDEO_PARAM_UNSUPPORTED' },
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('video download explains network causes and retries transient resets once', async (t) => {
+  let downloadAttempts = 0;
+  t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
+    if ((options.method || 'GET') === 'POST') {
+      return Response.json({ video_url: 'https://93.184.216.34/video.mp4' });
+    }
+    downloadAttempts += 1;
+    const error = new TypeError('fetch failed');
+    (error as { cause?: unknown }).cause = { code: 'UND_ERR_SOCKET', message: 'other side closed' };
+    throw error;
+  });
+
+  const runtime = createRuntime({ baseUrl: 'https://93.184.216.34/v1', persistGeneratedOutputs: false });
+  await assert.rejects(
+    executeVideoGeneration({ model: 'doubao-seedance-2-0-260128', prompt: 'download retry' }, runtime),
+    /UND_ERR_SOCKET/,
+  );
+  assert.equal(downloadAttempts, 2);
 });

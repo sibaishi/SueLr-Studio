@@ -112,6 +112,13 @@ export function useSettingsPanelController({
     [updateProviderConfig],
   );
 
+  const setProviderVideoEndpoint = useCallback(
+    (value: string) => {
+      updateProviderConfig({ videoEndpoint: value || DEFAULT_PROVIDER_CONFIG.videoEndpoint });
+    },
+    [updateProviderConfig],
+  );
+
   const setProviderCustomHeaderName = useCallback(
     (value: string) => {
       updateProviderConfig({ customHeaderName: value });
@@ -186,6 +193,7 @@ export function useSettingsPanelController({
     setProviderCustomPrefix,
     setProviderImageTimeoutMs,
     setProviderModelsEndpoint,
+    setProviderVideoEndpoint,
     testConnectionAndSyncModels,
     updateProjectModels,
   };

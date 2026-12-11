@@ -409,7 +409,7 @@ Cross-runtime contracts remain independently typed at each runtime boundary. Beh
   - capability-routed chat, image, video, and Midjourney execution
   - 音频项目模型使用 `audio` 类型和端点分类，分类默认路由至 `/v1/audio/speech`，自定义路径沿用模型路由。AI 节点的音频模式发送兼容的语音合成请求，校验 MP3 后交给现有 IO 节点持久化。
   - 视频服务以供应商请求 URL 解析相对结果地址，通过远程下载校验重定向和媒体内容，再向工作流返回视频数据。
-  - AI 能力节点将图像输出档位保存为 `imageResolution`，旧节点读取 `resolution` 时只接受有效的图像档位。视频能力接口忽略旧请求中的 `resolution`，视频适配器提交上游任务时省略该字段。
+  - AI 能力节点将图像输出档位保存为 `imageResolution`，旧节点读取 `resolution` 时只接受有效的图像档位。`src/shared/workflow/image-capabilities.ts` 负责按模型收敛档位：默认最高 4K，Nano Banana 3 / Gemini 3 图像模型额外提供 8K；后端 `ALLOWED_IMAGE_RESOLUTION` 同步接受 `8k`。视频能力接口仍忽略旧请求中的 `resolution`；视频分辨率使用节点字段 `videoResolution`，仅在所选模型支持时写入上游任务。
 - `backend/src/engine/nodes/cleanModelText.ts`
   - model-output cleanup used by the maintained execution chain
 - `backend/src/engine/helpers/imageGeneration.ts`
@@ -428,6 +428,14 @@ Cross-runtime contracts remain independently typed at each runtime boundary. Beh
   - per-model `nativeWebSearch` routes chat requests to Responses API with `web_search`, converting replies and citations to the shared chat completion contract. Workflow chat also requires the node’s `enableWebSearch` flag and rejects a search request when the selected model has search disabled
 - `backend/src/platform/ai/video-service.ts`
   - upstream video request handling; synchronous or downloaded video results are materialized under `files/generated/videos/`
+  - 视频参数以 `src/shared/workflow/video-capabilities.ts` 为唯一能力来源，数据对照方舟「创建视频生成任务」文档：前端据此收敛时长、比例、分辨率选项，后端校验时长、分辨率、水印、生成音频、参考图/视频/音频数量。方舟接口不提供 `seed` 与 `camera_fixed`，请求体不再发送这两个字段。首帧与尾帧使用 `first_frame` / `last_frame` content 角色；单图默认首帧（不写 role），多图写 `reference_image`。首帧、首尾帧与全模态参考三种场景互斥，同时出现参考素材时提交阶段报错。
+  - 存在显式素材时优先按素材列表构建 content 并保留角色，`messages` 只在没有显式素材时作为回退，避免工作流路径丢失参考图角色。异步轮询最长等待 20 分钟，单次视频下载超时 60 秒、上限 150 MB。
+  - 远程下载返回 `{ buffer, mimeType }`，持久化路径直接写入 `files/generated/videos/`，只有非持久化的工作流输出才转换成 data URL。AI 节点按连接顺序收集最多 30 张图片、10 段参考视频和 10 段参考音频，再按所选模型的上限校验：2.5 为 30/10/10、2.5-flash 为 10/5/5、2.0 系列为 9/3/3，1.0 只接受单张首帧。
+  - 用户手动停止且任务仍在轮询时，`executeVideoGeneration` 会向 Ark 任务端点发送 `DELETE .../tasks/{id}`（5 秒超时、尽力而为），供应商不支持取消时保持原有“任务可能继续运行”的行为。
+  - Ark 运行时按 Base URL 识别，不再只认北京域名：`volces.com` 下任意区域、`ark.` 前缀主机，以及显式包含 `/contents/generations/tasks` 的地址都走内容任务协议。非 Ark 域名可在连接的「Provider 适配 → 视频接口」中填写异步任务路径；默认回退仍是 `/v1/video/generations`。
+  - Seedance 版本由模型 ID 解析（`2.5` / `2.0` / `1.0`），能力值对照官方文档：2.5 与 2.5-flash 时长 4–30 秒或自动，2.5 分辨率 480P/720P/1080P/4K、flash 仅 480P/720P；2.0 系列时长 4–15 秒或自动，2.0 分辨率 480P/720P/1080P/4K、fast/mini 仅 480P/720P；1.0 保留 5/10 秒兼容值。2.5 的首帧/首尾帧任务在引擎侧强制 `ratio=adaptive`。新增变体只需扩展能力表的版本分支。`resolveSeedanceVersion` 同时兼容第三方中转别名（`seedance2.5（满血版）`、`seedance 2.5` 等点号/空格写法），避免把 2.5 误判为 2.0 而只给出 4–15 秒。
+- `src/shared/workflow/video-capabilities.ts`
+  - 视频模型能力表与 `supportsVideoDuration` / `supportsVideoRatio` / `supportsVideoResolution` 查询函数，同时被画布参数面板和后端执行器引用；`resolveSeedanceVersion` 负责把模型 ID 归到 1.0/2.0/2.5 分支。
 - `backend/src/platform/http/proxy-aware-fetch.ts`
   - shared fetch wrapper with proxy awareness; supports app-level outbound proxy settings, environment proxy variables, and Windows system proxy fallback
 - `backend/src/platform/http/fetch-error.ts`

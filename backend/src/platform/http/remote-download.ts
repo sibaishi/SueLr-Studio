@@ -3,12 +3,21 @@ import { assertSafeRemoteDownloadUrl } from '../security/network-guards.ts';
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 5;
 
-export async function fetchRemoteDownload(source: string, fieldName: string, signal: AbortSignal): Promise<Response> {
+export async function fetchRemoteDownload(
+  source: string,
+  fieldName: string,
+  signal: AbortSignal,
+  headers?: Record<string, string>,
+): Promise<Response> {
   let url = new URL(source);
   for (let redirects = 0; ; redirects += 1) {
     signal.throwIfAborted();
     await assertSafeRemoteDownloadUrl(url, fieldName);
-    const response = await fetch(url.href, { signal, redirect: 'manual' });
+    const response = await fetch(url.href, {
+      signal,
+      redirect: 'manual',
+      ...(headers ? { headers } : {}),
+    });
     const location = response.headers.get('location');
     if (!REDIRECT_STATUSES.has(response.status) || !location) return response;
 

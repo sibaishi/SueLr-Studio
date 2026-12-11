@@ -39,6 +39,7 @@ export type SettingsActions = {
   setProviderCustomPrefix: (value: string) => void;
   setProviderImageTimeoutMs: (value: string) => void;
   setProviderModelsEndpoint: (value: string) => void;
+  setProviderVideoEndpoint: (value: string) => void;
   setSelectedImports: (value: string[]) => void;
   setStoragePathDraft: (value: string) => void;
   clearClientDownloadDirectory: () => Promise<void>;

@@ -79,7 +79,7 @@ const PROMPT_SQUARE_REGEX = /(方图|方形|头像|正方形|square|avatar)/i;
 
 const ALLOWED_QUALITY = new Set(['low', 'medium', 'high', 'auto']);
 const ALLOWED_FORMAT = new Set(['png', 'jpeg', 'webp']);
-const ALLOWED_IMAGE_RESOLUTION = new Set(['auto', '512px', '1k', '2k', '4k']);
+const ALLOWED_IMAGE_RESOLUTION = new Set(['auto', '512px', '1k', '2k', '4k', '8k']);
 
 const REMOTE_IMAGE_DOWNLOAD_TIMEOUT_MS = 60_000;
 const REMOTE_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
@@ -362,7 +362,7 @@ export function normalizeImageGenerationRequest(request: ImageGenerationRequest 
   if (!prompt) throw new Error('缺少提示词 prompt');
   if (quality && !ALLOWED_QUALITY.has(quality)) throw new Error('quality 仅支持 low、medium、high、auto');
   if ((request.resolution || request.outputResolution || request.output_resolution) && !resolution) {
-    throw new Error('resolution 仅支持 auto、512px、1k、2k、4k');
+    throw new Error('resolution 仅支持 auto、512px、1k、2k、4k、8k');
   }
   if (outputFormat && !ALLOWED_FORMAT.has(outputFormat)) throw new Error('output_format 仅支持 png、jpeg、webp');
   if (n === null || n <= 0) throw new Error('n 必须是正整数');

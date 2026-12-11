@@ -558,6 +558,47 @@ test('generateImages sends configured non-Gemini resolution through base model b
   }
 });
 
+test('generateImages supports 8k output for Nano Banana 3', async () => {
+  const originalFetch = globalThis.fetch;
+  let requestBody = null;
+
+  globalThis.fetch = async (_url, options = {}) => {
+    requestBody = JSON.parse(String(options.body));
+    return new Response(JSON.stringify({ data: [{ b64_json: 'YWJj' }] }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  };
+
+  try {
+    const result = await generateImages(
+      {
+        model: 'nano-banana-3',
+        prompt: 'draw a mountain at 8k detail',
+        resolution: '8k',
+      },
+      createRuntimeConfig({
+        projectModels: [
+          {
+            id: 'nano-banana-3',
+            modelId: 'nano-banana-3',
+            type: 'image',
+            enabled: true,
+            endpointMode: 'category',
+            endpointCategory: 'image',
+          },
+        ],
+      }),
+    );
+
+    assertGeneratedPngOutput(result);
+    assert.equal(result.request.resolution, '8k');
+    assert.equal(requestBody.resolution, '8k');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('generateImages sends unlisted resolution through base model body', async () => {
   const originalFetch = globalThis.fetch;
   const requestBodies = [];

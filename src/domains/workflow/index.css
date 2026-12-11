@@ -1392,6 +1392,45 @@
   font-size: 11px;
 }
 
+.workflow-results__video-download {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--ui-panel-media-bg);
+  color: var(--ui-panel-media-fg);
+  transition: background 160ms ease;
+}
+
+.workflow-results__video-download:hover {
+  background: var(--ui-panel-media-bg-hover, var(--glass-bg-hover));
+}
+
+.workflow-results__video-meta {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-1);
+  max-width: calc(100% - 64px);
+  pointer-events: none;
+}
+
+.workflow-results__video-meta-chip {
+  border-radius: var(--ui-radius-pill);
+  padding: 2px 8px;
+  background: var(--ui-panel-media-bg);
+  color: var(--ui-panel-media-fg);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
 .workflow-results__log-toolbar {
   display: flex;
   align-items: center;
@@ -2229,6 +2268,12 @@ input[type="range"]::-moz-range-thumb {
   gap: var(--ui-space-1);
   max-width: calc(100% - 16px);
   margin: 0 var(--ui-space-2) var(--ui-space-2);
+}
+.workflow-video-param-hint {
+  margin: var(--ui-space-1) 0 0;
+  color: var(--t-text2);
+  font-size: 11px;
+  line-height: 1.5;
 }
 .workflow-panel-popover-root {
   position: relative;

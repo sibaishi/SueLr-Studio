@@ -3,6 +3,7 @@ import type { GeneratedOutputFile } from '@/domains/workflow/lib/api/files';
 import { getNodeDef } from '@/domains/workflow/lib/constants';
 import { formatDurationSeconds } from '@/domains/workflow/lib/executionFormat';
 import type { ExecutionLogEntry } from '@/domains/workflow/lib/store/types';
+import type { GenerationRecord } from '@/shared/types/generation';
 import { StatusBadge, StatusNotice } from '@/ui/FeedbackPrimitives';
 import { MediaPlayer } from '@/ui/MediaPlayer';
 import { PanelButton, PanelEmptyState, PanelHeader, PanelSurface, PanelTabs } from '@/ui/PanelPrimitives';
@@ -10,6 +11,7 @@ import {
   CaretDown,
   Clipboard,
   Clock,
+  DownloadSimple,
   FileText,
   Image,
   PlayCircle,
@@ -180,6 +182,7 @@ export function ResultsList({
                 outputLabels={item.outputLabels}
                 onPreviewImage={onPreviewImage}
                 onBackfillText={onBackfillText}
+                generation={item.generation}
               />
               <ResultGenerationDetails
                 record={item.generation}
@@ -204,11 +207,13 @@ export function AiOutputGroup({
   outputLabels,
   onPreviewImage,
   onBackfillText,
+  generation,
 }: {
   outputs: Record<string, unknown>;
   outputLabels: Record<string, string>;
   onPreviewImage: (src: string) => void;
   onBackfillText?: (text: string) => void;
+  generation?: GenerationRecord | null;
 }) {
   const savedFiles = Array.isArray(outputs.savedFiles) ? outputs.savedFiles : [];
   const entries = Object.entries(outputs)
@@ -249,7 +254,14 @@ export function AiOutputGroup({
   if (entries.length === 0) return <TextResult text="" />;
 
   if (entries.length === 1) {
-    return <AiOutputValue value={entries[0][1]} onPreviewImage={onPreviewImage} onBackfillText={onBackfillText} />;
+    return (
+      <AiOutputValue
+        value={entries[0][1]}
+        onPreviewImage={onPreviewImage}
+        onBackfillText={onBackfillText}
+        generation={generation}
+      />
+    );
   }
 
   return (
@@ -257,7 +269,12 @@ export function AiOutputGroup({
       {entries.map(([key, value]) => (
         <div key={key}>
           <div className="workflow-results__group-label">{outputLabels[key] || key}</div>
-          <AiOutputValue value={value} onPreviewImage={onPreviewImage} onBackfillText={onBackfillText} />
+          <AiOutputValue
+            value={value}
+            onPreviewImage={onPreviewImage}
+            onBackfillText={onBackfillText}
+            generation={generation}
+          />
         </div>
       ))}
     </div>
@@ -268,10 +285,12 @@ function AiOutputValue({
   value,
   onPreviewImage,
   onBackfillText,
+  generation,
 }: {
   value: unknown;
   onPreviewImage: (src: string) => void;
   onBackfillText?: (text: string) => void;
+  generation?: GenerationRecord | null;
 }) {
   if (isGeneratedOutputValue(value)) {
     if (value.type === 'image')
@@ -284,7 +303,7 @@ function AiOutputValue({
           onPreviewImage={onPreviewImage}
         />
       );
-    if (value.type === 'video') return <VideoResult src={value.url} />;
+    if (value.type === 'video') return <VideoResult src={value.url} record={generation} />;
     if (value.type === 'audio') return <MediaPlayer kind="audio" src={value.url} className="w-full" />;
     if (isPreviewableTextOutput(value)) {
       return <TextFileResult url={value.url} name={value.name || value.url} onBackfillText={onBackfillText} />;
@@ -298,7 +317,7 @@ function AiOutputValue({
 
   if (typeof value === 'string') {
     if (isRenderableOutputImageUrl(value)) return <ImageResult src={value} onPreviewImage={onPreviewImage} />;
-    if (isRenderableOutputVideoUrl(value)) return <VideoResult src={value} />;
+    if (isRenderableOutputVideoUrl(value)) return <VideoResult src={value} record={generation} />;
     if (isRenderableOutputAudioUrl(value)) return <MediaPlayer kind="audio" src={value} className="w-full" />;
     return <TextResult text={value} />;
   }
@@ -319,7 +338,7 @@ function AiOutputValue({
       return (
         <div className="space-y-2">
           {values.map((src) => (
-            <VideoResult key={src} src={src} compact />
+            <VideoResult key={src} src={src} compact record={generation} />
           ))}
         </div>
       );
@@ -396,7 +415,22 @@ function isRenderableOutputImageUrl(value: string) {
   return isLocalOrInlineMediaUrl(value) && isImageUrl(value);
 }
 
-function VideoResult({ src, compact = false }: { src: string; compact?: boolean }) {
+function VideoResult({
+  src,
+  compact = false,
+  record = null,
+}: {
+  src: string;
+  compact?: boolean;
+  record?: GenerationRecord | null;
+}) {
+  const meta: string[] = [];
+  const duration = record?.parameters.duration;
+  if (typeof duration === 'number' && Number.isFinite(duration) && duration > 0) meta.push(`${duration} 秒`);
+  const ratio = record?.parameters.ratio;
+  if (typeof ratio === 'string' && ratio !== 'auto') meta.push(ratio);
+  const resolution = record?.parameters.videoResolution;
+  if (typeof resolution === 'string' && resolution !== 'auto') meta.push(resolution.toUpperCase());
   return (
     <div className={`workflow-results__video ${compact ? 'workflow-results__video--compact' : ''}`}>
       <MediaPlayer kind="video" src={src} className="h-full w-full rounded-[inherit] object-cover" />
@@ -404,6 +438,18 @@ function VideoResult({ src, compact = false }: { src: string; compact?: boolean 
         <VideoCamera size={12} />
         视频输出
       </div>
+      {meta.length > 0 && (
+        <div className="workflow-results__video-meta">
+          {meta.map((item) => (
+            <span key={item} className="workflow-results__video-meta-chip">
+              {item}
+            </span>
+          ))}
+        </div>
+      )}
+      <a className="workflow-results__video-download" href={src} download title="下载视频" aria-label="下载视频">
+        <DownloadSimple size={14} />
+      </a>
     </div>
   );
 }

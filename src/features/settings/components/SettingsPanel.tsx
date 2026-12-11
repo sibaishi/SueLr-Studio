@@ -90,6 +90,7 @@ export function SettingsPanel({
     setProviderCustomPrefix,
     setProviderImageTimeoutMs,
     setProviderModelsEndpoint,
+    setProviderVideoEndpoint,
     testConnectionAndSyncModels,
     updateProjectModels,
   } = useSettingsPanelController({
@@ -597,6 +598,7 @@ export function SettingsPanel({
     setProviderCustomPrefix,
     setProviderImageTimeoutMs,
     setProviderModelsEndpoint,
+    setProviderVideoEndpoint,
     setSelectedImports,
     setStoragePathDraft,
     setThemeMode,

@@ -1,7 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ProviderError } from '../../app/errors/index.ts';
+import {
+  isSeedanceModel,
+  resolveVideoModelCapabilities,
+  resolveSeedanceVersion,
+  supportsVideoDuration,
+  supportsVideoResolution,
+  VIDEO_RESOLUTION_VALUES,
+} from '../../../../src/shared/workflow/video-capabilities.ts';
+import { ProviderError, ValidationError } from '../../app/errors/index.ts';
 import { resolveModelRuntime } from '../../engine/helpers/apiConfig.ts';
 import { fileToBase64 } from '../../engine/helpers/fileHelper.ts';
 import { createLogger } from '../logging/logger.ts';
@@ -12,8 +20,8 @@ import { fetchRemoteDownload, readDownloadBuffer } from '../http/remote-download
 import { getScopedStoragePaths } from '../storage/index.ts';
 import { waitForAsyncTask } from './async-task-runner.ts';
 
-const REMOTE_VIDEO_DOWNLOAD_TIMEOUT_MS = 30_000;
-const REMOTE_VIDEO_MAX_BYTES = 50 * 1024 * 1024;
+const REMOTE_VIDEO_DOWNLOAD_TIMEOUT_MS = 60_000;
+const REMOTE_VIDEO_MAX_BYTES = 150 * 1024 * 1024;
 const ARK_VIDEO_TASKS_ENDPOINT = '/contents/generations/tasks';
 const logger = createLogger({ module: 'video-service' });
 
@@ -58,12 +66,17 @@ interface VideoGenerationRequest extends JsonRecord {
   prompt?: unknown;
   duration?: unknown;
   aspect_ratio?: string;
+  resolution?: unknown;
+  watermark?: unknown;
+  generate_audio?: unknown;
   image_url?: unknown;
   image_urls?: unknown[];
   video_url?: unknown;
   video_urls?: unknown[];
   input_audio?: unknown;
   input_audios?: unknown[];
+  first_frame?: unknown;
+  last_frame?: unknown;
   messages?: VideoMessage[];
 }
 
@@ -89,6 +102,8 @@ interface VideoGenerationPayload {
   images: string[];
   videos: string[];
   audios: Array<{ data: string; format: string }>;
+  firstFrame?: string;
+  lastFrame?: string;
 }
 
 type VideoTask =
@@ -150,17 +165,43 @@ function summarizeMediaList(value: MediaInput): JsonRecord[] {
     .filter((item): item is JsonRecord => Boolean(item));
 }
 
-function normalizeDuration(value: unknown): number | undefined {
+function normalizeDuration(value: unknown, model: string): number | undefined {
   if (value === undefined || value === null || value === '') return undefined;
   const duration = Number(value);
   if (!Number.isFinite(duration) || !Number.isInteger(duration)) {
-    throw new Error('视频时长 duration 必须为 -1 或 4 到 15 的整数秒');
+    throw new ProviderError('VIDEO_PARAM_INVALID', '视频时长 duration 必须为整数秒');
   }
-  if (duration === -1) return duration;
-  if (duration < 4 || duration > 15) {
-    throw new Error('视频时长 duration 必须为 -1 或 4 到 15 的整数秒');
+  if (!supportsVideoDuration(model, duration)) {
+    const capabilities = resolveVideoModelCapabilities(model);
+    const supported = capabilities.durations
+      ? capabilities.durations.join(' / ')
+      : `4 到 ${capabilities.durationMax}`;
+    throw new ProviderError(
+      'VIDEO_PARAM_UNSUPPORTED',
+      `当前模型不支持 ${duration} 秒的视频时长（支持 ${supported}${capabilities.allowAutoDuration ? ' 或自动' : ''}）`,
+    );
   }
   return duration;
+}
+
+function normalizeVideoResolution(value: unknown, model: string): string | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  const resolution = String(value).trim().toLowerCase();
+  if (resolution === 'auto') return undefined;
+  if (
+    !(VIDEO_RESOLUTION_VALUES as readonly string[]).includes(resolution) ||
+    !supportsVideoResolution(model, resolution)
+  ) {
+    throw new ProviderError('VIDEO_PARAM_UNSUPPORTED', `当前模型不支持分辨率 ${resolution}`);
+  }
+  return resolution;
+}
+
+function normalizeOptionalBoolean(value: unknown, label: string): boolean | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (value === true || value === 'true') return true;
+  if (value === false || value === 'false') return false;
+  throw new ProviderError('VIDEO_PARAM_INVALID', `${label}必须是布尔值`);
 }
 
 function toInputAudioPart(base64: string): { type: 'input_audio'; input_audio: { data: string; format: string } } {
@@ -170,9 +211,16 @@ function toInputAudioPart(base64: string): { type: 'input_audio'; input_audio: {
 }
 
 function isVolcengineArkRuntime(baseUrl: unknown): boolean {
-  return String(baseUrl || '')
-    .toLowerCase()
-    .includes('ark.cn-beijing.volces.com/api/v3');
+  const value = String(baseUrl || '').toLowerCase();
+  if (!value) return false;
+  if (value.includes('/contents/generations/tasks')) return true;
+  if (value.includes('volces.com')) return true;
+  try {
+    const host = new URL(value).hostname;
+    return host.startsWith('ark.') || host.includes('.ark.');
+  } catch {
+    return false;
+  }
 }
 
 function isArkVideoTasksEndpoint(endpoint: unknown): boolean {
@@ -273,13 +321,15 @@ function extractVideoTaskError(data: unknown): string {
   return firstStringByKeys(data, ['error', 'message', 'detail', 'reason']);
 }
 
-function shouldUseReferenceImageRole(model: unknown, imageCount: number): boolean {
-  const normalized = String(model || '').toLowerCase();
-  return imageCount > 1 || normalized.includes('seedance-2-');
+/**
+ * 单图默认作为首帧（不写 role），多图才进入「参考图」场景。
+ * 官方文档：图生视频-首帧的 role 为 first_frame 或不填；参考图必须显式 reference_image。
+ */
+function shouldUseReferenceImageRole(imageCount: number): boolean {
+  return imageCount > 1;
 }
 
 function buildArkVideoContent({
-  model,
   prompt,
   image_url,
   image_urls,
@@ -287,9 +337,21 @@ function buildArkVideoContent({
   video_urls,
   input_audio,
   input_audios,
+  first_frame,
+  last_frame,
   messages,
 }: VideoGenerationRequest): Array<Record<string, unknown>> {
-  if (Array.isArray(messages) && messages.length > 0) {
+  const hasExplicitMedia = Boolean(
+    image_url ||
+      image_urls?.length ||
+      video_url ||
+      video_urls?.length ||
+      input_audio ||
+      input_audios?.length ||
+      first_frame ||
+      last_frame,
+  );
+  if (!hasExplicitMedia && Array.isArray(messages) && messages.length > 0) {
     const content = messages.flatMap((message) => {
       if (Array.isArray(message?.content)) return message.content;
       if (typeof message?.content === 'string' && message.content.trim()) {
@@ -304,8 +366,15 @@ function buildArkVideoContent({
   const text = normalizeTextInput(prompt);
   if (text) content.push({ type: 'text', text });
 
+  if (first_frame) {
+    content.push({ type: 'image_url', image_url: { url: first_frame }, role: 'first_frame' });
+  }
+  if (last_frame) {
+    content.push({ type: 'image_url', image_url: { url: last_frame }, role: 'last_frame' });
+  }
+
   const images = normalizeMediaArray(image_urls?.length ? image_urls : image_url);
-  const imageRole = shouldUseReferenceImageRole(model, images.length) ? 'reference_image' : '';
+  const imageRole = shouldUseReferenceImageRole(images.length) ? 'reference_image' : '';
   for (const image of images) {
     content.push({
       type: 'image_url',
@@ -344,6 +413,23 @@ async function buildVideoGenerationPayload(
     parts.push({ type: 'text', text: prompt });
   }
 
+  let firstFrame: string | undefined;
+  if (inputs.first_frame) {
+    const base64 = await fileToBase64(inputs.first_frame, { scope });
+    if (base64) {
+      firstFrame = base64;
+      parts.push({ type: 'image_url', image_url: { url: base64 } });
+    }
+  }
+  let lastFrame: string | undefined;
+  if (inputs.last_frame) {
+    const base64 = await fileToBase64(inputs.last_frame, { scope });
+    if (base64) {
+      lastFrame = base64;
+      parts.push({ type: 'image_url', image_url: { url: base64 } });
+    }
+  }
+
   const images: string[] = [];
   for (const imageUrl of normalizeMediaArray(inputs.reference || inputs.image_url || inputs.image_urls)) {
     const base64 = await fileToBase64(imageUrl, { scope });
@@ -371,7 +457,7 @@ async function buildVideoGenerationPayload(
 
   sendProgress?.(`已整理输入素材: 图片 ${images.length}，视频 ${videos.length}，音频 ${audios.length}`);
 
-  return { parts, images, videos, audios };
+  return { parts, images, videos, audios, firstFrame, lastFrame };
 }
 
 function resolveVideoResultUrl(value: string, requestUrl: string): string {
@@ -401,7 +487,14 @@ function resolveVideoResultUrl(value: string, requestUrl: string): string {
   throw new ProviderError('VIDEO_RESULT_INVALID', '视频生成完成，但供应商返回的视频地址无效');
 }
 
-function toVideoDataUrl(buffer: Buffer, contentType?: string): string {
+interface VideoFilePayload {
+  buffer: Buffer;
+  mimeType: string;
+}
+
+type VideoPayload = { dataUrl: string } | VideoFilePayload;
+
+function inspectVideoBuffer(buffer: Buffer, contentType?: string): VideoFilePayload {
   const boxType = buffer.toString('ascii', 4, 8);
   const detectedType = buffer.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))
     ? 'video/webm'
@@ -417,42 +510,126 @@ function toVideoDataUrl(buffer: Buffer, contentType?: string): string {
     detectedType === 'video/mp4' && (contentType === 'video/quicktime' || contentType === 'video/x-m4v')
       ? contentType
       : detectedType;
-  return `data:${mimeType};base64,${buffer.toString('base64')}`;
+  return { buffer, mimeType };
 }
 
-async function downloadRemoteVideo(url: string, signal?: AbortSignal): Promise<string> {
-  const timeout = AbortSignal.timeout(REMOTE_VIDEO_DOWNLOAD_TIMEOUT_MS);
-  try {
-    const response = await fetchRemoteDownload(
-      url,
-      '视频下载地址',
-      signal ? AbortSignal.any([signal, timeout]) : timeout,
-    );
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new ProviderError('VIDEO_DOWNLOAD_FAILED', `视频生成完成，但下载失败（HTTP ${response.status}）`, { upstreamStatus: response.status });
-    }
+function toVideoDataUrl(buffer: Buffer, contentType?: string): string {
+  const payload = inspectVideoBuffer(buffer, contentType);
+  return `data:${payload.mimeType};base64,${payload.buffer.toString('base64')}`;
+}
 
-    const contentType = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
-    const buffer = await readDownloadBuffer(response, REMOTE_VIDEO_MAX_BYTES, '视频文件超过大小限制');
-    return toVideoDataUrl(buffer, contentType);
-  } catch (error) {
-    signal?.throwIfAborted();
-    if (error instanceof ProviderError) throw error;
-    throw new ProviderError('VIDEO_DOWNLOAD_FAILED', '视频生成完成，但下载失败，请检查文件大小或供应商连接');
+function describeVideoDownloadError(error: unknown): string {
+  const message = error instanceof Error ? error.message : '';
+  if (message.includes('大小限制')) return '视频文件超过大小限制（150 MB），请降低分辨率或时长';
+  if (error instanceof ValidationError) return `视频下载地址被安全策略拒绝：${message}`;
+  const cause = (error as { cause?: { code?: string } } | null)?.cause;
+  const code = typeof cause?.code === 'string' ? cause.code : '';
+  if (code === 'ENOTFOUND') return '视频文件域名解析失败，请检查网络或 DNS';
+  if (code === 'UND_ERR_SOCKET') return '视频下载连接被上游中断（UND_ERR_SOCKET），请重试';
+  if (code === 'ECONNRESET') return '视频下载连接被重置（ECONNRESET），请重试';
+  if (code === 'ETIMEDOUT' || code === 'UND_ERR_CONNECT_TIMEOUT') return '视频下载连接超时，请检查网络或代理';
+  if (error instanceof Error && error.name === 'TimeoutError') return '视频下载超时（60 秒），请检查网络或文件大小';
+  return '视频生成完成，但下载失败，请检查文件大小或供应商连接';
+}
+
+function isTransientVideoDownloadError(error: unknown): boolean {
+  const cause = (error as { cause?: { code?: string } } | null)?.cause;
+  const code = typeof cause?.code === 'string' ? cause.code : '';
+  return (
+    ['UND_ERR_SOCKET', 'ECONNRESET', 'ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'EPIPE'].includes(code) ||
+    (error instanceof Error && error.name === 'TimeoutError')
+  );
+}
+
+function sanitizeDownloadHost(value: string): string {
+  try {
+    return new URL(value).host;
+  } catch {
+    return 'invalid-url';
   }
+}
+
+async function downloadRemoteVideo(url: string, signal?: AbortSignal): Promise<VideoFilePayload> {
+  const host = sanitizeDownloadHost(url);
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    const timeout = AbortSignal.timeout(REMOTE_VIDEO_DOWNLOAD_TIMEOUT_MS);
+    try {
+      logger.info('video download started', { host, attempt });
+      const response = await fetchRemoteDownload(
+        url,
+        '视频下载地址',
+        signal ? AbortSignal.any([signal, timeout]) : timeout,
+        // 部分中转的 CDN/WAF 会重置没有浏览器标识的请求，第二次改用浏览器 UA 兜底。
+        attempt > 1
+          ? {
+              'User-Agent':
+                'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+              Accept: 'video/*,*/*;q=0.8',
+            }
+          : undefined,
+      );
+      const contentType = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+      logger.info('video download response', {
+        host,
+        attempt,
+        status: response.status,
+        contentType,
+        contentLength: response.headers.get('content-length'),
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new ProviderError('VIDEO_DOWNLOAD_FAILED', `视频生成完成，但下载失败（HTTP ${response.status}）`, { upstreamStatus: response.status });
+      }
+
+      const buffer = await readDownloadBuffer(response, REMOTE_VIDEO_MAX_BYTES, '视频文件超过大小限制');
+      return inspectVideoBuffer(buffer, contentType);
+    } catch (error) {
+      signal?.throwIfAborted();
+      lastError = error;
+      if (error instanceof ProviderError || error instanceof ValidationError) throw error;
+      const cause = (error as { cause?: { code?: string; message?: string } } | null)?.cause;
+      logger.warn('video download failed', {
+        host,
+        attempt,
+        errorName: error instanceof Error ? error.name : typeof error,
+        errorMessage: error instanceof Error ? error.message.slice(0, 200) : '',
+        causeCode: typeof cause?.code === 'string' ? cause.code : '',
+        causeMessage: typeof cause?.message === 'string' ? cause.message.slice(0, 200) : '',
+      });
+      if (attempt === 1 && isTransientVideoDownloadError(error)) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        signal?.throwIfAborted();
+        continue;
+      }
+      break;
+    }
+  }
+  throw new ProviderError('VIDEO_DOWNLOAD_FAILED', describeVideoDownloadError(lastError));
+}
+
+function writeGeneratedVideoFile(buffer: Buffer, mimeType: string, scope?: RequestScope): string {
+  const ext = VIDEO_MIME_EXT[mimeType] || 'mp4';
+  const fileName = `videos/${randomUUID()}.${ext}`;
+  const filePath = path.join(getScopedStoragePaths(scope).generatedDir, fileName);
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, buffer);
+  return `/api/outputs/${fileName}`;
 }
 
 function saveGeneratedVideoDataUrl(value: unknown, scope?: RequestScope): string | null {
   const match = String(value || '').match(/^data:([^;]+);base64,([a-zA-Z0-9+/=\s]+)$/);
   if (!match) return null;
-  const mimeType = match[1].toLowerCase();
-  const ext = VIDEO_MIME_EXT[mimeType] || 'mp4';
-  const fileName = `videos/${randomUUID()}.${ext}`;
-  const filePath = path.join(getScopedStoragePaths(scope).generatedDir, fileName);
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, Buffer.from(match[2], 'base64'));
-  return `/api/outputs/${fileName}`;
+  return writeGeneratedVideoFile(Buffer.from(match[2], 'base64'), match[1].toLowerCase(), scope);
+}
+
+function videoPayloadToDataUrl(payload: VideoPayload): string {
+  return 'dataUrl' in payload ? payload.dataUrl : toVideoDataUrl(payload.buffer, payload.mimeType);
+}
+
+function saveVideoPayload(payload: VideoPayload, scope?: RequestScope): string {
+  if ('dataUrl' in payload) return saveGeneratedVideoDataUrl(payload.dataUrl, scope) || payload.dataUrl;
+  return writeGeneratedVideoFile(payload.buffer, payload.mimeType, scope);
 }
 
 export async function submitVideoGeneration({
@@ -464,12 +641,17 @@ export async function submitVideoGeneration({
   prompt,
   duration,
   aspect_ratio,
+  resolution,
+  watermark,
+  generate_audio,
   image_url,
   image_urls,
   video_url,
   video_urls,
   input_audio,
   input_audios,
+  first_frame,
+  last_frame,
   messages,
   signal,
   sendProgress,
@@ -489,6 +671,8 @@ export async function submitVideoGeneration({
       video_urls?.length ||
       input_audio ||
       input_audios?.length ||
+      first_frame ||
+      last_frame ||
       messages?.length
     )
   ) {
@@ -501,12 +685,71 @@ export async function submitVideoGeneration({
   const resolvedModelId = resolved.model?.modelId || model;
   const endpoint = resolveVideoTasksEndpoint(baseUrl, providerConfig, resolved.endpoint);
   const usesArkVideoTasks = isArkVideoTasksEndpoint(endpoint);
-  const normalizedDuration = normalizeDuration(duration);
+  const capabilities = resolveVideoModelCapabilities(resolvedModelId);
+  const imageInputs = normalizeMediaArray(image_urls?.length ? image_urls : image_url);
+  const videoInputs = normalizeMediaArray(video_urls?.length ? video_urls : video_url);
+  const audioInputs = normalizeMediaArray(input_audios?.length ? input_audios : input_audio);
+
+  if (isSeedanceModel(resolvedModelId)) {
+    if (imageInputs.length > capabilities.maxReferenceImages) {
+      throw new ProviderError(
+        'VIDEO_PARAM_UNSUPPORTED',
+        `当前模型最多接收 ${capabilities.maxReferenceImages} 张图片`,
+      );
+    }
+    if (videoInputs.length > capabilities.maxReferenceVideos) {
+      throw new ProviderError(
+        'VIDEO_PARAM_UNSUPPORTED',
+        `当前模型最多接收 ${capabilities.maxReferenceVideos} 个参考视频`,
+      );
+    }
+    if (audioInputs.length > 0) {
+      if (!capabilities.referenceAudio) {
+        throw new ProviderError('VIDEO_PARAM_UNSUPPORTED', '当前模型不支持参考音频');
+      }
+      if (audioInputs.length > capabilities.referenceAudio.maxCount) {
+        throw new ProviderError(
+          'VIDEO_PARAM_UNSUPPORTED',
+          `参考音频最多 ${capabilities.referenceAudio.maxCount} 段`,
+        );
+      }
+    }
+  }
+  const normalizedDuration = normalizeDuration(duration, resolvedModelId);
+  const normalizedResolution = normalizeVideoResolution(resolution, resolvedModelId);
+  const normalizedWatermark = normalizeOptionalBoolean(watermark, '水印');
+  const normalizedGenerateAudio = normalizeOptionalBoolean(generate_audio, '生成音频');
+
+  if (normalizedWatermark !== undefined && !capabilities.watermark) {
+    throw new ProviderError('VIDEO_PARAM_UNSUPPORTED', '当前模型不支持水印开关');
+  }
+  if (normalizedGenerateAudio !== undefined && !capabilities.generateAudio) {
+    throw new ProviderError('VIDEO_PARAM_UNSUPPORTED', '当前模型不支持生成音频');
+  }
+  if ((first_frame || last_frame) && !capabilities.firstLastFrame) {
+    throw new ProviderError('VIDEO_PARAM_UNSUPPORTED', '当前模型不支持首帧/尾帧');
+  }
+  if (last_frame && !first_frame) {
+    throw new ProviderError('VIDEO_PARAM_INVALID', '使用尾帧时需要同时提供首帧');
+  }
+  // 官方文档：首帧、首尾帧与全模态参考（参考图/视频/音频）三种场景互斥。
+  if ((first_frame || last_frame) && (imageInputs.length > 0 || videoInputs.length > 0 || audioInputs.length > 0)) {
+    throw new ProviderError(
+      'VIDEO_PARAM_INVALID',
+      '首帧/尾帧不能与参考图、参考视频或参考音频同时使用',
+    );
+  }
+
+  const optionalVideoParams = {
+    ...(normalizedResolution ? { resolution: normalizedResolution } : {}),
+    ...(normalizedWatermark !== undefined ? { watermark: normalizedWatermark } : {}),
+    ...(normalizedGenerateAudio !== undefined ? { generate_audio: normalizedGenerateAudio } : {}),
+  };
+
   const body = usesArkVideoTasks
     ? {
         model: resolvedModelId,
         content: buildArkVideoContent({
-          model: resolvedModelId,
           prompt,
           image_url,
           image_urls,
@@ -514,10 +757,13 @@ export async function submitVideoGeneration({
           video_urls,
           input_audio,
           input_audios,
+          first_frame,
+          last_frame,
           messages,
         }),
         ...(normalizedDuration !== undefined ? { duration: normalizedDuration } : {}),
         ...(aspect_ratio && aspect_ratio !== 'auto' ? { ratio: aspect_ratio } : {}),
+        ...optionalVideoParams,
       }
     : {
         model: resolvedModelId,
@@ -530,6 +776,9 @@ export async function submitVideoGeneration({
         ...(video_urls?.length ? { video_urls } : {}),
         ...(input_audio ? { input_audio } : {}),
         ...(input_audios?.length ? { input_audios } : {}),
+        ...(first_frame ? { first_frame } : {}),
+        ...(last_frame ? { last_frame } : {}),
+        ...optionalVideoParams,
         ...(messages?.length ? { messages } : {}),
       };
   sendProgress?.(`调用视频生成接口: ${endpoint}; model=${resolvedModelId}`);
@@ -540,6 +789,11 @@ export async function submitVideoGeneration({
     promptLength: normalizeTextInput(prompt).length,
     duration: normalizedDuration,
     aspectRatio: aspect_ratio || '',
+    resolution: normalizedResolution || '',
+    watermark: normalizedWatermark,
+    generateAudio: normalizedGenerateAudio,
+    firstFrame: summarizeMedia(first_frame),
+    lastFrame: summarizeMedia(last_frame),
     imageUrl: summarizeMedia(image_url),
     imageUrls: summarizeMediaList(image_urls),
     videoUrl: summarizeMedia(video_url),
@@ -633,14 +887,34 @@ async function refreshVideoResultUrl(request: PollVideoTaskRequest) {
 
 export async function recoverVideoResult(request: PollVideoTaskRequest) {
   const url = await refreshVideoResultUrl(request);
-  const videoData = url.startsWith('data:') ? url : await downloadRemoteVideo(url, request.signal);
-  const output = saveGeneratedVideoDataUrl(videoData, request.scope);
-  if (!output) throw new ProviderError('VIDEO_RESULT_INVALID', '视频文件无法保存。');
-  return output;
+  if (url.startsWith('data:')) {
+    const output = saveGeneratedVideoDataUrl(url, request.scope);
+    if (!output) throw new ProviderError('VIDEO_RESULT_INVALID', '视频文件无法保存。');
+    return output;
+  }
+  const payload = await downloadRemoteVideo(url, request.signal);
+  return writeGeneratedVideoFile(payload.buffer, payload.mimeType, request.scope);
 }
 
 export async function pollVideoTask(request: PollVideoTaskRequest): Promise<unknown> {
   return (await fetchVideoTask(request)).data;
+}
+
+/** 用户手动停止后，尽力通知供应商取消仍在排队的任务；失败不影响本地停止。 */
+async function cancelVideoTask(request: PollVideoTaskRequest): Promise<void> {
+  const endpoint = resolveVideoTasksEndpoint(request.baseUrl, request.providerConfig, request.endpoint);
+  if (!isArkVideoTasksEndpoint(endpoint)) return;
+  const adapter = getProviderAdapter();
+  const response = await adapter.rawRequest({
+    apiKey: request.apiKey,
+    providerConfig: request.providerConfig,
+    baseUrl: request.baseUrl,
+    endpoint: `${endpoint}/${encodeURIComponent(request.taskId)}`,
+    method: 'DELETE',
+    signal: AbortSignal.timeout(5_000),
+    errorCode: 'VIDEO_CANCEL_FAILED',
+  });
+  await response.body?.cancel();
 }
 
 export async function waitForVideoTask({
@@ -652,8 +926,9 @@ export async function waitForVideoTask({
   signal,
   sendProgress,
 }: WaitForVideoTaskRequest): Promise<string> {
-  const maxAttempts = 120;
+  const maxAttempts = 240;
   const intervalMs = 5000;
+  const timeoutMinutes = Math.round((maxAttempts * intervalMs) / 60_000);
   return waitForAsyncTask({
     poll: () => fetchVideoTask({ baseUrl, apiKey, providerConfig, taskId, endpoint, signal }),
     inspect: ({ data, requestUrl }) => {
@@ -687,8 +962,9 @@ export async function waitForVideoTask({
     intervalMs,
     maxAttempts,
     abortMessage: '工作流已手动停止',
-    timeoutMessage: '视频生成超时(超过 10 分钟)',
-    onAttempt: (attempt) => sendProgress?.(`正在等待视频生成... (${attempt * 5}s)`),
+    timeoutMessage: `视频生成超时(超过 ${timeoutMinutes} 分钟)`,
+    onAttempt: (attempt) =>
+      sendProgress?.(`正在等待视频生成... (${Math.round((attempt * intervalMs) / 1000)}s)`),
     onProgress: (progress) =>
       sendProgress?.(`视频生成进度: ${Math.min(100, Math.round(progress <= 1 ? progress * 100 : progress))}%`),
     shouldRetryError: (error) => !(error instanceof ProviderError && error.code === 'VIDEO_RESULT_INVALID'),
@@ -719,12 +995,17 @@ export async function executeVideoGeneration(
     prompt,
     duration: request.duration || 5,
     aspect_ratio: request.aspect_ratio || 'auto',
+    resolution: request.resolution,
+    watermark: request.watermark,
+    generate_audio: request.generate_audio,
     image_url: payload.images[0] || null,
     image_urls: payload.images,
     video_url: payload.videos[0] || null,
     video_urls: payload.videos,
     input_audio: payload.audios[0] || null,
     input_audios: payload.audios,
+    first_frame: payload.firstFrame || null,
+    last_frame: payload.lastFrame || null,
     messages:
       payload.parts.length > 0
         ? [
@@ -742,28 +1023,41 @@ export async function executeVideoGeneration(
   const pollRequest = task.mode === 'poll'
     ? { baseUrl, apiKey, providerConfig, taskId: task.taskId, endpoint: task.endpoint, signal: abortSignal }
     : null;
-  const videoUrl = task.mode === 'sync'
-    ? task.videoUrl
-    : await waitForVideoTask({ baseUrl, apiKey, providerConfig, taskId: task.taskId, endpoint: task.endpoint, signal: abortSignal, sendProgress });
-  const download = (url: string) =>
-    url.startsWith('data:') ? Promise.resolve(url) : downloadRemoteVideo(url, abortSignal);
+  let videoUrl: string;
+  try {
+    videoUrl =
+      task.mode === 'sync'
+        ? task.videoUrl
+        : await waitForVideoTask({ baseUrl, apiKey, providerConfig, taskId: task.taskId, endpoint: task.endpoint, signal: abortSignal, sendProgress });
+  } catch (error) {
+    if (task.mode === 'poll' && abortSignal?.aborted) {
+      await cancelVideoTask({ baseUrl, apiKey, providerConfig, taskId: task.taskId, endpoint: task.endpoint }).catch(
+        () => undefined,
+      );
+    }
+    throw error;
+  }
+  const download = async (url: string): Promise<VideoPayload> =>
+    url.startsWith('data:') ? { dataUrl: url } : downloadRemoteVideo(url, abortSignal);
 
   sendProgress?.(shouldPersistGeneratedOutputs ? '正在下载并保存视频...' : '正在下载视频...');
-  let videoData: string;
+  let videoPayload: VideoPayload;
   try {
-    videoData = await download(videoUrl);
+    videoPayload = await download(videoUrl);
   } catch (error) {
     abortSignal?.throwIfAborted();
     if (!(error instanceof ProviderError) || error.code !== 'VIDEO_DOWNLOAD_FAILED') throw error;
     const status = Number(asRecord(error.details).upstreamStatus);
     const expired = [401, 403, 404, 410].includes(status);
-    const transient = !status || status === 408 || status === 429 || status >= 500;
-    if (!(transient || (expired && pollRequest))) throw error;
+    // 网络类失败已由 downloadRemoteVideo 内部重试过；这里只处理 HTTP 状态类重试，
+    // 免得多层重试把一次失败放大成四次请求。
+    const transientStatus = status === 408 || status === 429 || status >= 500;
+    if (!(transientStatus || (expired && pollRequest))) throw error;
     sendProgress?.('视频已生成，正在重试取回结果...');
     let retryUrl = videoUrl;
     try {
       if (pollRequest && expired) retryUrl = await refreshVideoResultUrl(pollRequest);
-      videoData = await download(retryUrl);
+      videoPayload = await download(retryUrl);
     } catch (retryError) {
       abortSignal?.throwIfAborted();
       if (pollRequest) {
@@ -775,7 +1069,7 @@ export async function executeVideoGeneration(
   }
   return {
     video: shouldPersistGeneratedOutputs
-      ? saveGeneratedVideoDataUrl(videoData, runtimeConfig.scope) || videoData
-      : videoData,
+      ? saveVideoPayload(videoPayload, runtimeConfig.scope)
+      : videoPayloadToDataUrl(videoPayload),
   };
 }

@@ -160,9 +160,26 @@ export function ConnectionSettingsSection({ T, actions, view }: Props) {
               </div>
             </div>
           )}
-          <div>
-            <FieldLabel>图像请求超时（毫秒）</FieldLabel>
-            <TextInput value={String(view.providerConfig.imageTimeoutMs)} onChange={actions.setProviderImageTimeoutMs} />
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 'var(--ui-space-3)' }}>
+            <div>
+              <FieldLabel>视频接口</FieldLabel>
+              <TextInput
+                value={view.providerConfig.videoEndpoint ?? ''}
+                onChange={actions.setProviderVideoEndpoint}
+                data-testid="settings-provider-video-endpoint"
+              />
+            </div>
+            <div>
+              <FieldLabel>图像请求超时（毫秒）</FieldLabel>
+              <TextInput
+                value={String(view.providerConfig.imageTimeoutMs)}
+                onChange={actions.setProviderImageTimeoutMs}
+              />
+            </div>
+          </div>
+          <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)', lineHeight: 1.6 }}>
+            方舟兼容接口填 <code>/contents/generations/tasks</code>；其他供应商保持默认的{' '}
+            <code>/v1/video/generations</code>，或填写其异步任务提交路径。
           </div>
         </div>
       </SectionCard>
