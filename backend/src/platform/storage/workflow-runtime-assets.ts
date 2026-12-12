@@ -36,10 +36,16 @@ function getRunDirectory(runId: string, scope: RequestScope = {}): string {
   return path.join(getScopedStoragePaths(scope).workflowRuntimeDir, digest);
 }
 
-function extensionFromMimeType(mimeType: string): string {
+export function extensionFromMimeType(mimeType: string): string {
   const normalized = mimeType.toLowerCase();
-  if (normalized === 'image/jpeg') return 'jpg';
+  if (normalized === 'image/jpeg' || normalized === 'image/jpg') return 'jpg';
   if (normalized === 'image/svg+xml') return 'svg';
+  if (normalized === 'video/quicktime') return 'mov';
+  if (normalized === 'video/x-matroska') return 'mkv';
+  if (normalized === 'video/x-msvideo') return 'avi';
+  if (normalized === 'audio/mpeg') return 'mp3';
+  if (normalized === 'audio/mp4') return 'm4a';
+  if (normalized === 'audio/x-wav') return 'wav';
   const subtype = normalized.split('/')[1]?.replace(/[^a-z0-9.+-]/g, '');
   return subtype === 'jpeg' ? 'jpg' : subtype || 'bin';
 }

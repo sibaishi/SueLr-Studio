@@ -6,6 +6,7 @@ import { resolveRuntimeApiConfig } from '../../engine/helpers/apiConfig.ts';
 import { recoverVideoResult } from '../../platform/ai/video-service.ts';
 import { executeWorkflow } from '../../engine/executor.ts';
 import { createLogger } from '../../platform/logging/logger.ts';
+import { decodeInlineWorkflowMedia } from '../../platform/media/workflow-media.ts';
 import { runWithRequestContext } from '../../platform/logging/request-context.ts';
 import type { RequestScope } from '../../platform/runtime/request-scope.ts';
 import { getProcessInstanceId } from '../../platform/logging/runtime-observability.ts';
@@ -13,7 +14,9 @@ import { WORKFLOW_SSE_EVENTS } from '../../platform/logging/workflow-events.ts';
 import { sanitizeNodeOutputsForLogs } from '../../platform/logging/workflow-log-sanitizer.ts';
 import { createWorkflowRunLogger } from '../../platform/logging/workflow-run-logger.ts';
 import { getScopedStoragePaths, isResourceVisibleForScope } from '../../platform/storage/index.ts';
-import { activateWorkflowRuntime, retainWorkflowRuntime } from '../../platform/storage/workflow-runtime-assets.ts';
+import {
+  activateWorkflowRuntime, retainWorkflowRuntime, writeWorkflowRuntimeAsset,
+} from '../../platform/storage/workflow-runtime-assets.ts';
 import { settingsService } from '../settings/settings.service.ts';
 import type { DynamicValue, PlainObject } from '../types.ts';
 import { workflowsRepository } from '../workflows/workflows.repository.ts';
@@ -78,6 +81,31 @@ function buildRunLogData(event: string, data: DynamicValue) {
     };
   }
   return data;
+}
+
+function createNodeOutputPublisher(runId: string, scope?: RequestScope) {
+  const mediaUrls = new Map<string, string>();
+  async function publish(value: unknown): Promise<unknown> {
+    if (typeof value === 'string') {
+      const existing = mediaUrls.get(value);
+      if (existing) return existing;
+      const media = decodeInlineWorkflowMedia(value);
+      if (!media) return value;
+      const url = writeWorkflowRuntimeAsset(runId, media.bytes, media.mimeType, scope);
+      mediaUrls.set(value, url);
+      return url;
+    }
+    if (Array.isArray(value)) {
+      const items = [];
+      for (const item of value) items.push(await publish(item));
+      return items;
+    }
+    if (!value || typeof value !== 'object') return value;
+    const entries = [];
+    for (const [key, item] of Object.entries(value)) entries.push([key, await publish(item)]);
+    return Object.fromEntries(entries);
+  }
+  return async (result: Record<string, DynamicValue>) => (await publish(result)) as Record<string, DynamicValue>;
 }
 
 export class ExecutionService {
@@ -420,6 +448,7 @@ export class ExecutionService {
           },
           sendSSE,
           {
+            publishNodeOutputs: createNodeOutputPublisher(snapshot.runId, scope),
             getNodeLogOutputs(outputs: DynamicValue) {
               return sanitizeNodeOutputsForLogs(outputs, runLogger);
             },

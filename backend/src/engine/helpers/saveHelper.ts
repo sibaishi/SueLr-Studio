@@ -179,7 +179,7 @@ async function saveString(value: string, options: SaveOptions): Promise<SavedFil
         MIME_EXT[match[1] as MimeType] ||
         (type === 'image' ? 'png' : type === 'video' ? 'mp4' : type === 'audio' ? 'mp3' : 'bin');
       const filePath = targetPath(type, options, ext);
-      fs.writeFileSync(filePath, Buffer.from(match[2], 'base64'));
+      await fs.promises.writeFile(filePath, Buffer.from(match[2], 'base64'));
       return { type, path: filePath };
     }
   }
@@ -218,7 +218,7 @@ export async function saveContentByType(content: unknown, options: SaveOptions =
         .relative(getScopedStoragePaths(options.scope).generatedDir, file.path)
         .split(path.sep)
         .join('/');
-      writeOutputGeneration(relativePath, generation, options.scope);
+      await writeOutputGeneration(relativePath, generation, options.scope);
     }
     return [file];
   }

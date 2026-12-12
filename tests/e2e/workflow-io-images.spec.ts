@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 const image = (color: string) =>
   `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="${color}"/></svg>`)}`;
@@ -7,6 +7,15 @@ const red = image('red');
 const blue = image('blue');
 const green = image('green');
 const yellow = image('yellow');
+
+async function expectStoredSvg(thumbnail: Locator, original: string) {
+  await expect(thumbnail).toHaveAttribute('src', /^\/api\/files\/[^/]+\.svg$/);
+  const url = await thumbnail.getAttribute('src');
+  if (!url) throw new Error('未找到已保存的图片地址');
+  const response = await thumbnail.page().request.get(url);
+  await expect(response).toBeOK();
+  expect(await response.text()).toBe(decodeURIComponent(original.split(',')[1]));
+}
 
 async function openWorkflow(page: Page, { withOutput = false, withTargets = false } = {}) {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -91,7 +100,7 @@ test('dragging a linked IO image onto the canvas keeps the original link', async
   await expect(image).toHaveAttribute('src', red);
   await image.dragTo(page.locator('.react-flow__pane'), { targetPosition: { x: 220, y: 160 } });
   const copied = page.locator('.react-flow__node-io:not([data-id="source"]):not([data-id="output"])');
-  await expect(copied.locator('.workflow-io-thumbnail img')).toHaveAttribute('src', red);
+  await expectStoredSvg(copied.locator('.workflow-io-thumbnail img'), red);
   await expect(image).toHaveAttribute('src', red);
   await expect(page.locator('.react-flow__edge[data-id="connection"]')).toHaveCount(1);
 });
@@ -139,7 +148,8 @@ test('copies a linked IO preview into another IO without changing the original c
 
   await output.first().dragTo(target.first());
   await expect(target).toHaveCount(3);
-  await expect(target.first()).toHaveAttribute('src', red);
+  await expectStoredSvg(target.first(), red);
+  await expect(output.first()).toHaveAttribute('src', red);
   await expect(source).toHaveCount(3);
   await expect(output).toHaveCount(3);
   await expect(page.locator('.react-flow__edge[data-id="connection"]')).toHaveCount(1);

@@ -41,16 +41,16 @@ describe('generation reuse', () => {
     expect(() => reuseGenerationParameters(record)).toThrow('锁定');
     state.nodes = [];
   });
-  it('creates an AI node when none is selected and backfills references as an independent IO node', () => {
+  it('creates an AI node when none is selected and backfills references as an independent IO node', async () => {
     state.nodes = [];
     reuseGenerationParameters(record);
     expect(state.addNode).toHaveBeenCalledWith('ai', { x: 96, y: 96 }, generationParameterPatch(record));
-    backfillGenerationReferences(record);
+    await backfillGenerationReferences(record);
     expect(state.addNode).toHaveBeenLastCalledWith(
       'io',
       { x: 96, y: 96 },
       expect.objectContaining({ content: ['/api/uploads/example.png'], _fileKinds: ['image'] }),
     );
-    expect(() => backfillGenerationReferences({ ...record, references: [] })).toThrow('没有使用参考');
+    await expect(backfillGenerationReferences({ ...record, references: [] })).rejects.toThrow('没有使用参考');
   });
 });

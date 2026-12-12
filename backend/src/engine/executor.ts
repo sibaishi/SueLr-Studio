@@ -35,6 +35,7 @@ type NodeExecutor = (
 ) => Promise<Record<string, DynamicValue>> | Record<string, DynamicValue>;
 
 type ExecutionContext = {
+  publishNodeOutputs?: (result: Record<string, DynamicValue>) => Promise<Record<string, DynamicValue>>;
   getNodeLogOutputs?: (
     result: Record<string, DynamicValue>,
     context: { node: WorkflowNode; nodes: WorkflowNode[]; workflow: Workflow },
@@ -158,12 +159,15 @@ export async function executeWorkflow(
         });
       });
 
+      const published = executionContext.publishNodeOutputs
+        ? await executionContext.publishNodeOutputs(result)
+        : result;
       outputs[String(node.id || '')] = result;
       successCount += 1;
 
       sendSSE(WORKFLOW_SSE_EVENTS.NODE_COMPLETED, {
         nodeId: node.id,
-        outputs: result,
+        outputs: published,
         logOutputs: executionContext.getNodeLogOutputs
           ? executionContext.getNodeLogOutputs(result, {
               node,

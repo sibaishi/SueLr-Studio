@@ -5,7 +5,8 @@ import { z } from 'zod';
 import type { GenerationRecord } from '../../../../src/shared/types/generation.ts';
 import type { RequestScope } from '../runtime/request-scope.ts';
 import { getScopedStoragePaths, safeResolveWithin } from '../storage/index.ts';
-import { readJsonFile, writeJsonFile } from '../storage/json-store.ts';
+import { writeJsonFile } from '../storage/json-store.ts';
+import { persistWorkflowMedia } from './workflow-media.ts';
 
 const generationSchema = z.object({
   version: z.literal(1),
@@ -36,15 +37,54 @@ function recordPath(relativePath: string, scope?: RequestScope) {
     `${generationValueKey(relativePath)}.json`,
   );
 }
-export function writeOutputGeneration(relativePath: string, record: GenerationRecord, scope?: RequestScope) {
-  const target = recordPath(relativePath, scope);
-  if (target) writeJsonFile(target, record);
+async function withFileReferences(record: GenerationRecord, scope?: RequestScope) {
+  if (!Array.isArray(record.references)) return record;
+  let changed = false;
+  const references: GenerationRecord['references'] = [];
+  for (const reference of record.references) {
+    const url = /^(data:|\/api\/runtime\/workflows\/)/i.test(reference.url)
+      ? await persistWorkflowMedia(reference.url, scope)
+      : reference.url;
+    if (url !== reference.url) changed = true;
+    references.push({ ...reference, url });
+  }
+  return changed ? { ...record, references } : record;
 }
-export function readOutputGeneration(relativePath: string, scope?: RequestScope) {
+
+export async function writeOutputGeneration(relativePath: string, record: GenerationRecord, scope?: RequestScope) {
   const target = recordPath(relativePath, scope);
-  if (!target) return null;
-  const parsed = generationSchema.safeParse(readJsonFile<unknown>(target, null));
-  return parsed.success ? parsed.data : null;
+  if (target) writeJsonFile(target, await withFileReferences(record, scope));
+}
+
+const pendingReads = new Map<string, Promise<GenerationRecord | null>>();
+
+export function readOutputGeneration(relativePath: string, scope?: RequestScope): Promise<GenerationRecord | null> {
+  const target = recordPath(relativePath, scope);
+  if (!target) return Promise.resolve(null);
+  const pending = pendingReads.get(target);
+  if (pending) return pending;
+  const read = readFileReferences(target, scope).finally(() => pendingReads.delete(target));
+  pendingReads.set(target, read);
+  return read;
+}
+
+async function readFileReferences(target: string, scope?: RequestScope) {
+  const before = fs.statSync(target, { throwIfNoEntry: false });
+  if (!before) return null;
+  let json: unknown;
+  try {
+    json = JSON.parse(await fs.promises.readFile(target, 'utf8'));
+  } catch {
+    return null;
+  }
+  const parsed = generationSchema.safeParse(json);
+  if (!parsed.success) return null;
+  const record = await withFileReferences(parsed.data, scope);
+  const after = fs.statSync(target, { throwIfNoEntry: false });
+  if (record !== parsed.data && after?.ino === before.ino && after.mtimeMs === before.mtimeMs) {
+    writeJsonFile(target, record);
+  }
+  return record;
 }
 export function deleteOutputGeneration(relativePath: string, scope?: RequestScope) {
   const target = recordPath(relativePath, scope);

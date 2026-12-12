@@ -187,7 +187,10 @@ test('ExecutionService stores sanitized node outputs in workflow run logs', asyn
   const sseCompletedEvent = sseEvents.find(
     ({ event, data }) => event === 'workflow_node_completed' && data.nodeId === 'text-1',
   );
-  assert.equal(sseCompletedEvent.data.outputs.result, inlineImage);
+  const publishedImage = sseCompletedEvent.data.outputs.result;
+  assert.match(publishedImage, /^\/api\/runtime\/workflows\//);
+  assert.deepEqual(fs.readFileSync(resolveWorkflowRuntimeUrl(publishedImage)), Buffer.from(inlineImage.split(',')[1], 'base64'));
+  assert.equal(res.chunks.some((chunk) => chunk.includes(inlineImage)), false);
 
   const afterRestart = new ExecutionService();
   const [record] = afterRestart.listHistory(workflow.id);

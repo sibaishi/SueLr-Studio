@@ -159,7 +159,7 @@ export class FilesRepository {
           height: dimensions?.height,
           size: stat.size,
           modifiedAt: stat.mtimeMs,
-          generation: readOutputGeneration(relativePath.split(path.sep).join('/'), options.scope),
+          generation: await readOutputGeneration(relativePath.split(path.sep).join('/'), options.scope),
         };
         const scopedOutput = ensureResourceOwnership(output as DynamicValue, options.scope) as PlainObject;
         if (!isResourceVisibleForScope(scopedOutput, options.scope)) continue;

@@ -16,12 +16,10 @@ import {
 import { getNodeDef } from '@/domains/workflow/lib/constants';
 import { formatDurationSeconds, getExecutionStatusLabel } from '@/domains/workflow/lib/executionFormat';
 import {
-  type IoImageFileEntry,
-  createIoImageFileEntryFromUrl,
   imageFileNameFromUrl,
-  saveUploadedIoFile,
-  uploadIoImageFileEntry,
+  uploadWorkflowMediaUrl,
 } from '@/domains/workflow/lib/ioImageFiles';
+import { fileRawStore } from '@/domains/workflow/components/nodes/io/fileRawStore';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import { Warning } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -60,8 +58,6 @@ export default function ResultsPanel({ motionState = 'entering', onOpenSettings 
   const workflowWarningMessage = useWorkflowStore((s) => s.workflowWarningMessage);
   const nodeWarnings = useWorkflowStore((s) => s.nodeWarnings);
   const clearExecutionLogs = useWorkflowStore((s) => s.clearExecutionLogs);
-  const addNode = useWorkflowStore((s) => s.addNode);
-  const updateNodeData = useWorkflowStore((s) => s.updateNodeData);
   const selectNode = useWorkflowStore((s) => s.selectNode);
   const lastExecutionError = useWorkflowStore((s) => s.lastExecutionError);
   const onNodesChange = useWorkflowStore((s) => s.onNodesChange);
@@ -139,41 +135,39 @@ export default function ResultsPanel({ motionState = 'entering', onOpenSettings 
 
   const handleBackfillImageToCanvas = useCallback(
     async (image: PreviewImageItem) => {
-      let entry: IoImageFileEntry;
+      const { activeDocumentId } = useWorkflowStore.getState();
+      let url: string;
       try {
-        entry = await createIoImageFileEntryFromUrl(image.src, image.name || imageFileNameFromUrl(image.src));
+        url = await uploadWorkflowMediaUrl(image.src, image.name);
       } catch (error) {
-        console.warn('Failed to backfill image to IO node', error);
+        setOutputsError(error instanceof Error ? error.message : '无法回填图片。');
         return;
       }
 
-      const nodeCount = nodes.length;
+      const state = useWorkflowStore.getState();
+      if (state.activeDocumentId !== activeDocumentId) {
+        setOutputsError('工作流已切换，请重新回填。');
+        return;
+      }
+      const nodeCount = state.nodes.length;
       const position = {
         x: 80 + (nodeCount % 6) * 34,
         y: 80 + Math.floor(nodeCount / 6) * 34,
       };
-      const nodeId = addNode('io', position, {
+      const fileId = fileRawStore.reserveId();
+      const nodeId = state.addNode('io', position, {
         text: '',
-        content: [entry.objectUrl],
-        _fileIds: [entry.fileId],
+        content: [url],
+        _fileIds: [fileId],
         _fileKinds: ['image'],
-        _fileOrder: [entry.fileId],
-        _fileNames: [entry.fileName],
-      });
-      updateNodeData(nodeId, {
-        content: [entry.objectUrl],
-        _fileIds: [entry.fileId],
-        _fileKinds: ['image'],
-        _fileOrder: [entry.fileId],
-        _fileNames: [entry.fileName],
-      });
-      uploadIoImageFileEntry(entry, (uploadedUrl, resultFileName) => {
-        saveUploadedIoFile(entry.fileId, uploadedUrl, resultFileName || entry.fileName);
+        _fileOrder: [fileId],
+        _fileNames: [image.name || imageFileNameFromUrl(url)],
       });
       selectNode(nodeId);
+      setOutputsError(null);
       setPreviewImage(null);
     },
-    [addNode, nodes.length, selectNode, updateNodeData],
+    [selectNode],
   );
 
   return (

@@ -1,6 +1,7 @@
 import type { GenerationRecord } from '@/shared/types/generation';
 import { fileRawStore } from '../components/nodes/io/fileRawStore';
 import { generationParameterPatch } from './generationReuse';
+import { resolveWorkflowMediaUrl } from './ioImageFiles';
 import { useWorkflowStore } from './store';
 import { isNodeLockedWithAncestors } from './store/editorShared';
 
@@ -28,13 +29,17 @@ export function reuseGenerationParameters(record: GenerationRecord): string {
   return '已新建 AI 节点并复用参数，请补充提示词和参考。';
 }
 
-export function backfillGenerationReferences(record: GenerationRecord): string {
+export async function backfillGenerationReferences(record: GenerationRecord): Promise<string> {
   if (!record.references.length) throw new Error('这份结果没有使用参考素材。');
+  const { activeDocumentId } = useWorkflowStore.getState();
+  const content: string[] = [];
+  for (const { url } of record.references) content.push(await resolveWorkflowMediaUrl(url));
   const state = useWorkflowStore.getState();
+  if (state.activeDocumentId !== activeDocumentId) throw new Error('工作流已切换，请重新回填。');
   const ids = record.references.map(() => fileRawStore.reserveId());
   const id = state.addNode('io', insertionPosition(state.nodes.length), {
     text: '',
-    content: record.references.map((reference) => reference.url),
+    content,
     _fileIds: ids,
     _fileOrder: ids,
     _fileKinds: record.references.map((reference) => reference.kind),

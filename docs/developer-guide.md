@@ -46,6 +46,10 @@ Repository note:
 
 通用生图与工作流的 `generateImages` 在素材解析后、供应商请求封装前调用 `image-reference-optimization.ts`，仅处理发送用的内联参考图，按输入顺序逐张处理并复用结果。模型路由后的 `providerConfig.optimizeImageReferences` 默认启用，可按连接关闭。蒙版编辑保留原始像素对齐，外部 URL 保留原有分发方式。生成来源仍记录原始素材，节点进度只记录优化前后的尺寸、格式和体积。独立 Seedream HTTP 入口沿用其上传契约。
 
+工作流节点通过执行事件发布内联媒体时，先把原始字节写入本次运行的临时存储，界面通过 `/api/runtime/workflows/` 加载。执行图继续使用节点返回的原值，输出 IO 按原有规则归档到 `/api/outputs/`。草稿只保存可长期访问的媒体地址。本地 IO 输入保留文件地址，供后端适配器按需读取。
+
+`output-generation.ts` 在写入生成记录和读取旧的内联记录时把参考转换为本地文件引用，按 MIME 类型与文件字节复用现有上传素材。缺失的原始文件用内容哈希命名并原子写入。旧记录转换成功后原子替换记录，保留引用顺序、蒙版用途及生成参数。
+
 ## Seedream 5.5 图片入口
 
 `POST /api/images/seedream-5.5` 由 `backend/src/modules/images/seedream.ts` 实现。JSON 用于文生图，multipart 文件用于图生图。入口按请求范围读取已启用连接，使用连接的文生图与图生图路径，或模型明确定义的自定义路径。尺寸按精确比例换算，参考图临时落盘并在请求结束时清理。上游统一请求 `b64_json`，结果通过现有生成文件存储归档。

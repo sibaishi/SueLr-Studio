@@ -1,10 +1,9 @@
 import { fileRawStore } from '@/domains/workflow/components/nodes/io/fileRawStore';
 import { uploadFile } from '@/domains/workflow/lib/api/files';
 import {
-  createIoImageFileEntryFromUrl,
   imageFileNameFromUrl,
+  resolveWorkflowMediaUrl,
   saveUploadedIoFile,
-  uploadIoImageFileEntry,
 } from '@/domains/workflow/lib/ioImageFiles';
 import { isNodeLockedWithAncestors } from '@/domains/workflow/lib/store/editorShared';
 import { endIoImageDrag, getIoImageDrag } from '../nodes/io/ioImageDrag';
@@ -256,22 +255,9 @@ export function useFlowFileDrop({ store, reactFlow, closeContextMenu }: UseFlowF
           return true;
         };
 
-        if (image.src.startsWith('blob:')) {
-          void createIoImageFileEntryFromUrl(image.src)
-            .then((entry) => {
-              if (!placeImage(entry.fileId, entry.objectUrl, entry.fileName)) {
-                fileRawStore.remove(entry.fileId);
-                return;
-              }
-              uploadIoImageFileEntry(entry, (url, name) =>
-                saveUploadedIoFile(entry.fileId, url, name || entry.fileName),
-              );
-            })
-            .catch(console.warn);
-        } else {
-          const name = image.src.startsWith('data:') ? 'image.png' : imageFileNameFromUrl(image.src);
-          placeImage(fileRawStore.reserveId(), image.src, name);
-        }
+        void resolveWorkflowMediaUrl(image.src)
+          .then((url) => placeImage(fileRawStore.reserveId(), url, imageFileNameFromUrl(url)))
+          .catch(console.warn);
         return;
       }
 

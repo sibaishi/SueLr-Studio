@@ -2,6 +2,7 @@ import { imageMentions } from '@/shared/workflow/prompt-images';
 import { fileRawStore } from '@/domains/workflow/components/nodes/io/fileRawStore';
 import * as api from '@/domains/workflow/lib/api/execution';
 import { getNodeDef } from '@/domains/workflow/lib/constants';
+import { classifyIoValue } from '@/domains/workflow/lib/ioNodeFiles';
 import {
   filterExecutionGraphToUpstreamTarget,
   projectWorkflowToExecutionGraph,
@@ -173,6 +174,30 @@ function classifyOutputUrl(value: string): string {
   return 'image';
 }
 
+async function resolveIoExecutionMedia(value: string | undefined, fileId: number) {
+  if (value && /^(data:|\/api\/(?:files|outputs|assistant\/files)\/)/.test(value)) return value;
+  const local = fileRawStore.getBase64(fileId);
+  if (local) return local;
+  if (!value || !/^https?:\/\//.test(value)) return '';
+  try {
+    const response = await fetch(value);
+    if (!response.ok) return '';
+    const blob = await response.blob();
+    return await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return '';
+  }
+}
+
+function isTransientIoOutput(value: string) {
+  return /^(data:|blob:|\/api\/runtime\/workflows\/)/.test(value);
+}
+
 function deriveFileName(url: string, kind: string, index: number): string {
   // Try to extract filename from /api/files/123/filename.ext paths
   const apiMatch = url.match(/\/api\/files\/\d+\/([^/?]+)/);
@@ -206,13 +231,10 @@ function buildIoOutputMetadata(result: unknown): {
   };
 
   if (typeof result === 'string') {
-    if (/^(https?:\/\/|\/api\/|blob:)/.test(result)) {
+    if (isTransientIoOutput(result)) return empty;
+    if (/^(https?:\/\/|\/api\/)/.test(result)) {
       const kind = classifyOutputUrl(result);
       return { ...empty, content: [result], _fileKinds: [kind], _fileNames: [deriveFileName(result, kind, 0)] };
-    }
-    // Never persist base64 data URLs — they must be materialized by the backend first
-    if (result.startsWith('data:')) {
-      return empty;
     }
     return { ...empty, text: result };
   }
@@ -232,9 +254,8 @@ function buildIoOutputMetadata(result: unknown): {
         }
         const s = String(item);
         if (!s || !s.trim()) continue;
-        // Never persist base64 data URLs — they must be materialized by the backend first
-        if (s.startsWith('data:')) continue;
-        if (/^(https?:\/\/|\/api\/|blob:)/.test(s)) {
+        if (isTransientIoOutput(s)) continue;
+        if (/^(https?:\/\/|\/api\/)/.test(s)) {
           const kind = classifyOutputUrl(s);
           files.push(s);
           fileKinds.push(kind);
@@ -502,7 +523,7 @@ export function createWorkflowExecutionActions(
       const rawImageIds: number[] = [];
       const appendFile = (value: string, fid: number) => {
         rawFiles.push(value);
-        if (value.startsWith('data:image/')) rawImageIds.push(fid);
+        if (classifyIoValue(value) === 'image') rawImageIds.push(fid);
       };
       if (fileIds?.length) {
         const fileOrder: number[] = (nd._fileOrder as number[]) || [];
@@ -511,39 +532,10 @@ export function createWorkflowExecutionActions(
         const sortedEntries = fileIds
           .map((fid, idx) => ({ fid, idx, order: orderMap.get(fid) ?? 9999 }))
           .sort((a, b) => a.order - b.order || a.idx - b.idx);
-        try {
-          for (const { fid, idx } of sortedEntries) {
-            // If trim map exists and this IO feeds ai nodes, only include accepted file indices
-            if (acceptedIndices && !acceptedIndices.has(idx)) continue;
-            const b64 = fileRawStore.getBase64(fid);
-            if (b64) {
-              appendFile(b64, fid);
-            } else {
-              // fileRawStore is empty after page refresh; fall back to server URL
-              const url = content[idx];
-              if (typeof url === 'string' && url.startsWith('data:')) {
-                appendFile(url, fid);
-              } else if (typeof url === 'string' && /^(\/api\/(files|outputs)\/|https?:\/\/)/.test(url)) {
-                try {
-                  const response = await fetch(url);
-                  if (response.ok) {
-                    const blob = await response.blob();
-                    const fetchedB64 = await new Promise<string>((resolve, reject) => {
-                      const reader = new FileReader();
-                      reader.onload = () => resolve(String(reader.result));
-                      reader.onerror = () => reject(new Error('read failed'));
-                      reader.readAsDataURL(blob);
-                    });
-                    appendFile(fetchedB64, fid);
-                  }
-                } catch {
-                  /* fetch failed, skip this file */
-                }
-              }
-            }
-          }
-        } catch {
-          /* fileRawStore not available, skip */
+        for (const { fid, idx } of sortedEntries) {
+          if (acceptedIndices && !acceptedIndices.has(idx)) continue;
+          const value = await resolveIoExecutionMedia(content[idx], fid);
+          if (value) appendFile(value, fid);
         }
       }
 
@@ -631,42 +623,12 @@ export function createWorkflowExecutionActions(
                   .filter((f) => f.kind === type)
                   .sort((a, b) => a.order - b.order || a.idx - b.idx);
 
-                try {
-                  for (const { fid, idx } of matchingFiles) {
-                    const b64 = fileRawStore.getBase64(fid);
-                    if (b64) {
-                      assembledFiles.push(b64);
-                      if (type === 'image') assembledImageIds.push(fid);
-                      assembledFileTypes.push(upType);
-                    } else {
-                      const url = upContent[idx];
-                      if (
-                        url &&
-                        typeof url === 'string' &&
-                        (url.startsWith('/api/files/') || (url.startsWith('http') && !url.startsWith('blob:')))
-                      ) {
-                        try {
-                          const response = await fetch(url);
-                          if (response.ok) {
-                            const blob = await response.blob();
-                            const fetchedB64 = await new Promise<string>((resolve, reject) => {
-                              const reader = new FileReader();
-                              reader.onload = () => resolve(String(reader.result));
-                              reader.onerror = () => reject(new Error('read failed'));
-                              reader.readAsDataURL(blob);
-                            });
-                            assembledFiles.push(fetchedB64);
-                            if (type === 'image') assembledImageIds.push(fid);
-                            assembledFileTypes.push(upType);
-                          }
-                        } catch {
-                          /* fetch failed, skip this file */
-                        }
-                      }
-                    }
-                  }
-                } catch {
-                  /* fileRawStore not available, skip */
+                for (const { fid, idx } of matchingFiles) {
+                  const value = await resolveIoExecutionMedia(upContent[idx], fid);
+                  if (!value) continue;
+                  assembledFiles.push(value);
+                  if (type === 'image') assembledImageIds.push(fid);
+                  assembledFileTypes.push(upType);
                 }
               }
             }

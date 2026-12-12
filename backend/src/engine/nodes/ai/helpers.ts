@@ -50,8 +50,8 @@ export function classifyByValue(value: unknown): 'text' | 'image' | 'video' | 'a
   if (str.startsWith('data:video/')) return 'video';
   if (str.startsWith('data:audio/')) return 'audio';
   if (str.startsWith('data:image/')) return 'image';
-  if (/^https?:\/\/.+\.(mp4|webm|mov|avi|mkv)(\?|$)/i.test(str)) return 'video';
-  if (/^https?:\/\/.+\.(mp3|wav|ogg|aac|flac)(\?|$)/i.test(str)) return 'audio';
+  if (/^(https?:\/\/|\/api\/).+\.(mp4|webm|mov|m4v|avi|mkv)([?#]|$)/i.test(str)) return 'video';
+  if (/^(https?:\/\/|\/api\/).+\.(mp3|wav|ogg|oga|m4a|aac|flac)([?#]|$)/i.test(str)) return 'audio';
   if (/^https?:\/\/.+\.(png|jpg|jpeg|gif|webp|avif|bmp)(\?|$)/i.test(str)) return 'image';
   if (str.startsWith('http://') || str.startsWith('https://')) return 'image';
   if (/\/api\/(?:files|outputs|assistant\/files|runtime\/workflows)\//.test(str)) return 'image';

@@ -28,7 +28,7 @@ test('asset library indexes history, persists organization, validates requests a
   const { writeOutputGeneration } = await import('../src/platform/media/output-generation.ts');
   const generation = { version: 1 as const, runId: 'asset-test', workflowId: 'workflow', nodeId: 'ai', createdAt: 1,
     prompt: '测试提示词', references: [{ url: '/api/files/reference.png', kind: 'image' as const }], parameters: { model: 'test-model', ratio: '4:3' } };
-  writeOutputGeneration('history/旧结果.txt', generation);
+  await writeOutputGeneration('history/旧结果.txt', generation);
   const listed = await requestJson(runtime.baseUrl, '/api/assets');
   assert.equal(listed.status, 200);
   assert.equal(listed.body.data.libraryTotal, 2);
@@ -56,7 +56,7 @@ test('asset library indexes history, persists organization, validates requests a
   assert.equal(filtered.body.data.items[0].originalName, '旧结果.txt');
   assert.deepEqual(filtered.body.data.categories, ['参考素材']);
   const { listAssets, assetQuerySchema } = await import('../src/modules/files/asset-library.ts?reload');
-  assert.equal(listAssets(assetQuerySchema.parse({ favorite: 'true' })).items[0].id, text.id);
+  assert.equal((await listAssets(assetQuerySchema.parse({ favorite: 'true' }))).items[0].id, text.id);
   const missing = await requestJson(runtime.baseUrl, `/api/assets/${'0'.repeat(64)}`, { method: 'PATCH', body: '{}' });
   assert.equal(missing.status, 404);
   for (const url of ['/api/assets?page=0', '/api/assets?type=unknown', '/api/assets?favorite=yes', '/api/assets?sort=unknown', '/api/assets?group=unknown']) {
@@ -96,14 +96,14 @@ test('asset library indexes history, persists organization, validates requests a
   const ids = [text.id, audio.id];
   assert.equal((await batch({ action: 'edit', ids, patch: {} })).status, 400);
   assert.equal((await batch({ action: 'edit', ids: [text.id, '0'.repeat(64)], patch })).status, 404);
-  assert.equal(listAssets(assetQuerySchema.parse({ search: '分镜参考' })).items[0].category, '参考素材');
+  assert.equal((await listAssets(assetQuerySchema.parse({ search: '分镜参考' }))).items[0].category, '参考素材');
   assert.equal((await batch({ action: 'edit', ids, patch })).body.data.count, 2);
-  const edited = listAssets(assetQuerySchema.parse({ category: '批量分类' })).items;
+  const edited = (await listAssets(assetQuerySchema.parse({ category: '批量分类' }))).items;
   assert.equal(edited.length, 2);
   assert.ok(edited.every((asset) => asset.tags.join() === '共同标签'));
   assert.equal(edited.find((asset) => asset.id === text.id).favorite, true);
   assert.equal((await batch({ action: 'remove', ids: [text.id, '0'.repeat(64)] })).status, 404);
-  assert.equal(listAssets(assetQuerySchema.parse({ category: '批量分类' })).total, 2);
+  assert.equal((await listAssets(assetQuerySchema.parse({ category: '批量分类' }))).total, 2);
   assert.equal((await batch({ action: 'remove', ids })).body.data.count, 2);
   assert.equal((await batch({ action: 'remove', ids })).body.data.count, 2);
   assert.equal((await requestJson(runtime.baseUrl, '/api/assets/invalid', { method: 'DELETE' })).status, 400);
@@ -114,7 +114,7 @@ test('asset library indexes history, persists organization, validates requests a
     assert.equal((await requestJson(runtime.baseUrl, endpoint, { method: 'DELETE' })).status, 200);
     assert.equal((await fetch(runtime.baseUrl + asset.url)).status, 200);
   }
-  const afterRemoval = listAssets(assetQuerySchema.parse({}));
+  const afterRemoval = await listAssets(assetQuerySchema.parse({}));
   assert.equal(afterRemoval.libraryTotal, 53);
   assert.deepEqual(afterRemoval.categories, []);
   assert.ok(!afterRemoval.items.some((asset) => asset.id === text.id || asset.id === audio.id));

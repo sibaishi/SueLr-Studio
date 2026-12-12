@@ -146,7 +146,15 @@ function inventory(options: ScopeOptions, metadata = readMetadata(options)): Lib
   return items.sort((a, b) => b.modifiedAt - a.modifiedAt || a.id.localeCompare(b.id));
 }
 
-export function listAssets(query: Query, options: ScopeOptions = {}) {
+async function readAssetGeneration(asset: LibraryAsset, options: ScopeOptions) {
+  if (asset.source !== 'generated') return null;
+  return readOutputGeneration(
+    asset.url.slice('/api/outputs/'.length).split('/').map(decodeURIComponent).join('/'),
+    options.scope,
+  );
+}
+
+export async function listAssets(query: Query, options: ScopeOptions = {}) {
   const assets = inventory(options);
   const search = query.search.toLocaleLowerCase();
   const filtered = assets.filter(
@@ -161,18 +169,16 @@ export function listAssets(query: Query, options: ScopeOptions = {}) {
   filtered.sort((a, b) => compareAssets(a, b, query.sort, query.group));
   const total = filtered.length;
   const page = Math.min(query.page, Math.max(1, Math.ceil(total / pageSize)));
-  return {
-    items: filtered.slice((page - 1) * pageSize, page * pageSize).map((asset) => ({
+  const items: LibraryAsset[] = [];
+  for (const asset of filtered.slice((page - 1) * pageSize, page * pageSize)) {
+    items.push({
       ...asset,
       groupLabel: assetGroupLabel(asset, query.group),
-      generation:
-        asset.source === 'generated'
-          ? readOutputGeneration(
-              asset.url.slice('/api/outputs/'.length).split('/').map(decodeURIComponent).join('/'),
-              options.scope,
-            )
-          : null,
-    })),
+      generation: await readAssetGeneration(asset, options),
+    });
+  }
+  return {
+    items,
     total,
     page,
     pageSize,
@@ -185,7 +191,7 @@ function mergeMetadata(current: Metadata | undefined, patch: Metadata) {
   return { ...current, ...patch, ...(patch.tags ? { tags: [...new Set(patch.tags)] } : {}) };
 }
 
-export function updateAsset(id: string, patch: Metadata, options: ScopeOptions = {}) {
+export async function updateAsset(id: string, patch: Metadata, options: ScopeOptions = {}) {
   const metadata = readMetadata(options);
   const asset = inventory(options, metadata).find((item) => item.id === id);
   if (!asset) throw new NotFoundError('ASSET_NOT_FOUND', '资产文件不存在，请刷新资产库');
@@ -194,13 +200,7 @@ export function updateAsset(id: string, patch: Metadata, options: ScopeOptions =
   return {
     ...asset,
     ...metadata[id],
-    generation:
-      asset.source === 'generated'
-        ? readOutputGeneration(
-            asset.url.slice('/api/outputs/'.length).split('/').map(decodeURIComponent).join('/'),
-            options.scope,
-          )
-        : null,
+    generation: await readAssetGeneration(asset, options),
   };
 }
 

@@ -26,9 +26,9 @@ const validateAssetId = validateParam('id', zodValidator(assetIdSchema));
 router.get(
   '/assets',
   validateQuery(zodValidator(assetQuerySchema)),
-  (req: RequestLike, res: ResponseLike, next: NextFunctionLike) => {
+  async (req: RequestLike, res: ResponseLike, next: NextFunctionLike) => {
     try {
-      res.json(successEnvelope(listAssets(req.query, { scope: req.scope })));
+      res.json(successEnvelope(await listAssets(req.query, { scope: req.scope })));
     } catch (error) {
       next(error);
     }
@@ -50,9 +50,9 @@ router.patch(
   '/assets/:id',
   validateAssetId,
   validateBody(zodValidator(assetMetadataSchema)),
-  (req: RequestLike, res: ResponseLike, next: NextFunctionLike) => {
+  async (req: RequestLike, res: ResponseLike, next: NextFunctionLike) => {
     try {
-      res.json(successEnvelope(updateAsset(req.params.id, req.body, { scope: req.scope })));
+      res.json(successEnvelope(await updateAsset(req.params.id, req.body, { scope: req.scope })));
     } catch (error) {
       next(error);
     }

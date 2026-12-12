@@ -24,11 +24,19 @@ export async function createIoImageFileEntry(blob: Blob, fileName = 'image.png')
   };
 }
 
-export async function createIoImageFileEntryFromUrl(src: string, fileName?: string): Promise<IoImageFileEntry> {
+export async function resolveWorkflowMediaUrl(src: string, fileName?: string): Promise<string> {
+  if (!/^(data:|blob:|\/api\/runtime\/workflows\/)/i.test(src)) return src;
+  return uploadWorkflowMediaUrl(src, fileName);
+}
+
+export async function uploadWorkflowMediaUrl(src: string, fileName?: string): Promise<string> {
   const response = await fetch(src);
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (!response.ok) throw new Error('无法读取参考素材。');
   const blob = await response.blob();
-  return createIoImageFileEntry(blob, fileName || imageFileNameFromUrl(src, blob.type));
+  const file = new File([blob], fileName || imageFileNameFromUrl(src, blob.type), { type: blob.type });
+  const uploaded = await uploadFile(file);
+  if (!uploaded.success || !uploaded.url) throw new Error(uploaded.error || '无法保存参考素材。');
+  return uploaded.url;
 }
 
 export function uploadIoImageFileEntry(
@@ -64,6 +72,7 @@ export function saveUploadedIoFile(fileId: number, url: string, name: string) {
 }
 
 export function imageFileNameFromUrl(src: string, mimeType = 'image/png') {
+  if (/^(data:|blob:)/i.test(src)) return `media.${mimeTypeToExtension(mimeType)}`;
   try {
     const url = new URL(src, window.location.href);
     const name = url.pathname.split('/').filter(Boolean).pop();
@@ -86,6 +95,14 @@ function blobToDataUrl(blob: Blob) {
 }
 
 function mimeTypeToExtension(mimeType: string) {
+  if (mimeType === 'video/quicktime') return 'mov';
+  if (mimeType === 'audio/mpeg') return 'mp3';
+  if (mimeType === 'audio/mp4') return 'm4a';
+  if (mimeType === 'image/svg+xml') return 'svg';
+  if (mimeType === 'image/avif') return 'avif';
+  if (mimeType === 'image/bmp') return 'bmp';
+  if (mimeType === 'image/heic') return 'heic';
+  if (/^(audio|video)\/[a-z0-9]+$/.test(mimeType)) return mimeType.split('/')[1];
   if (mimeType.includes('jpeg')) return 'jpg';
   if (mimeType.includes('webp')) return 'webp';
   if (mimeType.includes('gif')) return 'gif';
