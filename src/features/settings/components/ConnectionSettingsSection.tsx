@@ -170,7 +170,7 @@ export function ConnectionSettingsSection({ T, actions, view }: Props) {
               />
             </div>
             <div>
-              <FieldLabel>图像请求超时（毫秒）</FieldLabel>
+              <FieldLabel>图像响应头等待上限（毫秒）</FieldLabel>
               <TextInput
                 value={String(view.providerConfig.imageTimeoutMs)}
                 onChange={actions.setProviderImageTimeoutMs}
@@ -178,6 +178,8 @@ export function ConnectionSettingsSection({ T, actions, view }: Props) {
             </div>
           </div>
           <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)', lineHeight: 1.6 }}>
+            单次生图最多等待 20 分钟。若上方设置更长，以设置为准。接收图片时，每次收到数据都会重新计时，最多允许连续等待 5 分钟。若上方设置更短，以设置为准。
+            <br />
             方舟兼容接口填 <code>/contents/generations/tasks</code>；其他供应商保持默认的{' '}
             <code>/v1/video/generations</code>，或填写其异步任务提交路径。
           </div>

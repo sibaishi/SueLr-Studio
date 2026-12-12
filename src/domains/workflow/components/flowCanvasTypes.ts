@@ -3,6 +3,7 @@ import type { Node as FlowNodeType } from '@xyflow/react';
 export type ClipboardSnapshot = {
   nodes: FlowNodeType[];
   edges: {
+    id: string;
     source: string;
     sourceHandle: string | null;
     target: string;

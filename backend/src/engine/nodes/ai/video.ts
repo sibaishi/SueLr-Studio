@@ -20,6 +20,7 @@ export async function executeVideoMode(
   apiConfig: RuntimeApiConfig,
   sendProgress: ProgressCallback,
   nodeId: string,
+  numberImages = false,
 ) {
   const model = String(runtimeConfig.model || nodeData.model || 'cogvideox');
   const capabilities = resolveVideoModelCapabilities(model);
@@ -62,6 +63,7 @@ export async function executeVideoMode(
       model,
       prompt,
       reference: referenceImages,
+      numberImages,
       video: videos.length > 0 ? videos : undefined,
       audio: audios.length > 0 ? audios : undefined,
       duration,

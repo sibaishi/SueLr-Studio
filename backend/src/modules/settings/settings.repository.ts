@@ -1,3 +1,4 @@
+import { DEFAULT_IMAGE_TIMEOUT_MS } from '../../../../src/shared/workflow/image-timeouts.ts';
 import path from 'node:path';
 import { ProviderError, ValidationError } from '../../app/errors/index.ts';
 import {
@@ -63,7 +64,7 @@ const DEFAULT_PROVIDER_CONFIG: DynamicValue = {
   modelsEndpoint: '/v1/models',
   imageEndpoint: '/v1/images/generations',
   imageEditEndpoint: '/v1/images/edits',
-  imageTimeoutMs: 300000,
+  imageTimeoutMs: DEFAULT_IMAGE_TIMEOUT_MS,
   videoEndpoint: '/v1/video/generations',
   modelOverrides: {},
 };

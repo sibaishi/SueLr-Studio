@@ -35,3 +35,21 @@ test('download byte limit cancels the stream before consuming the entire body', 
   assert.equal(cancelled, true);
   assert.equal(body.locked, false);
 });
+
+test('only non-empty download chunks refresh the image idle timeout', async () => {
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array([1, 2]));
+      controller.enqueue(new Uint8Array(0));
+      controller.enqueue(new Uint8Array([3]));
+      controller.close();
+    },
+  });
+  let updates = 0;
+  const bytes = await readDownloadBuffer(new Response(body), 3, 'too large', () => {
+    updates++;
+  });
+  assert.deepEqual(bytes, Buffer.from([1, 2, 3]));
+  assert.equal(updates, 2);
+  assert.equal(body.locked, false);
+});

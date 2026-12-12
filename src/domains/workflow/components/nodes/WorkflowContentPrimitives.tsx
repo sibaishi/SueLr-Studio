@@ -149,11 +149,14 @@ export function NodeInputAttachments({
   groups,
   onReorder,
   resolveThumbnail,
+  onInsertImage,
 }: {
   groups: Record<string, NodeAttachmentGroup[]>;
   onReorder: (type: string, from: number, to: number) => void;
   resolveThumbnail: (value: string) => string;
+  onInsertImage?: (id: string) => void;
 }) {
+  const images = (groups.image || []).flatMap((group) => group.items);
   const [dragged, setDragged] = useState<{ type: string; index: number } | null>(null);
   const [over, setOver] = useState<number | null>(null);
   const reset = () => {
@@ -195,9 +198,26 @@ export function NodeInputAttachments({
             </span>
             <span className="workflow-attachment-label">{group.sourceNodeLabel}</span>
             <div className="workflow-attachment-items">
-              {group.items.map((item) => (
-                <NodeAttachmentThumbnail key={item.id} {...item} src={resolveThumbnail(item.value) || item.value} />
-              ))}
+              {group.items.map((item) => {
+                const thumbnail = (
+                  <NodeAttachmentThumbnail key={item.id} {...item} src={resolveThumbnail(item.value) || item.value} />
+                );
+                if (!onInsertImage || type !== 'image') return thumbnail;
+                const number = images.indexOf(item) + 1;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="image-prompt-attachment"
+                    data-number={number}
+                    aria-label={`插入 @image${number}`}
+                    title={`插入 @image${number}`}
+                    onClick={() => onInsertImage(item.id)}
+                  >
+                    {thumbnail}
+                  </button>
+                );
+              })}
             </div>
           </NodeAttachmentChip>
         )),

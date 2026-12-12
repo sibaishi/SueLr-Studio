@@ -53,6 +53,7 @@ export function buildClipboardSnapshot(
     edges: edges
       .filter((edge) => selectedSet.has(edge.source) && selectedSet.has(edge.target))
       .map((edge) => ({
+        id: edge.id,
         source: edge.source,
         sourceHandle: edge.sourceHandle ?? null,
         target: edge.target,

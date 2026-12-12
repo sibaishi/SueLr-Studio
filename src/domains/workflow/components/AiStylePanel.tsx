@@ -1,3 +1,4 @@
+import { ImagePromptEditor, type ImagePromptHandle } from './ImagePromptEditor';
 import { NodeInputAttachments } from './nodes/WorkflowContentPrimitives';
 import { TextComposer } from '@/ui/TextComposer';
 import { resolveWorkflowConnections } from '@/domains/workflow/lib/executionGraph';
@@ -12,6 +13,7 @@ import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import { type InputOrderMap, filterAiInputSlots, readInputOrder } from '@/domains/workflow/lib/store/helpers';
 import { loadJSON } from '@/shared/runtime';
 import {
+  isSeedream55,
   resolveImageModelCapabilities,
   supportsImageResolution,
 } from '@/shared/workflow/image-capabilities';
@@ -109,6 +111,7 @@ export default function AiStylePanel() {
   const [openPopover, setOpenPopover] = useState<string | null>(null);
   useEffect(() => setOpenPopover(null), [v3Node?.id]);
   const typeGroupsRef = useRef<Record<string, { items: InputThumb[]; sourceNodeId: string }[]>>({});
+  const imageEditor = useRef<ImagePromptHandle>(null);
   const [promptValue, setPromptValue] = useState('');
 
   const nodeData = (v3Node?.data || {}) as Record<string, unknown>;
@@ -169,13 +172,14 @@ export default function AiStylePanel() {
     [availableModels],
   );
 
+  const seedream = isSeedream55(selectedModel);
   const imageResolutionOptions = useMemo(
     () =>
       resolveImageModelCapabilities(selectedModel).resolutions.map((value) => ({
-        label: value === 'auto' ? 'auto' : value.toUpperCase(),
+        label: value === 'auto' ? (seedream ? '1.5K' : 'auto') : value.toUpperCase(),
         value,
       })),
-    [selectedModel],
+    [seedream, selectedModel],
   );
 
   const currentMode = (nodeData.mode as string) || determineMode(selectedModel);
@@ -346,13 +350,14 @@ export default function AiStylePanel() {
   const storedImageResolution = String(nodeData.imageResolution ?? nodeData.resolution ?? '')
     .trim()
     .toLowerCase();
-  const imageResolution =
-    imageResolutionOptions.find(({ value }) => value === storedImageResolution)?.value || 'auto';
+  const resolutionOption = imageResolutionOptions.find(({ value }) => value === (storedImageResolution || 'auto'));
+  const imageResolution = resolutionOption?.value || (seedream ? '' : 'auto');
   const imageFormat = String(nodeData.output_format || 'png');
   const sizeHint =
     nodeData.width || nodeData.height ? `${nodeData.width || '自动'} × ${nodeData.height || '自动'}` : '自动';
-  const formatHint =
-    imageResolution === 'auto'
+  const formatHint = seedream
+    ? resolutionOption?.label || '请重选档位'
+    : imageResolution === 'auto'
       ? imageFormat.toUpperCase()
       : `${imageResolution.toUpperCase()} · ${imageFormat.toUpperCase()}`;
   const videoCapabilities = useMemo(() => resolveVideoModelCapabilities(selectedModel), [selectedModel]);
@@ -399,6 +404,20 @@ export default function AiStylePanel() {
 
   // ── early exit ──
   if (!v3Node) return null;
+  const pictures = (typeGroups.image || []).flatMap((group) =>
+    group.items.map((item) => ({ ...item, label: `${group.sourceNodeLabel} · ${item.label}` })),
+  );
+  const imagePrompt = (placeholder: string) => (
+    <ImagePromptEditor
+      key={v3Node.id}
+      editorRef={imageEditor}
+      prompt={String(nodeData.prompt || '')}
+      bindings={nodeData.promptImageRefs}
+      pictures={pictures}
+      onChange={setData}
+      placeholder={placeholder}
+    />
+  );
 
   // Keep ref for handleGroupReorder
   typeGroupsRef.current = typeGroups;
@@ -406,8 +425,14 @@ export default function AiStylePanel() {
   return (
     <WorkflowStylePanelShell>
       {rawInputs.length > 0 && (
-        <NodeInputAttachments groups={typeGroups} onReorder={handleGroupReorder}
-          resolveThumbnail={inferImageThumbnailUrl} />
+        <NodeInputAttachments
+          groups={typeGroups}
+          onReorder={handleGroupReorder}
+          resolveThumbnail={inferImageThumbnailUrl}
+          onInsertImage={
+            currentMode === 'image' || currentMode === 'video' ? (id) => imageEditor.current?.insert(id) : undefined
+          }
+        />
       )}
 
       {/* ── CHAT MODE ── */}
@@ -447,20 +472,8 @@ export default function AiStylePanel() {
 
       {/* ── IMAGE MODE ── */}
       {currentMode === 'image' && (
-        <TextComposer
-          className="node-text-composer"
-          label="生成提示词"
-          textareaProps={{
-            value: promptValue,
-            onChange: (e) => {
-              setPromptValue(e.target.value);
-              setData({ prompt: e.target.value });
-            },
-            className: 'nodrag nowheel',
-            placeholder: '输入提示词...',
-            onPointerDown: (e) => e.stopPropagation(),
-          }}
-        >
+        <div className="text-composer node-text-composer image-prompt">
+          {imagePrompt('输入提示词...')}
           <div className="nodrag ai-parameter-toolbar" aria-label="图像生成参数" role="group">
             <StylePanelPopoverButton
               icon={<Crosshair size={15} />}
@@ -482,7 +495,7 @@ export default function AiStylePanel() {
                 label="画面比例"
                 options={RATIO_OPTIONS}
                 value={String(nodeData.ratio || 'auto')}
-                onChange={(ratio) => setData({ ratio })}
+                onChange={(ratio) => setData(seedream ? { ratio, width: 0, height: 0 } : { ratio })}
                 showRatio
               />
               <MenuGroup label="生成数量">
@@ -513,15 +526,19 @@ export default function AiStylePanel() {
                         type="number"
                         value={Number(nodeData[axis] || 0) || ''}
                         min={16}
-                        step={16}
+                        step={seedream ? 1 : 16}
                         placeholder="自动"
                         onChange={(e) => setData({ [axis]: Number(e.target.value) || 0 })}
-                        onBlur={(e) => setData({ [axis]: roundToNearest16(e.target.value) })}
+                        onBlur={seedream ? undefined : (e) => setData({ [axis]: roundToNearest16(e.target.value) })}
                       />
                     </ControlField>
                   ))}
                 </div>
-                <p className="ai-parameter-note">留空使用自动尺寸，输入值会取整为 16 的倍数。</p>
+                <p className="ai-parameter-note">
+                  {seedream
+                    ? '宽高仅用于换算比例，填写后优先于画面比例。实际尺寸由输出档位决定。'
+                    : '留空使用自动尺寸，输入值会取整为 16 的倍数。'}
+                </p>
                 <MenuItem className="ui-choice-action" onClick={() => setData({ width: 0, height: 0 })}>
                   恢复自动尺寸
                 </MenuItem>
@@ -540,33 +557,25 @@ export default function AiStylePanel() {
                 value={imageResolution}
                 onChange={(imageResolution) => setData({ imageResolution })}
               />
-              <ParameterChoices
-                label="文件格式"
-                options={FORMAT_OPTIONS}
-                value={imageFormat}
-                onChange={(output_format) => setData({ output_format })}
-              />
+              {seedream ? (
+                <p className="ai-parameter-note">保留上游返回的文件格式。</p>
+              ) : (
+                <ParameterChoices
+                  label="文件格式"
+                  options={FORMAT_OPTIONS}
+                  value={imageFormat}
+                  onChange={(output_format) => setData({ output_format })}
+                />
+              )}
             </StylePanelPopoverButton>
           </div>
-        </TextComposer>
+        </div>
       )}
 
       {/* ── VIDEO MODE ── */}
       {currentMode === 'video' && (
-        <TextComposer
-          className="node-text-composer"
-          label="生成提示词"
-          textareaProps={{
-            value: promptValue,
-            onChange: (e) => {
-              setPromptValue(e.target.value);
-              setData({ prompt: e.target.value });
-            },
-            className: 'nodrag nowheel',
-            placeholder: '输入提示词（描述视频画面和运镜）...',
-            onPointerDown: (e) => e.stopPropagation(),
-          }}
-        >
+        <div className="text-composer node-text-composer image-prompt">
+          {imagePrompt('输入提示词（描述视频画面和运镜）...')}
           <div className="nodrag ai-parameter-toolbar" aria-label="视频生成参数" role="group">
             <StylePanelPopoverButton
               icon={<Crosshair size={15} />}
@@ -717,7 +726,7 @@ export default function AiStylePanel() {
               </StylePanelPopoverButton>
             )}
           </div>
-        </TextComposer>
+        </div>
       )}
 
       {currentMode === 'audio' && (
@@ -729,7 +738,7 @@ export default function AiStylePanel() {
             value: promptValue,
             onChange: (event) => {
               setPromptValue(event.target.value);
-              setData({ prompt: event.target.value });
+              setData({ prompt: event.target.value, promptImageRefs: undefined });
             },
             className: 'nodrag nowheel',
             placeholder: '输入要合成的文本，或连接上游文本节点',
@@ -775,7 +784,7 @@ export default function AiStylePanel() {
             value: promptValue,
             onChange: (e) => {
               setPromptValue(e.target.value);
-              setData({ prompt: e.target.value });
+              setData({ prompt: e.target.value, promptImageRefs: undefined });
             },
             className: 'nodrag nowheel',
             placeholder: '输入提示词...',

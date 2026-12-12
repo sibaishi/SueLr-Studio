@@ -285,7 +285,7 @@ const imageConnect = { allowH2: true, preferH2: true, keepAlive: true, keepAlive
 const imageOptions = {
   connect: imageConnect,
   h2Options: { pingInterval: IMAGE_PING_MS },
-  // The image request's AbortSignal owns the full deadline, including response reads.
+  // The image request controls header, idle and overall timeouts through its signal.
   headersTimeout: 0,
   bodyTimeout: 0,
 };

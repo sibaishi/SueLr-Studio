@@ -3,10 +3,8 @@ import {
   type LooseRecord,
   type ProgressCallback,
   cleanText,
-  fetchWithImageTimeout,
   logOutgoingRequest,
-  parseApiError,
-  parseImageApiResponse,
+  requestImageApi,
 } from './imageGenShared.ts';
 
 const GEMINI_IMAGE_SIZE_BY_RESOLUTION = {
@@ -33,13 +31,17 @@ export function buildGeminiImageParts(prompt: DynamicValue, images: DynamicValue
   const parts: DynamicValue[] = [];
   const promptText = buildGeminiImagePromptText(prompt);
   if (promptText) parts.push({ text: promptText });
+  let imageNumber = 0;
   for (const image of images || []) {
     if (!image) continue;
+    if (payload.numberImages) parts.push({ text: `第${++imageNumber}张参考图` });
     const inlineData = dataUrlToGeminiInlineData(image);
     if (inlineData) {
       parts.push({ inlineData });
     } else if (String(image).startsWith('http://') || String(image).startsWith('https://')) {
       parts.push({ fileData: { mimeType: 'image/png', fileUri: image } });
+    } else if (payload.numberImages) {
+      throw new Error('无法识别参考图，请重新选择图片。');
     }
   }
   return parts;
@@ -117,7 +119,7 @@ export async function callGeminiGenerateContentApi(
     body: payload,
   });
 
-  const response = await fetchWithImageTimeout(
+  return requestImageApi(
     url,
     {
       method: 'POST',
@@ -129,11 +131,4 @@ export async function callGeminiGenerateContentApi(
     sendProgress,
     'Gemini 生图',
   );
-
-  if (!response.ok) {
-    const errorMessage = await parseApiError(response);
-    throw new Error(`Gemini 生图 API 调用失败 (${response.status}): ${errorMessage}`);
-  }
-
-  return parseImageApiResponse(response, 'Gemini 生图', sendProgress);
 }

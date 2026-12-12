@@ -1,3 +1,4 @@
+import { inputImageIds } from './nodes/ai/prompt-images.ts';
 import { WORKFLOW_SSE_EVENTS } from '../platform/logging/workflow-events.ts';
 import { getNodeTypeLabel } from './contracts/node-registry.ts';
 import type { DynamicValue, WorkflowNode } from './nodes/types.ts';
@@ -162,6 +163,9 @@ export function collectInputs(
     : null;
   const collectedTypes: Record<string, string[]> = {};
   const collectedEdgeIds: Record<string, string[]> = {};
+  const bindImages =
+    node.type === 'ai' && ['image', 'video'].includes(node.data?.mode) && /@image\d/i.test(node.data?.prompt || '');
+  const imageIds: string[][] = [];
   edges
     .filter((edge) => edge.target === node.id)
     .forEach((edge) => {
@@ -172,6 +176,15 @@ export function collectInputs(
         const directValue = sourceOutput[sourceHandle];
         const value = directValue !== undefined ? directValue : resolveLegacyOutputAlias(sourceOutput, sourceHandle);
         if (value !== undefined) {
+          if (bindImages && targetHandle === 'input') {
+            imageIds.push(
+              inputImageIds(
+                String(edge.id || ''),
+                nodes?.find((n) => n.id === edge.source),
+                value,
+              ),
+            );
+          }
           const collectedValues = collected[targetHandle] || [];
           collectedValues.push(value);
           collected[targetHandle] = collectedValues;
@@ -189,6 +202,7 @@ export function collectInputs(
   const result = Object.fromEntries(
     Object.entries(collected).map(([key, values]) => [key, values.length === 1 ? values[0] : values]),
   ) as Record<string, DynamicValue>;
+  if (bindImages) result._inputImageIds = imageIds;
   if (typeMap) {
     for (const [handle, types] of Object.entries(collectedTypes)) {
       if (collected[handle].length > 0) {

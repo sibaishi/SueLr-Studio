@@ -12,6 +12,7 @@ export async function executeImageMode(
   runtimeConfig: ReturnType<typeof resolveRuntimeApiConfig>,
   apiConfig: RuntimeApiConfig,
   sendProgress: ProgressCallback,
+  numberImages = false,
 ) {
   const request = {
     model: runtimeConfig.model || nodeData.model || 'gpt-image-2',
@@ -27,7 +28,12 @@ export async function executeImageMode(
     mask: nodeData.mask,
   };
 
-  const imgConfig = { ...runtimeConfig, abortSignal: apiConfig?.abortSignal, persistGeneratedOutputs: false };
+  const imgConfig = {
+    ...runtimeConfig,
+    numberImages,
+    abortSignal: apiConfig?.abortSignal,
+    persistGeneratedOutputs: false,
+  };
   const result = (await runImageGeneration(request, imgConfig, sendProgress)) as {
     images: DynamicValue[];
     request?: Record<string, unknown>;

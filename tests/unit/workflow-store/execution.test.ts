@@ -26,6 +26,25 @@ describe('workflow store execution actions', () => {
     vi.clearAllMocks();
   });
 
+  it('blocks a missing image binding before executing even if another file occupies its former slot', async () => {
+    const harness = createWorkflowStoreHarness({
+      nodes: [
+        { id: 'ref', type: 'io', position: { x: 0, y: 0 }, data: { _fileIds: [22], _fileKinds: ['image'] } },
+        { id: 'ai', type: 'ai', position: { x: 100, y: 0 }, data: {
+          mode: 'image', prompt: '@image1', promptImageRefs: [{ offset: 0, id: 'a/f11' }],
+        } },
+        { id: 'out', type: 'io', position: { x: 200, y: 0 }, data: {} },
+      ],
+      edges: [
+        { id: 'a', source: 'ref', sourceHandle: 'result', target: 'ai', targetHandle: 'input' },
+        { id: 'b', source: 'ai', sourceHandle: 'result', target: 'out', targetHandle: 'input' },
+      ],
+    });
+    await createWorkflowExecutionActions(harness.set, harness.get).executeWorkflow();
+    expect(api.executeWorkflow).not.toHaveBeenCalled();
+    expect(harness.getState().nodeWarnings.ai).toContain('@image1 已失效');
+  });
+
   it('stops before execution when a starter image workflow lacks credentials and a reference', async () => {
     const harness = createWorkflowStoreHarness({
       workflowId: 'starter_image_to_image',

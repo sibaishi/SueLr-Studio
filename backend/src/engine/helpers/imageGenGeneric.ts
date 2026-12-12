@@ -2,10 +2,8 @@ import {
   type DynamicValue,
   type LooseRecord,
   type ProgressCallback,
-  fetchWithImageTimeout,
   logOutgoingRequest,
-  parseApiError,
-  parseImageApiResponse,
+  requestImageApi,
 } from './imageGenShared.ts';
 
 const URL_RESPONSE_FORMAT = 'url';
@@ -48,8 +46,10 @@ function buildChatImageContent(prompt: DynamicValue, images: DynamicValue, paylo
   const parts: DynamicValue[] = [];
   const promptText = buildChatImagePromptText(prompt, payload);
   if (promptText) parts.push({ type: 'text', text: promptText });
+  let imageNumber = 0;
   for (const image of images || []) {
     if (!image) continue;
+    if (payload.numberImages) parts.push({ type: 'text', text: `第${++imageNumber}张参考图` });
     parts.push({ type: 'image_url', image_url: { url: image } });
   }
   return parts.length === 1 && parts[0].type === 'text' ? parts[0].text : parts;
@@ -70,20 +70,15 @@ export async function callImageGenerationApiWithAdapter(
     body: payload,
   });
 
-  const response = await fetchWithImageTimeout(
+  return requestImageApi(
     request.url,
     request.options,
     timeoutMs,
     externalSignal,
     sendProgress,
-    `图像生成（${payload.model}）`,
+    '图像生成',
+    payload.model,
   );
-  if (!response.ok) {
-    const errorMessage = await parseApiError(response);
-    throw new Error(`图像生成 API 调用失败 (${response.status}): ${errorMessage}`);
-  }
-
-  return parseImageApiResponse(response, '图像生成', sendProgress);
 }
 
 export async function callImageGenerationViaChatApiWithAdapter(
@@ -101,19 +96,15 @@ export async function callImageGenerationViaChatApiWithAdapter(
     body: JSON.parse(request.options.body),
   });
 
-  const response = await fetchWithImageTimeout(
+  return requestImageApi(
     request.url,
     request.options,
     timeoutMs,
     externalSignal,
     sendProgress,
-    `对话生图（${payload.model}）`,
+    '对话生图',
+    payload.model,
   );
-  if (!response.ok) {
-    const errorMessage = await parseApiError(response);
-    throw new Error(`对话生图 API 调用失败 (${response.status}): ${errorMessage}`);
-  }
-  return parseImageApiResponse(response, '对话生图', sendProgress);
 }
 
 export function buildGenericImageRequestBody(

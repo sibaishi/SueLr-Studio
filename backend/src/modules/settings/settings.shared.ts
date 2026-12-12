@@ -1,3 +1,4 @@
+import { DEFAULT_IMAGE_TIMEOUT_MS } from '../../../../src/shared/workflow/image-timeouts.ts';
 import type { DynamicValue } from '../types.ts';
 
 function normalizeInteger(value: DynamicValue, fallback: number) {
@@ -32,7 +33,7 @@ export function sanitizeProviderConfig(providerConfig: DynamicValue = {}) {
     modelsEndpoint: providerConfig.modelsEndpoint || '/v1/models',
     imageEndpoint,
     imageEditEndpoint: providerConfig.imageEditEndpoint || '/v1/images/edits',
-    imageTimeoutMs: normalizeInteger(providerConfig.imageTimeoutMs, 300000),
+    imageTimeoutMs: normalizeInteger(providerConfig.imageTimeoutMs, DEFAULT_IMAGE_TIMEOUT_MS),
     videoEndpoint: providerConfig.videoEndpoint || '/v1/video/generations',
     ...(providerConfig.customHeaderName ? { customHeaderName: providerConfig.customHeaderName } : {}),
     ...(providerConfig.customPrefix !== undefined ? { customPrefix: providerConfig.customPrefix } : {}),

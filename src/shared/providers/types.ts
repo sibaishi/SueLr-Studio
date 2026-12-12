@@ -1,3 +1,4 @@
+import { DEFAULT_IMAGE_TIMEOUT_MS } from '@/shared/workflow/image-timeouts';
 import type { ApiConfigPayload } from '@/shared/api/capabilities';
 import type { ContentPart, ModelInfo, ToolCallDef, ToolDefinition } from '@/shared/types';
 import type { ProviderConfig } from './provider-config';
@@ -11,7 +12,7 @@ export const DEFAULT_PROVIDER_CONFIG: ProviderConfig = {
   modelsEndpoint: '/v1/models',
   imageEndpoint: '/v1/images/generations',
   imageEditEndpoint: '/v1/images/edits',
-  imageTimeoutMs: 300000,
+  imageTimeoutMs: DEFAULT_IMAGE_TIMEOUT_MS,
   videoEndpoint: '/v1/video/generations',
 };
 

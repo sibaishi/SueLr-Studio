@@ -1,3 +1,4 @@
+import { remapImageBindings } from '@/domains/workflow/lib/promptImageBindings';
 import { isWorkflowModalOpen } from '../workflowModalIsolation';
 import {
   constrainChildNodeToGroupContent,
@@ -142,10 +143,11 @@ export function useFlowClipboard({
         style: { strokeWidth: 2 },
       }));
 
+      const edgeIds = new Map(clipboardNode.edges.map((edge, i) => [edge.id, nextEdges[i].id]));
       useWorkflowStore.setState((state) => ({
         nodes: enforceGroupLayout([
           ...state.nodes.map((node) => ({ ...node, selected: false })),
-          ...constrainedNextNodes,
+          ...remapImageBindings(constrainedNextNodes, edgeIds),
         ]),
         edges: [...state.edges, ...nextEdges],
         selectedNodeId:

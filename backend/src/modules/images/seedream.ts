@@ -10,28 +10,36 @@ import { successEnvelope } from '../../app/http/envelope.ts';
 import { createRequestAbortSignal } from '../../app/http/request-abort.ts';
 import { zodValidator } from '../../app/middleware/zod-validator.ts';
 import { persistImageBuffer } from '../../engine/helpers/downloadRemoteImageFile.ts';
-import { fetchWithImageTimeout, parseApiError, parseImageApiResponse } from '../../engine/helpers/imageGenShared.ts';
+import { requestImageApi } from '../../engine/helpers/imageGenShared.ts';
 import { findProjectModel } from '../../engine/helpers/projectModels.ts';
-import { getProviderAdapter } from '../../platform/providers/index.ts';
+import {
+  buildSeedreamBody,
+  buildSeedreamRequest,
+  maxImageBytes,
+  maxImageCount,
+  seedreamModel as modelId,
+  seedreamPrompt,
+  seedreamRatio as ratio,
+  seedreamRatioFromPixels,
+  seedreamSize,
+} from '../../engine/helpers/imageGenSeedream.ts';
 import { settingsService } from '../settings/settings.service.ts';
 import type { NextFunctionLike, RequestLike, ResponseLike } from '../types.ts';
 
-const modelId = 'seedream-5.5';
-const ratio = z.enum(['auto', '1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3']);
 const inputSchema = z
   .strictObject({
     model: z.literal(modelId, 'model 必须为 seedream-5.5'),
-    prompt: z
-      .string()
-      .trim()
-      .min(1, 'prompt 不能为空')
-      .refine((value) => [...value].length <= 4000, 'prompt 最多 4000 个字符'),
+    prompt: seedreamPrompt,
     n: z.union([z.literal(1), z.literal('1')], 'n 只能为 1').optional(),
     size: z
-      .string()
-      .trim()
-      .max(64)
-      .regex(/^[1-9]\d*x[1-9]\d*$/i, 'size 必须是类似 2048x1152 的尺寸字符串')
+      .union([
+        seedreamSize,
+        z
+          .string()
+          .trim()
+          .max(64)
+          .regex(/^[1-9]\d*x[1-9]\d*$/i),
+      ])
       .optional(),
     ratio: ratio.optional(),
     aspect_ratio: ratio.optional(),
@@ -39,8 +47,8 @@ const inputSchema = z
     response_format: z.enum(['b64_json', 'url']).default('b64_json'),
     configId: z.string().trim().min(1).max(120).optional(),
   })
-  .refine((input) => [input.size, input.ratio, input.aspect_ratio].filter(Boolean).length <= 1, {
-    message: 'size、ratio、aspect_ratio 最多传一个',
+  .refine((input) => [input.size?.match(/x/i), input.ratio, input.aspect_ratio].filter(Boolean).length <= 1, {
+    message: '像素尺寸、ratio、aspect_ratio 最多传一个',
   });
 const validateInput = zodValidator(inputSchema);
 const responseSchema = z.object({
@@ -50,11 +58,10 @@ type Input = z.infer<typeof inputSchema>;
 type UploadedImage = { fieldname: string; path: string };
 
 const imageMimes = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp' } as const;
-const maxImageBytes = 20 * 1024 * 1024;
 const upload = multer({
   dest: tmpdir(),
   // Multer reports a limit at the boundary, so permit the inclusive maximum.
-  limits: { fileSize: maxImageBytes + 1, files: 10, fields: 9, fieldSize: 16 * 1024 },
+  limits: { fileSize: maxImageBytes + 1, files: maxImageCount, fields: 9, fieldSize: 16 * 1024 },
   fileFilter(_req: RequestLike, file: UploadedImage, callback: (error: Error | null, accept?: boolean) => void) {
     if (file.fieldname === 'image' || file.fieldname === 'image[]') {
       callback(null, true);
@@ -84,24 +91,12 @@ function readUpload(req: RequestLike, res: ResponseLike, next: NextFunctionLike)
   });
 }
 
-function resolveRatio(input: Input) {
-  if (!input.size) return input.ratio ?? input.aspect_ratio ?? '1:1';
-  const [width, height] = input.size.toLowerCase().split('x').map(BigInt);
-  let divisor = width;
-  let remainder = height;
-  while (remainder) [divisor, remainder] = [remainder, divisor % remainder];
-  const parsed = ratio.safeParse(`${width / divisor}:${height / divisor}`);
-  if (!parsed.success) throw new ValidationError('VALIDATION_ERROR', 'size 换算出的比例不受 Seedream 5.5 支持');
-  return parsed.data;
-}
-
 function imageMime(format?: string): string | undefined {
   return Object.entries(imageMimes).find(([key]) => key === format)?.[1];
 }
 
-async function buildMultipart(body: Record<string, string>, files: UploadedImage[]) {
-  const form = new FormData();
-  for (const [key, value] of Object.entries(body)) form.set(key, value);
+async function readReferences(files: UploadedImage[]) {
+  const images: Blob[] = [];
   for (const [index, file] of files.entries()) {
     let mime: string | undefined;
     try {
@@ -115,19 +110,18 @@ async function buildMultipart(body: Record<string, string>, files: UploadedImage
       throw new ValidationError('SEEDREAM_UPLOAD_INVALID', `第 ${index + 1} 张参考图必须是可解码的 PNG、JPEG 或 WebP`);
     }
     const blob = await openAsBlob(file.path, { type: mime });
-    form.append('image', blob, `reference-${index + 1}.${mime.split('/')[1]}`);
+    images.push(blob);
   }
-  return form;
+  return images;
 }
 
 async function generate(input: Input, files: UploadedImage[], req: RequestLike, signal: AbortSignal) {
-  const body = {
-    model: input.model,
-    prompt: input.prompt,
-    ratio: resolveRatio(input),
-    n: '1',
-    response_format: 'b64_json',
-  };
+  const pixels = input.size && /x/i.test(input.size) ? input.size : undefined;
+  const body = buildSeedreamBody(
+    input.prompt,
+    pixels ? seedreamRatioFromPixels(pixels) : (input.ratio ?? input.aspect_ratio ?? '1:1'),
+    pixels ? undefined : input.size,
+  );
   const { apiKey, baseUrl, configId, configs, projectModels, providerConfig } = settingsService.buildRuntimeConfig(
     { configId: input.configId },
     req.scope,
@@ -149,25 +143,22 @@ async function generate(input: Input, files: UploadedImage[], req: RequestLike, 
       : files.length
         ? providerConfig.imageEditEndpoint
         : providerConfig.imageEndpoint;
-  const adapter = getProviderAdapter();
-  const options = { apiKey, baseUrl, providerConfig, endpoint, method: 'POST' };
-  const upstream = files.length
-    ? adapter.buildRawRequest({ ...options, body: await buildMultipart(body, files) })
-    : adapter.buildJsonRequest({ ...options, body: { ...body, n: 1 } });
-  const headers = new Headers(upstream.options.headers);
-  if (files.length) headers.delete('Content-Type'); // FormData supplies the multipart boundary.
+  const upstream = buildSeedreamRequest(
+    { apiKey, baseUrl, providerConfig, endpoint },
+    body,
+    await readReferences(files),
+  );
 
   let data: unknown;
   try {
-    const response = await fetchWithImageTimeout(
+    data = await requestImageApi(
       upstream.url,
-      { ...upstream.options, headers },
+      upstream.options,
       providerConfig.imageTimeoutMs,
       signal,
       undefined,
+      'Seedream 5.5',
     );
-    if (!response.ok) throw new Error(`HTTP ${response.status} ${await parseApiError(response)}`);
-    data = await parseImageApiResponse(response, 'Seedream 5.5', undefined);
   } catch (error) {
     throw new ProviderError(
       'SEEDREAM_REQUEST_FAILED',

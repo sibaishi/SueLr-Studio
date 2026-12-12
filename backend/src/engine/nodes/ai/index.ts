@@ -1,3 +1,4 @@
+import { renderImageReferences } from './prompt-images.ts';
 import { resolveRuntimeApiConfig } from '../../helpers/apiConfig.ts';
 import type { DynamicValue, NodeInputs, ProgressCallback, RuntimeApiConfig, WorkflowNode } from '../types.ts';
 import { executeAudioMode } from './audio.ts';
@@ -15,14 +16,18 @@ export async function execute(
 ) {
   // Parse per-edge input data and edge IDs for per-type ordering
   const edgesData: unknown[][] = [];
-  const queue = Array.isArray(inputs.input) ? [...inputs.input] : inputs.input !== undefined ? [inputs.input] : [];
-  for (const item of queue) {
-    if (Array.isArray(item)) edgesData.push(item as unknown[]);
-    else edgesData.push([item]);
-  }
   const edgeIds: string[] = Array.isArray((inputs as Record<string, unknown>)._inputEdgeIds)
     ? ((inputs as Record<string, unknown>)._inputEdgeIds as string[])
     : [];
+
+  // collectInputs unwraps a single edge, including one carrying several files.
+  const queue =
+    inputs.input === undefined
+      ? []
+      : edgeIds.length === 1 || !Array.isArray(inputs.input)
+        ? [inputs.input]
+        : inputs.input;
+  for (const item of queue) edgesData.push(Array.isArray(item) ? item : [item]);
 
   // Per-edge: classify all items into type buckets
   interface EdgeItems {
@@ -73,6 +78,7 @@ export async function execute(
   // Process per-type with independent edge ordering
   let prompt = '';
   const images: DynamicValue[] = [];
+  const imageIds: string[] = [];
   const videos: DynamicValue[] = [];
   const audios: DynamicValue[] = [];
 
@@ -82,8 +88,10 @@ export async function execute(
     }
   }
   for (const idx of getOrderedEdgeIndices('image')) {
-    for (const img of edgeItems[idx].images) {
-      if (images.length < 30) images.push(img as DynamicValue);
+    for (const [i, img] of edgeItems[idx].images.entries()) {
+      if (images.length >= 30) break;
+      images.push(img);
+      imageIds.push(inputs._inputImageIds?.[idx]?.[i] ?? (i === 0 ? edgeIds[idx] : '') ?? '');
     }
   }
   for (const idx of getOrderedEdgeIndices('video')) {
@@ -99,8 +107,9 @@ export async function execute(
 
   const mode = String(nodeData.mode || 'chat');
 
+  const rendered = mode === 'image' || mode === 'video' ? renderImageReferences(nodeData, imageIds) : null;
   if (nodeData.prompt && String(nodeData.prompt).trim() && ['image', 'video', 'audio'].includes(mode)) {
-    const extra = String(nodeData.prompt).trim();
+    const extra = (rendered?.prompt ?? String(nodeData.prompt)).trim();
     prompt = prompt ? `${prompt}\n${extra}` : extra;
   }
 
@@ -109,7 +118,15 @@ export async function execute(
   if (!runtimeConfig.apiKey) throw new Error('未配置 API Key，请在工作室设置的「连接」中填写。');
 
   if (mode === 'image') {
-    return executeImageMode(prompt, images, nodeData, runtimeConfig, generationConfig, sendProgress);
+    return executeImageMode(
+      prompt,
+      images,
+      nodeData,
+      runtimeConfig,
+      generationConfig,
+      sendProgress,
+      rendered?.numbered,
+    );
   }
   if (mode === 'audio') {
     return executeAudioMode(prompt, nodeData, runtimeConfig, generationConfig, sendProgress);
@@ -125,6 +142,7 @@ export async function execute(
       generationConfig,
       sendProgress,
       String(node.id || ''),
+      rendered?.numbered,
     );
   }
   if (mode === 'midjourney') {

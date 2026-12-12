@@ -67,7 +67,7 @@ test('HTTP contract: Seedream has its own JSON and multipart requests', async (t
   assert.equal(sized.status, 200, JSON.stringify(sized.body));
   assert.equal(sized.body.data.b64_json, b64);
   assert.equal(requests[0].path, '/relay/generate');
-  assert.deepEqual(requests[0].body, { ...common, ratio: '16:9', n: 1, response_format: 'b64_json' });
+  assert.deepEqual(requests[0].body, { ...common, size: '1.5K', ratio: '16:9', n: 1, response_format: 'b64_json' });
   const archived = await fetch(baseUrl + sized.body.data.images[0]);
   assert.equal(archived.status, 200);
   assert.deepEqual(Buffer.from(await archived.arrayBuffer()), png);
@@ -80,6 +80,7 @@ test('HTTP contract: Seedream has its own JSON and multipart requests', async (t
   const form = new FormData();
   for (const [key, value] of Object.entries(common)) form.set(key, value);
   form.set('aspect_ratio', 'auto');
+  form.set('size', '4K');
   const file = new Blob([png], { type: 'image/png' });
   form.append('image[]', file, 'one.png');
   form.append('image', file, 'two.png');
@@ -90,9 +91,10 @@ test('HTTP contract: Seedream has its own JSON and multipart requests', async (t
   assert.equal(requests[2].path, '/relay/edit');
   assert.equal(requests[2].body.get('ratio'), 'auto');
   assert.equal(requests[2].body.get('response_format'), 'b64_json');
-  assert.equal(requests[2].body.getAll('image').length, 2);
+  assert.equal(requests[2].body.get('size'), '4K');
+  assert.equal(requests[2].body.getAll('image[]').length, 2);
 
-  for (const invalid of [{ ratio: 'auto', size: '1024x1024' }, { size: '1792x1024' }, { n: 2 }, { mask: 'obsolete' }]) {
+  for (const invalid of [{ size: '8K' }, { ratio: 'auto', size: '1024x1024' }, { size: '1792x1024' }, { n: 2 }, { mask: 'obsolete' }]) {
     assert.equal((await sendJson(invalid)).status, 400);
   }
   form.delete('image[]');

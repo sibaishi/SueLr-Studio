@@ -1,3 +1,4 @@
+import { remapImageBindings } from '@/domains/workflow/lib/promptImageBindings';
 import {
   DEFAULT_WORKFLOW_NAME,
   GRID_SIZE,
@@ -278,16 +279,18 @@ export function duplicateNodesWithGroups(nodes: Node[], edges: Edge[], nodeIds: 
       } satisfies Node;
     });
 
-  const duplicatedEdges = edges
-    .filter((edge) => selectedSet.has(edge.source) && selectedSet.has(edge.target))
-    .map((edge) => ({
-      ...edge,
-      id: `edge_${gid()}`,
-      source: idMap.get(edge.source) || edge.source,
-      target: idMap.get(edge.target) || edge.target,
-    }));
-
-  return { nodes: normalizeEditorNodes(duplicatedNodes, duplicatedEdges), edges: duplicatedEdges };
+  const internalEdges = edges.filter((edge) => selectedSet.has(edge.source) && selectedSet.has(edge.target));
+  const duplicatedEdges = internalEdges.map((edge) => ({
+    ...edge,
+    id: `edge_${gid()}`,
+    source: idMap.get(edge.source) || edge.source,
+    target: idMap.get(edge.target) || edge.target,
+  }));
+  const edgeIds = new Map(internalEdges.map((edge, i) => [edge.id, duplicatedEdges[i].id]));
+  return {
+    nodes: normalizeEditorNodes(remapImageBindings(duplicatedNodes, edgeIds), duplicatedEdges),
+    edges: duplicatedEdges,
+  };
 }
 
 export function buildGroupForNodes(nodes: Node[], edges: Edge[], nodeIds: string[]) {

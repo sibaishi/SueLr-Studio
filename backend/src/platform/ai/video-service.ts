@@ -986,6 +986,11 @@ export async function executeVideoGeneration(
   sendProgress?.('正在处理输入素材...');
   const payload = await buildVideoGenerationPayload(prompt, request, runtimeConfig.scope, sendProgress);
 
+  if (request.numberImages && (
+    (request.first_frame && !payload.firstFrame) || (request.last_frame && !payload.lastFrame) ||
+    payload.images.length !== normalizeMediaArray(request.reference).length
+  )) throw new Error('视频参考图读取失败，请重新选择图片。');
+
   const task = await submitVideoGeneration({
     apiKey,
     baseUrl,

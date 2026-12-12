@@ -55,6 +55,7 @@ function resolveStandardValue(
 
   if (!outputs) return '';
   const handleValues = collectStringValues(outputs[handle]);
+  if (slot.type === 'image' && handleValues.length > 0) return handleValues[0];
   if (handleValues.length > 0) return handleValues[handleValues.length - 1];
 
   for (const value of Object.values(outputs)) {

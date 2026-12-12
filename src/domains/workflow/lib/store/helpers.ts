@@ -1,3 +1,6 @@
+import { legacyImageId } from '@/shared/workflow/prompt-images';
+import { isSeedream55 } from '@/shared/workflow/image-capabilities';
+import { resolveVideoModelCapabilities } from '@/shared/workflow/video-capabilities';
 import { GRID_SIZE, NODE_REGISTRY } from '@/domains/workflow/lib/constants';
 import type { PersistedWorkflow } from '@/domains/workflow/lib/persistenceTypes';
 import { normalizeWorkflowNodeType } from '@/shared/workflow/node-registry.js';
@@ -417,8 +420,7 @@ export function expandAiInputSlots(nodeId: string, edges: Edge[], nodes: Node[])
       // classify content items by URL pattern to generate text + file slots.
       if (fileIds.length === 0) {
         const content: string[] = Array.isArray(data.content) ? (data.content as string[]) : [];
-        let fallbackFileIdx = 0;
-        for (const item of content) {
+        for (const [contentIdx, item] of content.entries()) {
           const s = String(item);
           if (!s || !s.trim()) continue;
           // Skip plain-text items (handled as text slot below)
@@ -442,14 +444,13 @@ export function expandAiInputSlots(nodeId: string, edges: Edge[], nodes: Node[])
           else slotType = 'image';
           if (!slotType) continue;
           slots.push({
-            id: `${edge.id}/f_fallback_${fallbackFileIdx}`,
+            id: slotType === 'image' ? legacyImageId(edge.id, s) : `${edge.id}/f_fallback_${contentIdx}`,
             edgeId: edge.id,
             type: slotType,
             sourceNodeId: src.id,
             sourceNodeType: 'io',
-            fileIdx: fallbackFileIdx,
+            fileIdx: contentIdx,
           });
-          fallbackFileIdx++;
         }
       }
     } else {
@@ -544,15 +545,7 @@ export function sortSlotsByInputOrder(slots: AiInputSlot[], inputOrder: InputOrd
     if (ai !== undefined) return -1;
     if (bi !== undefined) return 1;
 
-    // Level 3: same edge, text before files, files by fileIdx
-    if (a.edgeId === b.edgeId) {
-      if (a.type === 'text' && b.type !== 'text') return -1;
-      if (a.type !== 'text' && b.type === 'text') return 1;
-      const fa = a.fileIdx ?? 0;
-      const fb = b.fileIdx ?? 0;
-      return fa - fb;
-    }
-
+    // Stable sort preserves the file order already applied by expandAiInputSlots.
     return 0;
   });
 }
@@ -564,15 +557,17 @@ export function sortSlotsByInputOrder(slots: AiInputSlot[], inputOrder: InputOrd
  * beyond a type's cap are silently ignored.
  */
 export function filterAiInputSlots(nodeId: string, mode: string, edges: Edge[], nodes: Node[]): AiFilterResult {
-  const limits = AI_MODE_INPUT_LIMITS[mode];
+  const limits = { ...AI_MODE_INPUT_LIMITS[mode] };
   const slots = expandAiInputSlots(nodeId, edges, nodes);
 
-  if (!limits) {
+  if (!AI_MODE_INPUT_LIMITS[mode]) {
     const allEdgeIds = new Set(slots.map((s) => s.edgeId));
     return { acceptedSlots: slots, acceptedEdgeIds: allEdgeIds, acceptedIoFileIndices: new Map() };
   }
 
   const targetNode = nodes.find((n) => n.id === nodeId);
+  if (mode === 'image' && isSeedream55(targetNode?.data.model)) limits.image = 10;
+  if (mode === 'video') limits.image = resolveVideoModelCapabilities(targetNode?.data.model).maxReferenceImages;
   const inputOrder = readInputOrder(targetNode);
   const sorted = sortSlotsByInputOrder(slots, inputOrder);
 

@@ -1,3 +1,4 @@
+import { refreshImageBindings } from '@/domains/workflow/lib/promptImageBindings';
 import {
   constrainChildNodeSizeToGroupContent,
   constrainChildNodeToGroupContent,
@@ -332,8 +333,10 @@ export function createWorkflowGraphEditorActions(
         );
         const withPropagation =
           changedNode?.type === 'io' ? propagateIoData(updatedNodes, state.edges, nodeId) : updatedNodes;
+        const refreshImages = '_fileIds' in data || '_fileOrder' in data || 'inputOrder' in data;
+        const nextNodes = refreshImages ? refreshImageBindings(withPropagation, state.edges) : withPropagation;
         return {
-          nodes: normalizeEditorNodes(withPropagation, state.edges),
+          nodes: normalizeEditorNodes(nextNodes, state.edges),
           nodeWarnings: {},
           workflowWarningMessage: null,
           hasUnsavedChanges: true,

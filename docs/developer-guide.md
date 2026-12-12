@@ -30,13 +30,23 @@ Repository note:
 
 ## 生图长连接与断线处理
 
-`imageGenShared.ts` 通过 `platform/http/image-request-timing.ts` 调用 `imageTransport.fetch`。图片请求单独缓存 Undici Agent，保留原有代理选择及 CONNECT 隧道。HTTPS 通过 ALPN 优先协商 HTTP/2，PING 周期为 20 秒。HTTP/1.1 使用 TCP keepalive。总超时和取消由同一个 AbortSignal 控制。心跳无法延长网关对单个请求的硬性时限。
+`imageGenShared.ts` 通过 `platform/http/image-request-timing.ts` 调用 `imageTransport.fetch`。图片请求单独缓存 Undici Agent，保留原有代理选择及 CONNECT 隧道。HTTPS 通过 ALPN 优先协商 HTTP/2，PING 周期为 20 秒。HTTP/1.1 使用 TCP keepalive。心跳无法延长网关对单个请求的硬性时限。
+
+`requestImageApi` 为 Gemini、图片生成与编辑、对话生图和 Seedream 独立入口管理一次请求的完整生命周期。`platform/http/image-timeout.ts` 将外部取消与本地超时合并到同一个信号。上传、建连重试和等待响应头共用 `imageTimeoutMs`，默认值为 1200000。收到响应头后清除等待计时器，读取成功或错误响应时仅由非空数据块刷新空闲计时器。空闲上限取配置与 300000 毫秒中的较小值。整次请求的上限取配置与 1200000 毫秒中的较大值，心跳和数据均不会延长该上限。结果 URL 的下载独立使用 60 秒等待和空闲上限，保留原有大小限制。手动取消时跳过残片恢复和 URL 回退。
 
 请求诊断按 Undici 请求对象关联实际协议和发送完成时间，不记录请求头、地址或密钥。Node FormData 在发送前转为配套的 Undici FormData，保留同名文件顺序。只有建连超时可执行连接重试。参数降级需要明确的参数错误，单独的 502 或等待响应时断线不应重发。中断响应及不完整 JSON 中的内联图片须通过文件尾和解码校验，方可交给工作流或 Seedream 图片入口。
 
+## 工作流提示词图片引用
+
+`ImagePromptEditor.tsx` 仅用于 AI 图像和视频节点。节点的 `prompt` 保留可复制的纯文本，`promptImageRefs` 按每次出现的位置保存 UTF-16 偏移和输入槽 ID。IO 文件使用连接 ID 与文件 ID，旧版无 ID 的图片使用内容指纹，上游 AI 输出使用连接 ID。复制子图时同步重映射绑定和输入排序。DOM、预览和候选菜单只存在于编辑器内。
+
+`src/shared/workflow/prompt-images.ts` 负责读写提示词标记。执行前检查可用输入，运行时通过 IO 的 `_rawImageIds` 和 `collectInputs` 的 `_inputImageIds` 对齐实际图片，按最终顺序展开文字。缺失绑定必须报错。Gemini 与对话式图像接口按需插入图文编号，multipart 保留文件顺序，视频按首帧、尾帧或多图参考解释。仅生成请求使用展开后的文字。
+
 ## Seedream 5.5 图片入口
 
-`POST /api/images/seedream-5.5` 由 `backend/src/modules/images/seedream.ts` 实现。JSON 用于文生图，multipart 文件用于图生图。入口按请求范围读取已启用连接，使用连接的文生图与图生图路径，或模型明确定义的自定义路径。尺寸按精确比例换算，参考图临时落盘并在请求结束时清理。上游统一请求 `b64_json`，结果通过现有生成文件存储归档。通用图片入口仍使用各自的请求规则。
+`POST /api/images/seedream-5.5` 由 `backend/src/modules/images/seedream.ts` 实现。JSON 用于文生图，multipart 文件用于图生图。入口按请求范围读取已启用连接，使用连接的文生图与图生图路径，或模型明确定义的自定义路径。尺寸按精确比例换算，参考图临时落盘并在请求结束时清理。上游统一请求 `b64_json`，结果通过现有生成文件存储归档。
+
+工作流的 `generateImages` 对模型 ID 为 `seedream-5.5` 的图片接口复用 `backend/src/engine/helpers/imageGenSeedream.ts`，跳过 Ark、对话和 Gemini 路径。每次请求发送 `model`、`prompt`、`n=1`、`size=1.5K|2K|4K`、`ratio` 和 `response_format=b64_json`，图生图按原顺序追加 `image[]`。工作流的自动档位映射为 1.5K。下载或解码后读取原图元数据，比例相对偏差超过 1% 或长边低于档位参考值（1440、1920、3840 像素）时记录警告。这些阈值仅用于诊断，不触发重试或缩放。
 
 ## Canvas Visual Foundations
 
@@ -415,7 +425,7 @@ Cross-runtime contracts remain independently typed at each runtime boundary. Beh
   - capability-routed chat, image, video, and Midjourney execution
   - 音频项目模型使用 `audio` 类型和端点分类，分类默认路由至 `/v1/audio/speech`，自定义路径沿用模型路由。AI 节点的音频模式发送兼容的语音合成请求，校验 MP3 后交给现有 IO 节点持久化。
   - 视频服务以供应商请求 URL 解析相对结果地址，通过远程下载校验重定向和媒体内容，再向工作流返回视频数据。
-  - AI 能力节点将图像输出档位保存为 `imageResolution`，旧节点读取 `resolution` 时只接受有效的图像档位。`src/shared/workflow/image-capabilities.ts` 负责按模型收敛档位：默认最高 4K，仅 Nano Banana 3（含 `gemini-nano-banana-3` 别名）额外提供 8K；后端 `ALLOWED_IMAGE_RESOLUTION` 同步接受 `8k`，Gemini 路线通过 `imageConfig.imageSize = "8K"` 传给上游，其他路线仍用 `resolution` 字段。视频能力接口仍忽略旧请求中的 `resolution`；视频分辨率使用节点字段 `videoResolution`，仅在所选模型支持时写入上游任务。
+  - AI 能力节点将图像输出档位保存为 `imageResolution`，旧节点读取 `resolution` 时只接受有效的图像档位。`src/shared/workflow/image-capabilities.ts` 负责按模型收敛档位：默认最高 4K，仅 Nano Banana 3（含 `gemini-nano-banana-3` 别名）额外提供 8K；后端 `ALLOWED_IMAGE_RESOLUTION` 同步接受 `8k`，Gemini 路线通过 `imageConfig.imageSize = "8K"` 传给上游，Seedream 5.5 图片接口使用 `size` 档位，其他路线仍用 `resolution` 字段。视频能力接口仍忽略旧请求中的 `resolution`；视频分辨率使用节点字段 `videoResolution`，仅在所选模型支持时写入上游任务。
 - `backend/src/engine/nodes/cleanModelText.ts`
   - model-output cleanup used by the maintained execution chain
 - `backend/src/engine/helpers/imageGeneration.ts`

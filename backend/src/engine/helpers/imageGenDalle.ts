@@ -5,10 +5,8 @@ import {
   type ProgressCallback,
   REMOTE_IMAGE_DOWNLOAD_TIMEOUT_MS,
   REMOTE_IMAGE_MAX_BYTES,
-  fetchWithImageTimeout,
   logOutgoingRequest,
-  parseApiError,
-  parseImageApiResponse,
+  requestImageApi,
   summarizeFormData,
 } from './imageGenShared.ts';
 
@@ -61,17 +59,13 @@ export async function callImageEditApiWithAdapter(
     body: summarizeFormData(request.options.body),
   });
 
-  const response = await fetchWithImageTimeout(
+  return requestImageApi(
     request.url,
     request.options,
     timeoutMs,
     externalSignal,
     sendProgress,
-    `图像编辑（${payload.model}）`,
+    '图像编辑',
+    payload.model,
   );
-  if (!response.ok) {
-    const errorMessage = await parseApiError(response);
-    throw new Error(`图像编辑 API 调用失败 (${response.status}): ${errorMessage}`);
-  }
-  return parseImageApiResponse(response, '图像编辑', sendProgress);
 }

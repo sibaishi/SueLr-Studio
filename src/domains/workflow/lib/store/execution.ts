@@ -1,3 +1,4 @@
+import { imageMentions } from '@/shared/workflow/prompt-images';
 import { fileRawStore } from '@/domains/workflow/components/nodes/io/fileRawStore';
 import * as api from '@/domains/workflow/lib/api/execution';
 import { getNodeDef } from '@/domains/workflow/lib/constants';
@@ -376,7 +377,18 @@ export function createWorkflowExecutionActions(
     const configs = state.workflowRuntimeConfigs.filter((config) => config.enabled !== false);
     const hasCredentials = configs.some((config) => config.apiKeySet || config.apiKey?.trim());
     for (const node of executableGraph.nodes) {
-      if (node.type !== 'ai' || state.workflowRuntimeConfigs.length === 0) continue;
+      if (node.type !== 'ai') continue;
+      const { mode, prompt, promptImageRefs } = node.data;
+      if ((mode === 'image' || mode === 'video') && typeof prompt === 'string' && /@image\d/i.test(prompt)) {
+        const slots = filterAiInputSlots(node.id, mode, executableGraph.edges, executableGraph.nodes).acceptedSlots;
+        const ids = slots.filter((slot) => slot.type === 'image').map((slot) => slot.id);
+        const missing = imageMentions(prompt, promptImageRefs, ids).find((mention) => !mention.number);
+        if (missing) {
+          nodeWarnings[node.id] = `参考图引用 ${missing.token} 已失效，请重新选择图片或删除标签。`;
+          continue;
+        }
+      }
+      if (state.workflowRuntimeConfigs.length === 0) continue;
       const model = typeof node.data.model === 'string' ? node.data.model.trim() : '';
       const separator = model.indexOf('::');
       const config = separator > 0 ? configs.find((item) => item.id === model.slice(0, separator)) : undefined;
@@ -487,6 +499,11 @@ export function createWorkflowExecutionActions(
       }
 
       const rawFiles: string[] = [];
+      const rawImageIds: number[] = [];
+      const appendFile = (value: string, fid: number) => {
+        rawFiles.push(value);
+        if (value.startsWith('data:image/')) rawImageIds.push(fid);
+      };
       if (fileIds?.length) {
         const fileOrder: number[] = (nd._fileOrder as number[]) || [];
         const content: string[] = Array.isArray(nd.content) ? (nd.content as string[]) : [];
@@ -500,12 +517,12 @@ export function createWorkflowExecutionActions(
             if (acceptedIndices && !acceptedIndices.has(idx)) continue;
             const b64 = fileRawStore.getBase64(fid);
             if (b64) {
-              rawFiles.push(b64);
+              appendFile(b64, fid);
             } else {
               // fileRawStore is empty after page refresh; fall back to server URL
               const url = content[idx];
               if (typeof url === 'string' && url.startsWith('data:')) {
-                rawFiles.push(url);
+                appendFile(url, fid);
               } else if (typeof url === 'string' && /^(\/api\/(files|outputs)\/|https?:\/\/)/.test(url)) {
                 try {
                   const response = await fetch(url);
@@ -517,7 +534,7 @@ export function createWorkflowExecutionActions(
                       reader.onerror = () => reject(new Error('read failed'));
                       reader.readAsDataURL(blob);
                     });
-                    rawFiles.push(fetchedB64);
+                    appendFile(fetchedB64, fid);
                   }
                 } catch {
                   /* fetch failed, skip this file */
@@ -540,7 +557,11 @@ export function createWorkflowExecutionActions(
         const combined: string[] = [];
         if (nodeText) combined.push(nodeText);
         combined.push(...rawFiles);
+        if (!fileIds?.length && Array.isArray(nd.content)) {
+          combined.push(...nd.content.filter((item) => typeof item === 'string' && /^(data:|https?:|\/api\/)/.test(item)));
+        }
         nd._rawContent = combined.length === 1 ? combined[0] : combined;
+        nd._rawImageIds = rawImageIds;
       }
 
       // ── Passthrough IO: assemble _rawContent from upstream nodes in per-type order ──
@@ -557,6 +578,7 @@ export function createWorkflowExecutionActions(
           const assembledTexts: string[] = [];
           const assembledTextTypes: string[] = [];
           const assembledFiles: string[] = [...rawFiles];
+          const assembledImageIds = [...rawImageIds];
           const assembledFileTypes: string[] = rawFiles.map(() => 'io');
 
           for (const type of typeOrderKeys) {
@@ -614,6 +636,7 @@ export function createWorkflowExecutionActions(
                     const b64 = fileRawStore.getBase64(fid);
                     if (b64) {
                       assembledFiles.push(b64);
+                      if (type === 'image') assembledImageIds.push(fid);
                       assembledFileTypes.push(upType);
                     } else {
                       const url = upContent[idx];
@@ -633,6 +656,7 @@ export function createWorkflowExecutionActions(
                               reader.readAsDataURL(blob);
                             });
                             assembledFiles.push(fetchedB64);
+                            if (type === 'image') assembledImageIds.push(fid);
                             assembledFileTypes.push(upType);
                           }
                         } catch {
@@ -662,6 +686,7 @@ export function createWorkflowExecutionActions(
           if (combined.length > 0) {
             nd._rawContent = combined.length === 1 ? combined[0] : combined;
             nd._rawContentSourceTypes = combinedTypes;
+            nd._rawImageIds = assembledImageIds;
           }
         }
       }

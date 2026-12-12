@@ -1,6 +1,7 @@
 import sharp from 'sharp';
 import { describeFetchError } from '../../platform/http/fetch-error.ts';
 import { fetchImageRequest } from '../../platform/http/image-request-timing.ts';
+import { createImageTimeout } from '../../platform/http/image-timeout.ts';
 
 // biome-ignore lint/suspicious/noExplicitAny: Provider payloads and upstream JSON are intentionally dynamic at this boundary.
 export type DynamicValue = any;
@@ -111,7 +112,9 @@ function isRetryableImageRequestError(error: DynamicValue): boolean {
   return code === 'UND_ERR_CONNECT_TIMEOUT';
 }
 
-async function readImageResponseText(response: Response): Promise<ImageResponseReadResult> {
+type ImageTimeout = ReturnType<typeof createImageTimeout>;
+
+async function readImageResponseText(response: Response, timeout?: ImageTimeout): Promise<ImageResponseReadResult> {
   const body = response.body;
   if (!body) {
     const text = await response.text();
@@ -123,21 +126,24 @@ async function readImageResponseText(response: Response): Promise<ImageResponseR
   const chunks: string[] = [];
   let bytesRead = 0;
 
-  while (true) {
-    try {
+  try {
+    while (true) {
       const { done, value } = await reader.read();
       if (done) {
         chunks.push(decoder.decode());
         return { text: chunks.join(''), bytesRead };
       }
-      if (value) {
+      if (value?.byteLength) {
+        timeout?.onChunk();
         bytesRead += value.byteLength;
         chunks.push(decoder.decode(value, { stream: true }));
       }
-    } catch (error) {
-      chunks.push(decoder.decode());
-      return { text: chunks.join(''), bytesRead, error };
     }
+  } catch (error) {
+    chunks.push(decoder.decode());
+    return { text: chunks.join(''), bytesRead, error: timeout?.signal.reason ?? error };
+  } finally {
+    reader.releaseLock();
   }
 }
 
@@ -206,19 +212,40 @@ function buildRecoveredImageResponse(images: string[]): LooseRecord {
   };
 }
 
-export async function fetchWithImageTimeout(
+export async function requestImageApi(
   url: string,
   options: LooseRecord,
   timeoutMs: number,
   externalSignal: AbortSignal | undefined,
   sendProgress: ProgressCallback,
-  context = '生图',
+  context: string,
+  model?: string,
+): Promise<DynamicValue> {
+  const timeout = createImageTimeout(timeoutMs, externalSignal);
+  const label = model ? `${context}（${model}）` : context;
+  try {
+    const response = await fetchImageHeaders(url, options, timeoutMs, timeout.signal, sendProgress, label);
+    timeout.startReceiving();
+    if (!response.ok) {
+      const { text, error } = await readImageResponseText(response, timeout);
+      if (error) throw new Error(`${context} HTTP ${response.status} 错误响应读取失败：${describeFetchError(error)}`);
+      throw new Error(`${context} API 调用失败 (${response.status}): ${parseApiError(text)}`);
+    }
+    return await parseImageApiResponse(response, context, sendProgress, timeout);
+  } finally {
+    timeout.dispose();
+  }
+}
+
+async function fetchImageHeaders(
+  url: string,
+  options: LooseRecord,
+  timeoutMs: number,
+  signal: AbortSignal,
+  sendProgress: ProgressCallback,
+  context: string,
 ): Promise<Response> {
   const startedAt = Date.now();
-  const signal = externalSignal
-    ? AbortSignal.any([externalSignal, AbortSignal.timeout(timeoutMs)])
-    : AbortSignal.timeout(timeoutMs);
-
   let lastError: DynamicValue;
   const attempts = IMAGE_REQUEST_RETRY_DELAYS_MS.length + 1;
 
@@ -230,7 +257,7 @@ export async function fetchWithImageTimeout(
       const shouldRetry =
         !signal.aborted && isRetryableImageRequestError(error) && attempt < IMAGE_REQUEST_RETRY_DELAYS_MS.length;
       if (!shouldRetry) {
-        if (externalSignal?.aborted) throw error;
+        if (signal.aborted && signal.reason?.name !== 'TimeoutError') throw signal.reason;
         const code = getFetchErrorCode(error);
         const uncertain =
           signal.aborted ||
@@ -265,8 +292,7 @@ export async function fetchWithImageTimeout(
   throw lastError;
 }
 
-export async function parseApiError(response: Response): Promise<string> {
-  const errorText = await response.text().catch(() => '未知错误');
+function parseApiError(errorText: string): string {
   try {
     const payload = JSON.parse(errorText);
     return String(payload.error?.message || payload.message || '上游服务返回错误')
@@ -410,19 +436,21 @@ export async function parseImageApiResponse(
   response: Response,
   context: string,
   sendProgress: ProgressCallback,
+  timeout?: ImageTimeout,
 ): Promise<DynamicValue> {
   const contentType = response.headers.get('content-type') || 'unknown';
   const contentLength = response.headers.get('content-length') || 'unknown';
   const readStart = Date.now();
   let responseText = '';
 
+  const limits = timeout ? `，接收空闲上限 ${timeout.idleMs / 1000} 秒，总时限 ${timeout.totalMs / 1000} 秒` : '';
   sendProgress?.(
-    `${context}响应头已收到: status=${response.status}; contentType=${contentType}; contentLength=${contentLength}`,
+    `${context}响应头已收到: status=${response.status}; contentType=${contentType}; contentLength=${contentLength}${limits}`,
   );
 
   let readResult: ImageResponseReadResult;
   try {
-    readResult = await readImageResponseText(response);
+    readResult = await readImageResponseText(response, timeout);
     responseText = readResult.text;
   } catch (error) {
     sendProgress?.(`${context}响应体读取失败: elapsedMs=${Date.now() - readStart}; ${describeFetchError(error)}`);
@@ -430,6 +458,7 @@ export async function parseImageApiResponse(
   }
 
   if (readResult.error) {
+    if (timeout?.signal.aborted && timeout.signal.reason?.name !== 'TimeoutError') throw timeout.signal.reason;
     const recoveredImages = await recoverImagesFromPartialText(responseText);
     sendProgress?.(
       `${context}响应体读取失败: elapsedMs=${Date.now() - readStart}; bytesRead=${readResult.bytesRead}; recoveredImages=${recoveredImages.length}; ${describeFetchError(readResult.error)}`,

@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import sharp from 'sharp';
+import { DEFAULT_IMAGE_TIMEOUT_MS } from '../../../../src/shared/workflow/image-timeouts.ts';
 import { ValidationError } from '../../app/errors/index.ts';
 import { getProviderAdapter } from '../../platform/providers/index.ts';
 import {
@@ -9,6 +11,7 @@ import {
   mapConcurrentSettled,
   normalizeConcurrencyConfig,
 } from '../../platform/runtime/concurrency.ts';
+import { createImageTimeout } from '../../platform/http/image-timeout.ts';
 import { fetchRemoteDownload, readDownloadBuffer } from '../../platform/http/remote-download.ts';
 import { validateImageBuffer } from '../../platform/security/network-guards.ts';
 import { getScopedStoragePaths } from '../../platform/storage/index.ts';
@@ -29,6 +32,14 @@ import {
   callImageGenerationApiWithAdapter as callGenericImageGenerationApiWithAdapter,
   callImageGenerationViaChatApiWithAdapter as callGenericImageGenerationViaChatApiWithAdapter,
 } from './imageGenGeneric.ts';
+import {
+  buildSeedreamBody,
+  buildSeedreamRequest,
+  describeSeedreamOutput,
+  maxImageCount,
+  seedreamModel,
+  seedreamRatioFromPixels,
+} from './imageGenSeedream.ts';
 import { extractImagesFromResponse } from './imageGenShared.ts';
 import { findProjectModel, normalizeProjectModels } from './projectModels.ts';
 import type { EndpointCategory, ProjectModel } from './projectModels.ts';
@@ -160,7 +171,7 @@ function normalizeProviderImageSizing(payload: ImagePayload, runtimeConfig: Runt
 
 function getImageTimeoutMs(providerConfig: LooseRecord | undefined): number {
   const timeout = Number(providerConfig?.imageTimeoutMs);
-  return Number.isFinite(timeout) && timeout > 0 ? Math.round(timeout) : 300000;
+  return Number.isFinite(timeout) && timeout > 0 ? Math.round(timeout) : DEFAULT_IMAGE_TIMEOUT_MS;
 }
 
 function getSizeFromRatio(ratio: DynamicValue): string | undefined {
@@ -544,25 +555,25 @@ async function downloadRemoteImage(
 ): Promise<string> {
   sendProgress?.('正在下载生成结果...');
 
-  const signal = externalSignal
-    ? AbortSignal.any([externalSignal, AbortSignal.timeout(REMOTE_IMAGE_DOWNLOAD_TIMEOUT_MS)])
-    : AbortSignal.timeout(REMOTE_IMAGE_DOWNLOAD_TIMEOUT_MS);
-
-  let response: Response;
+  const timeout = createImageTimeout(REMOTE_IMAGE_DOWNLOAD_TIMEOUT_MS, externalSignal);
   try {
-    response = await fetchRemoteDownload(url, '图片下载地址', signal);
+    const response = await fetchRemoteDownload(url, '图片下载地址', timeout.signal);
+    timeout.startReceiving();
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`HTTP ${response.status}`);
+    }
+
+    const contentType = response.headers.get('content-type')?.split(';')[0].trim() || 'image/png';
+    const buffer = await readDownloadBuffer(response, REMOTE_IMAGE_MAX_BYTES, '文件超过大小限制', timeout.onChunk);
+    validateImageBuffer(buffer);
+    return `data:${contentType};base64,${buffer.toString('base64')}`;
   } catch (error) {
-    throw new Error(`下载图片失败: ${describeFetchError(error)}`);
+    externalSignal?.throwIfAborted();
+    throw new Error(`下载图片失败: ${describeFetchError(timeout.signal.reason ?? error)}`);
+  } finally {
+    timeout.dispose();
   }
-
-  if (!response.ok) {
-    throw new Error(`下载图片失败: HTTP ${response.status}`);
-  }
-
-  const contentType = response.headers.get('content-type') || 'image/png';
-  const buffer = await readDownloadBuffer(response, REMOTE_IMAGE_MAX_BYTES, '下载图片失败: 文件超过大小限制');
-  validateImageBuffer(buffer);
-  return `data:${contentType};base64,${buffer.toString('base64')}`;
 }
 
 export async function generateImages(
@@ -583,9 +594,57 @@ export async function generateImages(
   normalized.model = resolveImageGenerationModel(normalized, runtimeConfig);
   const timeoutMs = getImageTimeoutMs(providerConfig);
 
+  const resolveImageEndpoint = (model: string, purpose: EndpointCategory = 'image') => {
+    const { endpoint } = resolveModelRuntimeAllowingResolutionSuffix(runtimeConfig, model, {
+      expectedType: 'image',
+      purpose,
+      resolution: normalized.resolution,
+    });
+    return endpoint;
+  };
+
+  const candidate = normalized.model.toLowerCase() === seedreamModel && !isVolcengineArkRuntime(baseUrl);
+  const endpoint = candidate ? resolveImageEndpoint(normalized.model) : '';
+  const usesSeedream = candidate && !isChatCompletionsEndpoint(endpoint) && !isGeminiGenerateContentEndpoint(endpoint);
+  let seedream: ReturnType<typeof buildSeedreamBody> | undefined;
+  if (usesSeedream) {
+    if (normalized.mask) throw new ValidationError('SEEDREAM_UPLOAD_INVALID', 'Seedream 5.5 不支持蒙版');
+    if (normalized.image.length > maxImageCount)
+      throw new ValidationError('SEEDREAM_UPLOAD_INVALID', '最多上传 10 张参考图');
+    let ratio = normalized.ratio;
+    if (normalized.sizeSource === 'dimensions') {
+      // Use the original dimensions before generic 16-pixel alignment changes their ratio.
+      const match = normalizeTextInput(request.prompt).match(PROMPT_DIMENSIONS_REGEX);
+      const pixels =
+        Number(request.width) > 0 && Number(request.height) > 0
+          ? `${Number(request.width)}x${Number(request.height)}`
+          : match
+            ? `${Number(match[2])}x${Number(match[3])}`
+            : normalized.size;
+      ratio = seedreamRatioFromPixels(pixels);
+    }
+    seedream = buildSeedreamBody(normalized.prompt, ratio, normalized.resolution);
+    Object.assign(normalized, {
+      size: seedream.size,
+      ratio: seedream.ratio,
+      width: undefined,
+      height: undefined,
+      sizeSource: 'tier',
+      quality: undefined,
+      output_format: undefined,
+    });
+  }
+
   const referenceImages: string[] = [];
+  const seedreamImages: Blob[] = [];
   for (const image of normalized.image) {
     const encodedImage = await fileToBase64(image, { scope: runtimeConfig.scope });
+    if (seedream) {
+      const blob = await dalleImageSourceToBlob(encodedImage);
+      if (!blob) throw new ValidationError('SEEDREAM_UPLOAD_INVALID', '无法读取 Seedream 5.5 参考图');
+      seedreamImages.push(blob);
+    }
+    if (!encodedImage && runtimeConfig.numberImages) throw new Error('参考图读取失败，请重新选择图片。');
     if (encodedImage) referenceImages.push(encodedImage);
   }
   const mask = normalized.mask ? (await fileToBase64(normalized.mask, { scope: runtimeConfig.scope })) || '' : '';
@@ -602,24 +661,33 @@ export async function generateImages(
 
   const requestCount = payload.n || 1;
 
-  const sizeSummary = payload.size
-    ? `${payload.size}${payload.sizeSource === 'dimensions' ? ' (宽高优先)' : ''}`
-    : payload.aspect_ratio
-      ? `${payload.aspect_ratio} (比例映射)`
-      : 'auto';
+  const sizeSummary = seedream
+    ? `${seedream.size} · ${seedream.ratio}`
+    : payload.size
+      ? `${payload.size}${payload.sizeSource === 'dimensions' ? ' (宽高优先)' : ''}`
+      : payload.aspect_ratio
+        ? `${payload.aspect_ratio} (比例映射)`
+        : 'auto';
   sendProgress?.(`开始生成图片: model=${payload.model}; size=${sizeSummary}; n=${requestCount}`);
 
   const runImageGenerationAttempt = async (index: number) => {
     sendProgress?.(`正在生成第 ${index + 1}/${requestCount} 张图片...`);
 
-    const resolveImageEndpoint = (model: string, purpose: EndpointCategory = 'image') => {
-      const { endpoint } = resolveModelRuntimeAllowingResolutionSuffix(runtimeConfig, model, {
-        expectedType: 'image',
-        purpose,
-        resolution: payload.resolution,
-      });
-      return endpoint;
-    };
+    if (seedream) {
+      const edit = seedreamImages.length > 0;
+      const requestConfig = buildSeedreamRequest(
+        {
+          apiKey,
+          baseUrl,
+          providerConfig,
+          endpoint: edit ? resolveImageEndpoint(normalized.model, 'image-edit') : endpoint,
+        },
+        seedream,
+        seedreamImages,
+      );
+      const call = edit ? callDalleImageEditApiWithAdapter : callGenericImageGenerationApiWithAdapter;
+      return call(requestConfig, seedream, timeoutMs, sendProgress, abortSignal);
+    }
 
     const executeForModel = async (activeModel: string) => {
       const imageEndpoint = resolveImageEndpoint(activeModel);
@@ -653,6 +721,7 @@ export async function generateImages(
               if (requestBody.n) form.append('n', String(requestBody.n));
               for (let imageIndex = 0; imageIndex < requestBody.image.length; imageIndex += 1) {
                 const blob = await dalleImageSourceToBlob(requestBody.image[imageIndex]);
+                if (!blob && runtimeConfig.numberImages) throw new Error('参考图转换失败，请重新选择图片。');
                 if (blob) form.append('image', blob, `image_${imageIndex}.png`);
               }
               if (requestBody.mask) {
@@ -685,7 +754,9 @@ export async function generateImages(
                 contents: [
                   {
                     role: 'user',
-                    parts: buildGeminiParts(payload.prompt, payload.image, payload),
+                    parts: buildGeminiParts(payload.prompt, payload.image, {
+                      numberImages: runtimeConfig.numberImages,
+                    }),
                   },
                 ],
                 generationConfig: buildGeminiConfig({ ...payload, model: activeModel }, SUPPORTED_RATIOS),
@@ -705,6 +776,7 @@ export async function generateImages(
             }
 
             if (usesChatPayload) {
+              const chatPayload = { ...payload, model: activeModel, numberImages: runtimeConfig.numberImages };
               const callWithRequestBody = (requestBody: LooseRecord) => {
                 const requestConfig = adapter.buildJsonRequest({
                   apiKey,
@@ -734,7 +806,7 @@ export async function generateImages(
 
               try {
                 return await callWithRequestBody(
-                  buildChatImageRequestBody({ ...payload, model: activeModel }, true, true, {
+                  buildChatImageRequestBody(chatPayload, true, true, {
                     includeResolution: includeResolutionInBody,
                   }),
                 );
@@ -742,7 +814,7 @@ export async function generateImages(
                 if (shouldRetryWithoutOutputFormat(error)) {
                   sendProgress?.('上游不支持 output_format，已忽略输出格式重试一次');
                   return callWithRequestBody(
-                    buildChatImageRequestBody({ ...payload, model: activeModel }, true, false, {
+                    buildChatImageRequestBody(chatPayload, true, false, {
                       includeResolution: includeResolutionInBody,
                     }),
                   );
@@ -750,7 +822,7 @@ export async function generateImages(
                 if (shouldRetryWithoutResponseFormat(error)) {
                   sendProgress?.('上游不支持 response_format=url，已降级为默认返回格式重试一次');
                   return callWithRequestBody(
-                    buildChatImageRequestBody({ ...payload, model: activeModel }, false, true, {
+                    buildChatImageRequestBody(chatPayload, false, true, {
                       includeResolution: includeResolutionInBody,
                     }),
                   );
@@ -861,6 +933,7 @@ export async function generateImages(
     (index) => runImageGenerationAttempt(index),
     workflowConcurrency.maxConcurrency,
   );
+  abortSignal?.throwIfAborted();
   const failedAttempts = attemptResults
     .map((result, index) => ({ result, index }))
     .filter((item): item is { result: RejectedResult; index: number } => isRejectedResult(item.result));
@@ -884,50 +957,44 @@ export async function generateImages(
   const persistedFiles: Array<{ fileName: string; url: string; absolutePath: string }> = [];
   const scopedStoragePaths = getScopedStoragePaths(runtimeConfig.scope);
   const processOutputImage = async (image: string) => {
-    const imageStr = String(image);
-    if (imageStr.startsWith('data:')) {
-      try {
-        const match = imageStr.match(/^data:([^;]+);base64,(.+)$/);
-        if (match) {
-          if (!shouldPersistGeneratedOutputs) {
-            return imageStr;
-          }
-          const ext = (match[1] || 'image/png').split('/').pop() || 'png';
-          const fileName = `images/${randomUUID()}.${ext}`;
-          const url = writeGeneratedImageFile(fileName, Buffer.from(match[2], 'base64'), runtimeConfig);
-          persistedFiles.push({ fileName, url, absolutePath: getPersistedAbsolutePath(fileName, runtimeConfig) });
-          return url;
-        }
-      } catch {
-        return imageStr;
-      }
-      return undefined;
-    }
+    let imageStr = String(image);
     if (imageStr.startsWith('http://') || imageStr.startsWith('https://')) {
       try {
-        const downloaded = await downloadRemoteImage(image, sendProgress, abortSignal);
-        try {
-          const match = downloaded.match(/^data:([^;]+);base64,(.+)$/);
-          if (match) {
-            if (!shouldPersistGeneratedOutputs) {
-              return downloaded;
-            }
-            const ext = (match[1] || 'image/png').split('/').pop() || 'png';
-            const fileName = `images/${randomUUID()}.${ext}`;
-            const url = writeGeneratedImageFile(fileName, Buffer.from(match[2], 'base64'), runtimeConfig);
-            persistedFiles.push({ fileName, url, absolutePath: getPersistedAbsolutePath(fileName, runtimeConfig) });
-            return url;
-          }
-        } catch {
-          return downloaded;
-        }
-        return undefined;
+        imageStr = await downloadRemoteImage(image, sendProgress, abortSignal);
       } catch (error) {
+        abortSignal?.throwIfAborted();
         sendProgress?.(`下载远程图片失败，已保留原始URL继续流程: ${String(image)}; ${errorMessage(error)}`);
         return String(image);
       }
-    } else {
+    } else if (!imageStr.startsWith('data:')) {
       throw new Error(`无法识别的图片返回格式: ${String(image).slice(0, 120)}`);
+    }
+    const match = imageStr.match(/^data:([^;]+);base64,(.+)$/);
+    if (!match) return undefined;
+    if (!shouldPersistGeneratedOutputs && !seedream) return imageStr;
+    const buffer = Buffer.from(match[2], 'base64');
+    let mime = match[1] || 'image/png';
+    if (seedream) {
+      const metadata = await sharp(buffer)
+        .metadata()
+        .catch(() => null);
+      if (metadata?.width && metadata.height) {
+        sendProgress?.(describeSeedreamOutput(seedream, metadata.width, metadata.height));
+        if (['png', 'jpeg', 'webp'].includes(metadata.format)) mime = `image/${metadata.format}`;
+      } else {
+        sendProgress?.('无法读取 Seedream 5.5 返回图片的尺寸，已保留原始数据');
+      }
+    }
+    if (mime !== match[1]) imageStr = `data:${mime};base64,${match[2]}`;
+    if (!shouldPersistGeneratedOutputs) return imageStr;
+    try {
+      const ext = mime.split('/').pop() || 'png';
+      const fileName = `images/${randomUUID()}.${ext}`;
+      const url = writeGeneratedImageFile(fileName, buffer, runtimeConfig);
+      persistedFiles.push({ fileName, url, absolutePath: getPersistedAbsolutePath(fileName, runtimeConfig) });
+      return url;
+    } catch {
+      return imageStr;
     }
   };
 
@@ -936,6 +1003,7 @@ export async function generateImages(
     (image) => processOutputImage(image),
     workflowConcurrency.maxConcurrency,
   );
+  abortSignal?.throwIfAborted();
   const failedOutputImages = outputImageResults
     .map((result, index) => ({ result, index }))
     .filter((item): item is { result: RejectedResult; index: number } => isRejectedResult(item.result));

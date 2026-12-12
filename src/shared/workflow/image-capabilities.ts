@@ -28,7 +28,12 @@ export function supportsImage8k(modelId: unknown): boolean {
   return /(?:^|[^a-z])nano[-_.]?banana[-_.]?3/.test(id) || /gemini[-_.]?nano[-_.]?banana[-_.]?3/.test(id);
 }
 
+export function isSeedream55(modelId: unknown): boolean {
+  return normalizeImageModelId(modelId).split('::').at(-1) === 'seedream-5.5';
+}
+
 export function resolveImageModelCapabilities(modelId: unknown): ImageModelCapabilities {
+  if (isSeedream55(modelId)) return { resolutions: ['auto', '2k', '4k'] };
   return {
     resolutions: supportsImage8k(modelId) ? [...BASE_RESOLUTIONS, '8k'] : [...BASE_RESOLUTIONS],
   };

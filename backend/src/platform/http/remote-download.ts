@@ -27,7 +27,12 @@ export async function fetchRemoteDownload(
   }
 }
 
-export async function readDownloadBuffer(response: Response, maxBytes: number, sizeError: string): Promise<Buffer<ArrayBuffer>> {
+export async function readDownloadBuffer(
+  response: Response,
+  maxBytes: number,
+  sizeError: string,
+  onChunk?: () => void,
+): Promise<Buffer<ArrayBuffer>> {
   if (Number(response.headers.get('content-length')) > maxBytes) {
     await response.body?.cancel();
     throw new Error(sizeError);
@@ -41,6 +46,8 @@ export async function readDownloadBuffer(response: Response, maxBytes: number, s
     for (;;) {
       const { done, value } = await reader.read();
       if (done) return Buffer.concat(chunks, totalBytes);
+      if (!value.byteLength) continue;
+      onChunk?.();
       totalBytes += value.byteLength;
       if (totalBytes > maxBytes) {
         await reader.cancel();

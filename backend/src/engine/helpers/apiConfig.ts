@@ -1,3 +1,4 @@
+import { DEFAULT_IMAGE_TIMEOUT_MS } from '../../../../src/shared/workflow/image-timeouts.ts';
 import { DEFAULT_ENDPOINTS, normalizeProjectModels, resolveProjectModelRuntime } from './projectModels.ts';
 import type { EndpointCategory, EndpointMode, ProjectModel, ProjectModelType } from './projectModels.ts';
 
@@ -128,7 +129,7 @@ const DEFAULT_RUNTIME_PROVIDER_CONFIG = {
   chatEndpoint: '/v1/chat/completions',
   imageEndpoint: '/v1/images/generations',
   imageEditEndpoint: '/v1/images/edits',
-  imageTimeoutMs: 300000,
+  imageTimeoutMs: DEFAULT_IMAGE_TIMEOUT_MS,
   videoEndpoint: '/v1/video/generations',
   modelOverrides: {},
 };

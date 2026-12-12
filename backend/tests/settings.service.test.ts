@@ -18,6 +18,7 @@ test('settings service reads and updates studio settings', async () => {
 
   const initial = settingsService.getStudioSettings();
   assert.equal(initial.ui.theme, 'dark');
+  assert.equal(settingsService.buildRuntimeConfig().providerConfig.imageTimeoutMs, 1_200_000);
   assert.deepEqual(initial.workflow.concurrency, {
     enabled: false,
     maxConcurrency: 5,
