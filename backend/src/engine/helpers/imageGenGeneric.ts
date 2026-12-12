@@ -2,7 +2,6 @@ import {
   type DynamicValue,
   type LooseRecord,
   type ProgressCallback,
-  describeFetchError,
   fetchWithImageTimeout,
   logOutgoingRequest,
   parseApiError,
@@ -71,13 +70,14 @@ export async function callImageGenerationApiWithAdapter(
     body: payload,
   });
 
-  let response: Response;
-  try {
-    response = await fetchWithImageTimeout(request.url, request.options, timeoutMs, externalSignal, sendProgress);
-  } catch (error) {
-    throw new Error(`图像生成请求失败: model=${payload.model}; timeoutMs=${timeoutMs}; ${describeFetchError(error)}`);
-  }
-
+  const response = await fetchWithImageTimeout(
+    request.url,
+    request.options,
+    timeoutMs,
+    externalSignal,
+    sendProgress,
+    `图像生成（${payload.model}）`,
+  );
   if (!response.ok) {
     const errorMessage = await parseApiError(response);
     throw new Error(`图像生成 API 调用失败 (${response.status}): ${errorMessage}`);
@@ -101,12 +101,14 @@ export async function callImageGenerationViaChatApiWithAdapter(
     body: JSON.parse(request.options.body),
   });
 
-  let response: Response;
-  try {
-    response = await fetchWithImageTimeout(request.url, request.options, timeoutMs, externalSignal, sendProgress);
-  } catch (error) {
-    throw new Error(`对话生图请求失败: model=${payload.model}; timeoutMs=${timeoutMs}; ${describeFetchError(error)}`);
-  }
+  const response = await fetchWithImageTimeout(
+    request.url,
+    request.options,
+    timeoutMs,
+    externalSignal,
+    sendProgress,
+    `对话生图（${payload.model}）`,
+  );
   if (!response.ok) {
     const errorMessage = await parseApiError(response);
     throw new Error(`对话生图 API 调用失败 (${response.status}): ${errorMessage}`);

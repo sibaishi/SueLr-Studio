@@ -174,7 +174,18 @@ async function generate(input: Input, files: UploadedImage[], req: RequestLike, 
       error instanceof Error ? error.message : 'Seedream 5.5 请求失败',
     );
   }
-  const parsed = responseSchema.safeParse(data);
+  const recovered = z
+    .object({
+      recoveredFromPartialResponse: z.literal(true),
+      outputs: z.array(z.string()),
+    })
+    .safeParse(data);
+  const recoveredImage = recovered.success
+    ? recovered.data.outputs.find((image) => image.startsWith('data:image/'))
+    : undefined;
+  const parsed = responseSchema.safeParse(
+    recoveredImage ? { data: [{ b64_json: recoveredImage.split(',')[1] }] } : data,
+  );
   if (!parsed.success) throw new ProviderError('SEEDREAM_INVALID_RESPONSE', '上游未返回 data[0].b64_json');
   const base64 = parsed.data.data[0].b64_json;
   const buffer = Buffer.from(base64, 'base64');

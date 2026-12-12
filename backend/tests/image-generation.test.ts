@@ -1,6 +1,7 @@
 // @ts-nocheck
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { configureOutboundProxy, imageTransport, proxyAwareFetch } from '../src/platform/http/proxy-aware-fetch.ts';
 import fs from 'node:fs';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
@@ -8,11 +9,10 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { generateImages, normalizeImageGenerationRequest, resolveImageGenerationModel } from '../src/engine/helpers/imageGeneration.ts';
-import { configureOutboundProxy } from '../src/platform/http/proxy-aware-fetch.ts';
 import { ensureStorageDirectories, STORAGE_PATHS } from '../src/platform/storage/index.ts';
 
 const VALID_PNG_BASE64 =
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/l6c9VQAAAABJRU5ErkJggg==';
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWP4z8AAAAMBAQCc479ZAAAAAElFTkSuQmCC';
 
 function withTempStorage() {
   const previous = process.env.APP_CONFIG_DIR;
@@ -57,6 +57,9 @@ function assertGeneratedPngOutput(result) {
   assert.equal(result.images.length, 1);
   assert.match(result.images[0], /^\/api\/outputs\/images\/.+\.png$/);
 }
+
+// Route these unit tests through their global fetch stubs. Real transport coverage lives in image-transport.test.ts.
+test.beforeEach((t) => { t.mock.method(imageTransport, 'fetch', proxyAwareFetch); });
 
 test('normalizeImageGenerationRequest extracts dimensions from prompt when sizing is auto', () => {
   const normalized = normalizeImageGenerationRequest({
@@ -1825,7 +1828,8 @@ test('generateImages logs one ImageRequest entry for a single image edit request
   }
 });
 
-test('generateImages sends image requests through outbound proxy configuration', async () => {
+test('generateImages sends image requests through outbound proxy configuration', async (t) => {
+  t.mock.restoreAll(); // Exercise the production image dispatcher over CONNECT.
   const requests = [];
   const sockets = new Set();
   const upstream = createServer((request, response) => {

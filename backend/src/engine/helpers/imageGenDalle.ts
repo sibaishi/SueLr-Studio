@@ -5,7 +5,6 @@ import {
   type ProgressCallback,
   REMOTE_IMAGE_DOWNLOAD_TIMEOUT_MS,
   REMOTE_IMAGE_MAX_BYTES,
-  describeFetchError,
   fetchWithImageTimeout,
   logOutgoingRequest,
   parseApiError,
@@ -29,7 +28,11 @@ export async function imageSourceToBlob(imageSource: DynamicValue): Promise<Blob
     return dataUrlToBlob(imageSource);
   }
   if (String(imageSource).startsWith('http://') || String(imageSource).startsWith('https://')) {
-    const response = await fetchRemoteDownload(imageSource, '编辑图片地址', AbortSignal.timeout(REMOTE_IMAGE_DOWNLOAD_TIMEOUT_MS));
+    const response = await fetchRemoteDownload(
+      imageSource,
+      '编辑图片地址',
+      AbortSignal.timeout(REMOTE_IMAGE_DOWNLOAD_TIMEOUT_MS),
+    );
     if (!response.ok) {
       throw new Error(`下载编辑图片失败: HTTP ${response.status}`);
     }
@@ -58,12 +61,14 @@ export async function callImageEditApiWithAdapter(
     body: summarizeFormData(request.options.body),
   });
 
-  let response: Response;
-  try {
-    response = await fetchWithImageTimeout(request.url, request.options, timeoutMs, externalSignal, sendProgress);
-  } catch (error) {
-    throw new Error(`图像编辑请求失败: model=${payload.model}; timeoutMs=${timeoutMs}; ${describeFetchError(error)}`);
-  }
+  const response = await fetchWithImageTimeout(
+    request.url,
+    request.options,
+    timeoutMs,
+    externalSignal,
+    sendProgress,
+    `图像编辑（${payload.model}）`,
+  );
   if (!response.ok) {
     const errorMessage = await parseApiError(response);
     throw new Error(`图像编辑 API 调用失败 (${response.status}): ${errorMessage}`);

@@ -28,6 +28,12 @@ Repository note:
 - the active trunk in this repository is currently `main`
 - release-planning docs may still describe a future or cross-repo `main` model, but maintenance work in this repo should follow the actual local branch layout
 
+## 生图长连接与断线处理
+
+`imageGenShared.ts` 通过 `platform/http/image-request-timing.ts` 调用 `imageTransport.fetch`。图片请求单独缓存 Undici Agent，保留原有代理选择及 CONNECT 隧道。HTTPS 通过 ALPN 优先协商 HTTP/2，PING 周期为 20 秒。HTTP/1.1 使用 TCP keepalive。总超时和取消由同一个 AbortSignal 控制。心跳无法延长网关对单个请求的硬性时限。
+
+请求诊断按 Undici 请求对象关联实际协议和发送完成时间，不记录请求头、地址或密钥。Node FormData 在发送前转为配套的 Undici FormData，保留同名文件顺序。只有建连超时可执行连接重试。参数降级需要明确的参数错误，单独的 502 或等待响应时断线不应重发。中断响应及不完整 JSON 中的内联图片须通过文件尾和解码校验，方可交给工作流或 Seedream 图片入口。
+
 ## Seedream 5.5 图片入口
 
 `POST /api/images/seedream-5.5` 由 `backend/src/modules/images/seedream.ts` 实现。JSON 用于文生图，multipart 文件用于图生图。入口按请求范围读取已启用连接，使用连接的文生图与图生图路径，或模型明确定义的自定义路径。尺寸按精确比例换算，参考图临时落盘并在请求结束时清理。上游统一请求 `b64_json`，结果通过现有生成文件存储归档。通用图片入口仍使用各自的请求规则。

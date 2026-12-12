@@ -1,7 +1,11 @@
 // @ts-nocheck
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { imageTransport, proxyAwareFetch } from '../src/platform/http/proxy-aware-fetch.ts';
 import { generateImages } from '../src/engine/helpers/imageGeneration.ts';
+
+// Route these unit tests through their global fetch stubs. Real transport coverage lives in image-transport.test.ts.
+test.beforeEach((t) => { t.mock.method(imageTransport, 'fetch', proxyAwareFetch); });
 
 test('generateImages keeps model name as-is without suffix resolution when distributor is unavailable', async () => {
   const payloads = [];

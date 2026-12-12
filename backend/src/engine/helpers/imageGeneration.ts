@@ -509,8 +509,9 @@ function errorMessage(error: DynamicValue): string {
 function shouldRetryWithoutResponseFormat(error: DynamicValue): boolean {
   const message = String(error?.message || error || '');
   return (
+    /API 调用失败 \([45]\d\d\)/.test(message) &&
     /response_format/i.test(message) &&
-    /(unsupported|not supported|unknown|unrecognized|invalid|extra|cannot unmarshal|type|required|requ|不支持|未知|无效)/i.test(
+    /(unsupported|not supported|rejected|unknown|unrecognized|invalid|extra|cannot unmarshal|type|required|不支持|未知|无效)/i.test(
       message,
     )
   );
@@ -519,16 +520,12 @@ function shouldRetryWithoutResponseFormat(error: DynamicValue): boolean {
 function shouldRetryWithoutOutputFormat(error: DynamicValue): boolean {
   const message = String(error?.message || error || '');
   return (
+    /API 调用失败 \([45]\d\d\)/.test(message) &&
     /output_format/i.test(message) &&
-    /(unsupported|not supported|unknown|unrecognized|invalid|extra|cannot unmarshal|type|required|requ|不支持|未知|无效)/i.test(
+    /(unsupported|not supported|rejected|unknown|unrecognized|invalid|extra|cannot unmarshal|type|required|不支持|未知|无效)/i.test(
       message,
     )
   );
-}
-
-function shouldRetryOptionalImageParamsOnGatewayError(error: DynamicValue): boolean {
-  const message = String(error?.message || error || '');
-  return /(Bad Gateway|\(502\)|\b502\b)/i.test(message);
 }
 
 function shouldRetryWithBaseImageModel(error: DynamicValue): boolean {
@@ -793,9 +790,7 @@ export async function generateImages(
                 ),
               );
             } catch (error) {
-              const canRetryOutputFormat =
-                Boolean(payload.output_format) &&
-                (shouldRetryWithoutOutputFormat(error) || shouldRetryOptionalImageParamsOnGatewayError(error));
+              const canRetryOutputFormat = Boolean(payload.output_format) && shouldRetryWithoutOutputFormat(error);
               if (canRetryOutputFormat) {
                 sendProgress?.('Image endpoint retry: drop output_format after first failure');
                 try {
@@ -811,10 +806,7 @@ export async function generateImages(
                     ),
                   );
                 } catch (retryError) {
-                  if (
-                    shouldRetryWithoutResponseFormat(retryError) ||
-                    shouldRetryOptionalImageParamsOnGatewayError(retryError)
-                  ) {
+                  if (shouldRetryWithoutResponseFormat(retryError)) {
                     sendProgress?.('Image endpoint retry: drop response_format after second failure');
                     return callWithRequestBody(
                       buildGenericImageRequestBody(
@@ -831,7 +823,7 @@ export async function generateImages(
                   throw retryError;
                 }
               }
-              if (shouldRetryWithoutResponseFormat(error) || shouldRetryOptionalImageParamsOnGatewayError(error)) {
+              if (shouldRetryWithoutResponseFormat(error)) {
                 sendProgress?.('Image endpoint retry: drop response_format after first failure');
                 return callWithRequestBody(
                   buildGenericImageRequestBody(

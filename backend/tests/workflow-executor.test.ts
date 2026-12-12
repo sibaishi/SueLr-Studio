@@ -1,6 +1,7 @@
 // @ts-nocheck
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { imageTransport, proxyAwareFetch } from '../src/platform/http/proxy-aware-fetch.ts';
 
 import { executeWorkflow } from '../src/engine/executor.ts';
 import { NODE_EXECUTORS } from '../src/engine/nodes/index.ts';
@@ -23,6 +24,9 @@ function createDeferred() {
   });
   return { promise, resolve, reject };
 }
+
+// Route these unit tests through their global fetch stubs. Real transport coverage lives in image-transport.test.ts.
+test.beforeEach((t) => { t.mock.method(imageTransport, 'fetch', proxyAwareFetch); });
 
 test('disabled nodes are excluded from workflow execution and validation', async () => {
   const events = [];

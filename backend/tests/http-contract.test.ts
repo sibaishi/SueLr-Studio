@@ -31,7 +31,8 @@ test('HTTP contract: Seedream has its own JSON and multipart requests', async (t
       : JSON.parse(raw.toString('utf8'));
     requests.push({ path: req.url, body });
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ data: [{ b64_json: b64 }] }));
+    const result = JSON.stringify({ data: [{ b64_json: b64 }] });
+    res.end(body.prompt === 'missing envelope tail' ? result.slice(0, -3) : result);
   });
   await once(upstream.listen(0, '127.0.0.1'), 'listening');
   t.after(() => new Promise((resolve) => upstream.close(resolve)));
@@ -99,6 +100,13 @@ test('HTTP contract: Seedream has its own JSON and multipart requests', async (t
   const corrupt = await fetch(baseUrl + route, { method: 'POST', body: form });
   assert.equal(corrupt.status, 400);
   assert.equal(requests.length, 3);
+
+  const recovered = await sendJson({ prompt: 'missing envelope tail' });
+  assert.equal(recovered.status, 200);
+  assert.equal(requests.length, 4);
+  assert.equal(recovered.body.data.b64_json, b64);
+  const restored = await fetch(baseUrl + recovered.body.data.images[0]);
+  assert.deepEqual(Buffer.from(await restored.arrayBuffer()), png);
 });
 
 test('HTTP contract: settings endpoints use unified envelope', async () => {

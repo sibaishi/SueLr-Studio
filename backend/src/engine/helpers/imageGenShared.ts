@@ -1,7 +1,6 @@
 import sharp from 'sharp';
 import { describeFetchError } from '../../platform/http/fetch-error.ts';
-import { proxyAwareFetch } from '../../platform/http/proxy-aware-fetch.ts';
-export { describeFetchError } from '../../platform/http/fetch-error.ts';
+import { fetchImageRequest } from '../../platform/http/image-request-timing.ts';
 
 // biome-ignore lint/suspicious/noExplicitAny: Provider payloads and upstream JSON are intentionally dynamic at this boundary.
 export type DynamicValue = any;
@@ -13,12 +12,6 @@ export const REMOTE_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
 const DATA_URL_PREFIX = /^data:([\w.+-]+\/[\w.+-]+)?(?:;charset=[^;,]+)?;base64,/i;
 const DATA_URL_LOG_PREVIEW_LENGTH = 48;
 const IMAGE_REQUEST_RETRY_DELAYS_MS = [1_000, 2_000];
-const BASE64_IMAGE_MIME_BY_MAGIC = [
-  { mimeType: 'image/png', magic: Buffer.from([0x89, 0x50, 0x4e, 0x47]) },
-  { mimeType: 'image/jpeg', magic: Buffer.from([0xff, 0xd8, 0xff]) },
-  { mimeType: 'image/webp', magic: Buffer.from('RIFF') },
-];
-
 type ImageResponseReadResult = {
   bytesRead: number;
   error?: DynamicValue;
@@ -156,153 +149,54 @@ function unescapeJsonString(value: string): string {
   }
 }
 
-function normalizeBase64(value: DynamicValue): string {
-  return cleanText(value).replace(/\s+/g, '');
-}
-
-function detectImageMimeFromBase64(value: string): string {
-  const normalized = normalizeBase64(value);
-  if (!normalized || normalized.length < 16 || normalized.length % 4 === 1) return '';
-  let buffer: Buffer;
+// A readable header is insufficient: a truncated PNG can still report correct dimensions.
+async function recoverCompleteImage(value: string): Promise<string | undefined> {
+  const base64 = unescapeJsonString(value).replace(/\s+/g, '');
+  if (!base64 || base64.length % 4 === 1) return;
+  const buffer = Buffer.from(base64, 'base64');
+  if (buffer.length < 12) return;
   try {
-    buffer = Buffer.from(normalized, 'base64');
+    const image = sharp(buffer, { failOn: 'warning' });
+    const { format } = await image.metadata();
+    if (format === 'png') {
+      if (buffer.toString('hex', buffer.length - 12) !== '0000000049454e44ae426082') return;
+    } else if (format === 'jpeg') {
+      if (buffer.readUInt16BE(buffer.length - 2) !== 0xffd9) return;
+    } else if (format === 'webp') {
+      if (buffer.readUInt32LE(4) + 8 !== buffer.length) return;
+    } else {
+      return;
+    }
+    await image.stats();
+    return `data:image/${format};base64,${base64}`;
   } catch {
-    return '';
+    return;
   }
-  if (buffer.byteLength < 8) return '';
-  const riffWebp =
-    buffer.byteLength >= 12 &&
-    buffer.subarray(0, 4).equals(Buffer.from('RIFF')) &&
-    buffer.subarray(8, 12).equals(Buffer.from('WEBP'));
-  if (riffWebp) return 'image/webp';
-  const match = BASE64_IMAGE_MIME_BY_MAGIC.find((item) => buffer.subarray(0, item.magic.length).equals(item.magic));
-  return match?.mimeType || '';
 }
 
-function toVerifiedDataUrl(base64: DynamicValue, fallbackMimeType = 'image/png'): string {
-  const normalized = normalizeBase64(base64);
-  const detectedMimeType = detectImageMimeFromBase64(normalized);
-  if (!detectedMimeType) return '';
-  const mimeType = cleanText(fallbackMimeType).startsWith('image/') ? fallbackMimeType : detectedMimeType;
-  return `data:${mimeType};base64,${normalized}`;
-}
-
-function addUniqueImage(images: string[], image: DynamicValue): void {
-  const value = cleanText(image);
-  if (value && !images.includes(value)) images.push(value);
-}
-
-function recoverImagesFromPartialText(text: string): string[] {
-  const images: string[] = [];
-  const addVerifiedBase64 = (base64: string, mimeType = 'image/png') => {
-    addUniqueImage(images, toVerifiedDataUrl(unescapeJsonString(base64), mimeType));
-  };
-
+async function recoverImagesFromPartialText(text: string): Promise<string[]> {
+  const images = new Set<string>();
   for (const match of text.matchAll(
     /"(?:url|image_url|imageUrl|output_url|outputUrl)"\s*:\s*"(https?:\/\/(?:\\.|[^"\\])+)"/g,
   )) {
-    addUniqueImage(images, unescapeJsonString(match[1]));
+    images.add(unescapeJsonString(match[1]));
   }
-
-  for (const match of text.matchAll(
-    /"(?:b64_json|base64|image_base64|imageBase64)"\s*:\s*"([A-Za-z0-9+/=\\r\\n\\t ]+)"/g,
-  )) {
-    addVerifiedBase64(match[1]);
+  // A socket can close after the last image byte but before the closing quote or JSON suffix.
+  for (const pattern of [
+    /"(?:b64_json|base64|image_base64|imageBase64)"\s*:\s*"([A-Za-z0-9+/=\\\s]+)(?:"|$)/g,
+    /"(?:inlineData|inline_data)"\s*:\s*\{[^{}]{0,8000}?"data"\s*:\s*"([A-Za-z0-9+/=\\\s]+)(?:"|$)/g,
+    /data:image\/[\w.+-]+(?:;charset=[^;,]+)?;base64,([A-Za-z0-9+/=\\\s]+)/g,
+  ]) {
+    for (const match of text.matchAll(pattern)) {
+      const image = await recoverCompleteImage(match[1]);
+      if (image) images.add(image);
+    }
   }
-
-  for (const match of text.matchAll(
-    /"inlineData"\s*:\s*\{[^{}]{0,8000}?"mimeType"\s*:\s*"([^"]+)"[^{}]{0,8000}?"data"\s*:\s*"([A-Za-z0-9+/=\\r\\n\\t ]+)"/g,
-  )) {
-    addVerifiedBase64(match[2], unescapeJsonString(match[1]));
-  }
-
-  for (const match of text.matchAll(
-    /"inline_data"\s*:\s*\{[^{}]{0,8000}?"mime_type"\s*:\s*"([^"]+)"[^{}]{0,8000}?"data"\s*:\s*"([A-Za-z0-9+/=\\r\\n\\t ]+)"/g,
-  )) {
-    addVerifiedBase64(match[2], unescapeJsonString(match[1]));
-  }
-
-  for (const match of text.matchAll(/(data:image\/[\w.+-]+(?:;charset=[^;,]+)?;base64,[A-Za-z0-9+/=\s]+)/g)) {
-    const dataUrl = cleanText(match[1]).replace(/\s+/g, '');
-    const base64 = dataUrl.replace(DATA_URL_PREFIX, '');
-    if (detectImageMimeFromBase64(base64)) addUniqueImage(images, dataUrl);
-  }
-
-  return images;
+  return [...images];
 }
 
 function hasPotentialIncompleteBase64(text: string): boolean {
   return /"(?:data|b64_json|base64|image_base64|imageBase64)"\s*:\s*"[A-Za-z0-9+/=\s]*$/i.test(text);
-}
-
-// ---------- dangling base64 recovery --------------------------------------------------
-
-const DANGLING_BASE64_FIELD = /"(?:b64_json|base64|image_base64|imageBase64|data)"\s*:\s*"([A-Za-z0-9+/=\s]+)$/i;
-const DANGLING_INLINE_DATA_FIELD =
-  /"(?:inlineData|inline_data)"\s*:\s*\{[^{}]{0,2000}?"data"\s*:\s*"([A-Za-z0-9+/=\s]+)$/i;
-
-function padBase64(raw: string): string {
-  const remainder = raw.length % 4;
-  return remainder === 0 ? raw : raw + '='.repeat(4 - remainder);
-}
-
-async function validateImageBuffer(buffer: Buffer): Promise<boolean> {
-  try {
-    await sharp(buffer).metadata();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function recoverDanglingBase64(text: string): Promise<string[]> {
-  const images: string[] = [];
-  const fieldMatch = text.match(DANGLING_BASE64_FIELD);
-  const rawCandidate = (fieldMatch?.[1] ?? '').replace(/[\s\r\n\t]/g, '');
-
-  if (rawCandidate && rawCandidate.length >= 100) {
-    for (const attempt of [rawCandidate, padBase64(rawCandidate)]) {
-      try {
-        const buffer = Buffer.from(attempt, 'base64');
-        if (buffer.byteLength < 64) continue;
-        const valid = await validateImageBuffer(buffer);
-        if (valid) {
-          const mime = detectImageMimeFromBase64(attempt);
-          if (mime) {
-            images.push(`data:${mime};base64,${attempt}`);
-            break;
-          }
-        }
-      } catch {
-        // invalid base64 or truncated beyond repair
-      }
-    }
-    if (images.length > 0) return images;
-  }
-
-  // Also try inlineData pattern
-  const inlineMatch = text.match(DANGLING_INLINE_DATA_FIELD);
-  const inlineRaw = (inlineMatch?.[1] ?? '').replace(/[\s\r\n\t]/g, '');
-  if (!inlineRaw || inlineRaw.length < 100) return images;
-
-  for (const attempt of [inlineRaw, padBase64(inlineRaw)]) {
-    try {
-      const buffer = Buffer.from(attempt, 'base64');
-      if (buffer.byteLength < 64) continue;
-      const valid = await validateImageBuffer(buffer);
-      if (valid) {
-        const mime = detectImageMimeFromBase64(attempt);
-        if (mime) {
-          images.push(`data:${mime};base64,${attempt}`);
-          break;
-        }
-      }
-    } catch {
-      // invalid base64 or truncated beyond repair
-    }
-  }
-
-  return images;
 }
 
 function buildRecoveredImageResponse(images: string[]): LooseRecord {
@@ -318,7 +212,9 @@ export async function fetchWithImageTimeout(
   timeoutMs: number,
   externalSignal: AbortSignal | undefined,
   sendProgress: ProgressCallback,
+  context = '生图',
 ): Promise<Response> {
+  const startedAt = Date.now();
   const signal = externalSignal
     ? AbortSignal.any([externalSignal, AbortSignal.timeout(timeoutMs)])
     : AbortSignal.timeout(timeoutMs);
@@ -328,16 +224,34 @@ export async function fetchWithImageTimeout(
 
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
-      return await proxyAwareFetch(url, {
-        ...options,
-        signal,
-      });
+      return await fetchImageRequest(url, { ...options, signal }, sendProgress);
     } catch (error) {
       lastError = error;
       const shouldRetry =
         !signal.aborted && isRetryableImageRequestError(error) && attempt < IMAGE_REQUEST_RETRY_DELAYS_MS.length;
       if (!shouldRetry) {
-        throw error;
+        if (externalSignal?.aborted) throw error;
+        const code = getFetchErrorCode(error);
+        const uncertain =
+          signal.aborted ||
+          (error instanceof Error && error.name === 'TimeoutError') ||
+          [
+            'UND_ERR_SOCKET',
+            'UND_ERR_INFO',
+            'UND_ERR_HEADERS_TIMEOUT',
+            'ECONNRESET',
+            'ETIMEDOUT',
+            'EPIPE',
+            'ERR_HTTP2_STREAM_ERROR',
+            'ERR_HTTP2_SESSION_ERROR',
+          ].includes(code);
+        const message = uncertain
+          ? '未收到 HTTP 响应，上游可能已完成并扣费。未自动重新生成，请先核对上游记录。'
+          : '请求失败。';
+        throw new Error(
+          `${context}${message}已等待 ${((Date.now() - startedAt) / 1000).toFixed(1)} 秒，超时设置 ${timeoutMs / 1000} 秒。底层错误：${describeFetchError(error)}`,
+          { cause: error },
+        );
       }
 
       const retryDelayMs = IMAGE_REQUEST_RETRY_DELAYS_MS[attempt];
@@ -516,18 +430,13 @@ export async function parseImageApiResponse(
   }
 
   if (readResult.error) {
-    const recoveredImages = recoverImagesFromPartialText(responseText);
+    const recoveredImages = await recoverImagesFromPartialText(responseText);
     sendProgress?.(
       `${context}响应体读取失败: elapsedMs=${Date.now() - readStart}; bytesRead=${readResult.bytesRead}; recoveredImages=${recoveredImages.length}; ${describeFetchError(readResult.error)}`,
     );
     if (recoveredImages.length > 0) {
       sendProgress?.(`${context}已从中断响应中恢复 ${recoveredImages.length} 个完整图片结果`);
       return buildRecoveredImageResponse(recoveredImages);
-    }
-    const danglingImages = await recoverDanglingBase64(responseText);
-    if (danglingImages.length > 0) {
-      sendProgress?.(`${context}已从截断的base64尾巴中恢复 ${danglingImages.length} 个图片结果`);
-      return buildRecoveredImageResponse(danglingImages);
     }
     const incompleteHint = hasPotentialIncompleteBase64(responseText) ? '; incomplete base64 image data' : '';
     throw new Error(
@@ -556,7 +465,14 @@ export async function parseImageApiResponse(
     }
     return parsed;
   } catch {
-    const preview = responseText.replace(/\s+/g, ' ').slice(0, 300);
-    throw new Error(`${context}响应解析失败: contentType=${contentType}; preview=${preview}`);
+    // HTTP/2 can also end the stream cleanly with an incomplete JSON envelope.
+    if (/^\s*[\[{]/.test(responseText) && /"(?:data|candidates|outputs)"\s*:\s*\[/.test(responseText)) {
+      const images = await recoverImagesFromPartialText(responseText);
+      if (images.length) {
+        sendProgress?.(`${context}已从不完整 JSON 中恢复 ${images.length} 个完整图片结果`);
+        return buildRecoveredImageResponse(images);
+      }
+    }
+    throw new Error(`${context}响应解析失败: contentType=${contentType}; bytesRead=${readResult.bytesRead}`);
   }
 }

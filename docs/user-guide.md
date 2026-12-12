@@ -19,6 +19,12 @@ Current product status:
 - Image, video, chat, and Midjourney generation are routed through enabled project models
 - The workflow canvas and workflow library are the primary product surfaces
 
+## 生图等待和断线处理
+
+生图时，工作室会在支持 HTTP/2 的连接上每 20 秒发送一次心跳。心跳不提交生成任务。运行日志中的「生图连接」记录实际协议、请求体发送耗时和等待响应头的时间。发送完成仅代表本机已发出请求。
+
+如果连接中断但已收到完整图片，工作室会尝试校验并保留图片，继续执行后续节点。如果提示「未收到 HTTP 响应」，请先核对渠道的任务和扣费记录。工作室不会因这类断线或普通 502 错误自动重发。同步接口没有返回图片或可查询的任务标识时，本地运行 ID 无法用于向渠道补取图片。
+
 ## Seedream 5.5 图片接口
 
 在工作室设置中启用接入 Seedream 5.5 中转的连接，并将 `seedream-5.5` 配置为图片模型。使用 `POST /api/images/seedream-5.5`，可用 `configId` 选择连接，省略时使用当前连接。

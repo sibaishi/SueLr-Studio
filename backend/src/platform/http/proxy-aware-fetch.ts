@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import type { Dispatcher } from 'undici';
-import { EnvHttpProxyAgent, fetch as undiciFetch, ProxyAgent } from 'undici';
+import { Agent, EnvHttpProxyAgent, fetch as undiciFetch, FormData as UndiciFormData, ProxyAgent } from 'undici';
 
 import { createLogger } from '../logging/logger.ts';
 
@@ -280,23 +280,35 @@ function getStrategyKey(strategy: ProxyStrategy): string {
   return `${strategy.mode}:${strategy.proxyUrl || ''}`;
 }
 
-function getDispatcher(strategy: ProxyStrategy): Dispatcher | null {
-  if (!strategy.proxyUrl) return null;
+export const IMAGE_PING_MS = 20_000;
+const imageConnect = { allowH2: true, preferH2: true, keepAlive: true, keepAliveInitialDelay: IMAGE_PING_MS };
+const imageOptions = {
+  connect: imageConnect,
+  h2Options: { pingInterval: IMAGE_PING_MS },
+  // The image request's AbortSignal owns the full deadline, including response reads.
+  headersTimeout: 0,
+  bodyTimeout: 0,
+};
 
-  const cacheKey = getStrategyKey(strategy);
+function getDispatcher(strategy: ProxyStrategy, image: boolean): Dispatcher | null {
+  if (!strategy.proxyUrl && !image) return null;
+
+  const cacheKey = (image ? 'image:' : '') + getStrategyKey(strategy);
   const cached = dispatcherCache.get(cacheKey);
   if (cached) {
     return cached;
   }
 
   // Preserve CONNECT tunneling for HTTP targets after the Undici security update.
-  const dispatcher =
-    strategy.mode === 'env'
-      ? new EnvHttpProxyAgent({ proxyTunnel: true })
-      : new ProxyAgent({
-          uri: strategy.proxyUrl,
-          proxyTunnel: true,
-        });
+  const proxyOptions = {
+    proxyTunnel: true,
+    ...(image ? { ...imageOptions, requestTls: imageConnect, proxyTls: { keepAliveInitialDelay: IMAGE_PING_MS } } : {}),
+  };
+  const dispatcher = !strategy.proxyUrl
+    ? new Agent(imageOptions)
+    : strategy.mode === 'env'
+      ? new EnvHttpProxyAgent(proxyOptions)
+      : new ProxyAgent({ ...proxyOptions, uri: strategy.proxyUrl });
   dispatcherCache.set(cacheKey, dispatcher);
   return dispatcher;
 }
@@ -324,13 +336,23 @@ export function getOutboundProxySummary(targetUrl: string | URL): ProxyStrategy 
   };
 }
 
-export async function proxyAwareFetch(targetUrl: string | URL, options: RequestInit = {}): Promise<Response> {
+export const imageTransport = {
+  fetch(targetUrl: string | URL, options: RequestInit): Promise<Response> {
+    return dispatchFetch(targetUrl, options, true);
+  },
+};
+
+export function proxyAwareFetch(targetUrl: string | URL, options: RequestInit = {}): Promise<Response> {
+  return dispatchFetch(targetUrl, options, false);
+}
+
+async function dispatchFetch(targetUrl: string | URL, options: RequestInit, image: boolean): Promise<Response> {
   const strategy = resolveProxyStrategy(targetUrl);
   logStrategySelection(strategy);
 
   const requestOptions = { ...options } as RequestInit & { dispatcher?: Dispatcher };
   if (!requestOptions.dispatcher) {
-    const dispatcher = getDispatcher(strategy);
+    const dispatcher = getDispatcher(strategy, image);
     if (dispatcher) {
       requestOptions.dispatcher = dispatcher;
     }
@@ -338,7 +360,17 @@ export async function proxyAwareFetch(targetUrl: string | URL, options: RequestI
 
   if (requestOptions.dispatcher) {
     // Keep the proxy dispatcher and fetch implementation on the same Undici version.
-    return (await undiciFetch(targetUrl, requestOptions as Parameters<typeof undiciFetch>[1])) as unknown as Response;
+    const init = requestOptions as NonNullable<Parameters<typeof undiciFetch>[1]>;
+    // Node and npm Undici brand their FormData separately. Keep duplicate files in order.
+    if (options.body instanceof FormData) {
+      const form = new UndiciFormData();
+      for (const [key, value] of options.body.entries()) {
+        if (typeof value === 'string') form.append(key, value);
+        else form.append(key, value, value.name);
+      }
+      init.body = form;
+    }
+    return (await undiciFetch(targetUrl, init)) as unknown as Response;
   }
   return fetch(targetUrl, requestOptions);
 }
