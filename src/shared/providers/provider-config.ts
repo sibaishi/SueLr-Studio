@@ -7,6 +7,7 @@ export interface ProviderConfig {
   imageEndpoint?: string;
   imageEditEndpoint?: string;
   imageTimeoutMs?: number;
+  optimizeImageReferences?: boolean;
   chatEndpoint?: string;
   modelsEndpoint?: string;
 }

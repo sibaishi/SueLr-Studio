@@ -17,6 +17,7 @@ import { validateImageBuffer } from '../../platform/security/network-guards.ts';
 import { getScopedStoragePaths } from '../../platform/storage/index.ts';
 import { resolveModelRuntime } from './apiConfig.ts';
 import { fileToBase64 } from './fileHelper.ts';
+import { optimizeImageReferences } from './image-reference-optimization.ts';
 import {
   callImageEditApiWithAdapter as callDalleImageEditApiWithAdapter,
   imageSourceToBlob as dalleImageSourceToBlob,
@@ -636,23 +637,32 @@ export async function generateImages(
   }
 
   const referenceImages: string[] = [];
-  const seedreamImages: Blob[] = [];
   for (const image of normalized.image) {
+    abortSignal?.throwIfAborted();
     const encodedImage = await fileToBase64(image, { scope: runtimeConfig.scope });
-    if (seedream) {
-      const blob = await dalleImageSourceToBlob(encodedImage);
-      if (!blob) throw new ValidationError('SEEDREAM_UPLOAD_INVALID', '无法读取 Seedream 5.5 参考图');
-      seedreamImages.push(blob);
-    }
+    if (!encodedImage && seedream) throw new ValidationError('SEEDREAM_UPLOAD_INVALID', '无法读取 Seedream 5.5 参考图');
     if (!encodedImage && runtimeConfig.numberImages) throw new Error('参考图读取失败，请重新选择图片。');
     if (encodedImage) referenceImages.push(encodedImage);
   }
   const mask = normalized.mask ? (await fileToBase64(normalized.mask, { scope: runtimeConfig.scope })) || '' : '';
+  // Masked edits require matching source pixels and dimensions.
+  const outboundImages =
+    !normalized.mask && providerConfig?.optimizeImageReferences !== false
+      ? await optimizeImageReferences(referenceImages, sendProgress, abortSignal)
+      : referenceImages;
+  const seedreamImages: Blob[] = [];
+  if (seedream) {
+    for (const image of outboundImages) {
+      const blob = await dalleImageSourceToBlob(image);
+      if (!blob) throw new ValidationError('SEEDREAM_UPLOAD_INVALID', '无法读取 Seedream 5.5 参考图');
+      seedreamImages.push(blob);
+    }
+  }
 
   const payload = normalizeProviderImageSizing(
     {
       ...normalized,
-      image: referenceImages,
+      image: outboundImages,
       mask,
     },
     runtimeConfig,
@@ -722,7 +732,10 @@ export async function generateImages(
               for (let imageIndex = 0; imageIndex < requestBody.image.length; imageIndex += 1) {
                 const blob = await dalleImageSourceToBlob(requestBody.image[imageIndex]);
                 if (!blob && runtimeConfig.numberImages) throw new Error('参考图转换失败，请重新选择图片。');
-                if (blob) form.append('image', blob, `image_${imageIndex}.png`);
+                if (blob) {
+                  const extension = blob.type === 'image/jpeg' ? 'jpg' : blob.type === 'image/webp' ? 'webp' : 'png';
+                  form.append('image', blob, `image_${imageIndex}.${extension}`);
+                }
               }
               if (requestBody.mask) {
                 const maskBlob = await dalleImageSourceToBlob(requestBody.mask);

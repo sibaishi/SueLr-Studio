@@ -822,15 +822,16 @@ export default function AgentPanel({
           <FileSourceButton
             className="ui-icon-button ui-icon-button--compact agent-panel__icon-button"
             label="添加附件"
-            disabled={busy || storageState === 'loading'}
+            disabled={busy || storageState === 'loading' || attachments.length >= 4}
             onLocal={() => {
               setOpenMenu(null);
               picker.current?.click();
             }}
-            onAsset={async (asset) => {
-              if (attachments.length >= 4) throw new Error('每条消息最多添加 4 个参考文件。');
-              const file = await readLibraryFile(asset);
-              setAttachments((previous) => [...previous, file]);
+            assetLimit={4 - attachments.length}
+            onAssets={async (assets) => {
+              if (attachments.length + assets.length > 4) throw new Error('每条消息最多添加 4 个参考文件。');
+              const files = await Promise.all(assets.map(readLibraryFile));
+              setAttachments((previous) => [...previous, ...files]);
               setError('');
             }}
           >

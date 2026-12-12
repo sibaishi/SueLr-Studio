@@ -290,7 +290,8 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
               <FileSourceButton
                 className="node-v2-secondary-button nodrag nopan"
                 onLocal={() => filePicker.current?.click()}
-                onAsset={(asset) => addIoFiles(nodeId, [asset])}
+                assetLimit={48}
+                onAssets={(assets) => addIoFiles(nodeId, assets)}
               >
                 添加文件
               </FileSourceButton>

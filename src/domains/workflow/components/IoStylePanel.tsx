@@ -502,7 +502,8 @@ export default function IoStylePanel() {
             <FileSourceButton
               className="node-v2-secondary-button nodrag"
               onLocal={() => fileInputRef.current?.click()}
-              onAsset={(asset) => addIoFiles(selectedNodeId, [asset])}
+              assetLimit={48}
+              onAssets={(assets) => addIoFiles(selectedNodeId, assets)}
             >
               添加文件
             </FileSourceButton>

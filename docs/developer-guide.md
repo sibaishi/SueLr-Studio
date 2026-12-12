@@ -42,6 +42,10 @@ Repository note:
 
 `src/shared/workflow/prompt-images.ts` 负责读写提示词标记。执行前检查可用输入，运行时通过 IO 的 `_rawImageIds` 和 `collectInputs` 的 `_inputImageIds` 对齐实际图片，按最终顺序展开文字。缺失绑定必须报错。Gemini 与对话式图像接口按需插入图文编号，multipart 保留文件顺序，视频按首帧、尾帧或多图参考解释。仅生成请求使用展开后的文字。
 
+## 图生图参考图优化
+
+通用生图与工作流的 `generateImages` 在素材解析后、供应商请求封装前调用 `image-reference-optimization.ts`，仅处理发送用的内联参考图，按输入顺序逐张处理并复用结果。模型路由后的 `providerConfig.optimizeImageReferences` 默认启用，可按连接关闭。蒙版编辑保留原始像素对齐，外部 URL 保留原有分发方式。生成来源仍记录原始素材，节点进度只记录优化前后的尺寸、格式和体积。独立 Seedream HTTP 入口沿用其上传契约。
+
 ## Seedream 5.5 图片入口
 
 `POST /api/images/seedream-5.5` 由 `backend/src/modules/images/seedream.ts` 实现。JSON 用于文生图，multipart 文件用于图生图。入口按请求范围读取已启用连接，使用连接的文生图与图生图路径，或模型明确定义的自定义路径。尺寸按精确比例换算，参考图临时落盘并在请求结束时清理。上游统一请求 `b64_json`，结果通过现有生成文件存储归档。
@@ -690,13 +694,13 @@ Updated 2026-12-02: after the Undici security update, both environment and app-c
 
 ## Asset library
 
-The workflow-domain `AssetLibraryModal` owns library browsing, importing, organization and backfill. Fetched library data stays in component state. `lib/api/assets.ts` exposes typed library requests. Backfill stores persistent media URLs and media-kind metadata in IO nodes, without creating an upload or a raw-file cache entry.
+The workflow-domain `AssetLibraryModal` owns library browsing, importing, organization and backfill. The local `useAssetPage` hook owns the query, request cancellation, page data and selection IDs. Refresh reconciles selection with the returned page. Filter and page changes clear selection. Unsaved metadata drafts stay in the open view, keyed by asset ID. The picker passes an ordered array to `FileSourceButton.onAssets`. IO and Arc support multi-selection within their limits, while the board uses the default single-selection limit and an image filter. `lib/api/assets.ts` exposes typed library requests. Backfill stores persistent media URLs and media-kind metadata in IO nodes, without creating an upload or a raw-file cache entry.
 
 The files module owns `GET /api/assets` and `PATCH /api/assets/:id`. Zod validates filters, pagination, identifiers and metadata. `asset-library.ts` inventories runtime-resolved upload and generated directories, skips hidden entries and symlinks, includes historical outputs, and paginates at 48 items. Uploaded original names and MIME types come from upload metadata. IDs are SHA-256 of source and relative path.
 
 Organization metadata (display name, category, tags, favorite) is stored atomically in `files/asset-library.json` under the resolved runtime data root. Original media files remain unchanged. Corrupt organization metadata produces an explicit error and is never silently overwritten. Asset thumbnails use the existing lazy thumbnail endpoints. The initial implementation scans local files per request; very large libraries may require an indexed inventory later.
 
-Asset library modal materials reuse the existing `settings-modal`, `settings-modal__panel`, and `settings-modal__backdrop` classes directly. Inner library sections use the same `glass` surface class as settings. The asset stylesheet owns content layout only and must not add another backdrop or outer-shell blur layer. The fixed action card uses settings' `mutedPanelStyle` helper.
+The asset library uses the shared workspace `ModalSurface` and four `modal-inset-panel` sections. The preview and metadata scroll independently of the action bar. The asset stylesheet owns content layout only. The project adapter provides optional batch backfill into one new IO, using `buildIoFilePatch` and the existing node selection handler. Replacing the content of an existing IO requires confirmation and a fresh `findEditableIoNode` check.
 
 WorkflowLibraryModal also reuses the settings modal classes through ModalSurface and renders its header, search and browser as glass sections. Its portal remains mounted under document.body. Search data stays local; the existing workflow callbacks continue to own mutations.
 

@@ -574,7 +574,7 @@ export function NodeCanvasEditorModal({
     addLayer({ ...createLayer('选区副本', pixels), x, y, opacity: activeLayer.opacity, blend: activeLayer.blend });
   }
 
-  async function importLayer(file?: File) {
+  async function importLayer(file?: File, fromLibrary = false) {
     if (!file) return;
     const url = URL.createObjectURL(file);
     setIsImporting(true);
@@ -592,6 +592,7 @@ export function NodeCanvasEditorModal({
       pixels.getContext('2d')?.drawImage(image, 0, 0);
       addLayer(createLayer(file.name, pixels));
     } catch (error) {
+      if (fromLibrary) throw error;
       setError(error instanceof Error ? error.message : '无法导入图片。');
     } finally {
       URL.revokeObjectURL(url);
@@ -2458,7 +2459,7 @@ export function NodeCanvasEditorModal({
                   assetType="image"
                   disabled={isBusy}
                   onLocal={() => importInput.current?.click()}
-                  onAsset={async (asset) => importLayer(await readLibraryFile(asset))}
+                  onAssets={async ([asset]) => importLayer(await readLibraryFile(asset), true)}
                 >
                   <UploadSimple size={16} />
                 </FileSourceButton>

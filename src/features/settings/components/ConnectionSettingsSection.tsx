@@ -183,6 +183,21 @@ export function ConnectionSettingsSection({ T, actions, view }: Props) {
             方舟兼容接口填 <code>/contents/generations/tasks</code>；其他供应商保持默认的{' '}
             <code>/v1/video/generations</code>，或填写其异步任务提交路径。
           </div>
+          {view.activeConfig && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--ui-space-3)' }}>
+              <div>
+                <FieldLabel>参考图自动优化</FieldLabel>
+                <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)', lineHeight: 1.6 }}>
+                  图生图发送前缩小大图，长边最多 2048 像素。原始素材保留。
+                </div>
+              </div>
+              <ToggleSwitch
+                aria-label="参考图自动优化"
+                checked={view.providerConfig.optimizeImageReferences !== false}
+                onChange={(checked) => actions.updateProviderConfig({ optimizeImageReferences: checked })}
+              />
+            </div>
+          )}
         </div>
       </SectionCard>
     </div>

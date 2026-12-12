@@ -12,7 +12,8 @@ export default function FileSourceButton({
   className,
   disabled,
   onLocal,
-  onAsset,
+  onAssets,
+  assetLimit = 1,
   assetType,
 }: {
   children: ReactNode;
@@ -20,7 +21,8 @@ export default function FileSourceButton({
   className?: string;
   disabled?: boolean;
   onLocal: () => void;
-  onAsset: (asset: LibraryAsset) => Promise<void>;
+  onAssets: (assets: LibraryAsset[]) => Promise<void>;
+  assetLimit?: number;
   assetType?: LibraryAsset['type'];
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
@@ -130,7 +132,8 @@ export default function FileSourceButton({
             <AssetLibraryModal
               position={{ x: 0, y: 0 }}
               pickType={assetType}
-              onPick={onAsset}
+              onPick={onAssets}
+              pickLimit={assetLimit}
               onClose={() => {
                 setLibrary(false);
                 requestAnimationFrame(() => trigger.current?.focus());

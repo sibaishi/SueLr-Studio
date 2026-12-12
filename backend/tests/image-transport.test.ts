@@ -134,6 +134,52 @@ test('an 8K Gemini response can stream past the configured header and idle inter
   assert.match(progress.join('\n'), /Gemini 生图响应头已收到.*接收空闲上限 0.4 秒.*总时限 1200 秒/);
 });
 
+test('Gemini sends resized references in their original order and supports opting out per connection', async (t) => {
+  const png = async (width: number, height: number) =>
+    sharp({ create: { width, height, channels: 4, background: { r: 255, g: 0, b: 0, alpha: 0.4 } } })
+      .png()
+      .toBuffer();
+  const large = (await png(2560, 1280)).toString('base64');
+  const small = (await png(32, 32)).toString('base64');
+  const model = 'nano-banana-2.1';
+  const requests: Array<Array<{ text?: string; inlineData?: { mimeType: string; data: string } }>> = [];
+  const config = await relay(t, async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    requests.push(body.contents[0].parts);
+    res.writeHead(200, { 'content-type': 'application/json' }).end(
+      JSON.stringify({
+        candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: small } }] } }],
+      }),
+    );
+  });
+  Object.assign(config.projectModels[0], { modelId: model, endpointCategory: 'gemini-generate-content' });
+  const request = {
+    model,
+    prompt: '保留第1张参考图的人物',
+    image: [large, small].map((data) => `data:image/png;base64,${data}`),
+  };
+  const progress: string[] = [];
+  await generateImages(request, { ...config, numberImages: true }, (message) => progress.push(message));
+  await generateImages(request, {
+    ...config,
+    providerConfig: { ...config.providerConfig, optimizeImageReferences: false },
+  });
+  assert.equal(requests.length, 2);
+  assert.deepEqual(
+    requests[0].filter((part) => part.text).map((part) => part.text),
+    [request.prompt, '第1张参考图', '第2张参考图'],
+  );
+  const resized = requests[0][2].inlineData!;
+  assert.equal(resized.mimeType, 'image/png');
+  const { width, height, hasAlpha } = await sharp(Buffer.from(resized.data, 'base64')).metadata();
+  assert.deepEqual({ width, height, hasAlpha }, { width: 2048, height: 1024, hasAlpha: true });
+  assert.equal(requests[0][4].inlineData?.data, small);
+  assert.equal(requests[1][1].inlineData?.data, large);
+  assert.match(progress.join('\n'), /参考图 1 发送前已优化.*2560×1280.*2048×1024/);
+});
+
 test('stalled body stops at the idle limit and does not replay the POST', async (t) => {
   let calls = 0;
   const config = await relay(t, (req, res) => {
@@ -229,7 +275,11 @@ test('Seedream 5.5 sends the tier and ratio independently and keeps both ordered
   });
   assert.equal(form.has('image'), false);
   const files = form.getAll('image[]') as File[];
-  assert.deepEqual(await Promise.all(files.map(async (file) => Buffer.from(await file.arrayBuffer()))), [png, jpeg]);
+  assert.deepEqual(files.map((file) => file.type), ['image/png', 'image/jpeg']);
+  const resized = await sharp(Buffer.from(await files[0].arrayBuffer())).metadata();
+  assert.equal(resized.width, 2048);
+  assert.equal(resized.height, 1170);
+  assert.deepEqual(Buffer.from(await files[1].arrayBuffer()), jpeg);
   assert.deepEqual(result.images, [image[0]]);
   assert.equal(result.request.size, '4K');
   assert.match(progress.join('\n'), /尺寸警告.*4K.*16:9.*2576×1472.*比例偏差.*长边不足/);

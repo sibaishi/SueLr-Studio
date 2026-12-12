@@ -34,6 +34,7 @@ export function sanitizeProviderConfig(providerConfig: DynamicValue = {}) {
     imageEndpoint,
     imageEditEndpoint: providerConfig.imageEditEndpoint || '/v1/images/edits',
     imageTimeoutMs: normalizeInteger(providerConfig.imageTimeoutMs, DEFAULT_IMAGE_TIMEOUT_MS),
+    optimizeImageReferences: providerConfig.optimizeImageReferences !== false,
     videoEndpoint: providerConfig.videoEndpoint || '/v1/video/generations',
     ...(providerConfig.customHeaderName ? { customHeaderName: providerConfig.customHeaderName } : {}),
     ...(providerConfig.customPrefix !== undefined ? { customPrefix: providerConfig.customPrefix } : {}),

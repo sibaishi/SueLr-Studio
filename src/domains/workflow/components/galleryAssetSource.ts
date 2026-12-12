@@ -1,7 +1,7 @@
 import { assetGroupLabel, compareAssets } from '@/shared/workflow/asset-order';
 import type { LibraryAsset } from '../lib/api/assets';
-import type { AssetLibrarySource } from './AssetLibraryModal';
 import { galleryImage } from './WorkflowGalleryNode';
+import type { AssetLibrarySource } from './useAssetPage';
 
 const sampleText = '为演示图像保留清晰轮廓与柔和背景。';
 
@@ -66,7 +66,10 @@ export function createGalleryAssetSource(): AssetLibrarySource {
       const category = query.get('category');
       const items = assets.filter(
         (item) =>
-          (!search || [item.name, item.category, ...item.tags].some((part) => part.toLowerCase().includes(search))) &&
+          (!search ||
+            [item.name, item.originalName, item.category, ...item.tags].some((part) =>
+              part.toLowerCase().includes(search),
+            )) &&
           (type === 'all' || item.type === type) &&
           (source === 'all' || item.source === source) &&
           (!category || item.category === category) &&
@@ -112,7 +115,7 @@ export function createGalleryAssetSource(): AssetLibrarySource {
           tags: [],
           favorite: false,
         });
-        return { success: true };
+        return { success: true, url };
       } catch {
         return { success: false, error: '无法读取演示素材。' };
       }
