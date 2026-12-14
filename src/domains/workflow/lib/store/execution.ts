@@ -1,5 +1,5 @@
 import { imageMentions } from '@/shared/workflow/prompt-images';
-import { fileRawStore } from '@/domains/workflow/components/nodes/io/fileRawStore';
+import { fileRawStore, uploadUrlStore } from '@/domains/workflow/components/nodes/io/fileRawStore';
 import * as api from '@/domains/workflow/lib/api/execution';
 import { getNodeDef } from '@/domains/workflow/lib/constants';
 import { classifyIoValue } from '@/domains/workflow/lib/ioNodeFiles';
@@ -175,7 +175,9 @@ function classifyOutputUrl(value: string): string {
 }
 
 async function resolveIoExecutionMedia(value: string | undefined, fileId: number) {
-  if (value && /^(data:|\/api\/(?:files|outputs|assistant\/files)\/)/.test(value)) return value;
+  if (value && /^(data:|\/api\/(?:files|outputs|assistant\/files|runtime\/workflows)\/)/.test(value)) return value;
+  const uploaded = uploadUrlStore.get(fileId);
+  if (uploaded) return uploaded;
   const local = fileRawStore.getBase64(fileId);
   if (local) return local;
   if (!value || !/^https?:\/\//.test(value)) return '';
@@ -480,11 +482,19 @@ export function createWorkflowExecutionActions(
     // in those edges being removed from the payload and breaking execution
     // order (e.g. Ai starting before upstream IO completes).
     const ioFileTrimMap = new Map<string, Set<number>>(); // edgeId → accepted fileIdx
+    const videoImageSlots = new Set<string>();
     for (const node of executableGraph.nodes) {
       if (node.type !== 'ai') continue;
       const nodeData = (node.data || {}) as Record<string, unknown>;
       const mode = (nodeData.mode as string) || 'chat';
       const result = filterAiInputSlots(node.id, mode, sortedEdges, executableGraph.nodes);
+      if (mode === 'video') {
+        for (const slot of result.acceptedSlots) {
+          if (slot.type === 'image' && slot.fileIdx !== undefined) {
+            videoImageSlots.add(`${slot.sourceNodeId}/${slot.fileIdx}`);
+          }
+        }
+      }
 
       for (const [edgeId, indices] of result.acceptedIoFileIndices) {
         const existing = ioFileTrimMap.get(edgeId) || new Set();
@@ -507,6 +517,8 @@ export function createWorkflowExecutionActions(
       const nd = pnode.data as Record<string, unknown>;
       const fileIds: number[] | undefined = nd._fileIds as number[] | undefined;
       const nodeText = nd.text as string | undefined;
+      const incomingEdges = payload.edges.filter((e) => e.target === pnode.id && e.targetHandle !== 'output');
+      const isPassthrough = incomingEdges.length > 0;
 
       // Determine which file indices to include: union of accepted indices across
       // all edges from this IO node to ai targets (untrimmed if feeding non-ai nodes)
@@ -535,13 +547,21 @@ export function createWorkflowExecutionActions(
         for (const { fid, idx } of sortedEntries) {
           if (acceptedIndices && !acceptedIndices.has(idx)) continue;
           const value = await resolveIoExecutionMedia(content[idx], fid);
+          if (!value && !isPassthrough && videoImageSlots.has(`${pnode.id}/${idx}`)) {
+            const message = '视频输入图片读取失败，请等待上传完成或重新选择图片。';
+            set({
+              isExecuting: false,
+              lastExecutionStatus: 'error',
+              lastExecutionError: message,
+              executionMessage: message,
+              nodeWarnings: { [pnode.id]: message },
+              workflowWarningMessage: message,
+            });
+            return;
+          }
           if (value) appendFile(value, fid);
         }
       }
-
-      // ── Detect passthrough IO nodes (have incoming edges from upstream) ──
-      const incomingEdges = payload.edges.filter((e) => e.target === pnode.id && e.targetHandle !== 'output');
-      const isPassthrough = incomingEdges.length > 0;
 
       // Combine text + files into _rawContent for backend executor (text first)
       // Skip for passthrough IO nodes: their _rawContent is assembled from upstream below

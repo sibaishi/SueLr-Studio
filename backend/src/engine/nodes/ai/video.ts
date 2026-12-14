@@ -20,11 +20,13 @@ export async function executeVideoMode(
   apiConfig: RuntimeApiConfig,
   sendProgress: ProgressCallback,
   nodeId: string,
-  numberImages = false,
 ) {
   const model = String(runtimeConfig.model || nodeData.model || 'cogvideox');
   const capabilities = resolveVideoModelCapabilities(model);
-  const firstLastFrame = Boolean(nodeData.firstLastFrame) && capabilities.firstLastFrame && images.length >= 2;
+  const firstLastFrame = Boolean(nodeData.firstLastFrame) && capabilities.firstLastFrame;
+  if (firstLastFrame && images.length < 2) {
+    throw new Error('首尾帧模式需要两张图片，请连接首帧和尾帧，或关闭首尾帧模式。');
+  }
   const firstFrame = firstLastFrame ? images[0] : undefined;
   const lastFrame = firstLastFrame ? images[1] : undefined;
   const referenceImages = firstLastFrame ? images.slice(2) : images;
@@ -63,7 +65,6 @@ export async function executeVideoMode(
       model,
       prompt,
       reference: referenceImages,
-      numberImages,
       video: videos.length > 0 ? videos : undefined,
       audio: audios.length > 0 ? audios : undefined,
       duration,
@@ -91,7 +92,7 @@ export async function executeVideoMode(
       ...(firstLastFrame ? { firstLastFrame: true } : {}),
     },
     [
-      ...referenceImages.map((url) => ({ url: String(url), kind: 'image' as const })),
+      ...images.map((url) => ({ url: String(url), kind: 'image' as const })),
       ...videos.map((url) => ({ url: String(url), kind: 'video' as const })),
       ...audios.map((url) => ({ url: String(url), kind: 'audio' as const })),
     ],

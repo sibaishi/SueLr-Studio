@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Edge, Node } from '@xyflow/react';
+import { uploadUrlStore } from '@/domains/workflow/components/nodes/io/fileRawStore';
 import { createWorkflowExecutionActions } from '@/domains/workflow/lib/store/execution';
 import { createWorkflowStoreHarness } from './testHarness';
 
@@ -24,6 +25,40 @@ import {
 describe('workflow store execution actions', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it('keeps uploaded frames in canvas order and blocks a lost preview before sending text alone', async () => {
+    const harness = createWorkflowStoreHarness({
+      nodes: [
+        { id: 'ref', type: 'io', position: { x: 0, y: 0 }, data: {
+          text: '镜头推进', content: ['blob:preview', '/api/files/b.jpg'],
+          _fileIds: [11, 22], _fileKinds: ['image', 'image'], _fileOrder: [22, 11],
+        } },
+        { id: 'ai', type: 'ai', position: { x: 100, y: 0 }, data: {
+          mode: 'video', model: 'seedance2.5（满血版）', firstLastFrame: true,
+        } },
+        { id: 'out', type: 'io', position: { x: 200, y: 0 }, data: {} },
+      ],
+      edges: [
+        { id: 'a', source: 'ref', sourceHandle: 'result', target: 'ai', targetHandle: 'input' },
+        { id: 'b', source: 'ai', sourceHandle: 'result', target: 'out', targetHandle: 'input' },
+      ],
+    });
+    const actions = createWorkflowExecutionActions(harness.set, harness.get);
+    await actions.executeWorkflow();
+    expect(api.executeWorkflow).not.toHaveBeenCalled();
+    expect(harness.getState().isExecuting).toBe(false);
+    expect(harness.getState().nodeWarnings.ref).toContain('图片读取失败');
+    uploadUrlStore.set(11, '/api/files/a.jpg');
+    try {
+      await actions.executeWorkflow();
+      const [, payload] = vi.mocked(api.executeWorkflow).mock.calls[0];
+      expect(payload?.nodes?.[0]).toMatchObject({
+        data: { _rawContent: ['镜头推进', '/api/files/b.jpg', '/api/files/a.jpg'] },
+      });
+    } finally {
+      uploadUrlStore.delete(11);
+    }
   });
 
   it('blocks a missing image binding before executing even if another file occupies its former slot', async () => {

@@ -5,6 +5,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { collectInputs } from '../src/engine/executor-helpers.ts';
+import { execute as executeAi } from '../src/engine/nodes/ai/index.ts';
 import { executeVideoGeneration, pollVideoTask, submitVideoGeneration, waitForVideoTask } from '../src/platform/ai/video-service.ts';
 import { ensureStorageDirectories, STORAGE_PATHS } from '../src/platform/storage/index.ts';
 
@@ -537,6 +539,103 @@ test('submitVideoGeneration forwards Seedance 2.0 controls to the Ark task paylo
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('workflow sends both local Seedance frames in order through the New API video endpoint', async (t) => {
+  t.after(withTempStorage());
+  const model = 'seedance2.5（满血版）';
+  const generationRecords = new Map();
+  const runtime = createRuntime({
+    baseUrl: 'https://example.com/v1',
+    projectModels: [{ modelId: model, type: 'video' }],
+    generationRecords,
+  });
+  const urls = ['last.jpg', 'first.jpg'].map((name) => {
+    fs.writeFileSync(path.join(STORAGE_PATHS.uploadsDir, name), name);
+    return `/api/files/${name}`;
+  });
+  const node = {
+    id: 'ai', type: 'ai',
+    data: { mode: 'video', model, firstLastFrame: true, prompt: '镜头推进', duration: 8, videoResolution: '720p' },
+  };
+  const edge = { id: 'edge', source: 'io', sourceHandle: 'result', target: 'ai', targetHandle: 'input' };
+  const inputs = collectInputs(node, [edge], { io: { result: urls } }, [node, { id: 'io', type: 'io' }]);
+  const requests = [];
+  const progress = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    requests.push({ url: String(url), body: JSON.parse(options.body) });
+    return Response.json({ video_url: 'data:video/mp4;base64,MDAwMGZ0eXBpc29t' });
+  });
+  await executeAi(node, inputs, runtime, (message) => progress.push(message));
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, 'https://example.com/v1/video/generations');
+  const { body } = requests[0];
+  const images = ['last.jpg', 'first.jpg'].map((name) => `data:image/jpeg;base64,${Buffer.from(name).toString('base64')}`);
+  assert.equal(body.prompt, node.data.prompt);
+  assert.deepEqual(body.images, images);
+  assert.deepEqual(body.metadata.content, [
+    { type: 'image_url', image_url: { url: images[0] }, role: 'first_frame' },
+    { type: 'image_url', image_url: { url: images[1] }, role: 'last_frame' },
+  ]);
+  assert.equal(body.metadata.ratio, 'adaptive');
+  assert.equal(body.metadata.duration, 8);
+  assert.equal(body.metadata.resolution, '720p');
+  assert.equal(body.messages, undefined);
+  assert.match(progress.join('\n'), /图片 2.*首帧.*尾帧/);
+  assert.deepEqual([...generationRecords.values()][0].references, urls.map((url) => ({ kind: 'image', url })));
+});
+
+test('Seedance relay distinguishes one image, multiple references and text-only requests', async (t) => {
+  const bodies = [];
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    bodies.push(JSON.parse(options.body));
+    return Response.json({ id: 'relay-task' });
+  });
+  const runtime = createRuntime({ baseUrl: 'https://example.com' });
+  const images = ['data:image/png;base64,YWJj', 'data:image/png;base64,ZGVm'];
+  for (const image_urls of [[images[0]], images, []]) {
+    await submitVideoGeneration({ ...runtime, model: runtime.projectModels[0].modelId, prompt: 'test', image_urls });
+  }
+  assert.deepEqual(bodies[0].images, images.slice(0, 1));
+  assert.deepEqual(bodies[1].images, images);
+  assert.deepEqual(bodies[1].metadata.content, images.map((url) => ({
+    type: 'image_url', image_url: { url }, role: 'reference_image',
+  })));
+  assert.equal(bodies[2].images, undefined);
+  assert.equal(bodies[2].metadata, undefined);
+});
+
+test('a missing workflow image stops video submission even without an @image mention', async (t) => {
+  t.after(withTempStorage());
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ video_url: 'data:video/mp4;base64,MDAwMGZ0eXBpc29t' }));
+  const runtime = createRuntime({ persistGeneratedOutputs: false });
+  const missing = '/api/files/missing.jpg';
+  for (const media of [{ reference: [missing] }, { first_frame: 'data:image/png;base64,YWJj', last_frame: missing }]) {
+    await assert.rejects(
+      executeVideoGeneration({ model: runtime.projectModels[0].modelId, prompt: 'test', ...media }, runtime),
+      /图片读取失败/,
+    );
+  }
+  const node = { id: 'video', type: 'ai', data: {
+    mode: 'video', model: runtime.projectModels[0].modelId, prompt: 'test', firstLastFrame: true,
+  } };
+  await assert.rejects(executeAi(node, { input: 'data:image/png;base64,YWJj' }, runtime), /首尾帧模式需要两张图片/);
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('a custom video endpoint keeps its flat image fields', async (t) => {
+  const model = 'seedance2.5';
+  const runtime = createRuntime({
+    baseUrl: 'https://example.com',
+    projectModels: [{ modelId: model, type: 'video', endpointMode: 'custom', customEndpoint: '/custom/tasks' }],
+  });
+  const image = 'data:image/png;base64,YWJj';
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(String(url), 'https://example.com/custom/tasks');
+    assert.deepEqual(JSON.parse(options.body), { model, prompt: 'test', image_url: image });
+    return Response.json({ id: 'custom-task' });
+  });
+  await submitVideoGeneration({ ...runtime, model, prompt: 'test', image_url: image });
 });
 
 test('submitVideoGeneration maps first and last frames to Ark content roles', async () => {

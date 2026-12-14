@@ -457,6 +457,7 @@ Cross-runtime contracts remain independently typed at each runtime boundary. Beh
   - 远程下载返回 `{ buffer, mimeType }`，持久化路径直接写入 `files/generated/videos/`，只有非持久化的工作流输出才转换成 data URL。AI 节点按连接顺序收集最多 30 张图片、10 段参考视频和 10 段参考音频，再按所选模型的上限校验：2.5 为 30/10/10、2.5-flash 为 10/5/5、2.0 系列为 9/3/3，1.0 只接受单张首帧。
   - 用户手动停止且任务仍在轮询时，`executeVideoGeneration` 会向 Ark 任务端点发送 `DELETE .../tasks/{id}`（5 秒超时、尽力而为），供应商不支持取消时保持原有“任务可能继续运行”的行为。
   - Ark 运行时按 Base URL 识别，不再只认北京域名：`volces.com` 下任意区域、`ark.` 前缀主机，以及显式包含 `/contents/generations/tasks` 的地址都走内容任务协议。非 Ark 域名可在连接的「Provider 适配 → 视频接口」中填写异步任务路径；默认回退仍是 `/v1/video/generations`。
+  - Seedance 带图任务走 `/v1/video/generations` 时使用 New API 格式。顶层 `images` 保留输入顺序，`metadata.content` 描述媒体角色，`metadata` 同步时长、比例和其他生成参数。提示词仅放在 `prompt`，不再附加 `messages`。方舟原生接口继续使用顶层 `content`。工作流发送前将本地图片解析为数据 URL，无法读取时终止提交。进度与生成记录都包含首尾帧。
   - Seedance 版本由模型 ID 解析（`2.5` / `2.0` / `1.0`），能力值对照官方文档：2.5 与 2.5-flash 时长 4–30 秒或自动，2.5 分辨率 480P/720P/1080P/4K、flash 仅 480P/720P；2.0 系列时长 4–15 秒或自动，2.0 分辨率 480P/720P/1080P/4K、fast/mini 仅 480P/720P；1.0 保留 5/10 秒兼容值。2.5 的首帧/首尾帧任务在引擎侧强制 `ratio=adaptive`。新增变体只需扩展能力表的版本分支。`resolveSeedanceVersion` 同时兼容第三方中转别名（`seedance2.5（满血版）`、`seedance 2.5` 等点号/空格写法），避免把 2.5 误判为 2.0 而只给出 4–15 秒。
 - `src/shared/workflow/video-capabilities.ts`
   - 视频模型能力表与 `supportsVideoDuration` / `supportsVideoRatio` / `supportsVideoResolution` 查询函数，同时被画布参数面板和后端执行器引用；`resolveSeedanceVersion` 负责把模型 ID 归到 1.0/2.0/2.5 分支。

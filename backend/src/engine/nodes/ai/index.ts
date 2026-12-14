@@ -142,7 +142,6 @@ export async function execute(
       generationConfig,
       sendProgress,
       String(node.id || ''),
-      rendered?.numbered,
     );
   }
   if (mode === 'midjourney') {

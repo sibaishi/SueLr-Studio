@@ -11,7 +11,7 @@ import {
 } from '../../../../src/shared/workflow/video-capabilities.ts';
 import { ProviderError, ValidationError } from '../../app/errors/index.ts';
 import { resolveModelRuntime } from '../../engine/helpers/apiConfig.ts';
-import { fileToBase64 } from '../../engine/helpers/fileHelper.ts';
+import { fileToBase64, isLocalFileUrl } from '../../engine/helpers/fileHelper.ts';
 import { createLogger } from '../logging/logger.ts';
 import { formatVideoProviderStatus } from '../providers/provider-http.ts';
 import { getProviderAdapter } from '../providers/index.ts';
@@ -413,29 +413,24 @@ async function buildVideoGenerationPayload(
     parts.push({ type: 'text', text: prompt });
   }
 
-  let firstFrame: string | undefined;
-  if (inputs.first_frame) {
-    const base64 = await fileToBase64(inputs.first_frame, { scope });
-    if (base64) {
-      firstFrame = base64;
-      parts.push({ type: 'image_url', image_url: { url: base64 } });
+  async function addImage(source: unknown): Promise<string> {
+    const url = await fileToBase64(source, { scope });
+    if (!url || isLocalFileUrl(url) || !/^(?:data:image\/[^,]+,.|https?:\/\/)/i.test(url)) {
+      throw new ProviderError('VIDEO_IMAGE_INVALID', '视频输入图片读取失败，请重新选择图片后再试。');
     }
-  }
-  let lastFrame: string | undefined;
-  if (inputs.last_frame) {
-    const base64 = await fileToBase64(inputs.last_frame, { scope });
-    if (base64) {
-      lastFrame = base64;
-      parts.push({ type: 'image_url', image_url: { url: base64 } });
-    }
+    parts.push({ type: 'image_url', image_url: { url } });
+    return url;
   }
 
+  const firstFrame = inputs.first_frame ? await addImage(inputs.first_frame) : undefined;
+  const lastFrame = inputs.last_frame ? await addImage(inputs.last_frame) : undefined;
   const images: string[] = [];
-  for (const imageUrl of normalizeMediaArray(inputs.reference || inputs.image_url || inputs.image_urls)) {
-    const base64 = await fileToBase64(imageUrl, { scope });
-    if (!base64) continue;
-    images.push(base64);
-    parts.push({ type: 'image_url', image_url: { url: base64 } });
+  const references = normalizeMediaArray(inputs.reference);
+  const sources = references.length
+    ? references
+    : normalizeMediaArray(inputs.image_urls?.length ? inputs.image_urls : inputs.image_url);
+  for (const source of sources) {
+    images.push(await addImage(source));
   }
 
   const videos: string[] = [];
@@ -455,7 +450,9 @@ async function buildVideoGenerationPayload(
     parts.push(audioPart);
   }
 
-  sendProgress?.(`已整理输入素材: 图片 ${images.length}，视频 ${videos.length}，音频 ${audios.length}`);
+  const imageCount = images.length + Number(Boolean(firstFrame)) + Number(Boolean(lastFrame));
+  const frameInfo = lastFrame ? '（首帧、尾帧）' : firstFrame ? '（首帧）' : '';
+  sendProgress?.(`已整理输入素材: 图片 ${imageCount}${frameInfo}，视频 ${videos.length}，音频 ${audios.length}`);
 
   return { parts, images, videos, audios, firstFrame, lastFrame };
 }
@@ -746,46 +743,54 @@ export async function submitVideoGeneration({
     ...(normalizedGenerateAudio !== undefined ? { generate_audio: normalizedGenerateAudio } : {}),
   };
 
-  const body = usesArkVideoTasks
-    ? {
-        model: resolvedModelId,
-        content: buildArkVideoContent({
-          prompt,
-          image_url,
-          image_urls,
-          video_url,
-          video_urls,
-          input_audio,
-          input_audios,
-          first_frame,
-          last_frame,
-          messages,
-        }),
-        ...(normalizedDuration !== undefined ? { duration: normalizedDuration } : {}),
-        ...(aspect_ratio && aspect_ratio !== 'auto' ? { ratio: aspect_ratio } : {}),
-        ...optionalVideoParams,
-      }
-    : {
-        model: resolvedModelId,
-        ...(prompt ? { prompt } : {}),
-        ...(normalizedDuration !== undefined ? { duration: normalizedDuration } : {}),
-        ...(aspect_ratio && aspect_ratio !== 'auto' ? { aspect_ratio } : {}),
-        ...(image_url ? { image_url } : {}),
-        ...(image_urls?.length ? { image_urls } : {}),
-        ...(video_url ? { video_url } : {}),
-        ...(video_urls?.length ? { video_urls } : {}),
-        ...(input_audio ? { input_audio } : {}),
-        ...(input_audios?.length ? { input_audios } : {}),
-        ...(first_frame ? { first_frame } : {}),
-        ...(last_frame ? { last_frame } : {}),
-        ...optionalVideoParams,
-        ...(messages?.length ? { messages } : {}),
-      };
+  const durationParams = normalizedDuration !== undefined ? { duration: normalizedDuration } : {};
+  const ratio = aspect_ratio && aspect_ratio !== 'auto' ? aspect_ratio : undefined;
+  const frameInputs = [first_frame, last_frame].filter(Boolean);
+  const images = frameInputs.length ? frameInputs : imageInputs;
+  const usesSeedanceRelay =
+    isSeedanceModel(resolvedModelId) &&
+    /(?:^|\/)v1\/video\/generations\/?(?:[?#]|$)/i.test(endpoint) &&
+    images.length > 0;
+  const media = { image_url, image_urls, video_url, video_urls, input_audio, input_audios, first_frame, last_frame };
+  const controls = { ...durationParams, ...(ratio ? { ratio } : {}), ...optionalVideoParams };
+  const flatParams = {
+    model: resolvedModelId,
+    ...(prompt ? { prompt } : {}),
+    ...durationParams,
+    ...(ratio ? { aspect_ratio: ratio } : {}),
+    ...optionalVideoParams,
+  };
+
+  let body: JsonRecord;
+  if (usesArkVideoTasks) {
+    body = { model: resolvedModelId, content: buildArkVideoContent({ prompt, ...media, messages }), ...controls };
+  } else if (usesSeedanceRelay) {
+    // New API reads images, then its Doubao adapter uses metadata.content for explicit media roles.
+    // The prompt is appended by the adapter. Don't repeat it or attach a third copy via messages.
+    body = {
+      ...flatParams,
+      images,
+      metadata: { ...controls, content: buildArkVideoContent(media) },
+    };
+  } else {
+    body = {
+      ...flatParams,
+      ...(image_url ? { image_url } : {}),
+      ...(image_urls?.length ? { image_urls } : {}),
+      ...(video_url ? { video_url } : {}),
+      ...(video_urls?.length ? { video_urls } : {}),
+      ...(input_audio ? { input_audio } : {}),
+      ...(input_audios?.length ? { input_audios } : {}),
+      ...(first_frame ? { first_frame } : {}),
+      ...(last_frame ? { last_frame } : {}),
+      ...(messages?.length ? { messages } : {}),
+    };
+  }
   sendProgress?.(`调用视频生成接口: ${endpoint}; model=${resolvedModelId}`);
   logger.info('video generation request prepared', {
     endpoint,
     model: resolvedModelId,
-    mode: usesArkVideoTasks ? 'content' : 'flat',
+    mode: usesArkVideoTasks ? 'content' : usesSeedanceRelay ? 'seedance-relay' : 'flat',
     promptLength: normalizeTextInput(prompt).length,
     duration: normalizedDuration,
     aspectRatio: aspect_ratio || '',
@@ -800,7 +805,7 @@ export async function submitVideoGeneration({
     videoUrls: summarizeMediaList(video_urls),
     inputAudio: summarizeMedia(input_audio),
     inputAudios: summarizeMediaList(input_audios),
-    messagesCount: Array.isArray(messages) ? messages.length : 0,
+    messagesCount: Array.isArray(body.messages) ? body.messages.length : 0,
   });
   const response = await adapter.jsonRequest({
     apiKey,
@@ -985,11 +990,6 @@ export async function executeVideoGeneration(
 
   sendProgress?.('正在处理输入素材...');
   const payload = await buildVideoGenerationPayload(prompt, request, runtimeConfig.scope, sendProgress);
-
-  if (request.numberImages && (
-    (request.first_frame && !payload.firstFrame) || (request.last_frame && !payload.lastFrame) ||
-    payload.images.length !== normalizeMediaArray(request.reference).length
-  )) throw new Error('视频参考图读取失败，请重新选择图片。');
 
   const task = await submitVideoGeneration({
     apiKey,
