@@ -1,6 +1,6 @@
-import { inputImageIds } from './nodes/ai/prompt-images.ts';
 import { WORKFLOW_SSE_EVENTS } from '../platform/logging/workflow-events.ts';
 import { getNodeTypeLabel } from './contracts/node-registry.ts';
+import { inputImageIds } from './nodes/ai/prompt-images.ts';
 import type { DynamicValue, WorkflowNode } from './nodes/types.ts';
 
 type WorkflowEdge = {

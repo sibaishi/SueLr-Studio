@@ -1,8 +1,8 @@
-import { Button, TextInput, FieldLabel, Select, ToggleSwitch } from '@/ui/FormPrimitives';
 import { Gear } from '@phosphor-icons/react';
+import { Button, FieldLabel, Select, TextInput, ToggleSwitch } from '@/ui/FormPrimitives';
+import { EmptyStateCard, SectionCard } from '@/ui/PanelPrimitives';
 import { ConnectionTestStatus } from './ConnectionTestStatus';
 import type { SettingsActions, SettingsViewModel } from './shared';
-import { EmptyStateCard, SectionCard } from '@/ui/PanelPrimitives';
 import { mutedPanelStyle } from './styles';
 
 type Props = {
@@ -26,11 +26,13 @@ export function ConnectionSettingsSection({ T, actions, view }: Props) {
               const isEnabled = config.enabled !== false;
               const isActive = config.id === view.activeConfigId;
               return (
-                <div
-                  key={config.id}
-                  className="settings-config-choice"
-                >
-                  <Button small variant="secondary" aria-pressed={isActive} onClick={() => actions.applyConfig(config.id)}>
+                <div key={config.id} className="settings-config-choice">
+                  <Button
+                    small
+                    variant="secondary"
+                    aria-pressed={isActive}
+                    onClick={() => actions.applyConfig(config.id)}
+                  >
                     {config.name || '未命名配置'}
                   </Button>
                   <ToggleSwitch
@@ -77,12 +79,7 @@ export function ConnectionSettingsSection({ T, actions, view }: Props) {
             <ConnectionTestStatus status={view.connectionStatus} result={view.connectionResult} />
             <Button small label="添加配置" onClick={actions.addConfig} accent={T.green} />
             {view.apiConfigs.length > 1 && (
-              <Button
-                small
-                label="删除当前"
-                accent={T.red}
-                onClick={() => actions.deleteConfig(view.activeConfigId)}
-              />
+              <Button small label="删除当前" accent={T.red} onClick={() => actions.deleteConfig(view.activeConfigId)} />
             )}
           </div>
         </div>
@@ -146,7 +143,9 @@ export function ConnectionSettingsSection({ T, actions, view }: Props) {
             </div>
           </div>
           {view.providerConfig.authType === 'custom' && (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 'var(--ui-space-3)' }}>
+            <div
+              style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 'var(--ui-space-3)' }}
+            >
               <div>
                 <FieldLabel>Header 名称</FieldLabel>
                 <TextInput
@@ -178,13 +177,21 @@ export function ConnectionSettingsSection({ T, actions, view }: Props) {
             </div>
           </div>
           <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)', lineHeight: 1.6 }}>
-            单次生图最多等待 20 分钟。若上方设置更长，以设置为准。接收图片时，每次收到数据都会重新计时，最多允许连续等待 5 分钟。若上方设置更短，以设置为准。
+            单次生图最多等待 20 分钟。若上方设置更长，以设置为准。接收图片时，每次收到数据都会重新计时，最多允许连续等待
+            5 分钟。若上方设置更短，以设置为准。
             <br />
             方舟兼容接口填 <code>/contents/generations/tasks</code>；其他供应商保持默认的{' '}
             <code>/v1/video/generations</code>，或填写其异步任务提交路径。
           </div>
           {view.activeConfig && (
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--ui-space-3)' }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 'var(--ui-space-3)',
+              }}
+            >
               <div>
                 <FieldLabel>参考图自动优化</FieldLabel>
                 <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)', lineHeight: 1.6 }}>

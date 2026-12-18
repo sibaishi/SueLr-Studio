@@ -1,9 +1,9 @@
+import { FolderOpen, Gear, GridNine, Monitor, Moon, Plus, Sun } from '@phosphor-icons/react';
 import { THEME_LABELS } from '@/app/theme/constants';
 import { ArcIcon } from '@/domains/agent/ArcIcon';
 import type { ThemeMode } from '@/shared/types';
 import { IconButton as FloatingToolbarButton } from '@/ui/CanvasPrimitives';
 import { GlassBackdrop, GlassSurface } from '@/ui/GlassSurface';
-import { FolderOpen, Gear, GridNine, Monitor, Moon, Plus, Sun } from '@phosphor-icons/react';
 import { ArrangeNodesIcon, ResultsSidebarIcon } from './CanvasToolIcons';
 
 const THEME_ICONS = { dark: Moon, light: Sun, system: Monitor };

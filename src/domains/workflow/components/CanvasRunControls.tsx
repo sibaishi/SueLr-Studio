@@ -1,5 +1,5 @@
-import { GlassSurface } from '@/ui/GlassSurface';
 import { Play, Stop } from '@phosphor-icons/react';
+import { GlassSurface } from '@/ui/GlassSurface';
 import './CanvasRunControls.css';
 
 interface CanvasRunControlsProps {

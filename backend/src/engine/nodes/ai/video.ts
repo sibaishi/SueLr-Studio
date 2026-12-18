@@ -5,7 +5,7 @@ import {
   supportsVideoRatio,
   supportsVideoResolution,
 } from '../../../../../src/shared/workflow/video-capabilities.ts';
-import { type VideoResultTask, executeVideoGeneration } from '../../../platform/ai/video-service.ts';
+import { executeVideoGeneration, type VideoResultTask } from '../../../platform/ai/video-service.ts';
 import type { resolveRuntimeApiConfig } from '../../helpers/apiConfig.ts';
 import type { DynamicValue, ProgressCallback, RuntimeApiConfig } from '../types.ts';
 import { recordGenerationResult } from './generation-record.ts';

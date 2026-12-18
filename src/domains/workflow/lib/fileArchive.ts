@@ -17,7 +17,13 @@ export function downloadBlob(blob: Blob, name: string) {
 }
 
 export function safeArchiveName(name: string) {
-  return name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').replace(/^\.+/, '').trim().slice(0, 180) || '文件';
+  return (
+    name
+      .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-')
+      .replace(/^\.+/, '')
+      .trim()
+      .slice(0, 180) || '文件'
+  );
 }
 
 export async function readArchiveAsset(url: string, remainingBytes: number): Promise<Blob> {

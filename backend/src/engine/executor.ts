@@ -96,11 +96,7 @@ export async function executeWorkflow(
   let failCount = 0;
   const sortedIndexByNodeId = new Map(sorted.map((node, index) => [String(node.id || ''), index]));
 
-  const runNode = async (
-    node: WorkflowNode,
-    index: number,
-    total: number,
-  ): Promise<Record<string, DynamicValue>> => {
+  const runNode = async (node: WorkflowNode, index: number, total: number): Promise<Record<string, DynamicValue>> => {
     if (abortSignal?.aborted) {
       throw new Error('工作流已手动停止');
     }

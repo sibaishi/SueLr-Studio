@@ -1,8 +1,8 @@
-import { WorkflowNodeHandle } from './WorkflowNodePrimitives';
-import type { PortDef } from '@/domains/workflow/lib/types';
 import { Position } from '@xyflow/react';
 import type { CSSProperties } from 'react';
+import type { PortDef } from '@/domains/workflow/lib/types';
 import { NODE_PORT_GUTTER, PORT_TYPE_COLORS, PORT_TYPE_LABELS } from './nodeConstants';
+import { WorkflowNodeHandle } from './WorkflowNodePrimitives';
 
 function getPortColor(type: string, fallback: string) {
   return PORT_TYPE_COLORS[type] || fallback || '#8E8E93';

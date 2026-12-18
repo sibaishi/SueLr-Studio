@@ -1,14 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { NotFoundError, ValidationError } from '../../app/errors/index.ts';
+import { fetchRemoteDownload, readDownloadBuffer } from '../../platform/http/remote-download.ts';
 import { createLogger } from '../../platform/logging/logger.ts';
-import { APP_VERSION } from '../../platform/runtime/version.ts';
 import {
   applyOwnershipToList,
   ensureResourceOwnership,
   isResourceVisibleForRequestScope,
 } from '../../platform/runtime/index.ts';
-import { fetchRemoteDownload, readDownloadBuffer } from '../../platform/http/remote-download.ts';
+import { APP_VERSION } from '../../platform/runtime/version.ts';
 import type { DynamicValue, PlainObject } from '../types.ts';
 import { assistantRepository } from './assistant.repository.ts';
 

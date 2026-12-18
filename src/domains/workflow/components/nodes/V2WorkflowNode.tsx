@@ -1,9 +1,9 @@
+import { NodeResizer, useUpdateNodeInternals } from '@xyflow/react';
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getNodeDef, getNodeDefaultSize } from '@/domains/workflow/lib/constants';
 import { formatDurationSeconds } from '@/domains/workflow/lib/executionFormat';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import { isNodeLockedWithAncestors } from '@/domains/workflow/lib/store/editorShared';
-import { NodeResizer, useUpdateNodeInternals } from '@xyflow/react';
-import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { NodeContent } from './NodeContent';
 import { WorkflowCardPresentation, WorkflowCardToolbar } from './WorkflowCardPresentation';
 import { WorkflowNodeIcon } from './WorkflowNodeIcon';

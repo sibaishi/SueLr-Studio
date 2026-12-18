@@ -99,9 +99,7 @@ export async function captureAgentCanvasContext(signal: AbortSignal) {
       nodes,
       edges,
     },
-    executionState: live
-      ? { ...live, relation: state.isExecuting ? 'active-run' : 'last-observed-run' }
-      : null,
+    executionState: live ? { ...live, relation: state.isExecuting ? 'active-run' : 'last-observed-run' } : null,
     recordedRun: recent
       ? {
           runId: recent.runId,

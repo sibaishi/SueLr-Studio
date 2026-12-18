@@ -1,12 +1,9 @@
+import type { Node as FlowNodeType } from '@xyflow/react';
+import type { DragEvent } from 'react';
+import { useCallback } from 'react';
 import { fileRawStore } from '@/domains/workflow/components/nodes/io/fileRawStore';
 import { uploadFile } from '@/domains/workflow/lib/api/files';
-import {
-  imageFileNameFromUrl,
-  resolveWorkflowMediaUrl,
-  saveUploadedIoFile,
-} from '@/domains/workflow/lib/ioImageFiles';
-import { isNodeLockedWithAncestors } from '@/domains/workflow/lib/store/editorShared';
-import { endIoImageDrag, getIoImageDrag } from '../nodes/io/ioImageDrag';
+import { imageFileNameFromUrl, resolveWorkflowMediaUrl, saveUploadedIoFile } from '@/domains/workflow/lib/ioImageFiles';
 import {
   buildIoFilePatch,
   findEditableIoNode,
@@ -14,9 +11,7 @@ import {
   readIoNodeFiles,
 } from '@/domains/workflow/lib/ioNodeFiles';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
-import type { Node as FlowNodeType } from '@xyflow/react';
-import type { DragEvent } from 'react';
-import { useCallback } from 'react';
+import { isNodeLockedWithAncestors } from '@/domains/workflow/lib/store/editorShared';
 import { getNodeRenderRect } from '../flowCanvasClipboard';
 import { FLOW_DISABLED_NEW_NODE_TYPES } from '../flowCanvasConfig';
 import {
@@ -25,6 +20,7 @@ import {
   getCenteredPosition,
   getDroppedFileNodeType,
 } from '../flowCanvasHelpers';
+import { endIoImageDrag, getIoImageDrag } from '../nodes/io/ioImageDrag';
 import type { FlowHookDeps } from './types';
 
 const TEXT_EXTENSIONS =

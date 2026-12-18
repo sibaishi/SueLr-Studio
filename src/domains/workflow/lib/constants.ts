@@ -1,9 +1,9 @@
-import { version } from '../../../../package.json';
 import {
-  NODE_REGISTRY as WORKFLOW_NODE_DEFS,
   getNodeDef as getSharedNodeDef,
   resolveDynamicPortCount,
+  NODE_REGISTRY as WORKFLOW_NODE_DEFS,
 } from '@/domains/workflow/nodes/registry';
+import { version } from '../../../../package.json';
 import type { NodeTypeDef } from './types';
 
 export const GRID_SIZE = 28;

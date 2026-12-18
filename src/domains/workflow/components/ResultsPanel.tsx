@@ -1,7 +1,7 @@
-import { PanelButton } from '@/ui/PanelPrimitives';
-import { Button } from '@/ui/FormPrimitives';
-import { StatusNotice } from '@/ui/FeedbackPrimitives';
+import { Warning } from '@phosphor-icons/react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ImagePreviewModal, type PreviewImageItem } from '@/domains/workflow/components/ImagePreviewModal';
+import { fileRawStore } from '@/domains/workflow/components/nodes/io/fileRawStore';
 import { useWorkflowConfirm } from '@/domains/workflow/components/WorkflowConfirmDialog';
 import {
   type ExecutionHistoryEntry,
@@ -9,30 +9,27 @@ import {
   recoverExecutionVideo,
 } from '@/domains/workflow/lib/api/execution';
 import {
-  type GeneratedOutputFile,
   clearGeneratedOutputs,
   fetchGeneratedOutputs,
+  type GeneratedOutputFile,
 } from '@/domains/workflow/lib/api/files';
 import { getNodeDef } from '@/domains/workflow/lib/constants';
 import { formatDurationSeconds, getExecutionStatusLabel } from '@/domains/workflow/lib/executionFormat';
-import {
-  imageFileNameFromUrl,
-  uploadWorkflowMediaUrl,
-} from '@/domains/workflow/lib/ioImageFiles';
-import { fileRawStore } from '@/domains/workflow/components/nodes/io/fileRawStore';
+import { imageFileNameFromUrl, uploadWorkflowMediaUrl } from '@/domains/workflow/lib/ioImageFiles';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
-import { Warning } from '@phosphor-icons/react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { StatusNotice } from '@/ui/FeedbackPrimitives';
+import { Button } from '@/ui/FormPrimitives';
+import { PanelButton } from '@/ui/PanelPrimitives';
 import { backfillGenerationReferences, reuseGenerationParameters } from '../lib/generationActions';
 
 import {
+  buildReadableLogs,
+  formatLogsTabLabel,
   LogsList,
   type PanelTab,
   ResultsList,
   ResultsPanelView,
   RunHistoryList,
-  buildReadableLogs,
-  formatLogsTabLabel,
 } from './ResultsPresentation';
 
 interface ResultsPanelProps {
@@ -272,7 +269,7 @@ export default function ResultsPanel({ motionState = 'entering', onOpenSettings 
         <ImagePreviewModal
           src={previewImage}
           images={previewImageIndex >= 0 ? imageGallery : [{ src: previewImage }]}
-          initialIndex={previewImageIndex >= 0 ? previewImageIndex : 0}
+          initialIndex={Math.max(0, previewImageIndex)}
           onClose={() => setPreviewImage(null)}
           renderActions={(activeImage) => (
             <>

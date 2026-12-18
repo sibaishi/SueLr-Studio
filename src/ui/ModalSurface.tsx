@@ -9,8 +9,8 @@ import {
   useLayoutEffect,
   useRef,
 } from 'react';
-import { GlassHost } from './GlassSurface';
 import { containDialogTab } from './dialogKeyboard';
+import { GlassHost } from './GlassSurface';
 
 const openDialogs: HTMLDivElement[] = [];
 
@@ -125,6 +125,7 @@ export function ModalSurface({
   const dialogProps = { role: 'dialog', 'aria-modal': true, 'aria-label': ariaLabel } as const;
 
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: Root owns click-outside and Escape handling; dialog semantics live on the root or panel by mode.
     <div
       {...rootProps}
       ref={rootRef}

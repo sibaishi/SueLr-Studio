@@ -1,8 +1,8 @@
+import { ArrowCounterClockwise, ArrowSquareOut, Clipboard } from '@phosphor-icons/react';
+import { type ReactNode, useState } from 'react';
 import type { GenerationRecord } from '@/shared/types/generation';
 import { MediaPlayer } from '@/ui/MediaPlayer';
 import { PanelButton } from '@/ui/PanelPrimitives';
-import { ArrowCounterClockwise, ArrowSquareOut, Clipboard } from '@phosphor-icons/react';
-import { type ReactNode, useState } from 'react';
 import { GENERATION_PARAMETER_LABELS, generationParameterText } from '../lib/generationReuse';
 
 export type GenerationAction = (record: GenerationRecord) => string | Promise<string>;

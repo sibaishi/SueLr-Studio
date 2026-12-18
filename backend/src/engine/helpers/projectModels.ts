@@ -230,7 +230,7 @@ export function resolveProjectModelRuntime({
   purpose?: EndpointCategory;
 }): { model: ProjectModel; endpoint: string } {
   const model = findProjectModel(projectModels, modelId);
-  if (!model || !model.configured) {
+  if (!model?.configured) {
     throw new Error(`模型未完成配置或不存在：${modelId}`);
   }
   if (expectedType && model.type !== expectedType && !(expectedType === 'image' && model.type === 'midjourney')) {

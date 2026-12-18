@@ -7,7 +7,6 @@ export {
   resolveProviderModelId,
   resolveSelectedModel,
 } from './model-routing';
-export { DEFAULT_PROVIDER_CONFIG } from './types';
 export type {
   AIProvider,
   ChatCompletionParams,
@@ -19,3 +18,4 @@ export type {
   VideoSubmitParams,
   VideoSubmitResult,
 } from './types';
+export { DEFAULT_PROVIDER_CONFIG } from './types';

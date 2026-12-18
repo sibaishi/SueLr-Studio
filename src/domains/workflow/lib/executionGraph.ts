@@ -1,7 +1,12 @@
-import { getAbsoluteNodePosition } from '@/domains/workflow/lib/graphHierarchy';
-import { findGroupPort, normalizeGroupPortNodes, normalizeLegacyGroupEdges, parseGroupHandleId } from '@/domains/workflow/lib/groupPorts';
-import { getNodeDef, supportsDisabledPassthrough } from '@/domains/workflow/nodes/registry';
 import type { Edge, Node } from '@xyflow/react';
+import { getAbsoluteNodePosition } from '@/domains/workflow/lib/graphHierarchy';
+import {
+  findGroupPort,
+  normalizeGroupPortNodes,
+  normalizeLegacyGroupEdges,
+  parseGroupHandleId,
+} from '@/domains/workflow/lib/groupPorts';
+import { getNodeDef, supportsDisabledPassthrough } from '@/domains/workflow/nodes/registry';
 
 type ResolvedEndpoint = {
   nodeId: string;
@@ -23,7 +28,7 @@ function resolveExecutionSources(
   }
 
   const descriptor = parseGroupHandleId(handleId);
-  if (!descriptor || descriptor.side !== 'output' || (descriptor.role && descriptor.role !== 'external')) {
+  if (descriptor?.side !== 'output' || (descriptor.role && descriptor.role !== 'external')) {
     return [];
   }
 
@@ -57,7 +62,7 @@ function resolveExecutionTargets(
   }
 
   const descriptor = parseGroupHandleId(handleId);
-  if (!descriptor || descriptor.side !== 'input' || (descriptor.role && descriptor.role !== 'external')) {
+  if (descriptor?.side !== 'input' || (descriptor.role && descriptor.role !== 'external')) {
     return [];
   }
 
@@ -118,8 +123,8 @@ export function resolveWorkflowConnections(nodes: Node[], edges: Edge[]): Edge[]
 }
 
 export function migrateGroupPortConnections(nodes: Node[], edges: Edge[]) {
-  const hasLegacyPorts = nodes.some((node) => node.type === 'group' &&
-    ('groupInputs' in node.data || 'groupOutputs' in node.data)) ||
+  const hasLegacyPorts =
+    nodes.some((node) => node.type === 'group' && ('groupInputs' in node.data || 'groupOutputs' in node.data)) ||
     edges.some((edge) => parseGroupHandleId(edge.sourceHandle) || parseGroupHandleId(edge.targetHandle));
   if (!hasLegacyPorts) return { nodes, edges };
 

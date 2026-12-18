@@ -1,7 +1,7 @@
-import { imageMentions, legacyImageId, readImageBindings } from '@/shared/workflow/prompt-images';
 import type { Edge, Node } from '@xyflow/react';
-import { filterAiInputSlots } from './store/helpers';
+import { imageMentions, legacyImageId, readImageBindings } from '@/shared/workflow/prompt-images';
 import { resolveWorkflowConnections } from './executionGraph';
+import { filterAiInputSlots } from './store/helpers';
 
 // Copying a subgraph assigns new edge IDs. Uncopied sources must stay missing.
 export function remapImageBindings(nodes: Node[], edges: Map<string, string>) {

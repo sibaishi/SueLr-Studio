@@ -1,5 +1,5 @@
-import { AnimatedEdgePath, type AnimatedEdgePathData } from '@/shared/ui/AnimatedEdgePath';
 import { type Edge, type EdgeProps, getBezierPath } from '@xyflow/react';
+import { AnimatedEdgePath, type AnimatedEdgePathData } from '@/shared/ui/AnimatedEdgePath';
 
 /* ------------------------------------------------------------------ */
 /*  AnimatedSvgEdge — an edge that carries a moving shape via          */

@@ -1,22 +1,22 @@
-import { MenuItem, SearchInput } from '@/ui/MenuPrimitives';
-import { themeTint } from '@/ui/theme';
-import { inferEndpointCategory } from '@/domains/workflow/lib/projectModels';
-import type { ModelInfo, ProjectModel } from '@/shared/types';
-import { Button, Checkbox, TextInput, FieldLabel, SegmentedControl, Select } from '@/ui/FormPrimitives';
 import {
   CaretRight,
   Check,
+  CheckSquare,
   CloudArrowUp,
   Database,
   MagnifyingGlass,
   Plus,
   Square,
-  CheckSquare,
 } from '@phosphor-icons/react';
 import type React from 'react';
 import { useMemo, useState } from 'react';
-import type { SettingsActions, SettingsViewModel } from './shared';
+import { inferEndpointCategory } from '@/domains/workflow/lib/projectModels';
+import type { ModelInfo, ProjectModel } from '@/shared/types';
+import { Button, Checkbox, FieldLabel, SegmentedControl, Select, TextInput } from '@/ui/FormPrimitives';
+import { MenuItem, SearchInput } from '@/ui/MenuPrimitives';
 import { Badge, EmptyStateCard, SectionCard } from '@/ui/PanelPrimitives';
+import { themeTint } from '@/ui/theme';
+import type { SettingsActions, SettingsViewModel } from './shared';
 import { fuzzyMatch, mutedPanelStyle } from './styles';
 import './model-library.css';
 

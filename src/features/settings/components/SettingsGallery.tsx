@@ -1,6 +1,6 @@
+import { useCallback, useRef, useState } from 'react';
 import type { ApiConfig, LogEntry, ModelInfo, ThemeMode } from '@/shared/types';
 import { Button } from '@/ui/FormPrimitives';
-import { useCallback, useRef, useState } from 'react';
 import type { OutboundProxyRuntimePatch, StorageSettingsPayload } from '../types';
 import { FirstRunOnboarding } from './FirstRunOnboarding';
 import { SettingsModal } from './SettingsModal';

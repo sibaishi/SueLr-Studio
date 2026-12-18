@@ -1,5 +1,5 @@
+import { memo, type ReactNode } from 'react';
 import { cn } from '@/shared/ui/cn';
-import { type ReactNode, memo } from 'react';
 
 /* ------------------------------------------------------------------ */
 /*  NodeAppendix — absolutely-positioned info bar outside a node       */

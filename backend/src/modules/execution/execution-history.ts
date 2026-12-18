@@ -45,7 +45,11 @@ export function listExecutionHistory(workflowId: string, scope?: RequestScope) {
   const root = directory(scope);
   if (!fs.existsSync(root)) return [];
   const entries: ExecutionHistoryEntry[] = [];
-  const files = fs.readdirSync(root).filter((file) => file.endsWith(`_${workflowId}.json`)).sort().reverse();
+  const files = fs
+    .readdirSync(root)
+    .filter((file) => file.endsWith(`_${workflowId}.json`))
+    .sort()
+    .reverse();
   for (const file of files) {
     const entry = readExecutionHistory(file.slice(0, -5), scope);
     if (entry?.workflowId !== workflowId) continue;

@@ -4,7 +4,7 @@ import { WorkflowNodeHandle } from './nodes/WorkflowNodePrimitives';
 /** Render-only selection frame: never saved or sent to the executor. */
 export function SelectionOutputNode({ data }: NodeProps) {
   return (
-    <div className="workflow-selection-output nodrag" aria-label={`已选中 ${String(data.count)} 个节点`}>
+    <div className="workflow-selection-output nodrag" role="group" aria-label={`已选中 ${String(data.count)} 个节点`}>
       <WorkflowNodeHandle
         type="source"
         position={Position.Right}

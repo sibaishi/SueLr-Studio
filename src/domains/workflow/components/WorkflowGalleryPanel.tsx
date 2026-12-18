@@ -1,17 +1,17 @@
+import { Crosshair, FolderOpen, Globe, HardDrive, SlidersHorizontal } from '@phosphor-icons/react';
 import { useState } from 'react';
-import { Crosshair, Globe, SlidersHorizontal, FolderOpen, HardDrive } from '@phosphor-icons/react';
 import { ChoiceGroup, ControlField, MenuGroup, MenuItem, MenuTrigger } from '@/ui/MenuPrimitives';
 import { TextComposer } from '@/ui/TextComposer';
 import ModelTreeSelector from './ModelTreeSelector';
-import { StylePanelPopoverButton, WorkflowStylePanelShell } from './WorkflowStylePanelShell';
 import {
-  NodeInputAttachments,
-  NodeAttachmentStrip,
   NodeAttachmentChip,
-  NodeAttachmentThumbnail,
   type NodeAttachmentGroup,
+  NodeAttachmentStrip,
+  NodeAttachmentThumbnail,
+  NodeInputAttachments,
 } from './nodes/WorkflowContentPrimitives';
-import { galleryImage, type GalleryNode } from './WorkflowGalleryNode';
+import { type GalleryNode, galleryImage } from './WorkflowGalleryNode';
+import { StylePanelPopoverButton, WorkflowStylePanelShell } from './WorkflowStylePanelShell';
 
 const modelTree = [
   {

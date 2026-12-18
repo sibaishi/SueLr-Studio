@@ -1,7 +1,3 @@
-import { APP_VERSION } from '@/domains/workflow/lib/constants';
-import type { WorkflowDocument } from '@/domains/workflow/lib/store';
-import { IconButton as StatusbarIconButton } from '@/ui/CanvasPrimitives';
-import { GlassSurface } from '@/ui/GlassSurface';
 import {
   ArrowClockwise,
   ArrowCounterClockwise,
@@ -12,6 +8,10 @@ import {
   Trash,
   Upload,
 } from '@phosphor-icons/react';
+import { APP_VERSION } from '@/domains/workflow/lib/constants';
+import type { WorkflowDocument } from '@/domains/workflow/lib/store';
+import { IconButton as StatusbarIconButton } from '@/ui/CanvasPrimitives';
+import { GlassSurface } from '@/ui/GlassSurface';
 import CanvasDocumentTab from './CanvasDocumentTab';
 
 interface StatusBarProps {

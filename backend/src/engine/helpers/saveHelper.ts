@@ -8,7 +8,7 @@ import {
   writeOutputGeneration,
 } from '../../platform/media/output-generation.ts';
 import type { RequestScope } from '../../platform/runtime/request-scope.ts';
-import { PROJECT_ROOT, STORAGE_PATHS, getScopedStoragePaths, safeResolveWithin } from '../../platform/storage/index.ts';
+import { getScopedStoragePaths, PROJECT_ROOT, STORAGE_PATHS, safeResolveWithin } from '../../platform/storage/index.ts';
 
 const TYPE_DIRS = {
   image: 'images',

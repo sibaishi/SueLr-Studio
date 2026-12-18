@@ -7,7 +7,7 @@ import {
   ValidationError,
 } from './app-error.ts';
 
-export { AppError, ValidationError, NotFoundError, ConflictError, ProviderError, UnauthorizedError };
+export { AppError, ConflictError, NotFoundError, ProviderError, UnauthorizedError, ValidationError };
 
 interface LegacyErrorLike {
   status?: unknown;

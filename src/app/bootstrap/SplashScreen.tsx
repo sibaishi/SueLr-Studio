@@ -1,5 +1,5 @@
-import { StudioStartup } from '@/ui/StudioStartup';
 import { useEffect, useRef, useState } from 'react';
+import { StudioStartup } from '@/ui/StudioStartup';
 
 export function SplashScreen({ done, onHidden }: { done: boolean; onHidden: () => void }) {
   const [fading, setFading] = useState(false);

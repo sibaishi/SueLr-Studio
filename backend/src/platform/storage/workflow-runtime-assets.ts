@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createLogger } from '../logging/logger.ts';
 import { ensureDir } from './ensure-dir.ts';
 import { safeResolveWithin } from './safe-path.ts';
-import { type RequestScope, getScopedStoragePaths } from './scoped-storage.ts';
+import { getScopedStoragePaths, type RequestScope } from './scoped-storage.ts';
 
 const logger = createLogger({ module: 'workflow-runtime-assets' });
 type WorkflowRuntimeEntry = {
@@ -118,7 +118,7 @@ export function writeWorkflowRuntimeAsset(
   scope: RequestScope = {},
 ): string {
   const entry = runtimeEntries.get(getRunKey(runId, scope));
-  if (!entry || entry.state !== 'active') {
+  if (entry?.state !== 'active') {
     throw new Error('工作流临时素材上下文不可用');
   }
   const filename = `${randomUUID()}.${extensionFromMimeType(mimeType)}`;

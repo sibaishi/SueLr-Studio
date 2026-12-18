@@ -1,7 +1,7 @@
-import type { buildSkillCatalog } from './skillPreview';
-import { apiRequestOrThrow } from '@/shared/api';
 import type { CanvasPlan } from '@/domains/workflow/lib/agentCanvasPlan';
+import { apiRequestOrThrow } from '@/shared/api';
 import { getAttachmentKind } from './AgentAttachment';
+import type { buildSkillCatalog } from './skillPreview';
 
 export type ContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
 type ChatMessage = { role: 'user'; content: ContentPart[] } | { role: 'assistant'; content: string };

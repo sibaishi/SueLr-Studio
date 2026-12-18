@@ -18,7 +18,7 @@ export function StudioWelcome({ compact = false }: { compact?: boolean }) {
         <br />
         从一次尝试，到可以反复运行的工作流。
       </p>
-      <div className="studio-welcome__flow" aria-label="素材、模型、作品的创作流程">
+      <div className="studio-welcome__flow" role="group" aria-label="素材、模型、作品的创作流程">
         <div>
           <ImageSquare size={24} />
           <span>素材</span>

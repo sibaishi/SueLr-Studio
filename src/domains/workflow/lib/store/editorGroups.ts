@@ -1,17 +1,17 @@
+import type { Edge, Node } from '@xyflow/react';
 import { getAbsoluteNodePosition } from '@/domains/workflow/lib/graphHierarchy';
 import { enforceGroupLayout, pushRootNodeOutsideGroupAreas } from '@/domains/workflow/lib/groupLayout';
 import { findGroupPort, parseGroupHandleId, pruneGroupPortEdges } from '@/domains/workflow/lib/groupPorts';
 import {
-  FORCE_DISABLED_NODE_TYPES,
   buildGroupForNodes,
   duplicateNodesWithGroups,
   expandNodeActionIds,
+  FORCE_DISABLED_NODE_TYPES,
   normalizeEditorNodes,
   ungroupGroupNodes,
 } from '@/domains/workflow/lib/store/editorShared';
 import { gid } from '@/domains/workflow/lib/store/helpers';
 import type { WorkflowState, WorkflowStoreGet, WorkflowStoreSet } from '@/domains/workflow/lib/store/types';
-import type { Edge, Node } from '@xyflow/react';
 
 type WorkflowStoreGroupEditorActions = Pick<
   WorkflowState,

@@ -1,9 +1,8 @@
-import { DEFAULT_IMAGE_TIMEOUT_MS } from '../../../../src/shared/workflow/image-timeouts.ts';
 import path from 'node:path';
+import { DEFAULT_IMAGE_TIMEOUT_MS } from '../../../../src/shared/workflow/image-timeouts.ts';
 import { ProviderError, ValidationError } from '../../app/errors/index.ts';
 import {
   categorizeLegacyModel,
-  groupConfiguredProjectModels,
   migrateProjectModels,
   normalizeProjectModels,
 } from '../../engine/helpers/projectModels.ts';
@@ -12,14 +11,14 @@ import { getProviderAdapter } from '../../platform/providers/index.ts';
 import { parseProviderErrorResponse, toProviderError } from '../../platform/providers/provider-http.ts';
 import { assertSafeProviderBaseUrl } from '../../platform/security/network-guards.ts';
 import {
-  LEGACY_PATHS,
-  STORAGE_PATHS,
   clearStoredStorageRootOverride,
   ensureJsonFile,
   ensureStorageDirectories,
   getEffectiveStorageRootInfo,
+  LEGACY_PATHS,
   migrateLegacyStorageIfNeeded,
   readJsonFile,
+  STORAGE_PATHS,
   writeJsonFile,
   writeStoredStorageRootOverride,
 } from '../../platform/storage/index.ts';
@@ -239,16 +238,6 @@ function sanitizeWorkflowConcurrency(value: DynamicValue) {
   return {
     enabled: validateBoolean(value.enabled, defaults.enabled),
     maxConcurrency: validatePositiveInteger(value.maxConcurrency, defaults.maxConcurrency, { min: 1, max: 999 }),
-  };
-}
-
-function summarizeOutboundProxy(value: DynamicValue) {
-  const proxy = sanitizeOutboundProxy(value);
-  return {
-    mode: proxy.mode,
-    httpProxySet: Boolean(proxy.httpProxy),
-    httpsProxySet: Boolean(proxy.httpsProxy),
-    noProxy: proxy.noProxy,
   };
 }
 

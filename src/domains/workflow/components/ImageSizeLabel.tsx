@@ -1,5 +1,5 @@
-import { readWorkflowImageDimensions } from '@/domains/workflow/lib/browserImage';
 import { useEffect, useState } from 'react';
+import { readWorkflowImageDimensions } from '@/domains/workflow/lib/browserImage';
 
 export function useImageDimensions(src: string) {
   const [dimensions, setDimensions] = useState<{ src: string; width: number; height: number } | null>(null);

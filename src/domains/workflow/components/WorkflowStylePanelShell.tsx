@@ -1,6 +1,6 @@
+import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { GlassSurface } from '@/ui/GlassSurface';
 import { MenuTrigger } from '@/ui/MenuPrimitives';
-import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 
 export const STYLE_PANEL_MIN_HEIGHT = 152;
 export const STYLE_PANEL_MAX_HEIGHT = 300;
@@ -128,6 +128,7 @@ export function StylePanelPopoverButton({
     return () => document.removeEventListener('click', closeOutside, true);
   }, [open, onToggle]);
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: Container-level Escape handling dismisses the popover and restores trigger focus.
     <div
       ref={rootRef}
       className="workflow-panel-popover-root"

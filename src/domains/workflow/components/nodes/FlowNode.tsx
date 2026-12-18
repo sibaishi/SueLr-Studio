@@ -1,3 +1,6 @@
+import { Copy, LockOpen, LockSimple, Play, Prohibit } from '@phosphor-icons/react';
+import { Handle, NodeResizer, Position, useUpdateNodeInternals } from '@xyflow/react';
+import { type CSSProperties, memo, useEffect, useMemo, useState } from 'react';
 import {
   GRID_SIZE,
   getExpandedNodeOutputs,
@@ -8,11 +11,11 @@ import {
 } from '@/domains/workflow/lib/constants';
 import { formatDurationSeconds } from '@/domains/workflow/lib/executionFormat';
 import {
+  enforceGroupLayout,
   GROUP_COLLAPSED_LAYOUT,
   GROUP_CONTENT_INSET_BOTTOM,
   GROUP_CONTENT_INSET_X,
   GROUP_EXPANDED_LAYOUT,
-  enforceGroupLayout,
   getCollapsedGroupNodeSize,
   getEffectiveNodeSize,
 } from '@/domains/workflow/lib/groupLayout';
@@ -21,16 +24,13 @@ import { isNodeLockedWithAncestors } from '@/domains/workflow/lib/store/editorSh
 import type { PortDef } from '@/domains/workflow/lib/types';
 import { NodeAppendix } from '@/shared/ui/NodeAppendix';
 import { GlassSurface } from '@/ui/GlassSurface';
-import { Copy, LockOpen, LockSimple, Play, Prohibit } from '@phosphor-icons/react';
-import { Handle, NodeResizer, Position, useUpdateNodeInternals } from '@xyflow/react';
-import { type CSSProperties, memo, useEffect, useMemo, useState } from 'react';
 import { COLLAPSED_GROUP_INPUT_ANCHOR, COLLAPSED_GROUP_OUTPUT_ANCHOR } from '../flowCanvasRenderModel';
 import { NodeContent } from './NodeContent';
 import { InputPort, OutputPort } from './NodePorts';
+import { useBufferedStringField } from './useBufferedStringField';
 import { WorkflowGroupHeader, WorkflowGroupSurface, WorkflowNodeFrame } from './WorkflowGroupPresentation';
 import { WorkflowNodeIcon } from './WorkflowNodeIcon';
 import { WorkflowNodeHeader, WorkflowNodeStatus, WorkflowNodeSurface } from './WorkflowNodePrimitives';
-import { useBufferedStringField } from './useBufferedStringField';
 import './node.css';
 import './nodeAnimations.css';
 
@@ -42,8 +42,20 @@ interface FlowNodeProps {
   isConnectable: boolean;
 }
 
-function FlowNode({ id, type, data, selected, isConnectable }: FlowNodeProps) {
-  const def = getNodeDef(type);
+function FlowNode(props: FlowNodeProps) {
+  const def = getNodeDef(props.type);
+  if (!def) return <div className="p-3 text-xs">Unknown node type: {props.type}</div>;
+  return <FlowNodeContent {...props} def={def} />;
+}
+
+function FlowNodeContent({
+  id,
+  type,
+  data,
+  selected,
+  isConnectable,
+  def,
+}: FlowNodeProps & { def: NonNullable<ReturnType<typeof getNodeDef>> }) {
   const execStatus = useWorkflowStore((s) => s.nodeExecStatus[id] || 'idle');
   const execError = useWorkflowStore((s) => s.nodeErrors[id]);
   const execTime = useWorkflowStore((s) => s.nodeExecutionTime[id]);
@@ -60,8 +72,6 @@ function FlowNode({ id, type, data, selected, isConnectable }: FlowNodeProps) {
   const duplicateNode = useWorkflowStore((s) => s.duplicateNode);
   const executeWorkflowToNode = useWorkflowStore((s) => s.executeWorkflowToNode);
   const updateNodeInternals = useUpdateNodeInternals();
-
-  if (!def) return <div className="p-3 text-xs">Unknown node type: {type}</div>;
 
   const isMergeNode = def.maxInputs !== undefined;
   const isGroupNode = type === 'group';

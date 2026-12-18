@@ -1,12 +1,3 @@
-import type { ExecutionHistoryEntry } from '@/domains/workflow/lib/api/execution';
-import type { GeneratedOutputFile } from '@/domains/workflow/lib/api/files';
-import { getNodeDef } from '@/domains/workflow/lib/constants';
-import { formatDurationSeconds } from '@/domains/workflow/lib/executionFormat';
-import type { ExecutionLogEntry } from '@/domains/workflow/lib/store/types';
-import type { GenerationRecord } from '@/shared/types/generation';
-import { StatusBadge, StatusNotice } from '@/ui/FeedbackPrimitives';
-import { MediaPlayer } from '@/ui/MediaPlayer';
-import { PanelButton, PanelEmptyState, PanelHeader, PanelSurface, PanelTabs } from '@/ui/PanelPrimitives';
 import {
   CaretDown,
   Clipboard,
@@ -20,11 +11,20 @@ import {
   Warning,
 } from '@phosphor-icons/react';
 import { type ReactNode, useRef, useState } from 'react';
+import type { ExecutionHistoryEntry } from '@/domains/workflow/lib/api/execution';
+import type { GeneratedOutputFile } from '@/domains/workflow/lib/api/files';
+import { getNodeDef } from '@/domains/workflow/lib/constants';
+import { formatDurationSeconds } from '@/domains/workflow/lib/executionFormat';
+import type { ExecutionLogEntry } from '@/domains/workflow/lib/store/types';
+import type { GenerationRecord } from '@/shared/types/generation';
+import { StatusBadge, StatusNotice } from '@/ui/FeedbackPrimitives';
+import { MediaPlayer } from '@/ui/MediaPlayer';
+import { PanelButton, PanelEmptyState, PanelHeader, PanelSurface, PanelTabs } from '@/ui/PanelPrimitives';
 import { ImagePreviewModal } from './ImagePreviewModal';
 import { ImageSizeLabel } from './ImageSizeLabel';
-import { type GenerationActions, ResultGenerationDetails } from './ResultGenerationDetails';
 import { inferImageThumbnailUrl } from './nodes/NodeMedia';
 import { WorkflowNodeIcon } from './nodes/WorkflowNodeIcon';
+import { type GenerationActions, ResultGenerationDetails } from './ResultGenerationDetails';
 
 type ReadableLog = ExecutionLogEntry & {
   count: number;
@@ -358,13 +358,7 @@ function AiOutputValue({
   return <TextResult text={JSON.stringify(value, null, 2)} mono />;
 }
 
-function TextResult({
-  text,
-  mono = false,
-}: {
-  text: string;
-  mono?: boolean;
-}) {
+function TextResult({ text, mono = false }: { text: string; mono?: boolean }) {
   return (
     <div>
       <div className="mb-1 flex justify-end">
@@ -401,12 +395,7 @@ function ImageResult({
       className={`workflow-results__media ${compact ? 'workflow-results__media--compact' : ''}`}
     >
       <img src={thumbnailSrc || src} alt="" className="h-full w-full object-cover" />
-      <ImageSizeLabel
-        src={src}
-        width={width}
-        height={height}
-        className="workflow-results__media-size"
-      />
+      <ImageSizeLabel src={src} width={width} height={height} className="workflow-results__media-size" />
     </button>
   );
 }
@@ -454,13 +443,7 @@ function VideoResult({
   );
 }
 
-export function LogsList({
-  logs,
-  onClear,
-}: {
-  logs: ExecutionLogEntry[];
-  onClear: () => void;
-}) {
+export function LogsList({ logs, onClear }: { logs: ExecutionLogEntry[]; onClear: () => void }) {
   if (logs.length === 0) {
     return (
       <EmptyState

@@ -37,7 +37,6 @@
 
 .ui-floating-surface {
   border: 0;
-
 }
 
 .ui-icon-button {
@@ -55,7 +54,9 @@
   color: var(--ui-control-fg);
   background: transparent;
   cursor: pointer;
-  transition: background 150ms ease, color 150ms ease;
+  transition:
+    background 150ms ease,
+    color 150ms ease;
 }
 
 .ui-icon-button:hover:where(:not(:disabled)) {
@@ -127,7 +128,9 @@
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
-  transition: filter 150ms ease, transform 150ms ease;
+  transition:
+    filter 150ms ease,
+    transform 150ms ease;
 }
 .ui-action-button--primary {
   background: var(--ui-action-primary-bg);
@@ -604,7 +607,9 @@
   cursor: default;
 }
 .ui-panel :where(button, a, summary) {
-  transition: background 150ms ease, color 150ms ease;
+  transition:
+    background 150ms ease,
+    color 150ms ease;
 }
 .ui-panel :where(audio, video) {
   max-width: 100%;
@@ -830,7 +835,6 @@
 .modal-surface {
   border-radius: var(--modal-radius);
   corner-shape: var(--ui-corner-shape);
-
 }
 
 .modal-inset-panel,
@@ -1231,8 +1235,6 @@
   --lg-corner-shape: round;
   background: transparent;
   color: var(--color-text-primary);
-
-
 }
 .ui-button[data-variant="secondary"].ui-foreground-surface:hover:where(:not(:disabled)),
 .ui-icon-button.ui-foreground-surface:hover:where(:not(:disabled)) {
@@ -1286,7 +1288,9 @@
   corner-shape: round;
   --lg-corner-shape: round;
   background: var(--color-accent);
-  box-shadow: 0 2px 7px rgba(0, 0, 0, 0.28), 0 0 0 1px color-mix(in srgb, var(--color-accent) 44%, transparent);
+  box-shadow:
+    0 2px 7px rgba(0, 0, 0, 0.28),
+    0 0 0 1px color-mix(in srgb, var(--color-accent) 44%, transparent);
 }
 
 .ui-range-input:focus-visible {
@@ -1589,5 +1593,9 @@
   text-align: center;
 }
 /* Escape closes the preview; keyboard users can also focus its close button. */
-.studio-entry-preview--startup > .studio-entry-preview__close { opacity: 0; }
-.studio-entry-preview--startup > .studio-entry-preview__close:focus-visible { opacity: 1; }
+.studio-entry-preview--startup > .studio-entry-preview__close {
+  opacity: 0;
+}
+.studio-entry-preview--startup > .studio-entry-preview__close:focus-visible {
+  opacity: 1;
+}

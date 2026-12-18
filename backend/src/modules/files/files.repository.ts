@@ -10,11 +10,11 @@ import {
 import { deleteOutputGeneration, readOutputGeneration } from '../../platform/media/output-generation.ts';
 import { ensureResourceOwnership } from '../../platform/runtime/index.ts';
 import {
-  STORAGE_PATHS,
   ensureScopedStorageDirectories,
   ensureStorageDirectories,
   getScopedStoragePaths,
   isResourceVisibleForScope,
+  STORAGE_PATHS,
   safeResolveWithin,
 } from '../../platform/storage/index.ts';
 import type { DynamicValue, PlainObject } from '../types.ts';

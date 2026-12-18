@@ -1,9 +1,9 @@
+import { fileRawStore } from '../components/nodes/io/fileRawStore';
 import type { LibraryAsset } from './api/assets';
 import { uploadFile } from './api/files';
 import { resolveWorkflowConnections } from './executionGraph';
 import { useWorkflowStore } from './store';
 import { isNodeLockedWithAncestors } from './store/editorShared';
-import { fileRawStore } from '../components/nodes/io/fileRawStore';
 
 const mediaTypes = ['image', 'video', 'audio'];
 const extensions = {

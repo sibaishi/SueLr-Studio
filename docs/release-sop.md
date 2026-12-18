@@ -35,7 +35,7 @@ This document defines the standard release workflow for SueLr Studio. The active
    npm.cmd run test:e2e
    ```
 
-   `npm run check` includes workflow-store structure, documentation, runtime baseline, test-surface, repository hygiene, encoding, typecheck, frontend unit tests, frontend build, and backend tests. Run the individual scripts only while diagnosing a failed gate.
+   `npm run check` includes workflow-store structure, documentation, runtime baseline, test-surface, repository hygiene, encoding, Biome lint, typecheck, frontend unit tests, frontend build, and backend tests. Run the individual scripts only while diagnosing a failed gate.
 
 5. Build the target release artifact.
 

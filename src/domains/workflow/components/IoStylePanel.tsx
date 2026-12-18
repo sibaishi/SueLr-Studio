@@ -1,20 +1,25 @@
-import { NodeInputAttachments, NodeAttachmentStrip, NodeAttachmentChip, NodeAttachmentThumbnail } from './nodes/WorkflowContentPrimitives';
-import { TextComposer } from '@/ui/TextComposer';
-import FileSourceButton from './FileSourceButton';
-import { addIoFiles } from '../lib/addIoFiles';
-import { resolveWorkflowConnections } from '@/domains/workflow/lib/executionGraph';
-import { WorkflowStylePanelShell } from '@/domains/workflow/components/WorkflowStylePanelShell';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createThumbnailFromBlob } from '@/domains/workflow/components/flowCanvasHelpers';
 import { inferImageThumbnailUrl } from '@/domains/workflow/components/nodes/NodeMedia';
 import { resolveStylePanelInput } from '@/domains/workflow/components/stylePanelInputResolver';
+import { WorkflowStylePanelShell } from '@/domains/workflow/components/WorkflowStylePanelShell';
 import { uploadFile } from '@/domains/workflow/lib/api/files';
 import { getNodeDef } from '@/domains/workflow/lib/constants';
+import { resolveWorkflowConnections } from '@/domains/workflow/lib/executionGraph';
 import { saveUploadedIoFile } from '@/domains/workflow/lib/ioImageFiles';
 import { buildIoFilePatch, readIoNodeFiles } from '@/domains/workflow/lib/ioNodeFiles';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
-import { type InputOrderMap, expandAiInputSlots, readInputOrder } from '@/domains/workflow/lib/store/helpers';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { expandAiInputSlots, type InputOrderMap, readInputOrder } from '@/domains/workflow/lib/store/helpers';
+import { TextComposer } from '@/ui/TextComposer';
+import { addIoFiles } from '../lib/addIoFiles';
+import FileSourceButton from './FileSourceButton';
 import { fileRawStore, uploadUrlStore } from './nodes/io/fileRawStore';
+import {
+  NodeAttachmentChip,
+  NodeAttachmentStrip,
+  NodeAttachmentThumbnail,
+  NodeInputAttachments,
+} from './nodes/WorkflowContentPrimitives';
 
 const ALLOWED_EXTENSIONS =
   /\.(png|jpg|jpeg|gif|webp|avif|bmp|svg|mp4|webm|mov|mkv|mp3|wav|ogg|aac|flac|txt|md|markdown|json|csv|tsv|log|xml|html|css|js|ts|tsx|jsx|py|java|c|cpp|h|hpp|cs|go|rs|php|rb|sh|bat|ps1|yaml|yml)$/i;
@@ -241,7 +246,9 @@ export default function IoStylePanel() {
       const changed = Object.entries(patch).some(([key, value]) => {
         const existing = latestData[key];
         return Array.isArray(value)
-          ? !Array.isArray(existing) || existing.length !== value.length || value.some((item, i) => item !== existing[i])
+          ? !Array.isArray(existing) ||
+              existing.length !== value.length ||
+              value.some((item, i) => item !== existing[i])
           : value !== existing;
       });
       if (changed) setData(patch);
@@ -350,7 +357,11 @@ export default function IoStylePanel() {
     const edgeOrderMap = new Map<string, number>();
     for (const type of TYPE_ORDER_KEYS) {
       const order = inputOrder[type];
-      if (order) order.forEach((eid, i) => edgeOrderMap.set(eid, i));
+      if (order) {
+        order.forEach((eid, i) => {
+          edgeOrderMap.set(eid, i);
+        });
+      }
     }
 
     for (const type of TYPE_ORDER_KEYS) {
@@ -370,12 +381,9 @@ export default function IoStylePanel() {
         if (!currentGroup || currentGroup.sourceNodeId !== input.sourceNodeId) {
           const src = nodes.find((n) => n.id === input.sourceNodeId);
           const srcDef = getNodeDef(src?.type || '');
+          const srcData = src?.data as Record<string, unknown> | undefined;
           const nodeLabel =
-            (typeof (src?.data as Record<string, unknown> | undefined)?.label === 'string'
-              ? ((src?.data as Record<string, unknown>).label as string)
-              : '') ||
-            srcDef?.label ||
-            input.sourceNodeId;
+            (typeof srcData?.label === 'string' ? srcData.label : '') || srcDef?.label || input.sourceNodeId;
           currentGroup = { sourceNodeId: input.sourceNodeId, sourceNodeLabel: nodeLabel, items: [] };
           nodeGroups.push(currentGroup);
         }
@@ -427,13 +435,17 @@ export default function IoStylePanel() {
   return (
     <WorkflowStylePanelShell>
       {hasUpstream && rawInputs.length > 0 && (
-        <NodeInputAttachments groups={inputGroups} onReorder={handleGroupReorder}
-          resolveThumbnail={inferImageThumbnailUrl} />
+        <NodeInputAttachments
+          groups={inputGroups}
+          onReorder={handleGroupReorder}
+          resolveThumbnail={inferImageThumbnailUrl}
+        />
       )}
 
       {/* ── SOURCE MODE: user-uploaded file chips ── */}
       {!hasUpstream && (
-        <NodeAttachmentStrip aria-label="上传附件"
+        <NodeAttachmentStrip
+          aria-label="上传附件"
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault();
@@ -481,7 +493,9 @@ export default function IoStylePanel() {
               title={f.name || '暂无内容（拖动可调整顺序）'}
             >
               <NodeAttachmentThumbnail type={f.kind} src={f.objectUrl || f.thumbnail} label={f.name} compact />
-              <span className="workflow-attachment-label" title={f.name}>{f.name || '?'}</span>
+              <span className="workflow-attachment-label" title={f.name}>
+                {f.name || '?'}
+              </span>
               <button
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {

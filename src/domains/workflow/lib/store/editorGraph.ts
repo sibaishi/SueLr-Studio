@@ -1,4 +1,4 @@
-import { refreshImageBindings } from '@/domains/workflow/lib/promptImageBindings';
+import { applyEdgeChanges, applyNodeChanges, type Edge, type Node } from '@xyflow/react';
 import {
   constrainChildNodeSizeToGroupContent,
   constrainChildNodeToGroupContent,
@@ -8,12 +8,20 @@ import {
   pushRootNodeOutsideGroupAreas,
 } from '@/domains/workflow/lib/groupLayout';
 import {
-  type GroupPort,
   buildGroupHandleId,
   findGroupPort,
+  type GroupPort,
   pruneGroupPortEdges,
   updateGroupPortList,
 } from '@/domains/workflow/lib/groupPorts';
+import {
+  buildIoFilePatch,
+  findEditableIoNode,
+  findIoFile,
+  insertIoNodeFile,
+  readIoNodeFiles,
+} from '@/domains/workflow/lib/ioNodeFiles';
+import { refreshImageBindings } from '@/domains/workflow/lib/promptImageBindings';
 import {
   buildBypassEdgesForNode,
   buildInsertionEdgesForNode,
@@ -24,7 +32,6 @@ import {
   removeGroupPortLinksReferencingNodes,
 } from '@/domains/workflow/lib/store/editorGraphGroupEdges';
 import { buildRemovedNodesGraphState } from '@/domains/workflow/lib/store/editorGraphNodeRemoval';
-import { buildIoFilePatch, findEditableIoNode, findIoFile, insertIoNodeFile, readIoNodeFiles } from '@/domains/workflow/lib/ioNodeFiles';
 import {
   autoArrangeNodes,
   compactDynamicInputEdges,
@@ -34,7 +41,6 @@ import {
 } from '@/domains/workflow/lib/store/editorShared';
 import { getDefaultData, gid, readInputOrder } from '@/domains/workflow/lib/store/helpers';
 import type { WorkflowState, WorkflowStoreGet, WorkflowStoreSet } from '@/domains/workflow/lib/store/types';
-import { type Edge, type Node, applyEdgeChanges, applyNodeChanges } from '@xyflow/react';
 
 type WorkflowStoreGraphEditorActions = Pick<
   WorkflowState,
@@ -224,7 +230,7 @@ function computeIoMergedData(targetId: string, nodes: Node[], edges: Edge[]): Re
 function propagateIoData(nodes: Node[], edges: Edge[], sourceNodeId: string): Node[] {
   const nodeMap = new Map(nodes.map((n) => [n.id, n]));
   const source = nodeMap.get(sourceNodeId);
-  if (!source || source.type !== 'io') return nodes;
+  if (source?.type !== 'io') return nodes;
 
   const updatedNodes = [...nodes];
   const visited = new Set<string>([sourceNodeId]);
@@ -240,7 +246,7 @@ function propagateIoData(nodes: Node[], edges: Edge[], sourceNodeId: string): No
       if (visited.has(targetId)) continue;
 
       const target = nodeMap.get(targetId);
-      if (!target || target.type !== 'io') continue; // cutoff at non-IO
+      if (target?.type !== 'io') continue; // cutoff at non-IO
 
       visited.add(targetId);
 
@@ -352,7 +358,7 @@ export function createWorkflowGraphEditorActions(
 
       const files = readIoNodeFiles(source.data);
       const image = findIoFile(files, reference);
-      if (!image || image.kind !== 'image' || !image.src) return;
+      if (image?.kind !== 'image' || !image.src) return;
 
       if (edit.type === 'reorder') {
         const images = files.filter((file) => file.kind === 'image' && file.src);
@@ -362,9 +368,10 @@ export function createWorkflowGraphEditorActions(
         images.splice(images.indexOf(image), 1);
         images.splice(targetIndex, 0, image);
         let index = 0;
-        state.updateNodeData(nodeId, buildIoFilePatch(files.map((file) =>
-          file.kind === 'image' && file.src ? images[index++] : file,
-        )));
+        state.updateNodeData(
+          nodeId,
+          buildIoFilePatch(files.map((file) => (file.kind === 'image' && file.src ? images[index++] : file))),
+        );
         return;
       }
 
@@ -676,7 +683,8 @@ export function createWorkflowGraphEditorActions(
 
       // Skip single-connection filter for node types that support multi-input
       const targetNode = get().nodes.find((n) => n.id === target);
-      if (targetNode?.type === 'group' || get().nodes.some((node) => node.id === source && node.type === 'group')) return;
+      if (targetNode?.type === 'group' || get().nodes.some((node) => node.id === source && node.type === 'group'))
+        return;
       const isMultiInput = targetNode?.type === 'ai' || targetNode?.type === 'io';
 
       // Enforce per-type connection limits for io nodes only (ai limits are mode-aware, applied at execution)

@@ -3,8 +3,13 @@ import { DEFAULT_WORKFLOW_NAME } from '@/domains/workflow/lib/constants';
 import { migrateGroupPortConnections } from '@/domains/workflow/lib/executionGraph';
 import { groupConfiguredProjectModels, normalizeProjectModels } from '@/domains/workflow/lib/projectModels';
 import { normalizeEditorNodes } from '@/domains/workflow/lib/store/editorShared';
-import { normalizeEdges, normalizeNodes } from '@/domains/workflow/lib/store/helpers';
-import { formatLogDetails, gid, sanitizeLogMessage } from '@/domains/workflow/lib/store/helpers';
+import {
+  formatLogDetails,
+  gid,
+  normalizeEdges,
+  normalizeNodes,
+  sanitizeLogMessage,
+} from '@/domains/workflow/lib/store/helpers';
 import { clearActiveRunSnapshot, saveLocalDraft } from '@/domains/workflow/lib/store/persistence';
 import { createClearedNodeExecutionPatch, createClearedRuntimePatch } from '@/domains/workflow/lib/store/runtimeState';
 import type {

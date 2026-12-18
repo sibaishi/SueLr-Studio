@@ -102,7 +102,9 @@ export function createWorkflowRunLogger(
     directory: dayDir,
     log: write,
     writeTextFile(name: string, content: unknown, extension = 'txt') {
-      const artifactName = sanitizeLogFilePart(name, 'artifact').replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 16);
+      const artifactName = sanitizeLogFilePart(name, 'artifact')
+        .replace(/[^a-zA-Z0-9_-]/g, '-')
+        .slice(0, 16);
       const filename = `${runId}_${artifactName}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${extension}`;
       const targetPath = path.join(dayDir, filename);
       fs.writeFileSync(targetPath, String(content || ''), 'utf8');

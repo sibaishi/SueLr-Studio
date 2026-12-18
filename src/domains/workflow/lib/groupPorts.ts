@@ -1,7 +1,7 @@
+import type { Edge, Node } from '@xyflow/react';
 import { getExpandedNodeOutputs, getNodeDef } from '@/domains/workflow/lib/constants';
 import { gid } from '@/domains/workflow/lib/store/helpers';
 import type { PortDataType } from '@/shared/workflow/types';
-import type { Edge, Node } from '@xyflow/react';
 
 export type GroupPortSide = 'input' | 'output';
 
@@ -326,7 +326,9 @@ function normalizeGroupPortListInternal(
 
   for (const parsedPort of parsed) {
     const derivedLinks = edges && groupId ? resolvePortLinksFromEdges(groupId, parsedPort.id, side, edges) : null;
-    const resolvedInsideLinksSource = derivedLinks?.insideLinks.length ? derivedLinks.insideLinks : parsedPort.insideLinks;
+    const resolvedInsideLinksSource = derivedLinks?.insideLinks.length
+      ? derivedLinks.insideLinks
+      : parsedPort.insideLinks;
     const resolvedOutsideLinksSource = derivedLinks?.matched ? derivedLinks.outsideLinks : parsedPort.outsideLinks;
 
     const insideLinks = takeLimitedLinks(
@@ -583,12 +585,14 @@ export function normalizeLegacyGroupEdges(nodes: Node[], edges: Edge[]): Edge[] 
     const target = groupIds.has(edge.target) ? parseGroupHandleId(edge.targetHandle) : null;
     return {
       ...edge,
-      sourceHandle: source && !source.role
-        ? buildGroupHandleId(source.side, source.portId, source.side === 'input' ? 'internal' : 'external')
-        : edge.sourceHandle,
-      targetHandle: target && !target.role
-        ? buildGroupHandleId(target.side, target.portId, target.side === 'output' ? 'internal' : 'external')
-        : edge.targetHandle,
+      sourceHandle:
+        source && !source.role
+          ? buildGroupHandleId(source.side, source.portId, source.side === 'input' ? 'internal' : 'external')
+          : edge.sourceHandle,
+      targetHandle:
+        target && !target.role
+          ? buildGroupHandleId(target.side, target.portId, target.side === 'output' ? 'internal' : 'external')
+          : edge.targetHandle,
     };
   });
 }

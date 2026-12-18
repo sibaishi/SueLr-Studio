@@ -1,4 +1,4 @@
-import { omitRetiredWorkflowNodes } from '@/shared/workflow/retired-nodes.js';
+import type { Edge, Node } from '@xyflow/react';
 import { DEFAULT_WORKFLOW_NAME } from '@/domains/workflow/lib/constants';
 import { migrateGroupPortConnections } from '@/domains/workflow/lib/executionGraph';
 import type { ProjectModel } from '@/domains/workflow/lib/projectModels';
@@ -7,7 +7,7 @@ import { gid, normalizeEdges, normalizeNodes } from '@/domains/workflow/lib/stor
 import { loadLocalDraft } from '@/domains/workflow/lib/store/persistence';
 import { createClearedRuntimePatch } from '@/domains/workflow/lib/store/runtimeState';
 import type { WorkflowDocument, WorkflowState } from '@/domains/workflow/lib/store/types';
-import type { Edge, Node } from '@xyflow/react';
+import { omitRetiredWorkflowNodes } from '@/shared/workflow/retired-nodes.js';
 
 export const initialDraft = omitRetiredWorkflowNodes(loadLocalDraft());
 

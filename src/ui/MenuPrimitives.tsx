@@ -1,5 +1,5 @@
 import { CaretDown } from '@phosphor-icons/react';
-import { type ComponentProps, type HTMLAttributes, type ReactNode } from 'react';
+import type { ComponentProps, HTMLAttributes, ReactNode } from 'react';
 
 type ButtonProps = ComponentProps<'button'>;
 
@@ -122,11 +122,7 @@ export function ControlField({
   );
 }
 
-export function SearchInput({
-  icon,
-  className = '',
-  ...props
-}: ComponentProps<'input'> & { icon: ReactNode }) {
+export function SearchInput({ icon, className = '', ...props }: ComponentProps<'input'> & { icon: ReactNode }) {
   return (
     <label className={`ui-menu-search ${className}`}>
       <span aria-hidden="true">{icon}</span>

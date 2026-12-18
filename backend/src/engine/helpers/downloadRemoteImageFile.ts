@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describeFetchError } from '../../platform/http/fetch-error.ts';
-import type { RequestScope } from '../../platform/runtime/request-scope.ts';
 import { fetchRemoteDownload, readDownloadBuffer } from '../../platform/http/remote-download.ts';
+import type { RequestScope } from '../../platform/runtime/request-scope.ts';
 import { validateImageBuffer } from '../../platform/security/network-guards.ts';
 import { getScopedStoragePaths } from '../../platform/storage/index.ts';
 
@@ -18,7 +18,7 @@ export type FetchedImage = { buffer: Buffer; mimeType: string };
  */
 export async function fetchImageBuffer(
   source: string,
-  scope: RequestScope,
+  _scope: RequestScope,
   abortSignal?: AbortSignal,
   sendProgress?: (message: string) => void,
 ): Promise<FetchedImage> {

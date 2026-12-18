@@ -1,6 +1,6 @@
+import type { Edge, Node as FlowNodeType } from '@xyflow/react';
 import { GRID_SIZE, getNodeDefaultSize } from '@/domains/workflow/lib/constants';
 import { expandNodeIdsWithDescendants, getAbsoluteNodePosition } from '@/domains/workflow/lib/graphHierarchy';
-import type { Edge, Node as FlowNodeType } from '@xyflow/react';
 import { getCenteredPosition } from './flowCanvasHelpers';
 import type { ClipboardSnapshot } from './flowCanvasTypes';
 

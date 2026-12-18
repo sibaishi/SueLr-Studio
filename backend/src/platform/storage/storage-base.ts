@@ -19,4 +19,4 @@ function getDefaultConfigRoot() {
   return path.join(process.env.XDG_CONFIG_HOME || path.join(homeDir, '.config'), APP_CONFIG_DIR_NAME);
 }
 
-export { APP_CONFIG_DIR_NAME, BACKEND_ROOT, PROJECT_ROOT, getDefaultConfigRoot };
+export { APP_CONFIG_DIR_NAME, BACKEND_ROOT, getDefaultConfigRoot, PROJECT_ROOT };

@@ -1,5 +1,5 @@
-import { containDialogTab } from '@/ui/dialogKeyboard';
 import { type KeyboardEvent, type RefObject, useLayoutEffect } from 'react';
+import { containDialogTab } from '@/ui/dialogKeyboard';
 
 const inertCounts = new Map<HTMLElement, number>();
 
@@ -44,7 +44,6 @@ export function useWorkflowModalIsolation(
       }
     };
     // The initial focus target is chosen only when this dialog opens.
-    // biome-ignore lint/correctness/useExhaustiveDependencies: focus follows the dialog lifetime
   }, [dialogRef]);
 }
 

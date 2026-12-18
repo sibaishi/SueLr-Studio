@@ -2,10 +2,10 @@ import { fetchRemoteDownload, readDownloadBuffer } from '../../platform/http/rem
 import {
   type DynamicValue,
   type LooseRecord,
+  logOutgoingRequest,
   type ProgressCallback,
   REMOTE_IMAGE_DOWNLOAD_TIMEOUT_MS,
   REMOTE_IMAGE_MAX_BYTES,
-  logOutgoingRequest,
   requestImageApi,
   summarizeFormData,
 } from './imageGenShared.ts';

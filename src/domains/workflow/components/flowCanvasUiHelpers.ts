@@ -1,8 +1,8 @@
+import type { Edge, Node as FlowNodeType } from '@xyflow/react';
+import type { CSSProperties, MouseEvent as ReactMouseEvent } from 'react';
 import { getExpandedNodeOutputs, getNodeDef } from '@/domains/workflow/lib/constants';
 import { parseGroupHandleId } from '@/domains/workflow/lib/groupPorts';
 import { WORKFLOW_PORT_TYPE_COLORS } from '@/shared/workflow/port-visuals';
-import type { Edge, Node as FlowNodeType } from '@xyflow/react';
-import type { CSSProperties, MouseEvent as ReactMouseEvent } from 'react';
 import { getNodeRenderRect } from './flowCanvasClipboard';
 import {
   canNodeTypesConnect,

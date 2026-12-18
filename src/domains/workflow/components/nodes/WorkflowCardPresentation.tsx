@@ -1,8 +1,8 @@
-import { NodeAppendix } from '@/shared/ui/NodeAppendix';
-import { GlassSurface } from '@/ui/GlassSurface';
 import { Copy, LockOpen, LockSimple, Play, Prohibit } from '@phosphor-icons/react';
 import { Position } from '@xyflow/react';
 import type { ComponentProps, ReactNode } from 'react';
+import { NodeAppendix } from '@/shared/ui/NodeAppendix';
+import { GlassSurface } from '@/ui/GlassSurface';
 import { WorkflowNodeHandle, WorkflowNodeStatus, WorkflowNodeSurface } from './WorkflowNodePrimitives';
 import './node-v2.css';
 

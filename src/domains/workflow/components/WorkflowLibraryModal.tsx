@@ -1,3 +1,6 @@
+import { Copy, FolderOpen, MagnifyingGlass, NotePencil, ShareNetwork, Trash } from '@phosphor-icons/react';
+import { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useWorkflowConfirm } from '@/domains/workflow/components/WorkflowConfirmDialog';
 import type { WorkflowListItem } from '@/domains/workflow/lib/api';
 import { IconButton } from '@/ui/CanvasPrimitives';
@@ -8,9 +11,6 @@ import { GlassHost } from '@/ui/GlassSurface';
 import { SearchInput } from '@/ui/MenuPrimitives';
 import { ModalSurface } from '@/ui/ModalSurface';
 import { Badge, Eyebrow, PanelEmptyState } from '@/ui/PanelPrimitives';
-import { Copy, FolderOpen, MagnifyingGlass, NotePencil, ShareNetwork, Trash } from '@phosphor-icons/react';
-import { useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
 
 type WorkflowLibraryModalProps = {
   workflows: WorkflowListItem[];
@@ -192,6 +192,7 @@ export default function WorkflowLibraryModal({
               const isActive = activeWorkflowId === workflow.id;
 
               return (
+                // biome-ignore lint/a11y/noStaticElementInteractions: Whole-card click is a pointer shortcut; the title button provides keyboard access.
                 <div
                   key={workflow.id}
                   className={`workflow-library-modal__card${isActive ? ' workflow-library-modal__card--active' : ''}`}

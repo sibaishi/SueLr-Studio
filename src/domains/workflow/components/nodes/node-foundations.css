@@ -131,7 +131,9 @@
   height: 12px !important;
   border: 3px solid var(--node-handle-ring) !important;
   box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 18%, transparent);
-  transition: transform var(--transition-fast), box-shadow var(--transition-fast);
+  transition:
+    transform var(--transition-fast),
+    box-shadow var(--transition-fast);
 }
 
 .react-flow__handle:hover {
@@ -186,7 +188,10 @@
   background: transparent;
   box-shadow: var(--node-card-shadow);
   overflow: visible;
-  transition: border-color 160ms ease, box-shadow 160ms ease, opacity 160ms ease;
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    opacity 160ms ease;
 }
 .workflow-node-shell[data-variant="group"] > .ui-glass-backdrop {
   background-color: var(--workflow-group-bg);
@@ -200,11 +205,15 @@
   corner-shape: var(--ui-corner-shape);
 }
 .workflow-node-shell:hover {
-  box-shadow: 0 0 12px 4px var(--node-tint), var(--node-card-shadow-lift);
+  box-shadow:
+    0 0 12px 4px var(--node-tint),
+    var(--node-card-shadow-lift);
 }
 .workflow-node-shell[data-selected="true"] {
   border-color: color-mix(in srgb, var(--node-color) 74%, var(--node-card-line));
-  box-shadow: 0 0 0 2px var(--node-tint-strong), var(--node-card-shadow-lift);
+  box-shadow:
+    0 0 0 2px var(--node-tint-strong),
+    var(--node-card-shadow-lift);
 }
 .workflow-node-shell[data-locked="true"]:where(:not([data-selected="true"])) {
   border-color: color-mix(in srgb, var(--node-color) 42%, var(--node-card-line-strong));
@@ -222,13 +231,15 @@
   --node-state-color: var(--node-state-error);
 }
 .workflow-node-shell:is(
-    [data-warning="true"],
-    [data-status="running"],
-    [data-status="success"],
-    [data-status="error"]
-  ) {
+  [data-warning="true"],
+  [data-status="running"],
+  [data-status="success"],
+  [data-status="error"]
+) {
   border-color: var(--node-state-color);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--node-state-color) 20%, transparent), var(--node-card-shadow);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--node-state-color) 20%, transparent),
+    var(--node-card-shadow);
 }
 .workflow-node-shell[data-status="running"]:not([data-disabled="true"]) {
   animation: workflow-node-running 1.5s ease-in-out infinite;
@@ -241,10 +252,14 @@
 @keyframes workflow-node-running {
   0%,
   100% {
-    box-shadow: 0 0 12px 4px color-mix(in srgb, var(--node-state-color) 16%, transparent), var(--node-card-shadow);
+    box-shadow:
+      0 0 12px 4px color-mix(in srgb, var(--node-state-color) 16%, transparent),
+      var(--node-card-shadow);
   }
   50% {
-    box-shadow: 0 0 24px 8px color-mix(in srgb, var(--node-state-color) 28%, transparent), var(--node-card-shadow);
+    box-shadow:
+      0 0 24px 8px color-mix(in srgb, var(--node-state-color) 28%, transparent),
+      var(--node-card-shadow);
   }
 }
 .workflow-node-header {
@@ -356,23 +371,29 @@
 /* AI/IO keep their geometry and state cues with the shared glass elevation. */
 .workflow-node-shell[data-variant="card"] {
   --node-rest-shadow: var(--node-card-shadow);
-  border: .5px solid var(--node-card-line);
+  border: 0.5px solid var(--node-card-line);
   box-shadow: var(--node-rest-shadow);
 }
 .workflow-node-shell[data-variant="card"]:hover {
-  box-shadow: var(--node-card-shadow-lift), 0 0 12px 4px var(--node-tint);
+  box-shadow:
+    var(--node-card-shadow-lift),
+    0 0 12px 4px var(--node-tint);
 }
 .workflow-node-shell[data-variant="card"][data-locked="true"] {
   border-color: color-mix(in srgb, var(--node-color) 36%, var(--node-card-line-strong));
 }
 .workflow-node-shell[data-variant="card"][data-selected="true"] {
   border-color: color-mix(in srgb, var(--node-color) 60%, var(--node-card-line));
-  box-shadow: var(--node-rest-shadow), 0 0 16px 6px color-mix(in srgb, var(--node-color) 18%, transparent);
+  box-shadow:
+    var(--node-rest-shadow),
+    0 0 16px 6px color-mix(in srgb, var(--node-color) 18%, transparent);
   animation: workflow-card-selected 3s ease-in-out infinite;
 }
 .workflow-node-shell[data-variant="card"]:is([data-warning="true"], [data-status="error"], [data-status="running"]) {
   border-color: var(--node-state-color);
-  box-shadow: var(--node-rest-shadow), 0 0 0 3px color-mix(in srgb, var(--node-state-color) 14%, transparent);
+  box-shadow:
+    var(--node-rest-shadow),
+    0 0 0 3px color-mix(in srgb, var(--node-state-color) 14%, transparent);
   animation: none;
 }
 .workflow-node-shell[data-variant="card"][data-status="running"]:not([data-disabled="true"]) {
@@ -388,16 +409,20 @@
   min-height: 40px;
   padding: 0 var(--ui-space-3);
   line-height: 1;
-  border: .5px solid var(--node-card-line);
+  border: 0.5px solid var(--node-card-line);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
 }
 @keyframes workflow-card-selected {
   0%,
   100% {
-    box-shadow: var(--node-rest-shadow), 0 0 12px 4px var(--node-tint);
+    box-shadow:
+      var(--node-rest-shadow),
+      0 0 12px 4px var(--node-tint);
   }
   50% {
-    box-shadow: var(--node-rest-shadow), 0 0 24px 12px var(--node-tint-strong);
+    box-shadow:
+      var(--node-rest-shadow),
+      0 0 24px 12px var(--node-tint-strong);
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -438,11 +463,15 @@
   align-items: center;
   justify-content: center;
   position: relative;
-  transition: background 200ms ease, border-color 200ms ease;
+  transition:
+    background 200ms ease,
+    border-color 200ms ease;
 }
 
 .workflow-node-shell[data-selected="true"] .workflow-content-frame {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 0 2px color-mix(in srgb, var(--node-color) 22%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 0 0 2px color-mix(in srgb, var(--node-color) 22%, transparent);
   border-color: color-mix(in srgb, var(--node-color) 32%, var(--node-card-line));
 }
 
@@ -510,7 +539,9 @@
   border: 1px solid transparent;
   font-size: 10px;
   line-height: 1.5;
-  transition: background 150ms, border-color 150ms;
+  transition:
+    background 150ms,
+    border-color 150ms;
 }
 .workflow-text-preview[data-variant="snippet"]:hover {
   background: var(--node-card-bg-soft);
@@ -628,12 +659,24 @@
   background: var(--node-card-bg-soft);
   color: var(--workflow-node-text);
   font-size: 11px;
-  transition: background 120ms ease, opacity 120ms ease;
+  transition:
+    background 120ms ease,
+    opacity 120ms ease;
 }
-.workflow-attachment-chip[draggable="true"] { cursor: grab; }
-.workflow-attachment-chip[data-dragging] { opacity: 0.4; }
-.workflow-attachment-chip[data-drop-target] { background: var(--node-card-line-strong); }
-.workflow-attachment-kind { flex-shrink: 0; font-size: 9px; font-weight: 600; }
+.workflow-attachment-chip[draggable="true"] {
+  cursor: grab;
+}
+.workflow-attachment-chip[data-dragging] {
+  opacity: 0.4;
+}
+.workflow-attachment-chip[data-drop-target] {
+  background: var(--node-card-line-strong);
+}
+.workflow-attachment-kind {
+  flex-shrink: 0;
+  font-size: 9px;
+  font-weight: 600;
+}
 .workflow-attachment-label {
   flex-shrink: 1;
   max-width: 60px;
@@ -643,7 +686,9 @@
   font-size: 10px;
   font-weight: 500;
 }
-.workflow-attachment-items { min-width: 0; }
+.workflow-attachment-items {
+  min-width: 0;
+}
 .workflow-attachment-thumbnail {
   width: 28px;
   height: 28px;
@@ -660,8 +705,15 @@
   font-size: 9px;
   font-weight: 600;
 }
-.workflow-attachment-thumbnail[data-compact] { width: 24px; height: 24px; }
-.workflow-attachment-thumbnail img { width: 100%; height: 100%; object-fit: cover; }
+.workflow-attachment-thumbnail[data-compact] {
+  width: 24px;
+  height: 24px;
+}
+.workflow-attachment-thumbnail img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
 .workflow-attachment-excerpt {
   padding: var(--ui-space-1);
   display: -webkit-box;
@@ -689,5 +741,11 @@
   font-size: 12px;
   line-height: 1;
 }
-.workflow-attachment-remove:hover { background: var(--node-card-line); color: var(--workflow-node-text-strong); }
-.workflow-attachment-remove:focus-visible { outline: 2px solid var(--t-accent); outline-offset: 2px; }
+.workflow-attachment-remove:hover {
+  background: var(--node-card-line);
+  color: var(--workflow-node-text-strong);
+}
+.workflow-attachment-remove:focus-visible {
+  outline: 2px solid var(--t-accent);
+  outline-offset: 2px;
+}

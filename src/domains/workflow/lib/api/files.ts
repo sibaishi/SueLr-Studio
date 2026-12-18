@@ -1,8 +1,8 @@
 import { workflowApiFetch } from '@/domains/workflow/lib/api/base';
 import {
-  type UploadedFile,
   fetchUploadedFileMetadata as fetchUploadedFileMetadataOrThrow,
   getFilenameFromFileUrl,
+  type UploadedFile,
   uploadFile as uploadFileOrThrow,
 } from '@/shared/api/files';
 import type { GenerationRecord } from '@/shared/types/generation';

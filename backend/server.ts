@@ -2,16 +2,13 @@
 // Flow Studio - Express server entry
 // ============================================================
 
-import { pathToFileURL } from 'url';
-import { createLogger } from './src/platform/logging/logger.ts';
+import { pathToFileURL } from 'node:url';
 import { createApp } from './src/app/create-app.ts';
+import { createLogger } from './src/platform/logging/logger.ts';
 import './src/platform/system/restart-trigger.ts';
-import {
-  getProcessInstanceId,
-  installRuntimeObservability,
-} from './src/platform/logging/runtime-observability.ts';
+import { getProcessInstanceId, installRuntimeObservability } from './src/platform/logging/runtime-observability.ts';
 
-const PORT = process.env.APP_PORT || process.env.PORT || 3001;
+const PORT = Number(process.env.APP_PORT || process.env.PORT || 3001);
 const HOST = process.env.APP_HOST || '127.0.0.1';
 const logger = createLogger({ module: 'server' });
 

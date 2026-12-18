@@ -1,5 +1,5 @@
-import { PORT_COMPATIBILITY, getExpandedNodeOutputs, getNodeDef } from '@/domains/workflow/lib/constants';
 import type { Node as FlowNodeType } from '@xyflow/react';
+import { getExpandedNodeOutputs, getNodeDef, PORT_COMPATIBILITY } from '@/domains/workflow/lib/constants';
 
 export function getParentId(node: FlowNodeType | undefined) {
   return (node as (FlowNodeType & { parentId?: string }) | undefined)?.parentId;

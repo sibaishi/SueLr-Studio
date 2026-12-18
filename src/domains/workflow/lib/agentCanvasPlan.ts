@@ -1,7 +1,7 @@
 import { normalizeWorkflowNodeType } from '@/shared/workflow/node-registry.js';
+import { getEffectiveNodeSize } from './groupLayout';
 import { useWorkflowStore } from './store';
 import { createWorkflowGraphEditorActions } from './store/editorGraph';
-import { getEffectiveNodeSize } from './groupLayout';
 import { expandNodeActionIds, isNodeLockedWithAncestors } from './store/editorShared';
 
 type Mode = 'chat' | 'image' | 'video';
@@ -96,10 +96,7 @@ export function applyAgentCanvasPlan(plan: CanvasPlan, target: CanvasPlanTarget)
         const type = normalizeWorkflowNodeType(operation.type);
         const mode = operation.mode ?? 'chat';
         const model = target.models[mode];
-        if (
-          type === 'ai' &&
-          (!model || !original.availableModels[mode].some(({ value }) => value === model))
-        ) {
+        if (type === 'ai' && (!model || !original.availableModels[mode].some(({ value }) => value === model))) {
           throw new Error(
             `请先配置并选择${{ chat: '对话', image: '图像', video: '视频' }[mode]}模型，再让弧光重新提出方案。`,
           );

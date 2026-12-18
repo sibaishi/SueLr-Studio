@@ -44,10 +44,6 @@ type MidjourneyResult = {
   task: MidjourneyTaskSummary;
 };
 
-function asRecord(value: unknown): JsonRecord {
-  return value && typeof value === 'object' && !Array.isArray(value) ? (value as JsonRecord) : {};
-}
-
 function cleanText(value: unknown): string {
   return String(value || '').trim();
 }

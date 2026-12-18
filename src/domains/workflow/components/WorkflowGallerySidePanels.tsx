@@ -1,3 +1,5 @@
+import { ArrowUp, Crosshair, Graph, Paperclip, PuzzlePiece, Stop } from '@phosphor-icons/react';
+import { useState } from 'react';
 import AgentMarkdown from '@/domains/agent/AgentMarkdown';
 import {
   AgentComposer,
@@ -7,8 +9,8 @@ import {
   AgentPlanCard,
   AgentReply,
 } from '@/domains/agent/AgentPresentation';
-import SkillLibrary from '@/domains/agent/SkillLibrary';
 import { builtinSkills } from '@/domains/agent/builtinSkills';
+import SkillLibrary from '@/domains/agent/SkillLibrary';
 import { agentResizeEdges, useAgentWindow } from '@/domains/agent/useAgentWindow';
 import type { ExecutionLogEntry } from '@/domains/workflow/lib/store/types';
 import { IconButton } from '@/ui/CanvasPrimitives';
@@ -17,8 +19,6 @@ import { Select } from '@/ui/FormPrimitives';
 import { GlassSurface } from '@/ui/GlassSurface';
 import { MenuGroup } from '@/ui/MenuPrimitives';
 import { PanelButton, PanelSurface } from '@/ui/PanelPrimitives';
-import { ArrowUp, Crosshair, Graph, Paperclip, PuzzlePiece, Stop } from '@phosphor-icons/react';
-import { useState } from 'react';
 import { LogsList, type PanelTab, ResultsList, ResultsPanelView, RunHistoryList } from './ResultsPresentation';
 import { galleryImage } from './WorkflowGalleryNode';
 
@@ -60,56 +60,54 @@ export function GalleryResultsPanel({
     >
       <div className="workflow-panel__body workflow-results__body">
         {tab === 'results' ? (
-          <>
-            <ResultsList
-              files={
-                empty || scenario === 'loading'
-                  ? []
-                  : [
-                      {
-                        generation: {
-                          version: 1,
-                          runId: 'gallery-run',
-                          workflowId: 'gallery',
-                          nodeId: 'model',
-                          createdAt: 1795334400000,
-                          prompt: '保留参考图主体的轮廓与细节，使用明亮、清晰的画面。背景简洁，突出主体层次。',
-                          references: [{ url: galleryImage, kind: 'image' }],
-                          parameters: {
-                            model: '演示图像模型',
-                            mode: 'image',
-                            ratio: '4:3',
-                            n: 1,
-                            imageResolution: '2k',
-                            output_format: 'png',
-                          },
+          <ResultsList
+            files={
+              empty || scenario === 'loading'
+                ? []
+                : [
+                    {
+                      generation: {
+                        version: 1,
+                        runId: 'gallery-run',
+                        workflowId: 'gallery',
+                        nodeId: 'model',
+                        createdAt: 1795334400000,
+                        prompt: '保留参考图主体的轮廓与细节，使用明亮、清晰的画面。背景简洁，突出主体层次。',
+                        references: [{ url: galleryImage, kind: 'image' }],
+                        parameters: {
+                          model: '演示图像模型',
+                          mode: 'image',
+                          ratio: '4:3',
+                          n: 1,
+                          imageResolution: '2k',
+                          output_format: 'png',
                         },
-                        id: 'sample',
-                        name: '生成图像示例',
-                        relativePath: '演示图像',
-                        url: galleryImage,
-                        type: 'image',
-                        mimeType: 'image/svg+xml',
-                        size: 0,
-                        modifiedAt: 1795334400000,
-                        width: 400,
-                        height: 280,
                       },
-                    ]
-              }
-              isLoading={scenario === 'loading'}
-              error={error || null}
-              onPreviewImage={onPreview}
-              onReuseParameters={() => {
-                notify('参数复用演示，不修改真实节点。');
-                return '演示：已复用参数';
-              }}
-              onBackfillReferences={() => {
-                notify('参考回填演示，不修改真实画布。');
-                return '演示：已回填参考素材';
-              }}
-            />
-          </>
+                      id: 'sample',
+                      name: '生成图像示例',
+                      relativePath: '演示图像',
+                      url: galleryImage,
+                      type: 'image',
+                      mimeType: 'image/svg+xml',
+                      size: 0,
+                      modifiedAt: 1795334400000,
+                      width: 400,
+                      height: 280,
+                    },
+                  ]
+            }
+            isLoading={scenario === 'loading'}
+            error={error || null}
+            onPreviewImage={onPreview}
+            onReuseParameters={() => {
+              notify('参数复用演示，不修改真实节点。');
+              return '演示：已复用参数';
+            }}
+            onBackfillReferences={() => {
+              notify('参考回填演示，不修改真实画布。');
+              return '演示：已回填参考素材';
+            }}
+          />
         ) : tab === 'logs' ? (
           <LogsList
             logs={empty || cleared ? [] : sampleLogs}
@@ -313,6 +311,8 @@ export function GalleryAgentPanel({
       >
         <div
           className="agent-panel__composer-actions"
+          role="toolbar"
+          aria-label="弧光输入操作"
           onKeyDown={(event) => {
             if (event.key === 'Escape') setMenu(null);
           }}

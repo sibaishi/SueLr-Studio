@@ -1,4 +1,4 @@
-import { type RuntimeMode, getRuntimeMode } from './mode.ts';
+import { getRuntimeMode, type RuntimeMode } from './mode.ts';
 
 interface RuntimeCapabilities {
   mode: RuntimeMode;

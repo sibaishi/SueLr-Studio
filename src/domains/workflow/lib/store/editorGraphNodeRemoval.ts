@@ -1,10 +1,10 @@
+import type { Node } from '@xyflow/react';
 import { pruneGroupPortEdges } from '@/domains/workflow/lib/groupPorts';
 import { buildBypassEdgesForNode } from '@/domains/workflow/lib/store/editorGraphEdgeBuilders';
 import { removeGroupPortLinksReferencingNodes } from '@/domains/workflow/lib/store/editorGraphGroupEdges';
 import { clearRemovedNodeRuntimeState } from '@/domains/workflow/lib/store/editorGraphRuntimeState';
 import { compactDynamicInputEdges, normalizeEditorNodes } from '@/domains/workflow/lib/store/editorShared';
 import type { WorkflowState } from '@/domains/workflow/lib/store/types';
-import type { Node } from '@xyflow/react';
 
 type GraphRemovalState = Pick<
   WorkflowState,

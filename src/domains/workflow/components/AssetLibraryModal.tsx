@@ -1,3 +1,5 @@
+import { FileText, FolderOpen, MagnifyingGlass, Square, Star, UploadSimple, X } from '@phosphor-icons/react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { IconButton } from '@/ui/CanvasPrimitives';
 import { DialogCloseButton, DialogHeader } from '@/ui/DialogPrimitives';
 import { StatusNotice } from '@/ui/FeedbackPrimitives';
@@ -6,12 +8,10 @@ import { GlassHost } from '@/ui/GlassSurface';
 import { SearchInput } from '@/ui/MenuPrimitives';
 import { ModalSurface } from '@/ui/ModalSurface';
 import { Badge } from '@/ui/PanelPrimitives';
-import { FileText, FolderOpen, MagnifyingGlass, Square, Star, UploadSimple, X } from '@phosphor-icons/react';
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import {
   type AssetBatchChange,
-  type LibraryAsset,
   fetchAssets,
+  type LibraryAsset,
   mutateAssetBatch,
   removeAsset,
   updateAsset,
@@ -22,11 +22,11 @@ import { backfillGenerationReferences, reuseGenerationParameters } from '../lib/
 import { buildIoFilePatch, findEditableIoNode } from '../lib/ioNodeFiles';
 import { useWorkflowStore } from '../lib/store';
 import { AssetBatchDetails, AssetDetails, AssetPreview } from './AssetLibraryDetails';
+import { type AssetDraft, assetTypeLabels, canBackfill, fileSize, validTags } from './assetLibraryFields';
 import { ImagePreviewModal } from './ImagePreviewModal';
 import type { GenerationActions } from './ResultGenerationDetails';
-import { useWorkflowConfirm } from './WorkflowConfirmDialog';
-import { type AssetDraft, assetTypeLabels, canBackfill, fileSize, validTags } from './assetLibraryFields';
 import { type AssetLibrarySource, useAssetPage } from './useAssetPage';
+import { useWorkflowConfirm } from './WorkflowConfirmDialog';
 import './asset-library.css';
 
 const imageAccept = 'image/png,image/jpeg,image/webp,image/gif,image/svg+xml';

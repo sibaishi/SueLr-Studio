@@ -1,25 +1,27 @@
-import {
-  NodeContentSurface,
-  NodeContentFrame,
-  NodeEmptyState,
-  NodeTextPreview,
-  NodeImagePreview,
-  NodeMediaPreview,
-} from '../../WorkflowContentPrimitives';
-import { resolveWorkflowConnections } from '@/domains/workflow/lib/executionGraph';
+import { Stack, X } from '@phosphor-icons/react';
+import type { CSSProperties } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import FileSourceButton from '@/domains/workflow/components/FileSourceButton';
-import { addIoFiles } from '@/domains/workflow/lib/addIoFiles';
-import { isNodeLockedWithAncestors } from '@/domains/workflow/lib/store/editorShared';
 import { ImagePreviewModal } from '@/domains/workflow/components/ImagePreviewModal';
 import { NodeCanvasEditorModal } from '@/domains/workflow/components/NodeCanvasEditorModal';
+import { addIoFiles } from '@/domains/workflow/lib/addIoFiles';
 import { uploadFile } from '@/domains/workflow/lib/api/files';
+import { resolveWorkflowConnections } from '@/domains/workflow/lib/executionGraph';
 import {
   createIoImageFileEntry,
   imageFileNameFromUrl,
   saveUploadedIoFile,
   uploadIoImageFileEntry,
 } from '@/domains/workflow/lib/ioImageFiles';
+import {
+  buildIoFilePatch,
+  classifyIoValue,
+  findIoFile,
+  type IoFileReference,
+  readIoNodeFiles,
+} from '@/domains/workflow/lib/ioNodeFiles';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
+import { isNodeLockedWithAncestors } from '@/domains/workflow/lib/store/editorShared';
 import {
   type AiInputSlot,
   expandAiInputSlots,
@@ -28,17 +30,15 @@ import {
 } from '@/domains/workflow/lib/store/helpers';
 import type { ParamDef } from '@/domains/workflow/lib/types';
 import {
-  type IoFileReference,
-  buildIoFilePatch,
-  classifyIoValue,
-  findIoFile,
-  readIoNodeFiles,
-} from '@/domains/workflow/lib/ioNodeFiles';
-import { endIoImageDrag, getIoImageDrag, startIoImageDrag } from '../ioImageDrag';
-import { Stack, X } from '@phosphor-icons/react';
-import type { CSSProperties } from 'react';
-import { useMemo, useRef, useState } from 'react';
+  NodeContentFrame,
+  NodeContentSurface,
+  NodeEmptyState,
+  NodeImagePreview,
+  NodeMediaPreview,
+  NodeTextPreview,
+} from '../../WorkflowContentPrimitives';
 import { fileRawStore } from '../fileRawStore';
+import { endIoImageDrag, getIoImageDrag, startIoImageDrag } from '../ioImageDrag';
 import '../../node-v2.css';
 
 interface IoContentProps {
@@ -194,22 +194,25 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
   const ownItems = sourceFiles.flatMap((file) => {
     if (Array.isArray(file.content)) {
       return flattenNestedOutput(file.content).map((value, index) => ({
-        key: `legacy-${file.index}-${index}`, value, type: classifyIoValue(value),
+        key: `legacy-${file.index}-${index}`,
+        value,
+        type: classifyIoValue(value),
       }));
     }
     if (!file.src.trim()) return [];
-    return [{
-      key: file.id === undefined ? `file-${file.index}` : `file-${file.id}-${file.index}`,
-      type: file.kind,
-      value: file.src,
-      file,
-    }];
+    return [
+      {
+        key: file.id === undefined ? `file-${file.index}` : `file-${file.id}-${file.index}`,
+        type: file.kind,
+        value: file.src,
+        file,
+      },
+    ];
   });
   const ownText = data.text ? String(data.text) : '';
-  const items: { key: string; value: string; type: string; file?: IoFileReference }[] =
-    upstreamItems?.length
-      ? upstreamItems.map((item) => ({ ...item, key: item.slotId }))
-      : [...(ownText.trim() ? [{ key: 'text', value: ownText, type: classifyIoValue(ownText) }] : []), ...ownItems];
+  const items: { key: string; value: string; type: string; file?: IoFileReference }[] = upstreamItems?.length
+    ? upstreamItems.map((item) => ({ ...item, key: item.slotId }))
+    : [...(ownText.trim() ? [{ key: 'text', value: ownText, type: classifyIoValue(ownText) }] : []), ...ownItems];
   const hasContent = items.length > 0;
   const images = items.filter((item) => item.type === 'image');
   const textItems = items.filter((item) => item.type === 'text').map((item) => item.value);
@@ -243,14 +246,20 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
     }
 
     const files = readIoNodeFiles(node.data);
-    store.updateNodeData(nodeId, buildIoFilePatch([...files, {
-      index: files.length,
-      id: entry.fileId,
-      kind: 'image',
-      name: uploaded.fileName || entry.fileName,
-      content: uploaded.url,
-      src: uploaded.url,
-    }]));
+    store.updateNodeData(
+      nodeId,
+      buildIoFilePatch([
+        ...files,
+        {
+          index: files.length,
+          id: entry.fileId,
+          kind: 'image',
+          name: uploaded.fileName || entry.fileName,
+          content: uploaded.url,
+          src: uploaded.url,
+        },
+      ]),
+    );
   };
 
   return (
@@ -261,9 +270,10 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
       onDragOver={(event) => {
         const drag = getIoImageDrag(event.dataTransfer);
         if (!canEditSourceImages || !drag || drag.documentId !== useWorkflowStore.getState().activeDocumentId) return;
-        const index = event.target instanceof Element
-          ? event.target.closest<HTMLElement>('[data-io-file-index]')?.dataset.ioFileIndex
-          : undefined;
+        const index =
+          event.target instanceof Element
+            ? event.target.closest<HTMLElement>('[data-io-file-index]')?.dataset.ioFileIndex
+            : undefined;
         setDropTarget(index !== undefined ? Number(index) : drag.nodeId !== nodeId ? 'append' : null);
       }}
       onDragLeave={(event) => {
@@ -323,6 +333,7 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
                 const canMove = Boolean(canEditSourceImages && image.file);
                 const canDrag = canMove || Boolean(editable && upstreamItems?.length);
                 return (
+                  // biome-ignore lint/a11y/noStaticElementInteractions: Thumbnails are a pointer drag-and-reorder surface; editing controls remain buttons.
                   <div
                     key={image.key}
                     className="workflow-io-thumbnail nodrag nopan"
@@ -334,9 +345,12 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
                       if (!nodeId || !canDrag) return;
                       event.stopPropagation();
                       const origin = { documentId: useWorkflowStore.getState().activeDocumentId, nodeId };
-                      startIoImageDrag(event.dataTransfer, canMove && image.file
-                        ? { ...origin, type: 'own', file: image.file }
-                        : { ...origin, type: 'upstream', src: image.value });
+                      startIoImageDrag(
+                        event.dataTransfer,
+                        canMove && image.file
+                          ? { ...origin, type: 'own', file: image.file }
+                          : { ...origin, type: 'upstream', src: image.value },
+                      );
                       setDraggedImageKey(image.key);
                     }}
                     onDragEnd={resetImageDrag}
@@ -409,7 +423,9 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
                 const files = readIoNodeFiles(node?.data ?? {});
                 const previous = item.file ? findIoFile(files, item.file) : undefined;
                 if (
-                  !node || activeDocumentId !== store.activeDocumentId || (item.file && !previous) ||
+                  !node ||
+                  activeDocumentId !== store.activeDocumentId ||
+                  (item.file && !previous) ||
                   isNodeLockedWithAncestors(nodeId, store.nodes) ||
                   resolveWorkflowConnections(store.nodes, store.edges).some((edge) => edge.target === nodeId)
                 ) {
@@ -426,7 +442,7 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
                   src,
                 };
                 const nextFiles = previous
-                  ? files.map((file) => file === previous ? savedImage : file)
+                  ? files.map((file) => (file === previous ? savedImage : file))
                   : [...files, savedImage];
                 store.updateNodeData(nodeId, buildIoFilePatch(nextFiles));
                 uploadIoImageFileEntry(entry, (uploadedUrl, resultFileName) => {

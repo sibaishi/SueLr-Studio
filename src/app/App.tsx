@@ -1,19 +1,20 @@
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { ErrorBoundary } from '@/app/bootstrap/ErrorBoundary';
 import type { ModelOption } from '@/domains/workflow/lib/projectModels';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import { useStudioSettingsState } from '@/features/settings';
+import { SettingsModal } from '@/features/settings/components/SettingsModal';
 import { ResolvedThemeContext } from '@/providers/ThemeContext';
 import { ToastProvider } from '@/providers/ToastContext';
 import { getModelDisplayName, getModelGroupName } from '@/shared/providers/model-routing';
-import { SplashScreen } from './bootstrap/SplashScreen';
 import { ErrorPanel } from '@/ui/FeedbackPrimitives';
-import { SettingsModal } from '@/features/settings/components/SettingsModal';
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { SplashScreen } from './bootstrap/SplashScreen';
 import { useAppBootstrap } from './bootstrap/useAppBootstrap';
 import { useThemeState } from './theme/useThemeState';
 import '@/domains/workflow/index.css';
 
 import WorkflowPage from '@/domains/workflow/App';
+
 const SettingsPanel = lazy(() =>
   import('@/features/settings/components/SettingsPanel').then((module) => ({ default: module.SettingsPanel })),
 );
@@ -180,7 +181,6 @@ export default function App() {
                 </ErrorBoundary>
               </SettingsModal>
             )}
-
           </div>
         )}
       </ToastProvider>

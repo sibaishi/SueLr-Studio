@@ -1,3 +1,4 @@
+import type { Edge, Node } from '@xyflow/react';
 import { DEFAULT_WORKFLOW_NAME } from '@/domains/workflow/lib/constants';
 import { gid } from '@/domains/workflow/lib/store/helpers';
 import { createClearedRuntimePatch } from '@/domains/workflow/lib/store/runtimeState';
@@ -8,7 +9,6 @@ import type {
   WorkflowStoreGet,
   WorkflowStoreSet,
 } from '@/domains/workflow/lib/store/types';
-import type { Edge, Node } from '@xyflow/react';
 
 export function createWorkflowDocumentSnapshot(
   state: WorkflowState,

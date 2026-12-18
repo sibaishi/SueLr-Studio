@@ -1,15 +1,15 @@
-import { useState } from 'react';
 import {
   CaretRight,
   ChatCircle,
   Check,
   Image,
   MagnifyingGlass,
-  SpeakerHigh,
   Sparkle,
+  SpeakerHigh,
   Stack,
   VideoCamera,
 } from '@phosphor-icons/react';
+import { useState } from 'react';
 import { MenuGroup, MenuItem, SearchInput } from '@/ui/MenuPrimitives';
 
 const MODEL_CATEGORY_ICONS = {

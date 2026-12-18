@@ -1,9 +1,9 @@
-import { DEFAULT_IMAGE_TIMEOUT_MS } from '@/shared/workflow/image-timeouts';
+import type { Dispatch, SetStateAction } from 'react';
+import { useCallback, useMemo } from 'react';
 import { normalizeProjectModels } from '@/domains/workflow/lib/projectModels';
 import { DEFAULT_PROVIDER_CONFIG } from '@/shared/providers';
 import type { ApiConfig, ModelInfo, ProjectModel, ProviderConfig } from '@/shared/types';
-import type { Dispatch, SetStateAction } from 'react';
-import { useCallback, useMemo } from 'react';
+import { DEFAULT_IMAGE_TIMEOUT_MS } from '@/shared/workflow/image-timeouts';
 import { testSettingsConnection } from './api';
 
 type SettingsPanelControllerParams = {
@@ -45,7 +45,10 @@ export function useSettingsPanelController({
       videoEndpoint: activeConfig?.providerConfig?.videoEndpoint ?? DEFAULT_PROVIDER_CONFIG.videoEndpoint,
       imageEndpoint: activeConfig?.providerConfig?.imageEndpoint ?? DEFAULT_PROVIDER_CONFIG.imageEndpoint,
       imageEditEndpoint: activeConfig?.providerConfig?.imageEditEndpoint ?? DEFAULT_PROVIDER_CONFIG.imageEditEndpoint,
-      imageTimeoutMs: activeConfig?.providerConfig?.imageTimeoutMs ?? DEFAULT_PROVIDER_CONFIG.imageTimeoutMs ?? DEFAULT_IMAGE_TIMEOUT_MS,
+      imageTimeoutMs:
+        activeConfig?.providerConfig?.imageTimeoutMs ??
+        DEFAULT_PROVIDER_CONFIG.imageTimeoutMs ??
+        DEFAULT_IMAGE_TIMEOUT_MS,
       chatEndpoint: activeConfig?.providerConfig?.chatEndpoint ?? DEFAULT_PROVIDER_CONFIG.chatEndpoint,
       modelsEndpoint:
         activeConfig?.providerConfig?.modelsEndpoint ?? DEFAULT_PROVIDER_CONFIG.modelsEndpoint ?? '/v1/models',
@@ -137,7 +140,10 @@ export function useSettingsPanelController({
   const setProviderImageTimeoutMs = useCallback(
     (value: string) => {
       updateProviderConfig({
-        imageTimeoutMs: Math.max(1000, Number(value) || DEFAULT_PROVIDER_CONFIG.imageTimeoutMs || DEFAULT_IMAGE_TIMEOUT_MS),
+        imageTimeoutMs: Math.max(
+          1000,
+          Number(value) || DEFAULT_PROVIDER_CONFIG.imageTimeoutMs || DEFAULT_IMAGE_TIMEOUT_MS,
+        ),
       });
     },
     [updateProviderConfig],

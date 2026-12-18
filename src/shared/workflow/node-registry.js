@@ -15,11 +15,7 @@ import {
 } from './node-registry-helpers.js';
 
 /** @type {NodeTypeDef[]} */
-export const WORKFLOW_NODE_REGISTRY = [
-  ...GROUP_NODES,
-  ...INPUT_NODES,
-  ...AI_NODES,
-];
+export const WORKFLOW_NODE_REGISTRY = [...GROUP_NODES, ...INPUT_NODES, ...AI_NODES];
 
 /** @type {Map<string, NodeTypeDef>} */
 const NODE_REGISTRY_BY_TYPE = createNodeRegistryIndex(WORKFLOW_NODE_REGISTRY);

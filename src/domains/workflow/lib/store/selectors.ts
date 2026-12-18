@@ -1,5 +1,5 @@
-import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import { useShallow } from 'zustand/react/shallow';
+import { useWorkflowStore } from '@/domains/workflow/lib/store';
 
 export function useWorkflowPageStore() {
   return useWorkflowStore(

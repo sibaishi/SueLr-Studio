@@ -1,5 +1,5 @@
-import { GRID_SIZE, getNodeDefaultSize } from '@/domains/workflow/lib/constants';
 import type { Node } from '@xyflow/react';
+import { GRID_SIZE, getNodeDefaultSize } from '@/domains/workflow/lib/constants';
 
 export const GROUP_SAFE_MARGIN = GRID_SIZE;
 export const GROUP_HEADER_HEIGHT = GRID_SIZE * 2;

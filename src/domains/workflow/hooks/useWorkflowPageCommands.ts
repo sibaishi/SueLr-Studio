@@ -1,12 +1,12 @@
+import type { Edge, Node } from '@xyflow/react';
+import { useCallback, useRef, useState } from 'react';
 import type { WorkflowConfirmRequest } from '@/domains/workflow/components/WorkflowConfirmDialog';
 import { getNodeDefaultSize } from '@/domains/workflow/lib/constants';
 import { downloadBlob, safeArchiveName } from '@/domains/workflow/lib/fileArchive';
-import { exportWorkflowArchive, getWorkflowAssetReferences } from '@/domains/workflow/lib/workflowArchive';
 import { serializeWorkflowExport } from '@/domains/workflow/lib/importExport';
 import type { PersistedWorkflow } from '@/domains/workflow/lib/persistenceTypes';
 import type { NodeTypeDef } from '@/domains/workflow/lib/types';
-import type { Edge, Node } from '@xyflow/react';
-import { useCallback, useRef, useState } from 'react';
+import { exportWorkflowArchive, getWorkflowAssetReferences } from '@/domains/workflow/lib/workflowArchive';
 
 const DISABLED_NEW_NODE_TYPES = new Set<string>();
 
@@ -166,24 +166,27 @@ export function useWorkflowPageCommands({
     if (!exportBusy) setExportRequest(null);
   }, [exportBusy]);
 
-  const downloadExport = useCallback(async (withMedia: boolean) => {
-    if (!exportRequest || exportBusy) return;
-    const { workflow, name, references } = exportRequest;
-    setExportBusy(true);
-    setExportError('');
-    try {
-      if (withMedia) {
-        await exportWorkflowArchive(workflow, name, references);
-      } else {
-        downloadBlob(new Blob([serializeWorkflowExport(workflow)], { type: 'application/json' }), `${name}.json`);
+  const downloadExport = useCallback(
+    async (withMedia: boolean) => {
+      if (!exportRequest || exportBusy) return;
+      const { workflow, name, references } = exportRequest;
+      setExportBusy(true);
+      setExportError('');
+      try {
+        if (withMedia) {
+          await exportWorkflowArchive(workflow, name, references);
+        } else {
+          downloadBlob(new Blob([serializeWorkflowExport(workflow)], { type: 'application/json' }), `${name}.json`);
+        }
+        setExportRequest(null);
+      } catch (error) {
+        setExportError(error instanceof Error ? error.message : '导出没有完成，请稍后重试。');
+      } finally {
+        setExportBusy(false);
       }
-      setExportRequest(null);
-    } catch (error) {
-      setExportError(error instanceof Error ? error.message : '导出没有完成，请稍后重试。');
-    } finally {
-      setExportBusy(false);
-    }
-  }, [exportBusy, exportRequest]);
+    },
+    [exportBusy, exportRequest],
+  );
 
   return {
     handleAddNode,

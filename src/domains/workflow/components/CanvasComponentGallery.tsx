@@ -1,25 +1,29 @@
+import {
+  addEdge,
+  type Edge,
+  ReactFlow,
+  ReactFlowProvider,
+  useEdgesState,
+  useNodesState,
+  useReactFlow,
+} from '@xyflow/react';
+import { type MouseEvent as ReactMouseEvent, useEffect, useRef, useState } from 'react';
 import type { WorkflowListItem } from '@/domains/workflow/lib/api/workflows';
 import { NODE_REGISTRY } from '@/domains/workflow/lib/constants';
 import { getCollapsedGroupNodeSize } from '@/domains/workflow/lib/groupLayout';
 import { SettingsGallery } from '@/features/settings/components/SettingsGallery';
 import { ResolvedThemeContext } from '@/providers/ThemeContext';
 import { ToastProvider } from '@/providers/ToastContext';
-import {
-  type Edge,
-  ReactFlow,
-  ReactFlowProvider,
-  addEdge,
-  useEdgesState,
-  useNodesState,
-  useReactFlow,
-} from '@xyflow/react';
-import { type MouseEvent as ReactMouseEvent, useEffect, useRef, useState } from 'react';
 import { AssetLibraryView } from './AssetLibraryModal';
 import { CanvasGalleryInspector, CanvasGalleryTools } from './CanvasGalleryInspector';
 import CanvasNavigation from './CanvasNavigation';
 import FloatingToolbar from './FloatingToolbar';
+import { BATCH_OUTPUT_ID, batchOutputNode, planBatchConnection } from './flowBatchConnection';
+import { CanvasContextMenu, CanvasNodeCatalog, ContextMenuButton } from './flowCanvasCatalog';
+import { getContextMenuLayout, isPaneBackgroundTarget } from './flowCanvasUiHelpers';
 import { GridDots } from './GridDots';
 import { GridGlow } from './GridGlow';
+import { createGalleryAssetSource } from './galleryAssetSource';
 import { ImagePreviewModal } from './ImagePreviewModal';
 import { SelectionOutputNode } from './SelectionOutputNode';
 import StatusBar from './StatusBar';
@@ -42,10 +46,6 @@ import {
 } from './WorkflowGallerySidePanels';
 import WorkflowImportReportModal from './WorkflowImportReportModal';
 import WorkflowLibraryModal from './WorkflowLibraryModal';
-import { BATCH_OUTPUT_ID, batchOutputNode, planBatchConnection } from './flowBatchConnection';
-import { CanvasContextMenu, CanvasNodeCatalog, ContextMenuButton } from './flowCanvasCatalog';
-import { getContextMenuLayout, isPaneBackgroundTarget } from './flowCanvasUiHelpers';
-import { createGalleryAssetSource } from './galleryAssetSource';
 import '../index.css';
 
 const galleryCatalog = NODE_REGISTRY.filter((node) => node.type === 'ai' || node.type === 'io');
@@ -237,6 +237,7 @@ function VirtualCanvas({
   return (
     <GalleryActions.Provider value={{ notify: setMessage, preview: setPreview, collapse, duplicate }}>
       <div className="canvas-gallery-workspace" data-side-panel={sidePanel !== null || undefined}>
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: Dev-only component gallery stage mirrors the canvas pointer surface. */}
         <div
           className="canvas-gallery-stage"
           ref={stageRef}
@@ -669,7 +670,7 @@ function VirtualCanvas({
               return '演示：已复用参数';
             },
             onBackfillReferences: (record) => {
-              record.references.forEach((reference, index) =>
+              record.references.forEach((reference, index) => {
                 addGalleryNode(
                   { x: 48 + index * 312, y: 480 },
                   {
@@ -680,8 +681,8 @@ function VirtualCanvas({
                     text: '',
                     status: 'idle',
                   },
-                ),
-              );
+                );
+              });
               return `演示：已回填 ${record.references.length} 份参考`;
             },
           }}

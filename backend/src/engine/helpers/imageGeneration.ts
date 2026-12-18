@@ -5,14 +5,14 @@ import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { DEFAULT_IMAGE_TIMEOUT_MS } from '../../../../src/shared/workflow/image-timeouts.ts';
 import { ValidationError } from '../../app/errors/index.ts';
+import { createImageTimeout } from '../../platform/http/image-timeout.ts';
+import { fetchRemoteDownload, readDownloadBuffer } from '../../platform/http/remote-download.ts';
 import { getProviderAdapter } from '../../platform/providers/index.ts';
 import {
   type ConcurrentSettledResult,
   mapConcurrentSettled,
   normalizeConcurrencyConfig,
 } from '../../platform/runtime/concurrency.ts';
-import { createImageTimeout } from '../../platform/http/image-timeout.ts';
-import { fetchRemoteDownload, readDownloadBuffer } from '../../platform/http/remote-download.ts';
 import { validateImageBuffer } from '../../platform/security/network-guards.ts';
 import { getScopedStoragePaths } from '../../platform/storage/index.ts';
 import { resolveModelRuntime } from './apiConfig.ts';
@@ -42,8 +42,8 @@ import {
   seedreamRatioFromPixels,
 } from './imageGenSeedream.ts';
 import { extractImagesFromResponse } from './imageGenShared.ts';
-import { findProjectModel, normalizeProjectModels } from './projectModels.ts';
 import type { EndpointCategory, ProjectModel } from './projectModels.ts';
+import { findProjectModel, normalizeProjectModels } from './projectModels.ts';
 
 // biome-ignore lint/suspicious/noExplicitAny: Provider payloads and upstream JSON are intentionally dynamic at this boundary.
 type DynamicValue = any;
@@ -51,7 +51,6 @@ type LooseRecord = Record<string, DynamicValue>;
 type ProgressCallback = ((message: string) => void) | undefined;
 type ImageGenerationRequest = LooseRecord;
 type RuntimeConfig = LooseRecord;
-type ProviderAdapter = LooseRecord;
 type ImagePayload = LooseRecord & {
   image: string[];
   mask: string;
@@ -95,7 +94,6 @@ const ALLOWED_IMAGE_RESOLUTION = new Set(['auto', '512px', '1k', '2k', '4k', '8k
 
 const REMOTE_IMAGE_DOWNLOAD_TIMEOUT_MS = 60_000;
 const REMOTE_IMAGE_MAX_BYTES = 64 * 1024 * 1024;
-const DEFAULT_IMAGE_ENDPOINT = '/v1/images/generations';
 function cleanText(value: DynamicValue): string {
   return String(value || '').trim();
 }
@@ -475,14 +473,6 @@ function describeFetchError(error: DynamicValue): string {
   return `${message}${causeMessage}${codeMessage}`;
 }
 
-function stringifyForLog(value: DynamicValue): string {
-  try {
-    return JSON.stringify(value);
-  } catch {
-    return String(value);
-  }
-}
-
 function writeGeneratedImageFile(fileName: string, buffer: Buffer, runtimeConfig: RuntimeConfig): string {
   const filePath = path.join(getScopedStoragePaths(runtimeConfig.scope).generatedDir, fileName);
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -750,7 +740,6 @@ export async function generateImages(
                 headers: {},
                 body: form,
               });
-              // biome-ignore lint/performance/noDelete: Multipart requests must omit Content-Type so fetch adds the boundary.
               delete (requestConfig.options.headers as Record<string, string | undefined>)['Content-Type'];
               return callDalleImageEditApiWithAdapter(requestConfig, requestBody, timeoutMs, sendProgress, abortSignal);
             };
@@ -760,8 +749,6 @@ export async function generateImages(
             );
           })()
         : await (async () => {
-            const endpoint = imageEndpoint;
-
             if (usesGeminiGenerateContent) {
               const buildRequestBody = () => ({
                 contents: [
@@ -1055,4 +1042,4 @@ export async function generateImages(
   };
 }
 
-export { SIZE_BY_RATIO, getSizeFromRatio };
+export { getSizeFromRatio, SIZE_BY_RATIO };

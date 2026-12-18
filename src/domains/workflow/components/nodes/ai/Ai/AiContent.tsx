@@ -1,18 +1,17 @@
-import {
-  NodeContentSurface,
-  NodeContentFrame,
-  NodeEmptyState,
-  NodeTextPreview,
-  NodeImagePreview,
-  NodeMediaPreview,
-} from '../../WorkflowContentPrimitives';
+import { FilmSlate, Image, Palette, Robot, SpeakerHigh } from '@phosphor-icons/react';
+import type { CSSProperties } from 'react';
+import { useState } from 'react';
 import { ImagePreviewModal } from '@/domains/workflow/components/ImagePreviewModal';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import type { ParamDef } from '@/domains/workflow/lib/types';
-import { FilmSlate, Image, Palette, Robot, SpeakerHigh } from '@phosphor-icons/react';
-import type { CSSProperties } from 'react';
-
-import { useState } from 'react';
+import {
+  NodeContentFrame,
+  NodeContentSurface,
+  NodeEmptyState,
+  NodeImagePreview,
+  NodeMediaPreview,
+  NodeTextPreview,
+} from '../../WorkflowContentPrimitives';
 import '../../node-v2.css';
 
 interface AiContentProps {

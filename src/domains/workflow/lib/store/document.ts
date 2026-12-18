@@ -1,4 +1,3 @@
-import { omitRetiredWorkflowNodes } from '@/shared/workflow/retired-nodes.js';
 import * as api from '@/domains/workflow/lib/api/workflows';
 import { DEFAULT_WORKFLOW_NAME } from '@/domains/workflow/lib/constants';
 import { migrateGroupPortConnections } from '@/domains/workflow/lib/executionGraph';
@@ -20,6 +19,7 @@ import type {
   WorkflowStoreSet,
 } from '@/domains/workflow/lib/store/types';
 import type { Workflow } from '@/domains/workflow/lib/types';
+import { omitRetiredWorkflowNodes } from '@/shared/workflow/retired-nodes.js';
 
 type WorkflowStoreDocumentActions = Pick<
   WorkflowState,

@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { STORAGE_PATHS, ensureJsonFile, readJsonFile, writeJsonFile } from '../../platform/storage/index.ts';
+import { ensureJsonFile, readJsonFile, STORAGE_PATHS, writeJsonFile } from '../../platform/storage/index.ts';
 import type { DynamicValue } from '../types.ts';
 import type { UploadMetadataStore, UploadRecord } from './types.ts';
 

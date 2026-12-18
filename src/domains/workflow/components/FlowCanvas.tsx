@@ -1,21 +1,4 @@
 import {
-  GRID_SIZE,
-  NODE_REGISTRY,
-  PORT_COMPATIBILITY,
-  getExpandedNodeOutputs,
-  getNodeDef,
-} from '@/domains/workflow/lib/constants';
-import {
-  constrainChildNodeToGroupContent,
-  enforceGroupLayout,
-  pushRootNodeOutsideGroupAreas,
-} from '@/domains/workflow/lib/groupLayout';
-import { useWorkflowStore } from '@/domains/workflow/lib/store';
-import { isNodeLockedWithAncestors } from '@/domains/workflow/lib/store/editorShared';
-import { useWorkflowCanvasStore } from '@/domains/workflow/lib/store/selectors';
-import { AnimatedSvgEdge } from '@/shared/ui/AnimatedSvgEdge';
-import { AnimatedSvgSmoothStepEdge } from '@/shared/ui/AnimatedSvgSmoothStepEdge';
-import {
   ConnectionLineType,
   ConnectionMode,
   type EdgeChange,
@@ -28,9 +11,24 @@ import {
   useReactFlow,
 } from '@xyflow/react';
 import { type MouseEvent as ReactMouseEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  GRID_SIZE,
+  getExpandedNodeOutputs,
+  getNodeDef,
+  NODE_REGISTRY,
+  PORT_COMPATIBILITY,
+} from '@/domains/workflow/lib/constants';
+import {
+  constrainChildNodeToGroupContent,
+  enforceGroupLayout,
+  pushRootNodeOutsideGroupAreas,
+} from '@/domains/workflow/lib/groupLayout';
+import { useWorkflowStore } from '@/domains/workflow/lib/store';
+import { isNodeLockedWithAncestors } from '@/domains/workflow/lib/store/editorShared';
+import { useWorkflowCanvasStore } from '@/domains/workflow/lib/store/selectors';
+import { AnimatedSvgEdge } from '@/shared/ui/AnimatedSvgEdge';
+import { AnimatedSvgSmoothStepEdge } from '@/shared/ui/AnimatedSvgSmoothStepEdge';
 import CanvasNavigation from './CanvasNavigation';
-import { GridDots } from './GridDots';
-import { GridGlow } from './GridGlow';
 import { BATCH_OUTPUT_ID, batchOutputNode, planBatchConnection } from './flowBatchConnection';
 import { CanvasContextMenu, CanvasNodeCatalog, ContextMenuButton } from './flowCanvasCatalog';
 import { snapNodeBox } from './flowCanvasClipboard';
@@ -45,11 +43,13 @@ import { buildFlowCanvasRenderModel } from './flowCanvasRenderModel';
 import { isEditableElement } from './flowCanvasText';
 import type { EdgeInsertionCandidate } from './flowCanvasTypes';
 import {
-  DEFAULT_WORKFLOW_EDGE_STYLE,
   buildEdgeInsertionPreviewEdges,
+  DEFAULT_WORKFLOW_EDGE_STYLE,
   findEdgeInsertionCandidate,
   getEdgeDataTypeColor,
 } from './flowCanvasUiHelpers';
+import { GridDots } from './GridDots';
+import { GridGlow } from './GridGlow';
 import { isWorkflowModalOpen } from './workflowModalIsolation';
 import './nodes/nodeAnimations.css';
 
@@ -689,6 +689,7 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
   }, []);
 
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: React Flow 画布表面承载指针与手势交互，不适用静态语义。
     <div
       ref={containerRef}
       className="relative h-full w-full"

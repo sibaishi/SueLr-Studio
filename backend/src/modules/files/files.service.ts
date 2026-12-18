@@ -1,4 +1,3 @@
-// @ts-expect-error Multer does not ship local type declarations in this backend package yet.
 import multer from 'multer';
 import { createLogger } from '../../platform/logging/logger.ts';
 import { deleteUploadThumbnail } from '../../platform/media/image-thumbnails.ts';

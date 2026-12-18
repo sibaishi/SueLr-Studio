@@ -29,8 +29,10 @@ export async function readSkillPreview(file: File): Promise<PreviewSkill> {
   const entries = unzipSync(new Uint8Array(await file.arrayBuffer()), {
     filter: ({ name, originalSize }) => {
       if (name.endsWith('/')) return false;
-      if (!safePath(name) || ++count > 48 || (total += originalSize) > maxBytes)
-        throw new Error('技能包路径无效或文件过多。');
+      if (!safePath(name)) throw new Error('技能包路径无效或文件过多。');
+      count += 1;
+      total += originalSize;
+      if (count > 48 || total > maxBytes) throw new Error('技能包路径无效或文件过多。');
       return true;
     },
   });

@@ -15,8 +15,9 @@ export function omitRetiredWorkflowNodes(workflow) {
 
   const retiredIds = new Set(retired.map((node) => node.id).filter((id) => typeof id === 'string'));
   const nodes = workflow.nodes.filter((node) => !RETIRED_NODE_TYPES.has(node?.type));
-  const edges = 'edges' in workflow && Array.isArray(workflow.edges)
-    ? workflow.edges.filter((edge) => !retiredIds.has(edge?.source) && !retiredIds.has(edge?.target))
-    : undefined;
+  const edges =
+    'edges' in workflow && Array.isArray(workflow.edges)
+      ? workflow.edges.filter((edge) => !retiredIds.has(edge?.source) && !retiredIds.has(edge?.target))
+      : undefined;
   return { ...workflow, nodes, ...(edges ? { edges } : {}) };
 }

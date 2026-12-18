@@ -66,12 +66,10 @@ export function shapePath(draft: ShapeDraft) {
     case 'ellipse':
       return `M0 ${h / 2}a${w / 2} ${h / 2} 0 1 0 ${w} 0a${w / 2} ${h / 2} 0 1 0 ${-w} 0Z`;
     case 'polygon':
-      return (
-        Array.from({ length: draft.sides }, (_, i) => {
-          const angle = (2 * Math.PI * i) / draft.sides - Math.PI / 2;
-          return `${i ? 'L' : 'M'}${(w * (1 + Math.cos(angle))) / 2} ${(h * (1 + Math.sin(angle))) / 2}`;
-        }).join('') + 'Z'
-      );
+      return `${Array.from({ length: draft.sides }, (_, i) => {
+        const angle = (2 * Math.PI * i) / draft.sides - Math.PI / 2;
+        return `${i ? 'L' : 'M'}${(w * (1 + Math.cos(angle))) / 2} ${(h * (1 + Math.sin(angle))) / 2}`;
+      }).join('')}Z`;
     case 'freehand':
       return draft.points?.map(({ x, y }, i) => `${i ? 'L' : 'M'}${x * w} ${y * h}`).join('') ?? '';
   }

@@ -1,7 +1,7 @@
+import { type ComponentProps, type ReactNode, useLayoutEffect, useRef } from 'react';
 import type { NODE_REGISTRY } from '@/domains/workflow/lib/constants';
 import { GlassSurface } from '@/ui/GlassSurface';
 import { MenuItem } from '@/ui/MenuPrimitives';
-import { type ComponentProps, type ReactNode, useLayoutEffect, useRef } from 'react';
 import { WorkflowNodeIcon } from './nodes/WorkflowNodeIcon';
 
 function CanvasMenuSurface({ className, onDismiss, ...props }: ComponentProps<'div'> & { onDismiss: () => void }) {
@@ -44,7 +44,13 @@ export function CanvasContextMenu({
   label,
   children,
   onDismiss,
-}: { x: number; y: number; label: string; children: ReactNode; onDismiss: () => void }) {
+}: {
+  x: number;
+  y: number;
+  label: string;
+  children: ReactNode;
+  onDismiss: () => void;
+}) {
   return (
     <CanvasMenuSurface
       className="workflow-context-menu--root"
@@ -94,6 +100,7 @@ export function CanvasNodeCatalog({
   const title = connecting ? '连接到新节点' : '新建节点';
 
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: Backdrop layer dismisses the node picker on outside click; the dialog itself has role=dialog.
     <div className="workflow-context-panel-layer" onClick={onDismiss}>
       <CanvasMenuSurface
         className="workflow-context-menu--panel"
@@ -119,13 +126,7 @@ export function CanvasNodeCatalog({
   );
 }
 
-function NodeCatalogButton({
-  nodeDef,
-  onClick,
-}: {
-  nodeDef: (typeof NODE_REGISTRY)[number];
-  onClick: () => void;
-}) {
+function NodeCatalogButton({ nodeDef, onClick }: { nodeDef: (typeof NODE_REGISTRY)[number]; onClick: () => void }) {
   const inputCount = nodeDef.maxInputs ? `${nodeDef.maxInputs}+` : String(nodeDef.inputs.length);
   const outputCount = String(nodeDef.outputs.length);
 

@@ -1,5 +1,5 @@
-import { AnimatedEdgePath, type AnimatedEdgePathData } from '@/shared/ui/AnimatedEdgePath';
 import { type Edge, type EdgeProps, getSmoothStepPath } from '@xyflow/react';
+import { AnimatedEdgePath, type AnimatedEdgePathData } from '@/shared/ui/AnimatedEdgePath';
 
 /* ------------------------------------------------------------------ */
 /*  AnimatedSvgSmoothStepEdge — smooth-step edge with moving shapes   */

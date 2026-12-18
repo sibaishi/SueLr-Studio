@@ -1,6 +1,6 @@
+import { z } from 'zod';
 import { normalizeWorkflowNodeType } from '../../../../src/shared/workflow/node-registry.js';
 import { omitRetiredWorkflowNodes } from '../../../../src/shared/workflow/retired-nodes.js';
-import { z } from 'zod';
 import { ValidationError } from '../../app/errors/index.ts';
 import { createPlainObjectSchema, createSafeIdSchema, isPlainObject } from '../../app/http/contract-schemas.ts';
 import { zodValidator } from '../../app/middleware/zod-validator.ts';

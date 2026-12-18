@@ -1,13 +1,7 @@
 export type ProjectModelType = 'chat' | 'image' | 'video' | 'audio' | 'midjourney' | '';
 export type ProjectModelEndpointMode = 'category' | 'custom';
 export type ProjectModelEndpointCategory =
-  | 'chat'
-  | 'image'
-  | 'image-edit'
-  | 'gemini-generate-content'
-  | 'video'
-  | 'audio'
-  | '';
+  'chat' | 'image' | 'image-edit' | 'gemini-generate-content' | 'video' | 'audio' | '';
 
 export type ProjectModel = {
   id: string;

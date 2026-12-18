@@ -1,7 +1,7 @@
-import { getWorkflowAssetReferences, readWorkflowArchive } from '@/domains/workflow/lib/workflowArchive';
+import { type ChangeEvent, useCallback, useRef, useState } from 'react';
 import { parseWorkflowImport } from '@/domains/workflow/lib/importExport';
 import type { WorkflowImportError, WorkflowImportReport } from '@/domains/workflow/lib/persistenceTypes';
-import { type ChangeEvent, useCallback, useRef, useState } from 'react';
+import { getWorkflowAssetReferences, readWorkflowArchive } from '@/domains/workflow/lib/workflowArchive';
 
 type ImportStore = {
   importWorkflowData: (

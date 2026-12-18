@@ -1,6 +1,6 @@
-import { DEFAULT_IMAGE_TIMEOUT_MS } from '@/shared/workflow/image-timeouts';
 import type { ApiConfigPayload } from '@/shared/api/capabilities';
 import type { ContentPart, ModelInfo, ToolCallDef, ToolDefinition } from '@/shared/types';
+import { DEFAULT_IMAGE_TIMEOUT_MS } from '@/shared/workflow/image-timeouts';
 import type { ProviderConfig } from './provider-config';
 
 export type { ProviderConfig } from './provider-config';

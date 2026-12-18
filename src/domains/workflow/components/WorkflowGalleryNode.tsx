@@ -1,7 +1,7 @@
-import { getNodeDef } from '@/domains/workflow/lib/constants';
 import { Robot, Stack } from '@phosphor-icons/react';
 import { type Node, type NodeProps, useReactFlow } from '@xyflow/react';
 import { createContext, useContext } from 'react';
+import { getNodeDef } from '@/domains/workflow/lib/constants';
 import { WorkflowCardPresentation, WorkflowCardToolbar } from './nodes/WorkflowCardPresentation';
 import {
   NodeContentFrame,

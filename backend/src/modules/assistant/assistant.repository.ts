@@ -2,11 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { deleteGeneratedThumbnail, ensureGeneratedThumbnailFromBuffer } from '../../platform/media/image-thumbnails.ts';
 import {
-  STORAGE_PATHS,
   ensureJsonFile,
   ensureStorageDirectories,
   getScopedStoragePaths,
   readJsonFile,
+  STORAGE_PATHS,
   safeResolveWithin,
   writeJsonFile,
 } from '../../platform/storage/index.ts';

@@ -1,6 +1,8 @@
-import { TextComposer } from '@/ui/TextComposer';
 import { DialogCloseButton, DialogHeader } from '@/ui/DialogPrimitives';
+import { TextComposer } from '@/ui/TextComposer';
 import './long-text-editor.css';
+import { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { ModalSurface } from '@/ui/ModalSurface';
 import {
   isolateWorkflowModalKey,
@@ -8,8 +10,6 @@ import {
   useWorkflowModalIsolation,
   workflowModalPointerBoundary,
 } from '../workflowModalIsolation';
-import { useEffect, useRef } from 'react';
-import { createPortal } from 'react-dom';
 
 interface LongTextEditorModalProps {
   title: string;

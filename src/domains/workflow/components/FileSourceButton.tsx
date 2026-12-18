@@ -1,8 +1,8 @@
-import { GlassSurface } from '@/ui/GlassSurface';
-import { MenuGroup, MenuItem } from '@/ui/MenuPrimitives';
 import { FolderOpen, HardDrive } from '@phosphor-icons/react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { GlassSurface } from '@/ui/GlassSurface';
+import { MenuGroup, MenuItem } from '@/ui/MenuPrimitives';
 import type { LibraryAsset } from '../lib/api/assets';
 import AssetLibraryModal from './AssetLibraryModal';
 
@@ -124,6 +124,7 @@ export default function FileSourceButton({
         )}
       {library &&
         createPortal(
+          // biome-ignore lint/a11y/noStaticElementInteractions: Portal boundary only stops event propagation; interactive content lives inside the modal.
           <div
             className="workflow-file-picker-boundary"
             onClick={(event) => event.stopPropagation()}

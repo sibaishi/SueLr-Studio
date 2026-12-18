@@ -43,8 +43,7 @@ export function removeAsset(id: string) {
 }
 
 export type AssetBatchChange =
-  | { action: 'remove' }
-  | { action: 'edit'; patch: Partial<Pick<AssetMetadata, 'category' | 'tags'>> };
+  { action: 'remove' } | { action: 'edit'; patch: Partial<Pick<AssetMetadata, 'category' | 'tags'>> };
 
 export function mutateAssetBatch(ids: string[], change: AssetBatchChange) {
   return workflowApiFetch<{ count: number }>('/assets/batch', {

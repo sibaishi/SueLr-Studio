@@ -1,7 +1,6 @@
-import { applyAgentCanvasPlan } from '@/domains/workflow/lib/agentCanvasPlan';
-import { captureAgentCanvasContext } from '@/domains/workflow/lib/agentCanvasContext';
+import { Cube } from '@phosphor-icons/react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import AgentPanel from '@/domains/agent/AgentPanel';
-import { isWorkflowModalOpen } from './components/workflowModalIsolation';
 import AiStylePanel from '@/domains/workflow/components/AiStylePanel';
 import AssetLibraryModal from '@/domains/workflow/components/AssetLibraryModal';
 import FloatingToolbar from '@/domains/workflow/components/FloatingToolbar';
@@ -10,20 +9,23 @@ import IoStylePanel from '@/domains/workflow/components/IoStylePanel';
 import ResultsPanel from '@/domains/workflow/components/ResultsPanel';
 import StatusBar from '@/domains/workflow/components/StatusBar';
 import Toolbar from '@/domains/workflow/components/Toolbar';
-import { WorkflowConfirmProvider, useWorkflowConfirm } from '@/domains/workflow/components/WorkflowConfirmDialog';
+import { useWorkflowConfirm, WorkflowConfirmProvider } from '@/domains/workflow/components/WorkflowConfirmDialog';
 import WorkflowExportModal from '@/domains/workflow/components/WorkflowExportModal';
-import WorkflowImportReportModal, { WorkflowIssueDialog } from '@/domains/workflow/components/WorkflowImportReportModal';
+import WorkflowImportReportModal, {
+  WorkflowIssueDialog,
+} from '@/domains/workflow/components/WorkflowImportReportModal';
 import WorkflowLibraryModal from '@/domains/workflow/components/WorkflowLibraryModal';
 import { useWorkflowHistory } from '@/domains/workflow/hooks/useWorkflowHistory';
 import { useWorkflowImport } from '@/domains/workflow/hooks/useWorkflowImport';
 import { useWorkflowPageCommands } from '@/domains/workflow/hooks/useWorkflowPageCommands';
+import { captureAgentCanvasContext } from '@/domains/workflow/lib/agentCanvasContext';
+import { applyAgentCanvasPlan } from '@/domains/workflow/lib/agentCanvasPlan';
 import { deleteWorkflow, duplicateWorkflow, fetchWorkflow, updateWorkflow } from '@/domains/workflow/lib/api';
 import { resolveWorkflowShortcutAction } from '@/domains/workflow/lib/hotkeys';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import { useWorkflowPageStore } from '@/domains/workflow/lib/store/selectors';
 import type { ThemeMode } from '@/shared/types';
-import { Cube } from '@phosphor-icons/react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { isWorkflowModalOpen } from './components/workflowModalIsolation';
 
 interface WorkflowPageProps {
   onOpenStudioSettings?: (module?: 'connection' | 'models') => void;
@@ -432,12 +434,7 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
           onAutoArrange={store.autoArrangeWorkflow}
         />
 
-        {visiblePanel === 'results' && (
-          <ResultsPanel
-            motionState={panelMotion}
-            onOpenSettings={onOpenStudioSettings}
-          />
-        )}
+        {visiblePanel === 'results' && <ResultsPanel motionState={panelMotion} onOpenSettings={onOpenStudioSettings} />}
 
         <AgentPanel
           captureCanvas={captureAgentCanvasContext}

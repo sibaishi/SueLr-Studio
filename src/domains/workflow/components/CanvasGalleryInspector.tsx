@@ -1,7 +1,7 @@
+import { ArrowCounterClockwise, Moon, SlidersHorizontal, Sun, X } from '@phosphor-icons/react';
 import { ActionButton, IconButton } from '@/ui/CanvasPrimitives';
 import { Checkbox, Select, TextInput } from '@/ui/FormPrimitives';
 import { GlassSurface } from '@/ui/GlassSurface';
-import { ArrowCounterClockwise, Moon, SlidersHorizontal, Sun, X } from '@phosphor-icons/react';
 import type { GalleryContent, GalleryData, GalleryNode } from './WorkflowGalleryNode';
 import type { GalleryPanelScenario, GallerySidePanel } from './WorkflowGallerySidePanels';
 

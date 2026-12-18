@@ -1,4 +1,3 @@
-// @ts-expect-error Express does not ship local type declarations in this backend package yet.
 import { Router } from 'express';
 import { z } from 'zod';
 import { ProviderError, ValidationError } from '../../app/errors/index.ts';

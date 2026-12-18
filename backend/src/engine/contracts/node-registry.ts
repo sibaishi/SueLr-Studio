@@ -1,11 +1,11 @@
 import {
-  WORKFLOW_NODE_REGISTRY as NODE_CONTRACTS,
   getNodeDataDefaults,
   getNodeTypeLabel,
   getRegisteredNodeTypes,
   getRequiredInputs,
   getNodeDef as getSharedNodeDef,
   isExecutableNodeType,
+  WORKFLOW_NODE_REGISTRY as NODE_CONTRACTS,
   supportsDisabledPassthrough,
 } from '../../../../src/shared/workflow/node-registry.js';
 import type { NodeTypeDef } from '../../../../src/shared/workflow/types.ts';

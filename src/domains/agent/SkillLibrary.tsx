@@ -1,11 +1,11 @@
-import { Button, FieldLabel, TextInput, ToggleSwitch } from '@/ui/FormPrimitives';
-import { TextComposer } from '@/ui/TextComposer';
 import { ArrowLeft, CaretRight, MagnifyingGlass } from '@phosphor-icons/react';
-import { downloadArchive } from '@/domains/workflow/lib/fileArchive';
-import { SearchInput } from '@/ui/MenuPrimitives';
-import { builtinSkills } from './builtinSkills';
 import { useId, useState } from 'react';
-import { skillArchive, skillSlug, type PreviewSkill } from './skillPreview';
+import { downloadArchive } from '@/domains/workflow/lib/fileArchive';
+import { Button, FieldLabel, TextInput, ToggleSwitch } from '@/ui/FormPrimitives';
+import { SearchInput } from '@/ui/MenuPrimitives';
+import { TextComposer } from '@/ui/TextComposer';
+import { builtinSkills } from './builtinSkills';
+import { type PreviewSkill, skillArchive, skillSlug } from './skillPreview';
 
 export default function SkillLibrary({
   skills,
@@ -79,11 +79,17 @@ export default function SkillLibrary({
           </div>
           {!draft && (
             <>
+              {/* biome-ignore lint/a11y/noNoninteractiveTabindex: 可滚动文本预览需要键盘焦点。 */}
               <pre tabIndex={0}>{skill.instructions || skill.description}</pre>
               {skill.files?.map((file) => (
                 <details key={file.path}>
                   <summary>{file.path}</summary>
-                  {file.text !== undefined ? <pre tabIndex={0}>{file.text}</pre> : <p>二进制附件，随技能包导出。</p>}
+                  {file.text !== undefined ? (
+                    // biome-ignore lint/a11y/noNoninteractiveTabindex: 可滚动文本预览需要键盘焦点。
+                    <pre tabIndex={0}>{file.text}</pre>
+                  ) : (
+                    <p>二进制附件，随技能包导出。</p>
+                  )}
                 </details>
               ))}
             </>

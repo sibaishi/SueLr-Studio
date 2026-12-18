@@ -1,7 +1,7 @@
-import type { WorkflowListItem } from '@/domains/workflow/lib/api';
-import { GlassBackdrop, GlassSurface } from '@/ui/GlassSurface';
 import { ShareNetwork } from '@phosphor-icons/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { WorkflowListItem } from '@/domains/workflow/lib/api';
+import { GlassBackdrop, GlassSurface } from '@/ui/GlassSurface';
 import CanvasRunControls from './CanvasRunControls';
 
 interface ToolbarProps {

@@ -1,6 +1,6 @@
-import { GlassBackdrop } from '@/ui/GlassSurface';
 import { Controls, MiniMap, Panel } from '@xyflow/react';
 import type { ComponentProps } from 'react';
+import { GlassBackdrop } from '@/ui/GlassSurface';
 
 interface CanvasNavigationProps {
   nodeColor?: ComponentProps<typeof MiniMap>['nodeColor'];

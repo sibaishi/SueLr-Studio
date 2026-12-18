@@ -1,7 +1,7 @@
 import { openAsBlob } from 'node:fs';
 import { unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-// @ts-expect-error Multer does not ship local type declarations in this backend package yet.
+import type { NextFunction, Request, Response } from 'express';
 import multer from 'multer';
 import sharp from 'sharp';
 import { z } from 'zod';
@@ -10,21 +10,21 @@ import { successEnvelope } from '../../app/http/envelope.ts';
 import { createRequestAbortSignal } from '../../app/http/request-abort.ts';
 import { zodValidator } from '../../app/middleware/zod-validator.ts';
 import { persistImageBuffer } from '../../engine/helpers/downloadRemoteImageFile.ts';
-import { requestImageApi } from '../../engine/helpers/imageGenShared.ts';
-import { findProjectModel } from '../../engine/helpers/projectModels.ts';
 import {
   buildSeedreamBody,
   buildSeedreamRequest,
   maxImageBytes,
   maxImageCount,
   seedreamModel as modelId,
-  seedreamPrompt,
   seedreamRatio as ratio,
+  seedreamPrompt,
   seedreamRatioFromPixels,
   seedreamSize,
 } from '../../engine/helpers/imageGenSeedream.ts';
+import { requestImageApi } from '../../engine/helpers/imageGenShared.ts';
+import { findProjectModel } from '../../engine/helpers/projectModels.ts';
 import { settingsService } from '../settings/settings.service.ts';
-import type { NextFunctionLike, RequestLike, ResponseLike } from '../types.ts';
+import type { RequestLike, ResponseLike } from '../types.ts';
 
 const inputSchema = z
   .strictObject({
@@ -71,22 +71,23 @@ const upload = multer({
   },
 }).any();
 
-function readUpload(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
+function readUpload(req: Request, res: Response, next: NextFunction) {
   if (!req.is('multipart/form-data')) {
     next();
     return;
   }
-  upload(req, res, (error?: { code?: string; message?: string }) => {
+  upload(req, res, (error?: unknown) => {
     if (!error) {
       next();
       return;
     }
+    const detail = typeof error === 'object' ? (error as { code?: string; message?: string }) : {};
     const message =
-      error.code === 'LIMIT_FILE_SIZE'
+      detail.code === 'LIMIT_FILE_SIZE'
         ? '每张参考图最多 20 MiB'
-        : error.code === 'LIMIT_FILE_COUNT'
+        : detail.code === 'LIMIT_FILE_COUNT'
           ? '最多上传 10 张参考图'
-          : error.message || '参考图上传失败';
+          : detail.message || '参考图上传失败';
     next(new ValidationError('SEEDREAM_UPLOAD_INVALID', message));
   });
 }

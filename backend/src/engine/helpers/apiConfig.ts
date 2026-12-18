@@ -1,6 +1,6 @@
 import { DEFAULT_IMAGE_TIMEOUT_MS } from '../../../../src/shared/workflow/image-timeouts.ts';
-import { DEFAULT_ENDPOINTS, normalizeProjectModels, resolveProjectModelRuntime } from './projectModels.ts';
 import type { EndpointCategory, EndpointMode, ProjectModel, ProjectModelType } from './projectModels.ts';
+import { DEFAULT_ENDPOINTS, normalizeProjectModels, resolveProjectModelRuntime } from './projectModels.ts';
 
 type PlainObject = Record<string, unknown>;
 

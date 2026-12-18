@@ -1,13 +1,3 @@
-import FileSourceButton from '@/domains/workflow/components/FileSourceButton';
-import { useWorkflowConfirm } from '@/domains/workflow/components/WorkflowConfirmDialog';
-import { readLibraryFile } from '@/domains/workflow/lib/addIoFiles';
-import type { CanvasPlan, CanvasPlanTarget } from '@/domains/workflow/lib/agentCanvasPlan';
-import { loadJSON, saveJSON } from '@/shared/runtime';
-import { StatusNotice } from '@/ui/FeedbackPrimitives';
-import { Select, ToggleSwitch } from '@/ui/FormPrimitives';
-import { GlassSurface } from '@/ui/GlassSurface';
-import { MediaPlayer } from '@/ui/MediaPlayer';
-import { PanelButton, PanelSurface } from '@/ui/PanelPrimitives';
 import {
   ArrowUp,
   CaretRight,
@@ -24,6 +14,16 @@ import {
   X,
 } from '@phosphor-icons/react';
 import { useEffect, useRef, useState } from 'react';
+import FileSourceButton from '@/domains/workflow/components/FileSourceButton';
+import { useWorkflowConfirm } from '@/domains/workflow/components/WorkflowConfirmDialog';
+import { readLibraryFile } from '@/domains/workflow/lib/addIoFiles';
+import type { CanvasPlan, CanvasPlanTarget } from '@/domains/workflow/lib/agentCanvasPlan';
+import { loadJSON, saveJSON } from '@/shared/runtime';
+import { StatusNotice } from '@/ui/FeedbackPrimitives';
+import { Select, ToggleSwitch } from '@/ui/FormPrimitives';
+import { GlassSurface } from '@/ui/GlassSurface';
+import { MediaPlayer } from '@/ui/MediaPlayer';
+import { PanelButton, PanelSurface } from '@/ui/PanelPrimitives';
 import AgentAttachment, { getAttachmentKind } from './AgentAttachment';
 import AgentMarkdown from './AgentMarkdown';
 import { AgentMediaPreview, type AgentPreview } from './AgentMediaPreview';
@@ -35,12 +35,11 @@ import {
   AgentPlanCard,
   AgentReply,
 } from './AgentPresentation';
-import SkillLibrary from './SkillLibrary';
 import {
+  buildAgentHistory,
   type ContentPart,
   type GeneratedMedia,
   type GenerationPlan,
-  buildAgentHistory,
   prepareAgentMessage,
   prepareCanvasOutputs,
   requestAgentChat,
@@ -48,7 +47,8 @@ import {
 } from './agentChat';
 import { readAgentSessions, writeAgentSessions } from './agentSessions';
 import { builtinSkills } from './builtinSkills';
-import { type PreviewSkill, buildSkillCatalog, parseSkill, readSkillPreview } from './skillPreview';
+import SkillLibrary from './SkillLibrary';
+import { buildSkillCatalog, type PreviewSkill, parseSkill, readSkillPreview } from './skillPreview';
 import { agentResizeEdges, useAgentWindow } from './useAgentWindow';
 import './agent-panel.css';
 
@@ -517,224 +517,223 @@ export default function AgentPanel({
             }}
           />
         ) : (
-          <>
-            {messages.map((message) => (
-              <article className="agent-panel__turn" key={message.id}>
-                <AgentMessage>
-                  {message.attachments.map((file, fileIndex) => (
-                    <AgentAttachment key={fileIndex} file={file} />
-                  ))}
-                  {message.text && <div>{message.text}</div>}
-                  {message.canvas && <div className="agent-panel__message-options">画布 · {message.canvas.label}</div>}
-                  {(message.models.length > 0 || message.skills.length > 0) && (
-                    <div className="agent-panel__message-options">
-                      {[...message.models, ...message.skills].filter(Boolean).join(' · ')}
-                    </div>
-                  )}
-                </AgentMessage>
-                {message.answer && (
-                  <AgentReply>
-                    <AgentMarkdown source={message.answer} />
-                    {/```(?:markdown|md)?[ \t]*\r?\n---[ \t]*\r?\n/.test(message.answer) && (
-                      <button
-                        type="button"
-                        disabled={savedReplies.includes(message.answer)}
-                        onClick={() => {
-                          const answer = message.answer;
-                          const source = answer?.match(/```(?:markdown|md)?[ \t]*\r?\n(---[\s\S]+?)\r?\n```/)?.[1];
-                          if (!source || !answer) return;
-                          try {
-                            addSkill(parseSkill(source));
-                            setSavedReplies((current) => [...current, answer]);
-                          } catch (failure) {
-                            setError(failure instanceof Error ? failure.message : '无法保存 Skill。');
-                          }
-                        }}
-                      >
-                        {savedReplies.includes(message.answer) ? '已保存' : '保存为 Skill'}
-                      </button>
-                    )}
-                  </AgentReply>
+          messages.map((message) => (
+            <article className="agent-panel__turn" key={message.id}>
+              <AgentMessage>
+                {message.attachments.map((file, fileIndex) => (
+                  <AgentAttachment key={fileIndex} file={file} />
+                ))}
+                {message.text && <div>{message.text}</div>}
+                {message.canvas && <div className="agent-panel__message-options">画布 · {message.canvas.label}</div>}
+                {(message.models.length > 0 || message.skills.length > 0) && (
+                  <div className="agent-panel__message-options">
+                    {[...message.models, ...message.skills].filter(Boolean).join(' · ')}
+                  </div>
                 )}
-                {message.generation && (
-                  <AgentPlanCard className="agent-panel__generation" aria-label="生成方案">
-                    <h3>{message.generation.plan.kind === 'image' ? '直接生成图像' : '直接生成视频'}</h3>
-                    <p className="agent-panel__generation-meta">
-                      {message.generation.model.label} · {message.generation.plan.ratio ?? '自动比例'}
-                      {message.generation.plan.kind === 'image'
-                        ? ` · ${message.generation.plan.count ?? 1} 张`
-                        : ` · ${message.generation.plan.duration ?? 5} 秒`}
-                    </p>
-                    <details>
-                      <summary>
-                        <CaretRight size={12} aria-hidden="true" />
-                        提示词
-                      </summary>
-                      <div>{message.generation.plan.prompt}</div>
-                    </details>
-                    {message.generation.result ? (
-                      <div className="agent-panel__generation-media">
-                        {message.generation.result.urls.map((url, index) => {
-                          const kind = message.generation!.result!.kind;
-                          const name = `生成${kind === 'image' ? '图像' : '视频'} ${index + 1}`;
-                          const open = () => setMediaPreview({ kind, name, source: url });
-                          return (
-                            <div className="agent-panel__generation-item" key={index} onDoubleClick={open}>
-                              {kind === 'image' ? <img src={url} alt={name} /> : <MediaPlayer kind="video" src={url} />}
-                              <button
-                                type="button"
-                                className="agent-preview-trigger"
-                                title={`查看 ${name}`}
-                                aria-label={`查看 ${name}`}
-                                onClick={open}
-                              >
-                                <MagnifyingGlassPlus size={16} aria-hidden="true" />
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <PanelButton disabled={busy} onClick={() => void generate(message)}>
-                        {generatingId === message.id ? '生成中…' : '确认生成'}
-                      </PanelButton>
-                    )}
-                  </AgentPlanCard>
-                )}
-                {message.plan && (
-                  <AgentPlanCard aria-label="画布修改方案">
-                    <strong>画布修改方案</strong>
-                    <ol>
-                      {message.plan.changes.operations.map((operation, index) => (
-                        <li key={index}>
-                          {operation.kind === 'add' && (
-                            <>
-                              添加 {operation.label}（{operation.type === 'io' ? 'IO' : 'AI'}）
-                            </>
-                          )}
-                          {operation.kind === 'update' && (
-                            <>
-                              修改 {operation.nodeId}
-                              {operation.label && ` · ${operation.label}`}
-                            </>
-                          )}
-                          {operation.kind === 'connect' && (
-                            <>
-                              连接 {operation.source} → {operation.target}
-                            </>
-                          )}
-                          {operation.kind === 'disconnect' && (
-                            <>
-                              断开 {operation.source} → {operation.target}
-                            </>
-                          )}
-                          {operation.kind === 'clear' && '清空当前画布的全部节点和连线'}
-                          {operation.kind === 'remove' && <>删除节点 {operation.nodeId}</>}
-                          {operation.kind === 'disable' && (
-                            <>
-                              {operation.disabled ? '禁用' : '启用'} {operation.nodeId}
-                            </>
-                          )}
-                          {operation.kind === 'move' && (
-                            <>
-                              移动 {operation.nodeId} 到 ({operation.x}, {operation.y})
-                            </>
-                          )}
-                          {operation.kind === 'run' && '运行当前工作流'}
-                          {operation.kind === 'configure' && (
-                            <>
-                              设置节点 {operation.nodeId}
-                              <details>
-                                <summary>查看参数</summary>
-                                <div>
-                                  {Object.entries(operation.settings)
-                                    .map(([key, value]) => `${key}：${value}`)
-                                    .join('\n')}
-                                </div>
-                              </details>
-                            </>
-                          )}
-                          {'text' in operation && operation.text && (
-                            <details>
-                              <summary>查看内容</summary>
-                              <div>{operation.text}</div>
-                            </details>
-                          )}
-                        </li>
-                      ))}
-                    </ol>
-                    <PanelButton
-                      disabled={
-                        busy ||
-                        (message.plan.applied &&
-                          (message.plan.textWriteFixed ||
-                            !message.plan.changes.operations.every(({ kind }) => kind === 'update')))
-                      }
+              </AgentMessage>
+              {message.answer && (
+                <AgentReply>
+                  <AgentMarkdown source={message.answer} />
+                  {/```(?:markdown|md)?[ \t]*\r?\n---[ \t]*\r?\n/.test(message.answer) && (
+                    <button
+                      type="button"
+                      disabled={savedReplies.includes(message.answer)}
                       onClick={() => {
-                        const plan = message.plan;
-                        if (
-                          !plan ||
-                          (plan.applied &&
-                            (plan.textWriteFixed || !plan.changes.operations.every(({ kind }) => kind === 'update')))
-                        )
-                          return;
+                        const answer = message.answer;
+                        const source = answer?.match(/```(?:markdown|md)?[ \t]*\r?\n(---[\s\S]+?)\r?\n```/)?.[1];
+                        if (!source || !answer) return;
                         try {
-                          const shouldRun = applyCanvasPlan(plan.changes, plan.target);
-                          setError('');
-                          setMessages((current) =>
-                            current.map((turn) =>
-                              turn.id === message.id
-                                ? { ...turn, plan: { ...plan, applied: true, textWriteFixed: true } }
-                                : turn,
-                            ),
-                          );
-                          if (shouldRun)
-                            void runCanvas().catch((failure) => {
-                              setError(failure instanceof Error ? failure.message : '无法运行画布。');
-                            });
+                          addSkill(parseSkill(source));
+                          setSavedReplies((current) => [...current, answer]);
                         } catch (failure) {
-                          setError(failure instanceof Error ? failure.message : '无法应用画布方案。');
+                          setError(failure instanceof Error ? failure.message : '无法保存 Skill。');
                         }
                       }}
                     >
-                      {message.plan.applied
-                        ? !message.plan.textWriteFixed &&
-                          message.plan.changes.operations.every(({ kind }) => kind === 'update')
-                          ? '重新应用'
-                          : '已应用'
-                        : message.plan.changes.operations.some(({ kind }) => kind === 'run')
-                          ? '确认并运行'
-                          : '应用到画布'}
+                      {savedReplies.includes(message.answer) ? '已保存' : '保存为 Skill'}
+                    </button>
+                  )}
+                </AgentReply>
+              )}
+              {message.generation && (
+                <AgentPlanCard className="agent-panel__generation" aria-label="生成方案">
+                  <h3>{message.generation.plan.kind === 'image' ? '直接生成图像' : '直接生成视频'}</h3>
+                  <p className="agent-panel__generation-meta">
+                    {message.generation.model.label} · {message.generation.plan.ratio ?? '自动比例'}
+                    {message.generation.plan.kind === 'image'
+                      ? ` · ${message.generation.plan.count ?? 1} 张`
+                      : ` · ${message.generation.plan.duration ?? 5} 秒`}
+                  </p>
+                  <details>
+                    <summary>
+                      <CaretRight size={12} aria-hidden="true" />
+                      提示词
+                    </summary>
+                    <div>{message.generation.plan.prompt}</div>
+                  </details>
+                  {message.generation.result ? (
+                    <div className="agent-panel__generation-media">
+                      {message.generation.result.urls.map((url, index) => {
+                        const kind = message.generation!.result!.kind;
+                        const name = `生成${kind === 'image' ? '图像' : '视频'} ${index + 1}`;
+                        const open = () => setMediaPreview({ kind, name, source: url });
+                        return (
+                          // biome-ignore lint/a11y/noStaticElementInteractions: Double-click is a pointer shortcut; the card also has a keyboard-accessible preview button.
+                          <div className="agent-panel__generation-item" key={index} onDoubleClick={open}>
+                            {kind === 'image' ? <img src={url} alt={name} /> : <MediaPlayer kind="video" src={url} />}
+                            <button
+                              type="button"
+                              className="agent-preview-trigger"
+                              title={`查看 ${name}`}
+                              aria-label={`查看 ${name}`}
+                              onClick={open}
+                            >
+                              <MagnifyingGlassPlus size={16} aria-hidden="true" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <PanelButton disabled={busy} onClick={() => void generate(message)}>
+                      {generatingId === message.id ? '生成中…' : '确认生成'}
                     </PanelButton>
-                  </AgentPlanCard>
-                )}
-                {message.status === 'pending' && (
-                  <StatusNotice className="ui-status-notice--compact" role="status">
-                    弧光正在处理消息…
-                  </StatusNotice>
-                )}
-                {message.status === 'stopped' && <p className="agent-panel__notice">已停止回复。</p>}
-                {message.status === 'failed' && (
-                  <StatusNotice tone="error" className="ui-status-notice--compact" role="alert">
-                    {message.error}
-                  </StatusNotice>
-                )}
-                {(message.status === 'failed' || message.status === 'stopped') && (
+                  )}
+                </AgentPlanCard>
+              )}
+              {message.plan && (
+                <AgentPlanCard aria-label="画布修改方案">
+                  <strong>画布修改方案</strong>
+                  <ol>
+                    {message.plan.changes.operations.map((operation, index) => (
+                      <li key={index}>
+                        {operation.kind === 'add' && (
+                          <>
+                            添加 {operation.label}（{operation.type === 'io' ? 'IO' : 'AI'}）
+                          </>
+                        )}
+                        {operation.kind === 'update' && (
+                          <>
+                            修改 {operation.nodeId}
+                            {operation.label && ` · ${operation.label}`}
+                          </>
+                        )}
+                        {operation.kind === 'connect' && (
+                          <>
+                            连接 {operation.source} → {operation.target}
+                          </>
+                        )}
+                        {operation.kind === 'disconnect' && (
+                          <>
+                            断开 {operation.source} → {operation.target}
+                          </>
+                        )}
+                        {operation.kind === 'clear' && '清空当前画布的全部节点和连线'}
+                        {operation.kind === 'remove' && <>删除节点 {operation.nodeId}</>}
+                        {operation.kind === 'disable' && (
+                          <>
+                            {operation.disabled ? '禁用' : '启用'} {operation.nodeId}
+                          </>
+                        )}
+                        {operation.kind === 'move' && (
+                          <>
+                            移动 {operation.nodeId} 到 ({operation.x}, {operation.y})
+                          </>
+                        )}
+                        {operation.kind === 'run' && '运行当前工作流'}
+                        {operation.kind === 'configure' && (
+                          <>
+                            设置节点 {operation.nodeId}
+                            <details>
+                              <summary>查看参数</summary>
+                              <div>
+                                {Object.entries(operation.settings)
+                                  .map(([key, value]) => `${key}：${value}`)
+                                  .join('\n')}
+                              </div>
+                            </details>
+                          </>
+                        )}
+                        {'text' in operation && operation.text && (
+                          <details>
+                            <summary>查看内容</summary>
+                            <div>{operation.text}</div>
+                          </details>
+                        )}
+                      </li>
+                    ))}
+                  </ol>
                   <PanelButton
-                    className="agent-panel__restore"
-                    disabled={busy || Boolean(draft || attachments.length)}
+                    disabled={
+                      busy ||
+                      (message.plan.applied &&
+                        (message.plan.textWriteFixed ||
+                          !message.plan.changes.operations.every(({ kind }) => kind === 'update')))
+                    }
                     onClick={() => {
-                      setDraft(message.text);
-                      setAttachments(message.attachments);
-                      composer.current?.focus();
+                      const plan = message.plan;
+                      if (
+                        !plan ||
+                        (plan.applied &&
+                          (plan.textWriteFixed || !plan.changes.operations.every(({ kind }) => kind === 'update')))
+                      )
+                        return;
+                      try {
+                        const shouldRun = applyCanvasPlan(plan.changes, plan.target);
+                        setError('');
+                        setMessages((current) =>
+                          current.map((turn) =>
+                            turn.id === message.id
+                              ? { ...turn, plan: { ...plan, applied: true, textWriteFixed: true } }
+                              : turn,
+                          ),
+                        );
+                        if (shouldRun)
+                          void runCanvas().catch((failure) => {
+                            setError(failure instanceof Error ? failure.message : '无法运行画布。');
+                          });
+                      } catch (failure) {
+                        setError(failure instanceof Error ? failure.message : '无法应用画布方案。');
+                      }
                     }}
                   >
-                    恢复到输入框
+                    {message.plan.applied
+                      ? !message.plan.textWriteFixed &&
+                        message.plan.changes.operations.every(({ kind }) => kind === 'update')
+                        ? '重新应用'
+                        : '已应用'
+                      : message.plan.changes.operations.some(({ kind }) => kind === 'run')
+                        ? '确认并运行'
+                        : '应用到画布'}
                   </PanelButton>
-                )}
-              </article>
-            ))}
-          </>
+                </AgentPlanCard>
+              )}
+              {message.status === 'pending' && (
+                <StatusNotice className="ui-status-notice--compact" role="status">
+                  弧光正在处理消息…
+                </StatusNotice>
+              )}
+              {message.status === 'stopped' && <p className="agent-panel__notice">已停止回复。</p>}
+              {message.status === 'failed' && (
+                <StatusNotice tone="error" className="ui-status-notice--compact" role="alert">
+                  {message.error}
+                </StatusNotice>
+              )}
+              {(message.status === 'failed' || message.status === 'stopped') && (
+                <PanelButton
+                  className="agent-panel__restore"
+                  disabled={busy || Boolean(draft || attachments.length)}
+                  onClick={() => {
+                    setDraft(message.text);
+                    setAttachments(message.attachments);
+                    composer.current?.focus();
+                  }}
+                >
+                  恢复到输入框
+                </PanelButton>
+              )}
+            </article>
+          ))
         )}
         {error && (
           <StatusNotice tone="error" className="ui-status-notice--compact" role="alert">
@@ -796,6 +795,8 @@ export default function AgentPanel({
         <div
           className="agent-panel__composer-actions"
           ref={menuRoot}
+          role="toolbar"
+          aria-label="弧光输入操作"
           onKeyDown={(event) => {
             if (event.key !== 'Escape' || !openMenu) return;
             event.stopPropagation();

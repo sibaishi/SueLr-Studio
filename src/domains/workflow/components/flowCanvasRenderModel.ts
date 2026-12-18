@@ -1,8 +1,8 @@
+import type { Edge, Node as FlowNodeType } from '@xyflow/react';
 import { getNodeDefaultSize } from '@/domains/workflow/lib/constants';
 import { getCollapsedGroupNodeSize } from '@/domains/workflow/lib/groupLayout';
 import { collectDescendantNodeIds } from '@/domains/workflow/lib/groupPorts';
 import { isNodeLockedWithAncestors } from '@/domains/workflow/lib/store/editorShared';
-import type { Edge, Node as FlowNodeType } from '@xyflow/react';
 
 export const COLLAPSED_GROUP_INPUT_ANCHOR = 'collapsed-group-input';
 export const COLLAPSED_GROUP_OUTPUT_ANCHOR = 'collapsed-group-output';
@@ -83,29 +83,35 @@ export function buildFlowCanvasRenderModel({ nodes, edges }: BuildFlowCanvasRend
     if (source === target) return [];
     if (source !== edge.source) outputAnchors.add(source);
     if (target !== edge.target) inputAnchors.add(target);
-    return [{
-      ...edge,
-      source,
-      target,
-      sourceHandle: source === edge.source ? edge.sourceHandle : COLLAPSED_GROUP_OUTPUT_ANCHOR,
-      targetHandle: target === edge.target ? edge.targetHandle : COLLAPSED_GROUP_INPUT_ANCHOR,
-      type: 'default',
-      selectable: false,
-      deletable: false,
-      reconnectable: false,
-      selected: false,
-      data: { ...edge.data, collapsedGroupPreview: true },
-    }];
+    return [
+      {
+        ...edge,
+        source,
+        target,
+        sourceHandle: source === edge.source ? edge.sourceHandle : COLLAPSED_GROUP_OUTPUT_ANCHOR,
+        targetHandle: target === edge.target ? edge.targetHandle : COLLAPSED_GROUP_INPUT_ANCHOR,
+        type: 'default',
+        selectable: false,
+        deletable: false,
+        reconnectable: false,
+        selected: false,
+        data: { ...edge.data, collapsedGroupPreview: true },
+      },
+    ];
   });
 
-  const nodesWithAnchors = visibleNodes.map((node) => collapsedGroupIds.has(node.id) ? {
-    ...node,
-    data: {
-      ...node.data,
-      showCollapsedInputAnchor: inputAnchors.has(node.id),
-      showCollapsedOutputAnchor: outputAnchors.has(node.id),
-    },
-  } : node);
+  const nodesWithAnchors = visibleNodes.map((node) =>
+    collapsedGroupIds.has(node.id)
+      ? {
+          ...node,
+          data: {
+            ...node.data,
+            showCollapsedInputAnchor: inputAnchors.has(node.id),
+            showCollapsedOutputAnchor: outputAnchors.has(node.id),
+          },
+        }
+      : node,
+  );
 
   return { nodes: nodesWithAnchors, edges: visibleEdges, collapsedGroupIds, nodeMap };
 }

@@ -1,3 +1,6 @@
+import { ArrowRight, CheckCircle, Database, FolderOpen, Key } from '@phosphor-icons/react';
+import { useEffect, useMemo, useState } from 'react';
+import type { StorageSettingsPayload } from '@/features/settings';
 import {
   loadClientDownloadDirectoryState,
   loadStorageSettings,
@@ -10,16 +13,14 @@ import {
   testSettingsConnection,
   waitForBackendReady,
 } from '@/features/settings';
-import type { StorageSettingsPayload } from '@/features/settings';
 import { DEFAULT_PROVIDER_CONFIG } from '@/shared/providers';
 import type { ApiConfig, ModelInfo } from '@/shared/types';
 import { Button, FieldLabel, TextInput } from '@/ui/FormPrimitives';
 import { GlassHost } from '@/ui/GlassSurface';
 import { StudioWelcome } from '@/ui/StudioWelcome';
 import { themeColors as T, themeTint } from '@/ui/theme';
-import { ArrowRight, CheckCircle, Database, FolderOpen, Key } from '@phosphor-icons/react';
-import { useEffect, useMemo, useState } from 'react';
 import { type ConnectionTestState, ConnectionTestStatus } from './ConnectionTestStatus';
+
 const projectOnboardingServices = {
   loadStorageSettings,
   pickStorageDirectory,
@@ -287,7 +288,14 @@ export function FirstRunOnboarding({
           </header>
           <main className="studio-onboarding__panels">
             <GlassHost as="section" className="studio-onboarding__panel modal-inset-panel">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--ui-space-3)', marginBottom: 'var(--ui-space-4)' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 'var(--ui-space-3)',
+                  marginBottom: 'var(--ui-space-4)',
+                }}
+              >
                 <FolderOpen size={18} color={T.blue} />
                 <h2 style={{ margin: 0, fontSize: 18, letterSpacing: 0 }}>数据保存位置</h2>
               </div>
@@ -389,7 +397,14 @@ export function FirstRunOnboarding({
             </GlassHost>
 
             <GlassHost as="section" className="studio-onboarding__panel modal-inset-panel">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--ui-space-3)', marginBottom: 'var(--ui-space-4)' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 'var(--ui-space-3)',
+                  marginBottom: 'var(--ui-space-4)',
+                }}
+              >
                 <Key size={18} color={T.green} />
                 <h2 style={{ margin: 0, fontSize: 18, letterSpacing: 0 }}>模型服务配置</h2>
               </div>
@@ -447,7 +462,15 @@ export function FirstRunOnboarding({
                 />
               </div>
 
-              <div style={{ display: 'flex', gap: 'var(--ui-space-3)', flexWrap: 'wrap', alignItems: 'center', marginBottom: 'var(--ui-space-3)' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  gap: 'var(--ui-space-3)',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  marginBottom: 'var(--ui-space-3)',
+                }}
+              >
                 <Button
                   label={testing ? '测试中...' : '测试连接并发现模型'}
                   onClick={() => {
@@ -471,7 +494,12 @@ export function FirstRunOnboarding({
                   }}
                 >
                   <div
-                    style={{ fontSize: 12, fontWeight: 700, color: canComplete ? T.green : T.orange, marginBottom: 'var(--ui-space-2)' }}
+                    style={{
+                      fontSize: 12,
+                      fontWeight: 700,
+                      color: canComplete ? T.green : T.orange,
+                      marginBottom: 'var(--ui-space-2)',
+                    }}
                   >
                     {canComplete ? '下一步' : '处理建议'}
                   </div>
@@ -480,7 +508,12 @@ export function FirstRunOnboarding({
               )}
 
               <div
-                style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 'var(--ui-space-3)', marginBottom: 'var(--ui-space-4)' }}
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                  gap: 'var(--ui-space-3)',
+                  marginBottom: 'var(--ui-space-4)',
+                }}
               >
                 {[
                   ['对话', chatCount, T.blue],
@@ -490,10 +523,19 @@ export function FirstRunOnboarding({
                 ].map(([label, count, color]) => (
                   <div
                     key={label}
-                    style={{ borderRadius: 'var(--ui-radius-small)', border: `1px solid ${T.border}`, background: T.card2, padding: 'var(--ui-space-3)' }}
+                    style={{
+                      borderRadius: 'var(--ui-radius-small)',
+                      border: `1px solid ${T.border}`,
+                      background: T.card2,
+                      padding: 'var(--ui-space-3)',
+                    }}
                   >
                     <div style={{ fontSize: 12, color: T.text3 }}>{label}</div>
-                    <div style={{ marginTop: 'var(--ui-space-2)', fontSize: 24, fontWeight: 800, color: color as string }}>{count}</div>
+                    <div
+                      style={{ marginTop: 'var(--ui-space-2)', fontSize: 24, fontWeight: 800, color: color as string }}
+                    >
+                      {count}
+                    </div>
                   </div>
                 ))}
               </div>

@@ -1,8 +1,8 @@
+import type { Connection, Node as FlowNodeType } from '@xyflow/react';
+import { useCallback, useRef } from 'react';
 import { getExpandedNodeOutputs, getNodeDef } from '@/domains/workflow/lib/constants';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import { createsCycle } from '@/domains/workflow/lib/store/editorGraph';
-import type { Connection, Node as FlowNodeType } from '@xyflow/react';
-import { useCallback, useRef } from 'react';
 import { BATCH_OUTPUT_ID, planBatchConnection, selectedOutputNodes } from '../flowBatchConnection';
 import { canNodeTypesConnect, getInputType, getOutputType } from '../flowCanvasConnections';
 import type { ContextMenuKind, ContextMenuState, PendingConnection } from '../flowCanvasTypes';

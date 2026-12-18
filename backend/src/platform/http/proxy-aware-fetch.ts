@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import type { Dispatcher } from 'undici';
-import { Agent, EnvHttpProxyAgent, fetch as undiciFetch, FormData as UndiciFormData, ProxyAgent } from 'undici';
+import { Agent, EnvHttpProxyAgent, ProxyAgent, FormData as UndiciFormData, fetch as undiciFetch } from 'undici';
 
 import { createLogger } from '../logging/logger.ts';
 

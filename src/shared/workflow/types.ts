@@ -1,13 +1,5 @@
 export type PortDataType =
-  | 'string'
-  | 'string[]'
-  | 'image'
-  | 'image[]'
-  | 'audio'
-  | 'audio[]'
-  | 'apiKey'
-  | 'any'
-  | 'any[]';
+  'string' | 'string[]' | 'image' | 'image[]' | 'audio' | 'audio[]' | 'apiKey' | 'any' | 'any[]';
 
 export interface PortDef {
   id: string;

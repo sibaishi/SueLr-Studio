@@ -230,7 +230,10 @@
   justify-content: center;
   color: var(--ui-control-fg);
   cursor: pointer;
-  transition: color var(--transition-fast), border-color var(--transition-fast), box-shadow var(--transition-fast),
+  transition:
+    color var(--transition-fast),
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast),
     transform var(--transition-fast);
 }
 
@@ -273,7 +276,10 @@
   border-radius: var(--ui-radius-pill);
   corner-shape: round;
   --lg-corner-shape: round;
-  transition: right var(--transition-normal), left var(--transition-normal), bottom var(--transition-normal);
+  transition:
+    right var(--transition-normal),
+    left var(--transition-normal),
+    bottom var(--transition-normal);
 }
 
 .workflow-canvas-run-controls--with-results {
@@ -606,7 +612,9 @@
   flex: 0 0 auto;
   color: var(--color-text-primary);
   cursor: pointer;
-  transition: border-color var(--transition-fast), background var(--transition-fast);
+  transition:
+    border-color var(--transition-fast),
+    background var(--transition-fast);
 }
 
 .workflow-toolbar__library-button:hover {
@@ -922,7 +930,9 @@
   overflow: hidden;
   background: var(--glass-bg);
   cursor: pointer;
-  transition: border-color 0.15s, transform 0.12s;
+  transition:
+    border-color 0.15s,
+    transform 0.12s;
   padding: 0;
 }
 
@@ -939,13 +949,16 @@
 
 .workflow-image-preview-modal__thumb.is-compare-a {
   border-color: var(--color-accent, #0a84ff);
-  box-shadow: 0 0 0 1px var(--color-accent, #0a84ff), 0 0 8px
-    color-mix(in srgb, var(--color-accent, #0a84ff) 36%, transparent);
+  box-shadow:
+    0 0 0 1px var(--color-accent, #0a84ff),
+    0 0 8px color-mix(in srgb, var(--color-accent, #0a84ff) 36%, transparent);
 }
 
 .workflow-image-preview-modal__thumb.is-compare-b {
   border-color: #ff9500;
-  box-shadow: 0 0 0 1px #ff9500, 0 0 8px color-mix(in srgb, #ff9500 36%, transparent);
+  box-shadow:
+    0 0 0 1px #ff9500,
+    0 0 8px color-mix(in srgb, #ff9500 36%, transparent);
 }
 
 .workflow-image-preview-modal__thumb-badge {
@@ -960,8 +973,6 @@
   font-size: 9px;
   font-weight: 700;
   line-height: 1;
-
-
 }
 
 .workflow-image-preview-modal__text-viewer {
@@ -983,7 +994,6 @@
   border: 1px solid var(--glass-border);
   border-radius: var(--ui-radius-control);
   corner-shape: var(--ui-corner-shape);
-
 
   overflow: hidden;
 }
@@ -1303,7 +1313,9 @@
   padding: var(--ui-space-3);
   text-align: left;
   cursor: pointer;
-  transition: border-color var(--transition-fast), background var(--transition-fast);
+  transition:
+    border-color var(--transition-fast),
+    background var(--transition-fast);
 }
 
 .workflow-results__file-preview:hover {
@@ -1368,7 +1380,6 @@
   padding: var(--ui-space-2) var(--ui-space-3);
   font-size: 11px;
   line-height: 1;
-
 }
 
 .workflow-results__media--compact,
@@ -1836,7 +1847,9 @@
 .react-flow__edge.workflow-edge-insertion-target .react-flow__edge-path {
   opacity: 0.18;
   stroke-linecap: round;
-  transition: opacity 120ms ease, stroke-width 120ms ease;
+  transition:
+    opacity 120ms ease,
+    stroke-width 120ms ease;
 }
 
 .react-flow__edge.workflow-edge-insertion-preview .react-flow__edge-path {
@@ -1901,8 +1914,6 @@
   border: 1px solid var(--glass-border) !important;
   box-shadow: var(--glass-shadow) !important;
   background: var(--glass-bg) !important;
-
-
 }
 
 .react-flow__controls-button {
@@ -1934,8 +1945,6 @@
   overflow: hidden;
   border: 1px solid var(--glass-border) !important;
   box-shadow: var(--glass-shadow) !important;
-
-
 }
 
 .react-flow__minimap-node {
@@ -1963,7 +1972,6 @@
   --lg-corner-shape: round;
   box-shadow: none !important;
   background: transparent !important;
-
 
   margin: 0 !important;
 }
@@ -2103,8 +2111,8 @@ input[type="range"]::-moz-range-thumb {
 
   .workflow-canvas-surface {
     border-radius: 0;
-  corner-shape: round;
-  --lg-corner-shape: round;
+    corner-shape: round;
+    --lg-corner-shape: round;
   }
 
   .workflow-canvas-identity {
@@ -2115,8 +2123,8 @@ input[type="range"]::-moz-range-thumb {
     height: 48px;
     padding: var(--ui-space-2);
     border-radius: var(--ui-radius-pill);
-  corner-shape: round;
-  --lg-corner-shape: round;
+    corner-shape: round;
+    --lg-corner-shape: round;
   }
 
   .workflow-library-fab {

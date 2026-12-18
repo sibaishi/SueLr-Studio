@@ -1,6 +1,6 @@
+import type { Edge, Node } from '@xyflow/react';
 import { fileRawStore } from '@/domains/workflow/components/nodes/io/fileRawStore';
 import type { AiInputSlot } from '@/domains/workflow/lib/store/helpers';
-import type { Edge, Node } from '@xyflow/react';
 
 export type ResolvedStylePanelInput = {
   sourceNode?: Node;

@@ -1,11 +1,15 @@
-import { ModalSurface } from '@/ui/ModalSurface';
 import type { ReactNode } from 'react';
+import { ModalSurface } from '@/ui/ModalSurface';
 
 export function SettingsModal({
   children,
   onClose,
   theme,
-}: { children: ReactNode; onClose: () => void; theme?: 'dark' | 'light' }) {
+}: {
+  children: ReactNode;
+  onClose: () => void;
+  theme?: 'dark' | 'light';
+}) {
   return (
     <ModalSurface
       ariaLabel="工作室设置"

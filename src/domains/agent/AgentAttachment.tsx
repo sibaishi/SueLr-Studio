@@ -1,7 +1,7 @@
-import { MediaPlayer } from '@/ui/MediaPlayer';
-import { AgentMediaPreview, type AgentPreview } from './AgentMediaPreview';
 import { File as FileIcon, MagnifyingGlassPlus } from '@phosphor-icons/react';
 import { useEffect, useRef, useState } from 'react';
+import { MediaPlayer } from '@/ui/MediaPlayer';
+import { AgentMediaPreview, type AgentPreview } from './AgentMediaPreview';
 
 export function getAttachmentKind(file: File) {
   if (file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|avif|svg|bmp|ico)$/i.test(file.name)) return 'image';
@@ -73,7 +73,8 @@ export default function AgentAttachment({ file }: { file: File }) {
         <MediaPlayer kind="video" src={preview} aria-label={file.name} onError={() => setFailed(true)} />
       )}
       {!failed && kind === 'text' && (
-        <pre tabIndex={0} aria-label={`${file.name} 文本预览`}>
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: 可滚动文本预览需要键盘焦点。
+        <pre tabIndex={0} role="region" aria-label={`${file.name} 文本预览`}>
           {preview || '空文本'}
           {file.size > 64 * 1024 && '\n…'}
         </pre>

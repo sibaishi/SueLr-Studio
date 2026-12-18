@@ -1,5 +1,5 @@
-import { ErrorPanel } from '@/ui/FeedbackPrimitives';
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { ErrorPanel } from '@/ui/FeedbackPrimitives';
 
 interface Props {
   children: ReactNode;

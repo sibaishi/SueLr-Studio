@@ -1,5 +1,4 @@
-// @ts-expect-error Express does not ship local type declarations in this backend package yet.
-import { Router } from 'express';
+import { type NextFunction, type Request, type Response, Router } from 'express';
 import { ValidationError } from '../../app/errors/index.ts';
 import { successEnvelope } from '../../app/http/envelope.ts';
 import { validateBody, validateParam, validateQuery } from '../../app/middleware/validate-request.ts';
@@ -72,7 +71,7 @@ router.delete('/files/generated', filesController.clearGenerated.bind(filesContr
 
 router.post(
   '/files/upload',
-  (req: RequestLike, res: ResponseLike, next: NextFunctionLike) => {
+  (req: Request, res: Response, next: NextFunction) => {
     upload.single('file')(req, res, (error: DynamicValue) => {
       if (error) {
         next(new ValidationError('UPLOAD_FAILED', error.message || '文件上传失败'));

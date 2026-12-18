@@ -1,10 +1,10 @@
-import { remapImageBindings } from '@/domains/workflow/lib/promptImageBindings';
+import type { Edge, Node } from '@xyflow/react';
 import {
   DEFAULT_WORKFLOW_NAME,
   GRID_SIZE,
-  NODE_REGISTRY,
   getNodeAutoExpandedSize,
   getNodeDefaultSize,
+  NODE_REGISTRY,
 } from '@/domains/workflow/lib/constants';
 import { projectWorkflowToExecutionGraph } from '@/domains/workflow/lib/executionGraph';
 import {
@@ -12,26 +12,22 @@ import {
   getAbsoluteNodePosition as getAbsolutePosition,
 } from '@/domains/workflow/lib/graphHierarchy';
 import {
+  constrainChildNodeToGroupContent,
+  constrainGroupChildPositions,
+  enforceGroupLayout,
   GROUP_CONTENT_INSET_BOTTOM,
   GROUP_CONTENT_INSET_X,
   GROUP_SAFE_MARGIN,
-  constrainChildNodeToGroupContent,
-  enforceGroupLayout,
   getCollapsedGroupNodeSize,
   getEffectiveNodeSize,
   getGroupContentBounds,
   getGroupTopInset,
   pushRootNodeOutsideGroupAreas,
-  constrainGroupChildPositions,
 } from '@/domains/workflow/lib/groupLayout';
-import {
-  type GroupPortSide,
-  normalizeGroupPortNodes,
-  updateGroupPortList,
-} from '@/domains/workflow/lib/groupPorts';
+import { type GroupPortSide, normalizeGroupPortNodes, updateGroupPortList } from '@/domains/workflow/lib/groupPorts';
+import { remapImageBindings } from '@/domains/workflow/lib/promptImageBindings';
 import { gid, snapValue } from '@/domains/workflow/lib/store/helpers';
 import type { WorkflowState } from '@/domains/workflow/lib/store/types';
-import type { Edge, Node } from '@xyflow/react';
 
 export const FORCE_DISABLED_NODE_TYPES = new Set<string>();
 
@@ -188,8 +184,9 @@ export function normalizeMergeNodeSizes(nodes: Node[], edges: Edge[]) {
 
 export function normalizeEditorNodes(nodes: Node[], edges: Edge[]) {
   const sized = normalizeMergeNodeSizes(nodes, edges);
-  const hasLegacyPorts = sized.some((node) => node.type === 'group' &&
-    ('groupInputs' in node.data || 'groupOutputs' in node.data));
+  const hasLegacyPorts = sized.some(
+    (node) => node.type === 'group' && ('groupInputs' in node.data || 'groupOutputs' in node.data),
+  );
   return constrainGroupChildPositions(hasLegacyPorts ? normalizeGroupPortNodes(sized, edges) : sized);
 }
 
@@ -679,9 +676,7 @@ export function autoArrangeNodes(nodes: Node[], edges: Edge[], selectedNodeIds?:
 
     const baseX = Number.isFinite(selectedBounds.minX) ? selectedBounds.minX : parentId ? GROUP_SAFE_MARGIN : rootStart;
     const groupTopInset = parentId ? getGroupTopInset(nodeMap.get(parentId)) : rootStart;
-    const baseY = Number.isFinite(selectedBounds.minY)
-      ? selectedBounds.minY
-      : groupTopInset;
+    const baseY = Number.isFinite(selectedBounds.minY) ? selectedBounds.minY : groupTopInset;
 
     const startX = snapValue(parentId ? Math.max(GROUP_SAFE_MARGIN, baseX) : Math.max(rootStart, baseX));
     let nextBlockY = parentId
@@ -757,7 +752,7 @@ export function autoArrangeNodes(nodes: Node[], edges: Edge[], selectedNodeIds?:
     if (!parentId) return;
 
     const groupNode = nodeMap.get(parentId);
-    if (!groupNode || groupNode.type !== 'group') return;
+    if (groupNode?.type !== 'group') return;
 
     if (groupNode.data?.collapsed) {
       const collapsedSize = getCollapsedGroupNodeSize(groupNode);

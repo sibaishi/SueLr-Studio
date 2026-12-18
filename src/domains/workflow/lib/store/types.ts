@@ -1,3 +1,4 @@
+import type { Edge, EdgeChange, Node, NodeChange } from '@xyflow/react';
 import type { WorkflowListItem } from '@/domains/workflow/lib/api/workflows';
 import type { GroupPort, GroupPortSide } from '@/domains/workflow/lib/groupPorts';
 import type { IoFileReference, IoImageEdit } from '@/domains/workflow/lib/ioNodeFiles';
@@ -9,7 +10,6 @@ import type {
 } from '@/domains/workflow/lib/persistenceTypes';
 import type { ModelOption, ProjectModel } from '@/domains/workflow/lib/projectModels';
 import type { ApiConfig } from '@/shared/types';
-import type { Edge, EdgeChange, Node, NodeChange } from '@xyflow/react';
 
 export type WorkflowDraftSnapshot = {
   workflowId: string;

@@ -1,3 +1,5 @@
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { DialogFooter, DialogHeader } from '@/ui/DialogPrimitives';
 import { Button } from '@/ui/FormPrimitives';
 import { ModalSurface } from '@/ui/ModalSurface';
@@ -7,8 +9,6 @@ import {
   useWorkflowModalIsolation,
   workflowModalPointerBoundary,
 } from './workflowModalIsolation';
-import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 
 type WorkflowConfirmTone = 'default' | 'danger';
 
@@ -26,10 +26,7 @@ type PendingConfirmRequest = WorkflowConfirmRequest & {
 
 const WorkflowConfirmContext = createContext<((request: WorkflowConfirmRequest) => Promise<boolean>) | null>(null);
 
-export function WorkflowConfirmProvider({
-  children,
-  theme,
-}: { children: ReactNode; theme?: 'dark' | 'light' }) {
+export function WorkflowConfirmProvider({ children, theme }: { children: ReactNode; theme?: 'dark' | 'light' }) {
   const [pendingRequest, setPendingRequest] = useState<PendingConfirmRequest | null>(null);
   const pendingResolverRef = useRef<((confirmed: boolean) => void) | null>(null);
 
@@ -126,7 +123,9 @@ function WorkflowConfirmDialog({
       <DialogHeader className="workflow-confirm-modal__header" eyebrow="风险确认" title={request.title} />
       {request.message && <div className="workflow-confirm-modal__body">{request.message}</div>}
       <DialogFooter className="workflow-confirm-modal__footer">
-        <Button small variant="secondary" onClick={() => onClose(false)}>{request.cancelText || '取消'}</Button>
+        <Button small variant="secondary" onClick={() => onClose(false)}>
+          {request.cancelText || '取消'}
+        </Button>
         <Button small variant={tone === 'danger' ? 'danger' : 'primary'} onClick={() => onClose(true)}>
           {request.confirmText || '确认'}
         </Button>

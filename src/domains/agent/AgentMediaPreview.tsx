@@ -1,5 +1,6 @@
-import { DialogCloseButton, DialogHeader } from '@/ui/DialogPrimitives';
-import { MediaPlayer } from '@/ui/MediaPlayer';
+import { DownloadSimple } from '@phosphor-icons/react';
+import { useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { ImagePreviewModal } from '@/domains/workflow/components/ImagePreviewModal';
 import { LongTextEditorModal } from '@/domains/workflow/components/nodes/LongTextEditorModal';
 import {
@@ -7,10 +8,9 @@ import {
   useWorkflowModalIsolation,
   workflowModalPointerBoundary,
 } from '@/domains/workflow/components/workflowModalIsolation';
+import { DialogCloseButton, DialogHeader } from '@/ui/DialogPrimitives';
+import { MediaPlayer } from '@/ui/MediaPlayer';
 import { ModalSurface } from '@/ui/ModalSurface';
-import { DownloadSimple } from '@phosphor-icons/react';
-import { useRef } from 'react';
-import { createPortal } from 'react-dom';
 
 export type AgentPreview = {
   kind: 'image' | 'video' | 'audio' | 'pdf' | 'text' | 'file';

@@ -1,14 +1,14 @@
+import type { Icon } from '@phosphor-icons/react';
+import type { Dispatch, SetStateAction } from 'react';
 import type {
   ClientDownloadDirectoryState,
-  OutboundProxyRuntimePatch,
   OutboundProxyMode,
+  OutboundProxyRuntimePatch,
   StorageSettingsPayload,
   WorkflowConcurrencySettingsPayload,
 } from '@/features/settings';
 import type { RuntimeCapabilities } from '@/shared/runtime';
 import type { ApiConfig, LogEntry, ModelInfo, ProjectModel, ProviderConfig, ThemeMode } from '@/shared/types';
-import type { Icon } from '@phosphor-icons/react';
-import type { Dispatch, SetStateAction } from 'react';
 
 export type SettingsModuleMeta = {
   id: 'overview' | 'connection' | 'models' | 'workspace' | 'diagnostics';

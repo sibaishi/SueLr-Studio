@@ -1,3 +1,4 @@
+import { apiRequest } from '@/shared/api/client';
 import {
   checkSettingsServer,
   getBackendStatus,
@@ -14,7 +15,6 @@ import {
   testSettingsConnection,
   waitForBackendReady,
 } from '../api';
-import { apiRequest } from '@/shared/api/client';
 import type { OutboundProxyRuntimePatch } from '../types';
 
 export const projectSettingsServices = {

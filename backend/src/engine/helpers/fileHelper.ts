@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import {
-  type MediaResolveOptions,
   getMimeType,
   isLocalApiMediaUrl,
   localUrlToFilePath,
+  type MediaResolveOptions,
   mediaSourceToDataUrl,
 } from '../../platform/media/media-resolver.ts';
 

@@ -1,14 +1,14 @@
-import { imageMentions } from '@/shared/workflow/prompt-images';
+import type { Edge, Node } from '@xyflow/react';
 import { fileRawStore, uploadUrlStore } from '@/domains/workflow/components/nodes/io/fileRawStore';
 import * as api from '@/domains/workflow/lib/api/execution';
 import { getNodeDef } from '@/domains/workflow/lib/constants';
-import { classifyIoValue } from '@/domains/workflow/lib/ioNodeFiles';
 import {
   filterExecutionGraphToUpstreamTarget,
   projectWorkflowToExecutionGraph,
 } from '@/domains/workflow/lib/executionGraph';
+import { classifyIoValue } from '@/domains/workflow/lib/ioNodeFiles';
+import { normalizeProjectModels } from '@/domains/workflow/lib/projectModels';
 import {
-  type InputOrderMap,
   buildWorkflowPayload,
   filterAiInputSlots,
   formatLogDetails,
@@ -16,6 +16,7 @@ import {
   getNodeDisplayName,
   getNodeDisplayNameById,
   gid,
+  type InputOrderMap,
   readInputOrder,
 } from '@/domains/workflow/lib/store/helpers';
 import {
@@ -25,9 +26,8 @@ import {
 } from '@/domains/workflow/lib/store/persistence';
 import { createExecutionStartPatch } from '@/domains/workflow/lib/store/runtimeState';
 import type { WorkflowState, WorkflowStoreGet, WorkflowStoreSet } from '@/domains/workflow/lib/store/types';
-import { normalizeProjectModels } from '@/domains/workflow/lib/projectModels';
 import { notifyWorkflowComplete } from '@/shared/providers/notification';
-import type { Edge, Node } from '@xyflow/react';
+import { imageMentions } from '@/shared/workflow/prompt-images';
 
 type WorkflowStoreExecutionActions = Pick<
   WorkflowState,
@@ -164,7 +164,7 @@ function formatHumanDuration(ms: number): string {
 function shouldPersistIoOutput(state: WorkflowState, nodeId: string, outputs: Record<string, unknown>) {
   const node = state.nodes.find((item) => item.id === nodeId);
   if (node?.type !== 'io') return false;
-  if (!Object.prototype.hasOwnProperty.call(outputs, 'result')) return false;
+  if (!Object.hasOwn(outputs, 'result')) return false;
   return state.edges.some((edge) => edge.target === nodeId && String(edge.targetHandle || '') === 'input');
 }
 
@@ -255,7 +255,7 @@ function buildIoOutputMetadata(result: unknown): {
           continue;
         }
         const s = String(item);
-        if (!s || !s.trim()) continue;
+        if (!s?.trim()) continue;
         if (isTransientIoOutput(s)) continue;
         if (/^(https?:\/\/|\/api\/)/.test(s)) {
           const kind = classifyOutputUrl(s);
@@ -288,11 +288,7 @@ function isRunToNodeAllowed(node: Node | undefined) {
   return Boolean(def && ((def.inputs?.length || 0) > 0 || (def.maxInputs || 0) > 0));
 }
 
-function buildSyncedExecutionSummary(status: {
-  totalDuration?: number;
-  successCount?: number;
-  failCount?: number;
-}) {
+function buildSyncedExecutionSummary(status: { totalDuration?: number; successCount?: number; failCount?: number }) {
   if (
     typeof status.totalDuration !== 'number' ||
     typeof status.successCount !== 'number' ||
@@ -570,7 +566,9 @@ export function createWorkflowExecutionActions(
         if (nodeText) combined.push(nodeText);
         combined.push(...rawFiles);
         if (!fileIds?.length && Array.isArray(nd.content)) {
-          combined.push(...nd.content.filter((item) => typeof item === 'string' && /^(data:|https?:|\/api\/)/.test(item)));
+          combined.push(
+            ...nd.content.filter((item) => typeof item === 'string' && /^(data:|https?:|\/api\/)/.test(item)),
+          );
         }
         nd._rawContent = combined.length === 1 ? combined[0] : combined;
         nd._rawImageIds = rawImageIds;
@@ -697,10 +695,7 @@ export function createWorkflowExecutionActions(
         set((currentState) => {
           const startedCount = (currentState.nodeExecutionStartedCounts[data.nodeId] || 0) + 1;
           const activeCount = (currentState.nodeExecutionActiveCounts[data.nodeId] || 0) + 1;
-          const expectedCount = Math.max(
-            currentState.nodeExecutionExpectedCounts[data.nodeId] || 0,
-            startedCount,
-          );
+          const expectedCount = Math.max(currentState.nodeExecutionExpectedCounts[data.nodeId] || 0, startedCount);
 
           return {
             executionProgress: { current: data.index + 1, total: data.total },
@@ -759,10 +754,7 @@ export function createWorkflowExecutionActions(
           const persistIoOutput = shouldPersistIoOutput(currentState, data.nodeId, sanitizedOutputs);
           const activeCount = Math.max(0, (currentState.nodeExecutionActiveCounts[data.nodeId] || 0) - 1);
           const completedCount = (currentState.nodeExecutionCompletedCounts[data.nodeId] || 0) + 1;
-          const expectedCount = Math.max(
-            currentState.nodeExecutionExpectedCounts[data.nodeId] || 0,
-            completedCount,
-          );
+          const expectedCount = Math.max(currentState.nodeExecutionExpectedCounts[data.nodeId] || 0, completedCount);
           const allKnownExecutionsCompleted = activeCount === 0 && completedCount >= expectedCount;
           const startedAt = currentState.nodeExecutionStartedAt[data.nodeId];
           const aggregateDuration = startedAt ? Math.max(0, Date.now() - startedAt) : data.duration;

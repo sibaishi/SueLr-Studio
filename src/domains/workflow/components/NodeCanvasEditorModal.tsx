@@ -1,11 +1,3 @@
-import { useWorkflowConfirm } from '@/domains/workflow/components/WorkflowConfirmDialog';
-import { loadWorkflowImage } from '@/domains/workflow/lib/browserImage';
-import { IconButton } from '@/ui/CanvasPrimitives';
-import { DialogCloseButton, DialogFooter, DialogHeader } from '@/ui/DialogPrimitives';
-import { Button, Checkbox, ColorInput, RangeInput, Select, TextInput } from '@/ui/FormPrimitives';
-import { GlassHost } from '@/ui/GlassSurface';
-import { MenuGroup, MenuItem } from '@/ui/MenuPrimitives';
-import { ModalSurface } from '@/ui/ModalSurface';
 import {
   ArrowClockwise,
   ArrowCounterClockwise,
@@ -47,22 +39,30 @@ import {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { useWorkflowConfirm } from '@/domains/workflow/components/WorkflowConfirmDialog';
+import { loadWorkflowImage } from '@/domains/workflow/lib/browserImage';
+import { IconButton } from '@/ui/CanvasPrimitives';
+import { DialogCloseButton, DialogFooter, DialogHeader } from '@/ui/DialogPrimitives';
+import { Button, Checkbox, ColorInput, RangeInput, Select, TextInput } from '@/ui/FormPrimitives';
+import { GlassHost } from '@/ui/GlassSurface';
+import { MenuGroup, MenuItem } from '@/ui/MenuPrimitives';
+import { ModalSurface } from '@/ui/ModalSurface';
 import { readLibraryFile } from '../lib/addIoFiles';
 import FileSourceButton from './FileSourceButton';
 import {
-  type Marquee,
-  type SelectionMode,
   combineSelection,
+  type Marquee,
   makeSelectionMask,
   maskSelection,
+  type SelectionMode,
   traceMarquee,
 } from './nodeCanvasSelection';
 import {
+  makeShape,
+  recognizeShape,
   SHAPE_LABELS,
   type ShapeDraft,
   type ShapeKind,
-  makeShape,
-  recognizeShape,
   shapePath,
   smoothPointer,
 } from './nodeCanvasShapes';
@@ -70,13 +70,13 @@ import {
   type CanvasPoint,
   type CanvasRect,
   type CanvasTransform,
-  type TransformHandle,
   dragTransform,
   drawTransformed,
   findInkBounds,
   snapCanvasMove,
   snapCanvasPoint,
   snapCanvasResize,
+  type TransformHandle,
   transformBounds,
 } from './nodeCanvasTransform';
 import {
@@ -1490,7 +1490,7 @@ export function NodeCanvasEditorModal({
         }
       />
 
-      <div className="canvas-options" aria-label="工具选项">
+      <div className="canvas-options" role="group" aria-label="工具选项">
         {isShapeTool ? (
           <>
             {(tool === 'shape' || (shapeDraft && !isDrawing)) && (
@@ -2388,6 +2388,7 @@ export function NodeCanvasEditorModal({
                     >
                       {layer.visible ? <Eye size={16} /> : <EyeSlash size={16} />}
                     </button>
+                    {/* biome-ignore lint/a11y/noStaticElementInteractions: Layer rows use HTML drag-and-drop; reordering controls live on adjacent buttons. */}
                     <div
                       className="canvas-layer-row"
                       draggable={!isBusy}

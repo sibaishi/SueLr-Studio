@@ -1,8 +1,8 @@
 import type { ThemeMode } from '@/shared/types';
-import { Button, TextInput, FieldLabel, SegmentedControl } from '@/ui/FormPrimitives';
+import { Button, FieldLabel, SegmentedControl, TextInput } from '@/ui/FormPrimitives';
+import { SectionCard } from '@/ui/PanelPrimitives';
 import { formatRuntimeModeLabel, getRuntimeActionHint } from '../runtimePresentation';
 import type { SettingsActions, SettingsViewModel } from './shared';
-import { SectionCard } from '@/ui/PanelPrimitives';
 import { eyebrowStyle, mutedPanelStyle } from './styles';
 
 type Props = {
@@ -175,17 +175,41 @@ export function DefaultsSection({ actions, view }: Props) {
         }
       >
         <div className="flex-col" style={{ gap: 'var(--ui-space-3)' }}>
-          <div data-testid="settings-runtime-storage-mode" style={{ ...mutedPanelStyle(), padding: 'var(--ui-space-4)' }}>
+          <div
+            data-testid="settings-runtime-storage-mode"
+            style={{ ...mutedPanelStyle(), padding: 'var(--ui-space-4)' }}
+          >
             <div style={eyebrowStyle()}>运行模式</div>
-            <div style={{ fontSize: 13, lineHeight: 1.6, color: 'var(--color-text-primary)', marginTop: 'var(--ui-space-2)' }}>
+            <div
+              style={{
+                fontSize: 13,
+                lineHeight: 1.6,
+                color: 'var(--color-text-primary)',
+                marginTop: 'var(--ui-space-2)',
+              }}
+            >
               {formatRuntimeModeLabel(view.runtimeCapabilities?.mode)}
             </div>
             {isServerRuntime ? (
-              <div style={{ fontSize: 12, lineHeight: 1.6, color: 'var(--color-text-secondary)', marginTop: 'var(--ui-space-2)' }}>
+              <div
+                style={{
+                  fontSize: 12,
+                  lineHeight: 1.6,
+                  color: 'var(--color-text-secondary)',
+                  marginTop: 'var(--ui-space-2)',
+                }}
+              >
                 服务器宿主机存储路径不会显示在这里。这里仅管理当前浏览器的自动下载偏好。
               </div>
             ) : !canManageStoragePath ? (
-              <div style={{ fontSize: 12, lineHeight: 1.6, color: 'var(--color-text-secondary)', marginTop: 'var(--ui-space-2)' }}>
+              <div
+                style={{
+                  fontSize: 12,
+                  lineHeight: 1.6,
+                  color: 'var(--color-text-secondary)',
+                  marginTop: 'var(--ui-space-2)',
+                }}
+              >
                 {selectDirectoryHint}
               </div>
             ) : null}
@@ -205,11 +229,25 @@ export function DefaultsSection({ actions, view }: Props) {
             >
               {view.storageSettingsLoading ? '正在读取...' : effectiveRootLabel}
             </div>
-            <div style={{ fontSize: 12, lineHeight: 1.6, color: 'var(--color-text-secondary)', marginTop: 'var(--ui-space-2)' }}>
+            <div
+              style={{
+                fontSize: 12,
+                lineHeight: 1.6,
+                color: 'var(--color-text-secondary)',
+                marginTop: 'var(--ui-space-2)',
+              }}
+            >
               来源：{storageSourceLabel}
             </div>
             {!isServerRuntime && view.storageSettings?.envOverride ? (
-              <div style={{ fontSize: 12, lineHeight: 1.6, color: 'var(--color-text-tertiary)', marginTop: 'var(--ui-space-2)' }}>
+              <div
+                style={{
+                  fontSize: 12,
+                  lineHeight: 1.6,
+                  color: 'var(--color-text-tertiary)',
+                  marginTop: 'var(--ui-space-2)',
+                }}
+              >
                 当前存在 `APP_CONFIG_DIR` 环境变量覆盖，界面保存后不会立刻接管，需要先移除该环境变量。
               </div>
             ) : null}
@@ -217,7 +255,14 @@ export function DefaultsSection({ actions, view }: Props) {
 
           <div>
             <FieldLabel>{pathTitle}</FieldLabel>
-            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: 'var(--ui-space-3)', alignItems: 'center' }}>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'minmax(0, 1fr) auto',
+                gap: 'var(--ui-space-3)',
+                alignItems: 'center',
+              }}
+            >
               <TextInput
                 value={view.storagePathDraft}
                 onChange={actions.setStoragePathDraft}
@@ -240,11 +285,25 @@ export function DefaultsSection({ actions, view }: Props) {
                 style={{ width: 'auto', whiteSpace: 'nowrap' }}
               />
             </div>
-            <div style={{ fontSize: 12, lineHeight: 1.6, color: 'var(--color-text-secondary)', marginTop: 'var(--ui-space-2)' }}>
+            <div
+              style={{
+                fontSize: 12,
+                lineHeight: 1.6,
+                color: 'var(--color-text-secondary)',
+                marginTop: 'var(--ui-space-2)',
+              }}
+            >
               {pathDescription}
             </div>
             {!isServerRuntime && !canManageStoragePath ? (
-              <div style={{ fontSize: 12, lineHeight: 1.6, color: 'var(--color-text-secondary)', marginTop: 'var(--ui-space-2)' }}>
+              <div
+                style={{
+                  fontSize: 12,
+                  lineHeight: 1.6,
+                  color: 'var(--color-text-secondary)',
+                  marginTop: 'var(--ui-space-2)',
+                }}
+              >
                 {selectDirectoryHint}
               </div>
             ) : null}

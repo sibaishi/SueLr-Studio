@@ -1,8 +1,6 @@
 import { existsSync } from 'node:fs';
 import path, { resolve } from 'node:path';
-// @ts-expect-error Express middleware packages do not ship local type declarations in this backend package yet.
 import cors from 'cors';
-// @ts-expect-error Express does not ship local type declarations in this backend package yet.
 import express from 'express';
 import { z } from 'zod';
 import agentRoutes from '../modules/agent/agent.routes.ts';

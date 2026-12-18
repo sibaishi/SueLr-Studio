@@ -4,7 +4,6 @@ import path from 'node:path';
 import {
   isSeedanceModel,
   resolveVideoModelCapabilities,
-  resolveSeedanceVersion,
   supportsVideoDuration,
   supportsVideoResolution,
   VIDEO_RESOLUTION_VALUES,
@@ -12,11 +11,11 @@ import {
 import { ProviderError, ValidationError } from '../../app/errors/index.ts';
 import { resolveModelRuntime } from '../../engine/helpers/apiConfig.ts';
 import { fileToBase64, isLocalFileUrl } from '../../engine/helpers/fileHelper.ts';
-import { createLogger } from '../logging/logger.ts';
-import { formatVideoProviderStatus } from '../providers/provider-http.ts';
-import { getProviderAdapter } from '../providers/index.ts';
-import type { RequestScope } from '../runtime/request-scope.ts';
 import { fetchRemoteDownload, readDownloadBuffer } from '../http/remote-download.ts';
+import { createLogger } from '../logging/logger.ts';
+import { getProviderAdapter } from '../providers/index.ts';
+import { formatVideoProviderStatus } from '../providers/provider-http.ts';
+import type { RequestScope } from '../runtime/request-scope.ts';
 import { getScopedStoragePaths } from '../storage/index.ts';
 import { waitForAsyncTask } from './async-task-runner.ts';
 
@@ -54,11 +53,6 @@ interface RuntimeConfig {
 interface VideoMessage {
   content?: unknown;
   [key: string]: unknown;
-}
-
-interface AudioPayload {
-  data?: unknown;
-  format?: unknown;
 }
 
 interface VideoGenerationRequest extends JsonRecord {
@@ -107,8 +101,7 @@ interface VideoGenerationPayload {
 }
 
 type VideoTask =
-  | { mode: 'poll'; taskId: string; endpoint: string; raw: unknown }
-  | { mode: 'sync'; videoUrl: string; raw: unknown };
+  { mode: 'poll'; taskId: string; endpoint: string; raw: unknown } | { mode: 'sync'; videoUrl: string; raw: unknown };
 
 function asRecord(value: unknown): JsonRecord {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as JsonRecord) : {};
@@ -173,9 +166,7 @@ function normalizeDuration(value: unknown, model: string): number | undefined {
   }
   if (!supportsVideoDuration(model, duration)) {
     const capabilities = resolveVideoModelCapabilities(model);
-    const supported = capabilities.durations
-      ? capabilities.durations.join(' / ')
-      : `4 到 ${capabilities.durationMax}`;
+    const supported = capabilities.durations ? capabilities.durations.join(' / ') : `4 到 ${capabilities.durationMax}`;
     throw new ProviderError(
       'VIDEO_PARAM_UNSUPPORTED',
       `当前模型不支持 ${duration} 秒的视频时长（支持 ${supported}${capabilities.allowAutoDuration ? ' 或自动' : ''}）`,
@@ -576,7 +567,9 @@ async function downloadRemoteVideo(url: string, signal?: AbortSignal): Promise<V
       });
       if (!response.ok) {
         await response.body?.cancel();
-        throw new ProviderError('VIDEO_DOWNLOAD_FAILED', `视频生成完成，但下载失败（HTTP ${response.status}）`, { upstreamStatus: response.status });
+        throw new ProviderError('VIDEO_DOWNLOAD_FAILED', `视频生成完成，但下载失败（HTTP ${response.status}）`, {
+          upstreamStatus: response.status,
+        });
       }
 
       const buffer = await readDownloadBuffer(response, REMOTE_VIDEO_MAX_BYTES, '视频文件超过大小限制');
@@ -689,10 +682,7 @@ export async function submitVideoGeneration({
 
   if (isSeedanceModel(resolvedModelId)) {
     if (imageInputs.length > capabilities.maxReferenceImages) {
-      throw new ProviderError(
-        'VIDEO_PARAM_UNSUPPORTED',
-        `当前模型最多接收 ${capabilities.maxReferenceImages} 张图片`,
-      );
+      throw new ProviderError('VIDEO_PARAM_UNSUPPORTED', `当前模型最多接收 ${capabilities.maxReferenceImages} 张图片`);
     }
     if (videoInputs.length > capabilities.maxReferenceVideos) {
       throw new ProviderError(
@@ -705,10 +695,7 @@ export async function submitVideoGeneration({
         throw new ProviderError('VIDEO_PARAM_UNSUPPORTED', '当前模型不支持参考音频');
       }
       if (audioInputs.length > capabilities.referenceAudio.maxCount) {
-        throw new ProviderError(
-          'VIDEO_PARAM_UNSUPPORTED',
-          `参考音频最多 ${capabilities.referenceAudio.maxCount} 段`,
-        );
+        throw new ProviderError('VIDEO_PARAM_UNSUPPORTED', `参考音频最多 ${capabilities.referenceAudio.maxCount} 段`);
       }
     }
   }
@@ -731,10 +718,7 @@ export async function submitVideoGeneration({
   }
   // 官方文档：首帧、首尾帧与全模态参考（参考图/视频/音频）三种场景互斥。
   if ((first_frame || last_frame) && (imageInputs.length > 0 || videoInputs.length > 0 || audioInputs.length > 0)) {
-    throw new ProviderError(
-      'VIDEO_PARAM_INVALID',
-      '首帧/尾帧不能与参考图、参考视频或参考音频同时使用',
-    );
+    throw new ProviderError('VIDEO_PARAM_INVALID', '首帧/尾帧不能与参考图、参考视频或参考音频同时使用');
   }
 
   const optionalVideoParams = {
@@ -968,8 +952,7 @@ export async function waitForVideoTask({
     maxAttempts,
     abortMessage: '工作流已手动停止',
     timeoutMessage: `视频生成超时(超过 ${timeoutMinutes} 分钟)`,
-    onAttempt: (attempt) =>
-      sendProgress?.(`正在等待视频生成... (${Math.round((attempt * intervalMs) / 1000)}s)`),
+    onAttempt: (attempt) => sendProgress?.(`正在等待视频生成... (${Math.round((attempt * intervalMs) / 1000)}s)`),
     onProgress: (progress) =>
       sendProgress?.(`视频生成进度: ${Math.min(100, Math.round(progress <= 1 ? progress * 100 : progress))}%`),
     shouldRetryError: (error) => !(error instanceof ProviderError && error.code === 'VIDEO_RESULT_INVALID'),
@@ -1025,15 +1008,24 @@ export async function executeVideoGeneration(
     sendProgress,
   });
 
-  const pollRequest = task.mode === 'poll'
-    ? { baseUrl, apiKey, providerConfig, taskId: task.taskId, endpoint: task.endpoint, signal: abortSignal }
-    : null;
+  const pollRequest =
+    task.mode === 'poll'
+      ? { baseUrl, apiKey, providerConfig, taskId: task.taskId, endpoint: task.endpoint, signal: abortSignal }
+      : null;
   let videoUrl: string;
   try {
     videoUrl =
       task.mode === 'sync'
         ? task.videoUrl
-        : await waitForVideoTask({ baseUrl, apiKey, providerConfig, taskId: task.taskId, endpoint: task.endpoint, signal: abortSignal, sendProgress });
+        : await waitForVideoTask({
+            baseUrl,
+            apiKey,
+            providerConfig,
+            taskId: task.taskId,
+            endpoint: task.endpoint,
+            signal: abortSignal,
+            sendProgress,
+          });
   } catch (error) {
     if (task.mode === 'poll' && abortSignal?.aborted) {
       await cancelVideoTask({ baseUrl, apiKey, providerConfig, taskId: task.taskId, endpoint: task.endpoint }).catch(

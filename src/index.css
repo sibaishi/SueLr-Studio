@@ -23,8 +23,9 @@
   --color-success: var(--t-green);
   --color-danger: var(--t-red);
   --color-warning: var(--t-orange);
-  --font-sans: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text",
-    "Helvetica Neue", Arial, sans-serif;
+  --font-sans:
+    "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue",
+    Arial, sans-serif;
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", "SF Mono", "Fira Code", "Cascadia Code", monospace;
   --font-size-eyebrow: 11px;
   --font-size-body: 14px;
@@ -76,9 +77,6 @@
 [data-theme] #root {
   background: var(--t-bg);
 }
-
-
-
 
 /* ==================== Animations ==================== */
 
@@ -246,7 +244,11 @@ aside {
 
 button {
   -webkit-tap-highlight-color: transparent;
-  transition: transform 0.2s ease, opacity 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+  transition:
+    transform 0.2s ease,
+    opacity 0.2s ease,
+    box-shadow 0.2s ease,
+    background-color 0.2s ease;
 }
 
 button:active {
@@ -255,10 +257,14 @@ button:active {
 
 /* Card hover glow effect */
 .glass-card {
-  transition: transform 0.3s ease, box-shadow 0.3s ease;
+  transition:
+    transform 0.3s ease,
+    box-shadow 0.3s ease;
 }
 .glass-card:hover {
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  box-shadow:
+    0 8px 32px rgba(0, 0, 0, 0.2),
+    0 0 0 1px rgba(255, 255, 255, 0.06);
   transform: translateY(-1px);
 }
 
@@ -494,7 +500,11 @@ button:focus-visible {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  transition: transform 0.2s ease, opacity 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+  transition:
+    transform 0.2s ease,
+    opacity 0.2s ease,
+    box-shadow 0.2s ease,
+    background-color 0.2s ease;
 }
 
 /* ==================== Badges & Tags ==================== */

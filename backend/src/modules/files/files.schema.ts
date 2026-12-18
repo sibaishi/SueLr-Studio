@@ -43,7 +43,7 @@ const MISSING_UPLOAD_BASENAME_MESSAGE = '文件无文件名，请重命名后重
 export function validateUploadFile(file: Partial<UploadedFileLike> | undefined | null) {
   if (!file) throw new ValidationError('UPLOAD_FILE_REQUIRED', '未选择文件');
   const originalName = String(file.originalname || '').trim();
-  if (!originalName || !originalName.replace(/\.[^.]+$/, '')) {
+  if (!originalName?.replace(/\.[^.]+$/, '')) {
     throw new ValidationError('UPLOAD_FAILED', MISSING_UPLOAD_BASENAME_MESSAGE);
   }
   const extension = originalName.toLowerCase().match(/\.[^.]+$/)?.[0] || '.bin';

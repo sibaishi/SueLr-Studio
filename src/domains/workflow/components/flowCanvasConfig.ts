@@ -1,7 +1,7 @@
-import { SelectionOutputNode } from './SelectionOutputNode';
-import FlowNode from './nodes/FlowNode';
 import AiNode from './nodes/ai/Ai/AiNode';
+import FlowNode from './nodes/FlowNode';
 import IoNode from './nodes/io/Io/IoNode';
+import { SelectionOutputNode } from './SelectionOutputNode';
 
 export const FLOW_NODE_TYPES = {
   selectionOutput: SelectionOutputNode,

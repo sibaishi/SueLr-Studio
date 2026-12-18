@@ -335,7 +335,9 @@ export function extractImagesFromResponse(data: DynamicValue): string[] {
     }
 
     if (Array.isArray(value)) {
-      value.forEach((item) => collectNestedImages(item, key));
+      value.forEach((item) => {
+        collectNestedImages(item, key);
+      });
       return;
     }
 
@@ -495,7 +497,7 @@ export async function parseImageApiResponse(
     return parsed;
   } catch {
     // HTTP/2 can also end the stream cleanly with an incomplete JSON envelope.
-    if (/^\s*[\[{]/.test(responseText) && /"(?:data|candidates|outputs)"\s*:\s*\[/.test(responseText)) {
+    if (/^\s*[[{]/.test(responseText) && /"(?:data|candidates|outputs)"\s*:\s*\[/.test(responseText)) {
       const images = await recoverImagesFromPartialText(responseText);
       if (images.length) {
         sendProgress?.(`${context}已从不完整 JSON 中恢复 ${images.length} 个完整图片结果`);

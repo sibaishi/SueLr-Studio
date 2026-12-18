@@ -1,7 +1,7 @@
-import { MediaPlayer } from '@/ui/MediaPlayer';
+import { type CSSProperties, useEffect, useState } from 'react';
 import { ImagePreviewModal } from '@/domains/workflow/components/ImagePreviewModal';
 import { ImageSizeLabel } from '@/domains/workflow/components/ImageSizeLabel';
-import { type CSSProperties, useEffect, useState } from 'react';
+import { MediaPlayer } from '@/ui/MediaPlayer';
 import { LongTextEditorModal } from './LongTextEditorModal';
 
 export function inferImageThumbnailUrl(value: string) {
@@ -73,7 +73,11 @@ export function MediaCard({
   value,
   compact = false,
   fill = false,
-}: { value: string; compact?: boolean; fill?: boolean }) {
+}: {
+  value: string;
+  compact?: boolean;
+  fill?: boolean;
+}) {
   const kind = getMediaKind(value);
   const [previewOpen, setPreviewOpen] = useState(false);
 

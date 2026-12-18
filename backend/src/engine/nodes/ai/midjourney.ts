@@ -1,4 +1,4 @@
-import { type MidjourneyMode, executeMidjourneyImagine } from '../../../platform/ai/midjourney-service.ts';
+import { executeMidjourneyImagine, type MidjourneyMode } from '../../../platform/ai/midjourney-service.ts';
 import type { resolveRuntimeApiConfig } from '../../helpers/apiConfig.ts';
 import { fetchImageBuffer, persistImageBuffer } from '../../helpers/downloadRemoteImageFile.ts';
 import type { DynamicValue, ProgressCallback, RuntimeApiConfig } from '../types.ts';

@@ -1,6 +1,5 @@
+import type { ComponentType, CSSProperties } from 'react';
 import type { getNodeDef } from '@/domains/workflow/lib/constants';
-import type { ComponentType } from 'react';
-import type { CSSProperties } from 'react';
 
 export type NodeDef = ReturnType<typeof getNodeDef>;
 

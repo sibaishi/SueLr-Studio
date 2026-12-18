@@ -51,7 +51,9 @@ function CodeBlock({ source, language }: { source: string; language?: string }) 
         )}
         <CopySourceButton source={source} label={isMarkdown ? '复制 Markdown 原文' : '复制代码'} />
         {isMarkdown && (
-          <button type="button" onClick={() => downloadMarkdown(source, '弧光文档.md')}>下载文档 .md</button>
+          <button type="button" onClick={() => downloadMarkdown(source, '弧光文档.md')}>
+            下载文档 .md
+          </button>
         )}
       </div>
       {showSource ? (
@@ -59,7 +61,9 @@ function CodeBlock({ source, language }: { source: string; language?: string }) 
           <code>{source}</code>
         </pre>
       ) : (
-        <div className="agent-markdown__preview"><MarkdownBody source={source} /></div>
+        <div className="agent-markdown__preview">
+          <MarkdownBody source={source} />
+        </div>
       )}
     </div>
   );
@@ -73,15 +77,26 @@ const components: Components = {
     const language = Array.isArray(classes)
       ? classes.find((entry) => typeof entry === 'string' && entry.startsWith('language-'))
       : undefined;
-    const source = code.children.map((child) => child.type === 'text' ? child.value : '').join('').replace(/\n$/, '');
+    const source = code.children
+      .map((child) => (child.type === 'text' ? child.value : ''))
+      .join('')
+      .replace(/\n$/, '');
     return <CodeBlock source={source} language={typeof language === 'string' ? language.slice(9) : undefined} />;
   },
   table({ children }) {
-    return <div className="agent-markdown__table"><table>{children}</table></div>;
+    return (
+      <div className="agent-markdown__table">
+        <table>{children}</table>
+      </div>
+    );
   },
   a({ href, children }) {
     if (!href || !/^https?:\/\//i.test(href)) return <>{children}</>;
-    return <a href={href} target="_blank" rel="noreferrer">{children}</a>;
+    return (
+      <a href={href} target="_blank" rel="noreferrer">
+        {children}
+      </a>
+    );
   },
   img({ alt }) {
     return alt ? <span>{alt}</span> : null;
@@ -97,14 +112,20 @@ function MarkdownBody({ source }: { source: string }) {
 }
 
 export default memo(function AgentMarkdown({ source }: { source: string }) {
-  const startsWithHeading = /^(?: {0,3}#{1,6}(?:[ \t]|$)|[^\r\n]+\r?\n {0,3}(?:=+|-+)[ \t]*(?:\r?\n|$))/.test(source.trimStart());
+  const startsWithHeading = /^(?: {0,3}#{1,6}(?:[ \t]|$)|[^\r\n]+\r?\n {0,3}(?:=+|-+)[ \t]*(?:\r?\n|$))/.test(
+    source.trimStart(),
+  );
   return (
     <>
-      <div className="agent-markdown"><MarkdownBody source={source} /></div>
+      <div className="agent-markdown">
+        <MarkdownBody source={source} />
+      </div>
       {startsWithHeading && (
         <div className="agent-markdown__toolbar agent-markdown__reply-actions">
           <CopySourceButton source={source} label="复制回复原文" />
-          <button type="button" onClick={() => downloadMarkdown(source, '弧光回复.md')}>下载回复 .md</button>
+          <button type="button" onClick={() => downloadMarkdown(source, '弧光回复.md')}>
+            下载回复 .md
+          </button>
         </div>
       )}
     </>

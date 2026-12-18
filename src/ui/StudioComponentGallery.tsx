@@ -1,6 +1,6 @@
-import { OnboardingGallery } from '@/features/settings/components/SettingsGallery';
 import { MagnifyingGlass } from '@phosphor-icons/react';
 import { useEffect, useState } from 'react';
+import { OnboardingGallery } from '@/features/settings/components/SettingsGallery';
 import { DialogCloseButton, DialogHeader } from './DialogPrimitives';
 import { StatusNotice } from './FeedbackPrimitives';
 import {

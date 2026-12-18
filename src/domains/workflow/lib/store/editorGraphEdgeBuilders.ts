@@ -1,7 +1,7 @@
-import { PORT_COMPATIBILITY, getNodeDef } from '@/domains/workflow/lib/constants';
+import type { Edge, Node } from '@xyflow/react';
+import { getNodeDef, PORT_COMPATIBILITY } from '@/domains/workflow/lib/constants';
 import { getNodeHandleType, parseGroupHandleId } from '@/domains/workflow/lib/groupPorts';
 import { gid } from '@/domains/workflow/lib/store/helpers';
-import type { Edge, Node } from '@xyflow/react';
 
 function getPortOrder(node: Node | undefined, handleId: string | null | undefined, side: 'input' | 'output') {
   if (!node || !handleId) return Number.MAX_SAFE_INTEGER;
@@ -99,7 +99,7 @@ export function buildBypassEdgesForNode(nodes: Node[], edges: Edge[], nodeId: st
           outgoingEdge.targetHandle,
         ),
     );
-    if (!incomingEdge || !incomingEdge.sourceHandle) continue;
+    if (!incomingEdge?.sourceHandle) continue;
 
     const nextEdge: Edge = {
       id: `edge_${gid()}`,

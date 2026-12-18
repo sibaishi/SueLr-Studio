@@ -2,17 +2,8 @@ import { API_BASE, workflowApiFetch } from '@/domains/workflow/lib/api/base';
 import type { ApiEnvelope } from '@/shared/api';
 
 export interface SSECallbacks {
-  onNodeStart?: (data: {
-    nodeId: string;
-    nodeType: string;
-    index: number;
-    total: number;
-  }) => void;
-  onNodeProgress?: (data: {
-    nodeId: string;
-    progress: number;
-    message: string;
-  }) => void;
+  onNodeStart?: (data: { nodeId: string; nodeType: string; index: number; total: number }) => void;
+  onNodeProgress?: (data: { nodeId: string; progress: number; message: string }) => void;
   onNodeComplete?: (data: {
     nodeId: string;
     outputs: Record<string, unknown>;

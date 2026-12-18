@@ -1,4 +1,4 @@
-import type { CSSProperties, ComponentProps, HTMLAttributes, ReactNode } from 'react';
+import type { ComponentProps, CSSProperties, HTMLAttributes, ReactNode } from 'react';
 import { GlassBackdrop } from './GlassSurface';
 
 /** 结果、助手等侧栏共用的展示组件；数据与操作由领域模块注入。 */
@@ -124,7 +124,12 @@ export function SectionCard({
   description,
   children,
   action,
-}: { title: string; description?: string; children: ReactNode; action?: ReactNode }) {
+}: {
+  title: string;
+  description?: string;
+  children: ReactNode;
+  action?: ReactNode;
+}) {
   return (
     <section className="ui-panel-card ui-section-card">
       <header className="ui-section-card__header">

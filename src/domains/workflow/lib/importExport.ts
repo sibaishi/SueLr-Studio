@@ -74,7 +74,7 @@ export function getImportModeDescription(mode: WorkflowImportMode) {
 }
 
 export function buildImportConflictMessage(error?: WorkflowImportError | null) {
-  if (!error || error.code !== 'WORKFLOW_IMPORT_CONFLICT') return '';
+  if (error?.code !== 'WORKFLOW_IMPORT_CONFLICT') return '';
   return error.message;
 }
 

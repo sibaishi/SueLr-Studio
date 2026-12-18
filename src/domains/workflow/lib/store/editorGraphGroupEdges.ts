@@ -1,10 +1,10 @@
+import type { Edge, Node } from '@xyflow/react';
 import {
   buildGroupHandleId,
   findGroupPort,
   parseGroupHandleId,
   updateGroupPortList,
 } from '@/domains/workflow/lib/groupPorts';
-import type { Edge, Node } from '@xyflow/react';
 
 export function collectCascadeRemovedGroupEdgeIds(nodes: Node[], edges: Edge[], removedEdges: Edge[]) {
   const nodeMap = new Map(nodes.map((node) => [node.id, node]));

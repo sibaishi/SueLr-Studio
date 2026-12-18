@@ -1,4 +1,3 @@
-import { renderImageReferences } from './prompt-images.ts';
 import { resolveRuntimeApiConfig } from '../../helpers/apiConfig.ts';
 import type { DynamicValue, NodeInputs, ProgressCallback, RuntimeApiConfig, WorkflowNode } from '../types.ts';
 import { executeAudioMode } from './audio.ts';
@@ -6,6 +5,7 @@ import { executeChatMode } from './chat.ts';
 import { classifyByValue } from './helpers.ts';
 import { executeImageMode } from './image.ts';
 import { executeMidjourneyMode } from './midjourney.ts';
+import { renderImageReferences } from './prompt-images.ts';
 import { executeVideoMode } from './video.ts';
 
 export async function execute(

@@ -1,10 +1,3 @@
-import { ImageSizeLabel } from '@/domains/workflow/components/ImageSizeLabel';
-import { loadWorkflowImage } from '@/domains/workflow/lib/browserImage';
-import { IconButton } from '@/ui/CanvasPrimitives';
-import { Button } from '@/ui/FormPrimitives';
-import { GlassHost } from '@/ui/GlassSurface';
-import { ModalSurface } from '@/ui/ModalSurface';
-import { TextComposer } from '@/ui/TextComposer';
 import { CaretLeft, CaretRight, Columns, Copy, Download, Minus, PaintBrush, Plus, X } from '@phosphor-icons/react';
 import {
   type CSSProperties,
@@ -17,6 +10,13 @@ import {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { ImageSizeLabel } from '@/domains/workflow/components/ImageSizeLabel';
+import { loadWorkflowImage } from '@/domains/workflow/lib/browserImage';
+import { IconButton } from '@/ui/CanvasPrimitives';
+import { Button } from '@/ui/FormPrimitives';
+import { GlassHost } from '@/ui/GlassSurface';
+import { ModalSurface } from '@/ui/ModalSurface';
+import { TextComposer } from '@/ui/TextComposer';
 import { NodeCanvasEditorModal } from './NodeCanvasEditorModal';
 import {
   isolateWorkflowModalKey,
@@ -263,7 +263,9 @@ export function ImagePreviewModal({
 
   useEffect(() => {
     return () => {
-      Object.values(resizedSrcsRef.current).forEach((url) => URL.revokeObjectURL(url));
+      Object.values(resizedSrcsRef.current).forEach((url) => {
+        URL.revokeObjectURL(url);
+      });
     };
   }, []);
 
@@ -428,10 +430,7 @@ export function ImagePreviewModal({
             {isCompareMode ? (
               <ImagePreviewActionButton label="退出对比" onClick={exitCompareMode} />
             ) : (
-              <ImageSizeLabel
-                src={displaySrc}
-                className="workflow-image-preview-modal__size-badge"
-              />
+              <ImageSizeLabel src={displaySrc} className="workflow-image-preview-modal__size-badge" />
             )}
             <div className="workflow-image-preview-modal__zoom" role="group" aria-label="图片缩放">
               <ImagePreviewActionButton
@@ -626,9 +625,7 @@ export function ImagePreviewModal({
                       >
                         <img src={item.thumbnailSrc || item.src} alt="" draggable={false} />
                         {slot && (
-                          <span className="workflow-media-badge workflow-image-preview-modal__thumb-badge">
-                            {slot}
-                          </span>
+                          <span className="workflow-media-badge workflow-image-preview-modal__thumb-badge">{slot}</span>
                         )}
                       </button>
                     );

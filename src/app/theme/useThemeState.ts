@@ -1,6 +1,6 @@
+import { useEffect, useState } from 'react';
 import { loadJSON } from '@/shared/runtime';
 import type { ThemeMode } from '@/shared/types';
-import { useEffect, useState } from 'react';
 import darkIcon from '../../../build/icon.svg?inline';
 import lightIcon from '../../../build/icon-light.svg?inline';
 
@@ -19,7 +19,9 @@ export function useThemeState() {
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
-    document.querySelector<HTMLLinkElement>('#app-icon')?.setAttribute('href', theme === 'light' ? lightIcon : darkIcon);
+    document
+      .querySelector<HTMLLinkElement>('#app-icon')
+      ?.setAttribute('href', theme === 'light' ? lightIcon : darkIcon);
     window.electronAPI?.setIconTheme?.(theme);
   }, [theme]);
 

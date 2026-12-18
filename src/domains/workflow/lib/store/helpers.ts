@@ -1,10 +1,10 @@
-import { legacyImageId } from '@/shared/workflow/prompt-images';
-import { isSeedream55 } from '@/shared/workflow/image-capabilities';
-import { resolveVideoModelCapabilities } from '@/shared/workflow/video-capabilities';
+import type { Edge, Node } from '@xyflow/react';
 import { GRID_SIZE, NODE_REGISTRY } from '@/domains/workflow/lib/constants';
 import type { PersistedWorkflow } from '@/domains/workflow/lib/persistenceTypes';
+import { isSeedream55 } from '@/shared/workflow/image-capabilities';
 import { normalizeWorkflowNodeType } from '@/shared/workflow/node-registry.js';
-import type { Edge, Node } from '@xyflow/react';
+import { legacyImageId } from '@/shared/workflow/prompt-images';
+import { resolveVideoModelCapabilities } from '@/shared/workflow/video-capabilities';
 
 const AI_TYPES = ['ai'];
 const OUTPUT_NODE_TYPES = new Set(['io']);
@@ -422,7 +422,7 @@ export function expandAiInputSlots(nodeId: string, edges: Edge[], nodes: Node[])
         const content: string[] = Array.isArray(data.content) ? (data.content as string[]) : [];
         for (const [contentIdx, item] of content.entries()) {
           const s = String(item);
-          if (!s || !s.trim()) continue;
+          if (!s?.trim()) continue;
           // Skip plain-text items (handled as text slot below)
           if (!/^(https?:\/\/|\/api\/|data:|blob:)/.test(s)) {
             if (!hasTextSlot) {
@@ -520,7 +520,9 @@ export function sortSlotsByInputOrder(slots: AiInputSlot[], inputOrder: InputOrd
   for (const [type, orderedEdgeIds] of Object.entries(inputOrder)) {
     if (type === '_legacy') continue;
     const typeMap = new Map<string, number>();
-    orderedEdgeIds.forEach((eid, i) => typeMap.set(eid, i));
+    orderedEdgeIds.forEach((eid, i) => {
+      typeMap.set(eid, i);
+    });
     edgeOrderByType.set(type, typeMap);
   }
 

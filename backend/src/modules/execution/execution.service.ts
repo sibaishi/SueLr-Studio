@@ -2,32 +2,34 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ConflictError, NotFoundError } from '../../app/errors/index.ts';
+import { executeWorkflow } from '../../engine/executor.ts';
 import { resolveRuntimeApiConfig } from '../../engine/helpers/apiConfig.ts';
 import { recoverVideoResult } from '../../platform/ai/video-service.ts';
-import { executeWorkflow } from '../../engine/executor.ts';
 import { createLogger } from '../../platform/logging/logger.ts';
-import { decodeInlineWorkflowMedia } from '../../platform/media/workflow-media.ts';
 import { runWithRequestContext } from '../../platform/logging/request-context.ts';
-import type { RequestScope } from '../../platform/runtime/request-scope.ts';
 import { getProcessInstanceId } from '../../platform/logging/runtime-observability.ts';
 import { WORKFLOW_SSE_EVENTS } from '../../platform/logging/workflow-events.ts';
 import { sanitizeNodeOutputsForLogs } from '../../platform/logging/workflow-log-sanitizer.ts';
 import { createWorkflowRunLogger } from '../../platform/logging/workflow-run-logger.ts';
+import { decodeInlineWorkflowMedia } from '../../platform/media/workflow-media.ts';
+import type { RequestScope } from '../../platform/runtime/request-scope.ts';
 import { getScopedStoragePaths, isResourceVisibleForScope } from '../../platform/storage/index.ts';
 import {
-  activateWorkflowRuntime, retainWorkflowRuntime, writeWorkflowRuntimeAsset,
+  activateWorkflowRuntime,
+  retainWorkflowRuntime,
+  writeWorkflowRuntimeAsset,
 } from '../../platform/storage/workflow-runtime-assets.ts';
 import { settingsService } from '../settings/settings.service.ts';
 import type { DynamicValue, PlainObject } from '../types.ts';
 import { workflowsRepository } from '../workflows/workflows.repository.ts';
 import {
-  type ExecutionHistoryEntry,
-  type VideoRecovery,
   collectExecutionOutputUrls,
+  type ExecutionHistoryEntry,
   listExecutionHistory,
   publicExecutionHistory,
   readExecutionHistory,
   saveExecutionHistory,
+  type VideoRecovery,
 } from './execution-history.ts';
 import { createExecutionSnapshot } from './execution-snapshot.ts';
 
@@ -158,11 +160,14 @@ export class ExecutionService {
         signal: AbortSignal.timeout(45_000),
       });
       try {
-        saveExecutionHistory({
-          ...entry,
-          outputs: [...entry.outputs, output],
-          videoRecoveries: entry.videoRecoveries?.filter((item) => item.id !== recoveryId),
-        }, scope);
+        saveExecutionHistory(
+          {
+            ...entry,
+            outputs: [...entry.outputs, output],
+            videoRecoveries: entry.videoRecoveries?.filter((item) => item.id !== recoveryId),
+          },
+          scope,
+        );
       } catch (error) {
         const outputPath = path.join(getScopedStoragePaths(scope).generatedDir, output.slice('/api/outputs/'.length));
         fs.rmSync(outputPath, { force: true });
@@ -257,7 +262,7 @@ export class ExecutionService {
     }
   }
 
-  rememberRecentExecution(status: RunStatus, scope: PlainObject = {}, now = Date.now()) {
+  rememberRecentExecution(status: RunStatus, _scope: PlainObject = {}, now = Date.now()) {
     this.pruneRecentExecutions(now);
     this.recentExecutions.set(status.runId, {
       status,
@@ -333,9 +338,11 @@ export class ExecutionService {
         return {
           nodeId: cleanString(node.id, 120),
           text: typeof node.data?.text === 'string' ? node.data.text.slice(0, 2000) : '',
-          files: [...new Set<string>(content.filter((value: unknown) =>
-            typeof value === 'string' && /^\/api\/(files|outputs)\//.test(value),
-          ))].slice(0, 20),
+          files: [
+            ...new Set<string>(
+              content.filter((value: unknown) => typeof value === 'string' && /^\/api\/(files|outputs)\//.test(value)),
+            ),
+          ].slice(0, 20),
         };
       });
     const history: ExecutionHistoryEntry = {

@@ -9,10 +9,13 @@ const mediaExtensions = /\.(png|jpe?g|webp|gif|svg|mp4|webm|mov|m4v|mp3|m4a|ogg|
 function isLocalAsset(value: string) {
   if (!/^\/api\/(files|outputs|runtime\/workflows)\/[^?#\\]+$/.test(value)) return false;
   try {
-    return value.split('/').slice(3).every((segment) => {
-      const decoded = decodeURIComponent(segment);
-      return decoded && decoded !== '.' && decoded !== '..' && !/[\\/]/.test(decoded);
-    });
+    return value
+      .split('/')
+      .slice(3)
+      .every((segment) => {
+        const decoded = decodeURIComponent(segment);
+        return decoded && decoded !== '.' && decoded !== '..' && !/[\\/]/.test(decoded);
+      });
   } catch {
     return false;
   }
@@ -74,19 +77,32 @@ export async function readWorkflowArchive(file: File) {
   if (!Array.isArray(manifest) || manifest.length !== references.size) throw new Error('工作流素材清单不完整。');
   const assets = manifest.map((asset) => {
     if (
-      !asset || typeof asset.url !== 'string' || !references.delete(asset.url) ||
-      typeof asset.entry !== 'string' || !/^assets\/[^/]+$/.test(asset.entry) ||
-      typeof asset.fileName !== 'string' || safeArchiveName(asset.fileName) !== asset.fileName ||
-      !mediaExtensions.test(asset.fileName) || typeof asset.type !== 'string' ||
-      !/^(image|video|audio)\//.test(asset.type) || !Object.prototype.hasOwnProperty.call(entries, asset.entry)
-    ) throw new Error('工作流包包含无效或重复的素材。');
-    return { url: String(asset.url), file: new File([new Uint8Array(entries[asset.entry])], asset.fileName, { type: asset.type }) };
+      !asset ||
+      typeof asset.url !== 'string' ||
+      !references.delete(asset.url) ||
+      typeof asset.entry !== 'string' ||
+      !/^assets\/[^/]+$/.test(asset.entry) ||
+      typeof asset.fileName !== 'string' ||
+      safeArchiveName(asset.fileName) !== asset.fileName ||
+      !mediaExtensions.test(asset.fileName) ||
+      typeof asset.type !== 'string' ||
+      !/^(image|video|audio)\//.test(asset.type) ||
+      !Object.hasOwn(entries, asset.entry)
+    )
+      throw new Error('工作流包包含无效或重复的素材。');
+    return {
+      url: String(asset.url),
+      file: new File([new Uint8Array(entries[asset.entry])], asset.fileName, { type: asset.type }),
+    };
   });
 
   const replacements = new Map<string, string>();
-  const rollback = () => Promise.allSettled([...replacements.values()].map((url) =>
-    workflowApiFetch(`/files/${encodeURIComponent(getUploadedFilenameFromUrl(url))}`, { method: 'DELETE' }),
-  ));
+  const rollback = () =>
+    Promise.allSettled(
+      [...replacements.values()].map((url) =>
+        workflowApiFetch(`/files/${encodeURIComponent(getUploadedFilenameFromUrl(url))}`, { method: 'DELETE' }),
+      ),
+    );
   try {
     for (const asset of assets) {
       const result = await uploadFile(asset.file);

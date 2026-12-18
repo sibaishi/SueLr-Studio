@@ -1,4 +1,4 @@
-import { type RequestScope, type RequestScopeInput, normalizeRequestScope } from './request-scope.ts';
+import { normalizeRequestScope, type RequestScope, type RequestScopeInput } from './request-scope.ts';
 
 export interface OwnershipMetadata {
   scope: RequestScope;

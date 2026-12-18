@@ -1,9 +1,9 @@
 import {
+  cleanText,
   type DynamicValue,
   type LooseRecord,
-  type ProgressCallback,
-  cleanText,
   logOutgoingRequest,
+  type ProgressCallback,
   requestImageApi,
 } from './imageGenShared.ts';
 

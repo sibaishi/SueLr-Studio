@@ -1,17 +1,27 @@
-import { ImagePromptEditor, type ImagePromptHandle } from './ImagePromptEditor';
-import { NodeInputAttachments } from './nodes/WorkflowContentPrimitives';
-import { TextComposer } from '@/ui/TextComposer';
-import { resolveWorkflowConnections } from '@/domains/workflow/lib/executionGraph';
+import {
+  Clock,
+  Crosshair,
+  Gauge,
+  Globe,
+  GridNine,
+  Image,
+  Ruler,
+  SlidersHorizontal,
+  SpeakerHigh,
+} from '@phosphor-icons/react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { inferImageThumbnailUrl } from '@/domains/workflow/components/nodes/NodeMedia';
+import { resolveStylePanelInput } from '@/domains/workflow/components/stylePanelInputResolver';
 import {
   StylePanelPopoverButton,
   WorkflowStylePanelShell,
 } from '@/domains/workflow/components/WorkflowStylePanelShell';
-import { resolveStylePanelInput } from '@/domains/workflow/components/stylePanelInputResolver';
 import { getNodeDef } from '@/domains/workflow/lib/constants';
+import { resolveWorkflowConnections } from '@/domains/workflow/lib/executionGraph';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
-import { type InputOrderMap, filterAiInputSlots, readInputOrder } from '@/domains/workflow/lib/store/helpers';
+import { filterAiInputSlots, type InputOrderMap, readInputOrder } from '@/domains/workflow/lib/store/helpers';
 import { loadJSON } from '@/shared/runtime';
+import type { ApiConfig } from '@/shared/types';
 import {
   isSeedream55,
   resolveImageModelCapabilities,
@@ -25,22 +35,12 @@ import {
   supportsVideoRatio,
   supportsVideoResolution,
 } from '@/shared/workflow/video-capabilities';
-import type { ApiConfig } from '@/shared/types';
-import {
-  Clock,
-  Crosshair,
-  Gauge,
-  Globe,
-  GridNine,
-  Image,
-  Ruler,
-  SpeakerHigh,
-  SlidersHorizontal,
-} from '@phosphor-icons/react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChoiceGroup, ControlField, MenuGroup, MenuItem, MenuTrigger } from '@/ui/MenuPrimitives';
+import { TextComposer } from '@/ui/TextComposer';
+import { ImagePromptEditor, type ImagePromptHandle } from './ImagePromptEditor';
 
 import ModelTreeSelector from './ModelTreeSelector';
-import { ChoiceGroup, ControlField, MenuGroup, MenuItem, MenuTrigger } from '@/ui/MenuPrimitives';
+import { NodeInputAttachments } from './nodes/WorkflowContentPrimitives';
 
 const RATIO_OPTIONS = [
   { label: 'auto', value: 'auto' },
@@ -262,12 +262,8 @@ export default function AiStylePanel() {
       const entries = Array.from(seenNodes.entries()).map(([sourceNodeId, items]) => {
         const src = nodes.find((n) => n.id === sourceNodeId);
         const srcDef = getNodeDef(src?.type || '');
-        const nodeLabel =
-          (typeof (src?.data as Record<string, unknown> | undefined)?.label === 'string'
-            ? ((src?.data as Record<string, unknown>).label as string)
-            : '') ||
-          srcDef?.label ||
-          sourceNodeId;
+        const srcData = src?.data as Record<string, unknown> | undefined;
+        const nodeLabel = (typeof srcData?.label === 'string' ? srcData.label : '') || srcDef?.label || sourceNodeId;
         return { sourceNodeId, sourceNodeLabel: nodeLabel, items };
       });
 
@@ -322,7 +318,12 @@ export default function AiStylePanel() {
       const configName = configLabelMap.get(m.configId || '') || m.configName || m.configId || '未命名';
       const configId = m.configId || '';
       const config = configs.get(configId) || { configName, cats: {} };
-      (config.cats[m._cat] ??= []).push(m);
+      let categoryModels = config.cats[m._cat];
+      if (!categoryModels) {
+        categoryModels = [];
+        config.cats[m._cat] = categoryModels;
+      }
+      categoryModels.push(m);
       configs.set(configId, config);
     }
     const catOrder = ['chat', 'image', 'video', 'audio', 'midjourney'];
@@ -669,9 +670,7 @@ export default function AiStylePanel() {
                       <p className="workflow-video-param-hint">当前模型不支持参考音频，执行时会报错。</p>
                     )}
                 {videoFirstLastFrame && imageInputCount < 2 && (
-                  <p className="workflow-video-param-hint">
-                    首尾帧需要连接至少 2 张图片，当前仍按参考图处理。
-                  </p>
+                  <p className="workflow-video-param-hint">首尾帧需要连接至少 2 张图片，当前仍按参考图处理。</p>
                 )}
                 {videoFirstLastFrame && imageInputCount > 2 && (
                   <p className="workflow-video-param-hint">
@@ -679,9 +678,7 @@ export default function AiStylePanel() {
                   </p>
                 )}
                 {videoFirstLastFrame && (videoInputCount > 0 || audioInputCount > 0) && (
-                  <p className="workflow-video-param-hint">
-                    首尾帧不能与参考视频或参考音频同时使用，执行时会报错。
-                  </p>
+                  <p className="workflow-video-param-hint">首尾帧不能与参考视频或参考音频同时使用，执行时会报错。</p>
                 )}
                 {isSeedance25 && (videoFirstLastFrame || imageInputCount === 1) && (
                   <p className="workflow-video-param-hint">
@@ -691,8 +688,8 @@ export default function AiStylePanel() {
                 {videoCapabilities.referenceAudio && audioInputCount > 0 && (
                   <p className="workflow-video-param-hint">
                     参考音频最多 {videoCapabilities.referenceAudio.maxCount} 段，单段{' '}
-                    {videoCapabilities.referenceAudio.minSeconds}–{videoCapabilities.referenceAudio.maxSeconds} 秒，合计不超过{' '}
-                    {videoCapabilities.referenceAudio.maxTotalSeconds} 秒。
+                    {videoCapabilities.referenceAudio.minSeconds}–{videoCapabilities.referenceAudio.maxSeconds}{' '}
+                    秒，合计不超过 {videoCapabilities.referenceAudio.maxTotalSeconds} 秒。
                   </p>
                 )}
                 {videoCapabilities.watermark && (
@@ -704,9 +701,7 @@ export default function AiStylePanel() {
                       { label: '关闭', value: 'off' },
                     ]}
                     value={videoWatermark}
-                    onChange={(value) =>
-                      setData({ watermark: value === 'default' ? undefined : value === 'on' })
-                    }
+                    onChange={(value) => setData({ watermark: value === 'default' ? undefined : value === 'on' })}
                   />
                 )}
                 {videoCapabilities.generateAudio && (
@@ -718,9 +713,7 @@ export default function AiStylePanel() {
                       { label: '关闭', value: 'off' },
                     ]}
                     value={videoGenerateAudio}
-                    onChange={(value) =>
-                      setData({ generateAudio: value === 'default' ? undefined : value === 'on' })
-                    }
+                    onChange={(value) => setData({ generateAudio: value === 'default' ? undefined : value === 'on' })}
                   />
                 )}
               </StylePanelPopoverButton>

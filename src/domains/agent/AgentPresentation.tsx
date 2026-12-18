@@ -1,8 +1,8 @@
+import { CornersOut, ListBullets, Plus, SidebarSimple, X } from '@phosphor-icons/react';
+import type { ComponentProps, HTMLAttributes, ReactNode } from 'react';
 import { IconButton } from '@/ui/CanvasPrimitives';
 import { PanelButton, PanelEmptyState, PanelHeader } from '@/ui/PanelPrimitives';
 import { TextComposer } from '@/ui/TextComposer';
-import { CornersOut, ListBullets, Plus, SidebarSimple, X } from '@phosphor-icons/react';
-import type { ComponentProps, HTMLAttributes, ReactNode } from 'react';
 import { ArcIcon } from './ArcIcon';
 import './agent-panel.css';
 

@@ -1,11 +1,10 @@
+import { DownloadSimple, Trash } from '@phosphor-icons/react';
+import { useEffect, useState } from 'react';
 import { IconButton } from '@/ui/CanvasPrimitives';
 import { StatusNotice } from '@/ui/FeedbackPrimitives';
 import { Button, Checkbox, TextInput } from '@/ui/FormPrimitives';
 import { MediaPlayer } from '@/ui/MediaPlayer';
-import { DownloadSimple, Trash } from '@phosphor-icons/react';
-import { useEffect, useState } from 'react';
 import type { AssetBatchChange, LibraryAsset } from '../lib/api/assets';
-import { type GenerationActions, ResultGenerationDetails } from './ResultGenerationDetails';
 import {
   type AssetDraft,
   assetTypeLabels,
@@ -15,6 +14,7 @@ import {
   parseTags,
   validTags,
 } from './assetLibraryFields';
+import { type GenerationActions, ResultGenerationDetails } from './ResultGenerationDetails';
 
 export function AssetBatchDetails({
   selection,

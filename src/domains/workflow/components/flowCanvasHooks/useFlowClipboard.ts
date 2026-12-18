@@ -1,18 +1,18 @@
-import { remapImageBindings } from '@/domains/workflow/lib/promptImageBindings';
-import { isWorkflowModalOpen } from '../workflowModalIsolation';
+import type { CoordinateExtent, Node as FlowNodeType } from '@xyflow/react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   constrainChildNodeToGroupContent,
   enforceGroupLayout,
   pushRootNodeOutsideGroupAreas,
 } from '@/domains/workflow/lib/groupLayout';
+import { remapImageBindings } from '@/domains/workflow/lib/promptImageBindings';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
-import type { CoordinateExtent, Node as FlowNodeType } from '@xyflow/react';
-import { useCallback, useEffect, useState } from 'react';
 import { buildClipboardSnapshot, snapValue } from '../flowCanvasClipboard';
 import { FLOW_FORCE_DISABLED_NODE_TYPES } from '../flowCanvasConfig';
 import { getDroppedFileNodeType } from '../flowCanvasHelpers';
 import { isEditableElement } from '../flowCanvasText';
 import type { ClipboardSnapshot, ContextMenuState } from '../flowCanvasTypes';
+import { isWorkflowModalOpen } from '../workflowModalIsolation';
 import type { FlowHookDeps } from './types';
 
 const WORKFLOW_NODE_CLIPBOARD_MARKER = 'suelr-studio/workflow-node-clipboard';

@@ -1,5 +1,5 @@
-import type { WorkflowEditorSnapshot } from '@/domains/workflow/lib/store';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { WorkflowEditorSnapshot } from '@/domains/workflow/lib/store';
 
 type WorkflowHistoryStore = Pick<
   WorkflowEditorSnapshot,

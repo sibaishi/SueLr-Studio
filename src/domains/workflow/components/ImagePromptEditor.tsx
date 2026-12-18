@@ -1,6 +1,6 @@
-import { type ImageBinding, imageMentions } from '@/shared/workflow/prompt-images';
 import { type Ref, useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { type ImageBinding, imageMentions } from '@/shared/workflow/prompt-images';
 import { inferImageThumbnailUrl } from './nodes/NodeMedia';
 import './ImagePromptEditor.css';
 

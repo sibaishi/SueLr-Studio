@@ -1,22 +1,20 @@
-import {
-  type StreamMode,
-  type StudioSettingsPayload,
-  type WorkflowConcurrencySettingsPayload,
-  mapLegacyStreamingMode,
-} from '@/features/settings';
+import type { MutableRefObject } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { StudioSettingsState } from '@/features/settings';
 import {
   checkSettingsServer,
   loadRuntimeCapabilities,
   loadStudioSettings,
+  mapLegacyStreamingMode,
+  type StreamMode,
+  type StudioSettingsPayload,
   saveStudioSettings,
   testSettingsConnection,
+  type WorkflowConcurrencySettingsPayload,
 } from '@/features/settings';
-import { debouncedSaveJSON } from '@/shared/runtime';
 import type { RuntimeCapabilities } from '@/shared/runtime';
+import { debouncedSaveJSON } from '@/shared/runtime';
 import type { ApiConfig, ThemeMode } from '@/shared/types';
-import type { MutableRefObject } from 'react';
-import { useCallback, useEffect, useRef, useState } from 'react';
 
 type UseAppBootstrapParams = {
   hydratedRef: MutableRefObject<boolean>;

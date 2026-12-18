@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { normalizeRequestScope } from '../runtime/request-scope.ts';
 import { ensureDir } from './ensure-dir.ts';
-import { type StoragePaths, getStoragePaths } from './storage-paths.ts';
+import { getStoragePaths, type StoragePaths } from './storage-paths.ts';
 
 export const SCOPED_STORAGE_LAYOUT_VERSION = 'v1';
 

@@ -1,6 +1,6 @@
-import { useResolvedTheme } from '@/providers/ThemeContext';
 import { useViewport } from '@xyflow/react';
 import { useEffect, useMemo, useRef } from 'react';
+import { useResolvedTheme } from '@/providers/ThemeContext';
 
 interface GridDotsProps {
   gap: number;

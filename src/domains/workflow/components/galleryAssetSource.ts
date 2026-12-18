@@ -1,7 +1,7 @@
 import { assetGroupLabel, compareAssets } from '@/shared/workflow/asset-order';
 import type { LibraryAsset } from '../lib/api/assets';
-import { galleryImage } from './WorkflowGalleryNode';
 import type { AssetLibrarySource } from './useAssetPage';
+import { galleryImage } from './WorkflowGalleryNode';
 
 const sampleText = '为演示图像保留清晰轮廓与柔和背景。';
 

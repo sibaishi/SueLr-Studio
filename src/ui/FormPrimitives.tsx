@@ -1,5 +1,5 @@
 import { CaretDown, Eye, EyeSlash } from '@phosphor-icons/react';
-import { type CSSProperties, type ComponentProps, type ReactNode, useState } from 'react';
+import { type ComponentProps, type CSSProperties, type ReactNode, useState } from 'react';
 import { GlassBackdrop } from './GlassSurface';
 
 type ButtonProps = ComponentProps<'button'> & {

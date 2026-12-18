@@ -41,7 +41,9 @@
 }
 
 @supports (corner-shape: squircle) {
-  :root { --ui-corner-shape: squircle; }
+  :root {
+    --ui-corner-shape: squircle;
+  }
 }
 
 /* Inline geometry and media inheriting a clipped parent use the same contour. */
@@ -52,4 +54,6 @@
   --lg-corner-shape: round;
   corner-shape: round;
 }
-.rounded-\[inherit\] { corner-shape: inherit; }
+.rounded-\[inherit\] {
+  corner-shape: inherit;
+}

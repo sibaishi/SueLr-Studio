@@ -1,5 +1,5 @@
+import { type ComponentProps, type HTMLAttributes, type ReactNode, useState } from 'react';
 import { MediaPlayer } from '@/ui/MediaPlayer';
-import { useState, type ComponentProps, type HTMLAttributes, type ReactNode } from 'react';
 import './node-foundations.css';
 
 export function NodeContentSurface({ className = '', ...props }: HTMLAttributes<HTMLDivElement>) {
@@ -31,6 +31,7 @@ export function NodeTextPreview({
   ...props
 }: HTMLAttributes<HTMLDivElement> & { variant?: 'response' | 'snippet'; onPreview?: () => void }) {
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: Preview semantics (role and tabIndex) are attached only when preview is enabled.
     <div
       {...props}
       data-variant={variant}
@@ -81,7 +82,11 @@ export function NodeMediaPreview({
   kind,
   src,
   fill = false,
-}: { kind: 'audio' | 'video'; src: string; fill?: boolean }) {
+}: {
+  kind: 'audio' | 'video';
+  src: string;
+  fill?: boolean;
+}) {
   return (
     <MediaPlayer
       kind={kind}
@@ -118,7 +123,13 @@ export function NodeAttachmentThumbnail({
   label,
   src,
   compact = false,
-}: { type: string; value?: string; label?: string; src?: string; compact?: boolean }) {
+}: {
+  type: string;
+  value?: string;
+  label?: string;
+  src?: string;
+  compact?: boolean;
+}) {
   const [failedSrc, setFailedSrc] = useState<string>();
   const fallback = type === 'image' ? '图' : type === 'video' ? '视' : type === 'audio' ? '音' : '?';
   return (

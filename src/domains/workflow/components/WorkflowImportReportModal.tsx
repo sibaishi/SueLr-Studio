@@ -1,10 +1,10 @@
+import { CheckCircle, Warning } from '@phosphor-icons/react';
 import { buildImportReportSections } from '@/domains/workflow/lib/importExport';
 import type { WorkflowImportReport } from '@/domains/workflow/lib/persistenceTypes';
 import { DialogFooter, DialogHeader } from '@/ui/DialogPrimitives';
 import { StatusNotice } from '@/ui/FeedbackPrimitives';
 import { Button } from '@/ui/FormPrimitives';
 import { ModalSurface } from '@/ui/ModalSurface';
-import { CheckCircle, Warning } from '@phosphor-icons/react';
 
 interface WorkflowImportReportModalProps {
   fileName: string;
@@ -56,14 +56,23 @@ export default function WorkflowImportReportModal({ fileName, report, onClose }:
       </div>
 
       <DialogFooter className="workflow-import-modal__footer">
-        <Button small onClick={onClose}>关闭</Button>
+        <Button small onClick={onClose}>
+          关闭
+        </Button>
       </DialogFooter>
     </ModalSurface>
   );
 }
 
-
-export function WorkflowIssueDialog({ title, message, onClose }: { title: string; message: string; onClose: () => void }) {
+export function WorkflowIssueDialog({
+  title,
+  message,
+  onClose,
+}: {
+  title: string;
+  message: string;
+  onClose: () => void;
+}) {
   return (
     <ModalSurface
       ariaLabel={title}
@@ -74,9 +83,13 @@ export function WorkflowIssueDialog({ title, message, onClose }: { title: string
       isolateKeyboard
     >
       <DialogHeader className="workflow-import-modal__header" title={title} />
-      <StatusNotice tone="error" role="alert">{message}</StatusNotice>
+      <StatusNotice tone="error" role="alert">
+        {message}
+      </StatusNotice>
       <DialogFooter className="workflow-import-modal__footer">
-        <Button small onClick={onClose}>知道了</Button>
+        <Button small onClick={onClose}>
+          知道了
+        </Button>
       </DialogFooter>
     </ModalSurface>
   );

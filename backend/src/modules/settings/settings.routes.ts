@@ -1,4 +1,3 @@
-// @ts-expect-error Express does not ship local type declarations in this backend package yet.
 import { Router } from 'express';
 import { validateBody } from '../../app/middleware/validate-request.ts';
 import { settingsController } from './settings.controller.ts';

@@ -1,8 +1,8 @@
-import type { ComponentProps, ReactNode } from 'react';
 import { CaretDown, CaretRight, LockOpen, LockSimple } from '@phosphor-icons/react';
+import type { ComponentProps, ReactNode } from 'react';
 import { GROUP_COLLAPSED_LAYOUT, GROUP_EXPANDED_LAYOUT, GROUP_HEADER_HEIGHT } from '@/domains/workflow/lib/groupLayout';
-import { WorkflowNodeHeader, WorkflowNodeSurface } from './WorkflowNodePrimitives';
 import { WorkflowNodeIcon } from './WorkflowNodeIcon';
+import { WorkflowNodeHeader, WorkflowNodeSurface } from './WorkflowNodePrimitives';
 import './node.css';
 
 export function WorkflowGroupSurface({

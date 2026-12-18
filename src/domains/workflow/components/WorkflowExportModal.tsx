@@ -37,13 +37,23 @@ export default function WorkflowExportModal({
             </li>
           ))}
         </ul>
-        {error && <StatusNotice tone="error" role="alert">{error}</StatusNotice>}
+        {error && (
+          <StatusNotice tone="error" role="alert">
+            {error}
+          </StatusNotice>
+        )}
         {busy && <StatusNotice role="status">正在打包素材…</StatusNotice>}
       </div>
       <DialogFooter className="workflow-import-modal__footer">
-        <Button small variant="secondary" disabled={busy} onClick={onClose}>取消</Button>
-        <Button small variant="secondary" disabled={busy} onClick={() => onDownload(false)}>仅导出 JSON</Button>
-        <Button small disabled={busy} onClick={() => onDownload(true)}>带素材导出 ZIP</Button>
+        <Button small variant="secondary" disabled={busy} onClick={onClose}>
+          取消
+        </Button>
+        <Button small variant="secondary" disabled={busy} onClick={() => onDownload(false)}>
+          仅导出 JSON
+        </Button>
+        <Button small disabled={busy} onClick={() => onDownload(true)}>
+          带素材导出 ZIP
+        </Button>
       </DialogFooter>
     </ModalSurface>
   );

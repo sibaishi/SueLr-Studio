@@ -1,14 +1,19 @@
 {
-  "$schema": "https://biomejs.dev/schemas/1.9.4/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
   "formatter": {
     "indentStyle": "space",
     "indentWidth": 2,
     "lineEnding": "lf",
     "lineWidth": 120
   },
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
+    }
+  },
   "linter": {
     "rules": {
-      "recommended": true,
+      "preset": "recommended",
       "a11y": {
         "noLabelWithoutControl": "off",
         "useAltText": "off",
@@ -18,14 +23,16 @@
         "useSemanticElements": "off"
       },
       "complexity": {
-        "noForEach": "off"
+        "noForEach": "off",
+        "noImportantStyles": "off"
       },
       "correctness": {
         "useExhaustiveDependencies": "off"
       },
       "style": {
         "noNonNullAssertion": "warn",
-        "useDefaultParameterLast": "off"
+        "useDefaultParameterLast": "off",
+        "noDescendingSpecificity": "off"
       },
       "suspicious": {
         "noArrayIndexKey": "off",

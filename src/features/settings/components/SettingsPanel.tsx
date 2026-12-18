@@ -1,28 +1,28 @@
+import { Database, Gauge, Key, Stack, Target } from '@phosphor-icons/react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { THEME_LABELS } from '@/app/theme/constants';
 import {
   createImportedProjectModels,
   createManualProjectModel,
   normalizeProjectModels,
 } from '@/domains/workflow/lib/projectModels';
-import { useSettingsPanelController } from '@/features/settings';
 import type {
   ClientDownloadDirectoryState,
   OutboundProxyRuntimePatch,
   SettingsPanelProps,
   StorageSettingsPayload,
 } from '@/features/settings';
+import { useSettingsPanelController } from '@/features/settings';
 import { useToast } from '@/providers/ToastContext';
 import type { ApiConfig, ModelInfo, ProjectModel, ProviderConfig } from '@/shared/types';
 import { GlassHost } from '@/ui/GlassSurface';
 import { Badge } from '@/ui/PanelPrimitives';
 import { themeColors as T, themeTint } from '@/ui/theme';
-import { Database, Gauge, Key, Stack, Target } from '@phosphor-icons/react';
-import { useEffect, useMemo, useRef, useState } from 'react';
 import { ConnectionSettingsSection } from './ConnectionSettingsSection';
 import { DefaultsSection } from './DefaultsSection';
 import { DiagnosticsSection } from './DiagnosticsSection';
 import { ModelsSection } from './ModelsSection';
-import { type SettingsPanelServices, projectSettingsServices } from './settingsPanelServices';
+import { projectSettingsServices, type SettingsPanelServices } from './settingsPanelServices';
 import type { SettingsActions, SettingsModuleMeta, SettingsViewModel } from './shared';
 import { eyebrowStyle, fuzzyMatch, mutedPanelStyle, sectionTitleStyle } from './styles';
 import './settings-panel.css';
@@ -618,10 +618,23 @@ export function SettingsPanel({
   const workspaceContent = {
     overview: (
       <div className="flex-col" style={{ gap: 'var(--ui-space-4)' }}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 'var(--ui-space-3)' }}>
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+            gap: 'var(--ui-space-3)',
+          }}
+        >
           <div style={{ ...mutedPanelStyle(), padding: 'var(--ui-space-4)' }}>
             <div style={eyebrowStyle()}>连接</div>
-            <div style={{ fontSize: 24, fontWeight: 700, color: 'var(--color-text-primary)', marginTop: 'var(--ui-space-2)' }}>
+            <div
+              style={{
+                fontSize: 24,
+                fontWeight: 700,
+                color: 'var(--color-text-primary)',
+                marginTop: 'var(--ui-space-2)',
+              }}
+            >
               {connectionLabel}
             </div>
             <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginTop: 'var(--ui-space-2)' }}>
@@ -630,44 +643,101 @@ export function SettingsPanel({
           </div>
           <div style={{ ...mutedPanelStyle(), padding: 'var(--ui-space-4)' }}>
             <div style={eyebrowStyle()}>模型</div>
-            <div style={{ fontSize: 24, fontWeight: 700, color: 'var(--color-text-primary)', marginTop: 'var(--ui-space-2)' }}>
+            <div
+              style={{
+                fontSize: 24,
+                fontWeight: 700,
+                color: 'var(--color-text-primary)',
+                marginTop: 'var(--ui-space-2)',
+              }}
+            >
               {configStats.totalModels}
             </div>
-            <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginTop: 'var(--ui-space-2)' }}>跨全部配置</div>
+            <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginTop: 'var(--ui-space-2)' }}>
+              跨全部配置
+            </div>
           </div>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.1fr) minmax(0, 0.9fr)', gap: 'var(--ui-space-3)' }}>
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'minmax(0, 1.1fr) minmax(0, 0.9fr)',
+            gap: 'var(--ui-space-3)',
+          }}
+        >
           <div style={{ ...mutedPanelStyle(), padding: 'var(--ui-space-5)' }}>
             <div style={eyebrowStyle()}>能力分布</div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: 'var(--ui-space-3)', marginTop: 'var(--ui-space-3)' }}>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
+                gap: 'var(--ui-space-3)',
+                marginTop: 'var(--ui-space-3)',
+              }}
+            >
               <div style={{ ...mutedPanelStyle(), padding: 'var(--ui-space-4)' }}>
                 <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)' }}>Chat</div>
-                <div style={{ fontSize: 22, fontWeight: 700, color: 'var(--color-text-primary)', marginTop: 'var(--ui-space-2)' }}>
+                <div
+                  style={{
+                    fontSize: 22,
+                    fontWeight: 700,
+                    color: 'var(--color-text-primary)',
+                    marginTop: 'var(--ui-space-2)',
+                  }}
+                >
                   {configStats.chat}
                 </div>
               </div>
               <div style={{ ...mutedPanelStyle(), padding: 'var(--ui-space-4)' }}>
                 <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)' }}>Image</div>
-                <div style={{ fontSize: 22, fontWeight: 700, color: 'var(--color-text-primary)', marginTop: 'var(--ui-space-2)' }}>
+                <div
+                  style={{
+                    fontSize: 22,
+                    fontWeight: 700,
+                    color: 'var(--color-text-primary)',
+                    marginTop: 'var(--ui-space-2)',
+                  }}
+                >
                   {configStats.image}
                 </div>
               </div>
               <div style={{ ...mutedPanelStyle(), padding: 'var(--ui-space-4)' }}>
                 <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)' }}>Video</div>
-                <div style={{ fontSize: 22, fontWeight: 700, color: 'var(--color-text-primary)', marginTop: 'var(--ui-space-2)' }}>
+                <div
+                  style={{
+                    fontSize: 22,
+                    fontWeight: 700,
+                    color: 'var(--color-text-primary)',
+                    marginTop: 'var(--ui-space-2)',
+                  }}
+                >
                   {configStats.video}
                 </div>
               </div>
               <div style={{ ...mutedPanelStyle(), padding: 'var(--ui-space-4)' }}>
                 <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)' }}>音频</div>
-                <div style={{ fontSize: 22, fontWeight: 700, color: 'var(--color-text-primary)', marginTop: 'var(--ui-space-2)' }}>
+                <div
+                  style={{
+                    fontSize: 22,
+                    fontWeight: 700,
+                    color: 'var(--color-text-primary)',
+                    marginTop: 'var(--ui-space-2)',
+                  }}
+                >
                   {configStats.audio}
                 </div>
               </div>
               <div style={{ ...mutedPanelStyle(), padding: 'var(--ui-space-4)' }}>
                 <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)' }}>MJ</div>
-                <div style={{ fontSize: 22, fontWeight: 700, color: 'var(--color-text-primary)', marginTop: 'var(--ui-space-2)' }}>
+                <div
+                  style={{
+                    fontSize: 22,
+                    fontWeight: 700,
+                    color: 'var(--color-text-primary)',
+                    marginTop: 'var(--ui-space-2)',
+                  }}
+                >
                   {configStats.midjourney}
                 </div>
               </div>
@@ -676,13 +746,22 @@ export function SettingsPanel({
 
           <div style={{ ...mutedPanelStyle(), padding: 'var(--ui-space-5)' }}>
             <div style={eyebrowStyle()}>已启用配置</div>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 'var(--ui-space-3)', marginTop: 'var(--ui-space-3)' }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'baseline',
+                gap: 'var(--ui-space-3)',
+                marginTop: 'var(--ui-space-3)',
+              }}
+            >
               <div style={{ fontSize: 32, fontWeight: 700, color: 'var(--color-text-primary)' }}>
                 {configStats.total}
               </div>
               <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>项配置已启用</div>
             </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--ui-space-2)', marginTop: 'var(--ui-space-4)' }}>
+            <div
+              style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--ui-space-2)', marginTop: 'var(--ui-space-4)' }}
+            >
               {apiConfigs
                 .filter((c) => c.enabled !== false)
                 .map((config) => (
@@ -767,7 +846,14 @@ export function SettingsPanel({
         <div className="settings-panel__status">
           <div className="settings-panel__active-config">
             <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)' }}>当前配置</div>
-            <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--color-text-primary)', marginTop: 'var(--ui-space-1)' }}>
+            <div
+              style={{
+                fontSize: 13,
+                fontWeight: 700,
+                color: 'var(--color-text-primary)',
+                marginTop: 'var(--ui-space-1)',
+              }}
+            >
               {activeConfig?.name || '未命名配置'}
             </div>
           </div>
@@ -805,12 +891,22 @@ export function SettingsPanel({
           <div>
             <div style={eyebrowStyle()}>模块</div>
             <h2 style={{ ...sectionTitleStyle(), marginTop: 'var(--ui-space-2)' }}>导航</h2>
-            <p style={{ fontSize: 12, lineHeight: 1.6, color: 'var(--color-text-secondary)', margin: 'var(--ui-space-2) 0 0' }}>
+            <p
+              style={{
+                fontSize: 12,
+                lineHeight: 1.6,
+                color: 'var(--color-text-secondary)',
+                margin: 'var(--ui-space-2) 0 0',
+              }}
+            >
               按能力分区浏览设置，减少在相近模块之间来回跳转。
             </p>
           </div>
 
-          <div className="flex-col" style={{ gap: 'var(--ui-space-2)', flex: '1 1 auto', minHeight: 0, overflow: 'auto' }}>
+          <div
+            className="flex-col"
+            style={{ gap: 'var(--ui-space-2)', flex: '1 1 auto', minHeight: 0, overflow: 'auto' }}
+          >
             {modules.map((module) => {
               const Icon = module.icon;
               const active = activeModule === module.id;
@@ -830,8 +926,17 @@ export function SettingsPanel({
                     boxShadow: active ? `0 16px 32px ${themeTint(module.accent, 9)}` : 'none',
                   }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--ui-space-3)' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--ui-space-3)', minWidth: 0, flex: 1 }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 'var(--ui-space-3)',
+                    }}
+                  >
+                    <div
+                      style={{ display: 'flex', alignItems: 'center', gap: 'var(--ui-space-3)', minWidth: 0, flex: 1 }}
+                    >
                       <div
                         style={{
                           width: 32,
@@ -876,7 +981,14 @@ export function SettingsPanel({
 
           <div style={{ ...mutedPanelStyle(), flex: '0 0 auto', padding: 'var(--ui-space-3)' }}>
             <div style={eyebrowStyle()}>当前模块</div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--ui-space-3)', marginTop: 'var(--ui-space-3)' }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 'var(--ui-space-3)',
+                marginTop: 'var(--ui-space-3)',
+              }}
+            >
               <div
                 style={{
                   width: 'var(--ui-control-compact-size)',
@@ -895,7 +1007,14 @@ export function SettingsPanel({
                 <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--color-text-primary)' }}>
                   {activeModuleMeta.label}
                 </div>
-                <div style={{ fontSize: 11, lineHeight: 1.45, color: 'var(--color-text-secondary)', marginTop: 'var(--ui-space-1)' }}>
+                <div
+                  style={{
+                    fontSize: 11,
+                    lineHeight: 1.45,
+                    color: 'var(--color-text-secondary)',
+                    marginTop: 'var(--ui-space-1)',
+                  }}
+                >
                   {activeModuleMeta.desc}
                 </div>
               </div>
@@ -903,7 +1022,11 @@ export function SettingsPanel({
           </div>
         </GlassHost>
 
-        <GlassHost as="main" className="modal-inset-panel" style={{ padding: 'var(--ui-space-3)', overflow: 'auto', minWidth: 0 }}>
+        <GlassHost
+          as="main"
+          className="modal-inset-panel"
+          style={{ padding: 'var(--ui-space-3)', overflow: 'auto', minWidth: 0 }}
+        >
           <div className="flex-col" style={{ gap: 'var(--ui-space-3)' }}>
             <div
               style={{
@@ -937,27 +1060,59 @@ export function SettingsPanel({
             <div className="flex-col" style={{ gap: 'var(--ui-space-3)', marginTop: 'var(--ui-space-4)', flex: 1 }}>
               <div style={{ ...mutedPanelStyle(), padding: 'var(--ui-space-4)' }}>
                 <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>已配置模型</div>
-                <div style={{ fontSize: 28, fontWeight: 700, color: 'var(--color-text-primary)', marginTop: 'var(--ui-space-2)' }}>
+                <div
+                  style={{
+                    fontSize: 28,
+                    fontWeight: 700,
+                    color: 'var(--color-text-primary)',
+                    marginTop: 'var(--ui-space-2)',
+                  }}
+                >
                   {configStats.totalModels}
                 </div>
-                <div style={{ fontSize: 12, color: 'var(--color-text-tertiary)', marginTop: 'var(--ui-space-2)' }}>跨全部配置</div>
+                <div style={{ fontSize: 12, color: 'var(--color-text-tertiary)', marginTop: 'var(--ui-space-2)' }}>
+                  跨全部配置
+                </div>
               </div>
 
               <div style={{ ...mutedPanelStyle(), padding: 'var(--ui-space-4)' }}>
                 <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>已启用配置</div>
-                <div style={{ fontSize: 28, fontWeight: 700, color: 'var(--color-text-primary)', marginTop: 'var(--ui-space-2)' }}>
+                <div
+                  style={{
+                    fontSize: 28,
+                    fontWeight: 700,
+                    color: 'var(--color-text-primary)',
+                    marginTop: 'var(--ui-space-2)',
+                  }}
+                >
                   {configStats.total}
                 </div>
-                <div style={{ fontSize: 12, color: 'var(--color-text-tertiary)', marginTop: 'var(--ui-space-2)' }}>项 API 配置</div>
+                <div style={{ fontSize: 12, color: 'var(--color-text-tertiary)', marginTop: 'var(--ui-space-2)' }}>
+                  项 API 配置
+                </div>
               </div>
             </div>
 
             <div style={{ ...mutedPanelStyle(), padding: 'var(--ui-space-4)', flexShrink: 0 }}>
               <div style={eyebrowStyle()}>主题模式</div>
-              <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--color-text-primary)', marginTop: 'var(--ui-space-2)' }}>
+              <div
+                style={{
+                  fontSize: 13,
+                  fontWeight: 700,
+                  color: 'var(--color-text-primary)',
+                  marginTop: 'var(--ui-space-2)',
+                }}
+              >
                 {THEME_LABELS[themeMode]}
               </div>
-              <div style={{ fontSize: 11, lineHeight: 1.45, color: 'var(--color-text-secondary)', marginTop: 'var(--ui-space-1)' }}>
+              <div
+                style={{
+                  fontSize: 11,
+                  lineHeight: 1.45,
+                  color: 'var(--color-text-secondary)',
+                  marginTop: 'var(--ui-space-1)',
+                }}
+              >
                 当前工作室显示风格
               </div>
             </div>

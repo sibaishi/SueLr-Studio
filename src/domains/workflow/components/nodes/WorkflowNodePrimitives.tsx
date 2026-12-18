@@ -1,7 +1,7 @@
-import { GlassBackdrop, GlassSurface } from '@/ui/GlassSurface';
 import { Warning } from '@phosphor-icons/react';
 import { Handle } from '@xyflow/react';
-import type { CSSProperties, ComponentProps, HTMLAttributes, ReactNode } from 'react';
+import type { ComponentProps, CSSProperties, HTMLAttributes, ReactNode } from 'react';
+import { GlassBackdrop, GlassSurface } from '@/ui/GlassSurface';
 import './node-foundations.css';
 
 type ExecutionStatus = 'idle' | 'running' | 'success' | 'error';

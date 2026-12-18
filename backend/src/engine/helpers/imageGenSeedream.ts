@@ -60,7 +60,6 @@ export function buildSeedreamRequest(options: ProviderRequestInput, body: Seedre
     form.append('image[]', blob, `reference-${index + 1}.${blob.type.split('/')[1]}`);
   }
   const request = adapter.buildRawRequest({ ...options, method: 'POST', body: form });
-  // biome-ignore lint/performance/noDelete: Let fetch supply the multipart boundary.
   delete request.options.headers['Content-Type'];
   return request;
 }
