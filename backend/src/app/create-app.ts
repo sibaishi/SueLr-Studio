@@ -81,6 +81,16 @@ const validateRuntimeAssetFilename = zodValidator(
     .regex(/^[a-f0-9-]+\.[a-z0-9.+-]+$/i),
 );
 
+const ACTIVE_MEDIA_EXTENSIONS = new Set(['.svg', '.svgz', '.html', '.htm', '.xhtml', '.xml']);
+
+function applyStaticFileSecurityHeaders(res: ResponseLike, filePath: string): void {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  if (ACTIVE_MEDIA_EXTENSIONS.has(path.extname(filePath).toLowerCase())) {
+    res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+    res.setHeader('Content-Disposition', 'attachment');
+  }
+}
+
 export function createApp() {
   ensureStorageDirectories();
   initializeWorkflowRuntimeStorage();
@@ -105,6 +115,12 @@ export function createApp() {
       allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id'],
     }),
   );
+  app.use((_req: RequestLike, res: ResponseLike, next: NextFunctionLike) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    next();
+  });
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ extended: true }));
   app.locals.runtimeCapabilities = runtimeCapabilities;
@@ -163,12 +179,14 @@ export function createApp() {
     const relativePath = getWildcardParam(req, 'relativePath');
     const filePath = safeResolveWithin(getScopedStoragePaths(req.scope).generatedDir, relativePath);
     if (!filePath || !existsSync(filePath)) return next();
+    applyStaticFileSecurityHeaders(res, filePath);
     res.sendFile(relativePath, { root: getScopedStoragePaths(req.scope).generatedDir });
   });
   app.get('/api/files/*relativePath', (req: RequestLike, res: ResponseLike, next: NextFunctionLike) => {
     const relativePath = getWildcardParam(req, 'relativePath');
     const filePath = safeResolveWithin(getScopedStoragePaths(req.scope).uploadsDir, relativePath);
     if (!filePath || !existsSync(filePath)) return next();
+    applyStaticFileSecurityHeaders(res, filePath);
     res.sendFile(relativePath, { root: getScopedStoragePaths(req.scope).uploadsDir });
   });
   app.get('/api/runtime/workflows/:runId/*filename', (req: RequestLike, res: ResponseLike, next: NextFunctionLike) => {
@@ -177,6 +195,7 @@ export function createApp() {
     const filePath = resolveWorkflowRuntimeAsset(runId, filename, req.scope);
     if (!filePath) return next();
     res.setHeader('Cache-Control', 'no-store');
+    applyStaticFileSecurityHeaders(res, filePath);
     res.sendFile(filePath);
   });
 

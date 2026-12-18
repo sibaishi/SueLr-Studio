@@ -19,6 +19,8 @@ interface ClientError {
 }
 
 interface ResponseLike {
+  headersSent?: boolean;
+  writableEnded?: boolean;
   status(code: number): {
     json(payload: unknown): unknown;
   };
@@ -62,6 +64,10 @@ export function errorHandler(error: unknown, _req: unknown, res: ResponseLike, _
     errorMessage: errorLike.message,
     ...(EXPOSE_DETAILS && errorLike.stack ? { stack: errorLike.stack } : {}),
   });
+
+  if (res.headersSent || res.writableEnded) {
+    return;
+  }
 
   res.status(status).json(errorEnvelope(normalized));
 }

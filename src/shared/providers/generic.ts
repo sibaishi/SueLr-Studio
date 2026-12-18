@@ -109,7 +109,11 @@ export function createProvider(base: string, apiKey: string, config?: Partial<Pr
   }
 
   function chatCompletionStream(params: ChatCompletionParams, callbacks: StreamCallbacks): void {
-    const aborted = false;
+    let aborted = Boolean(params.signal?.aborted);
+    const onAbort = () => {
+      aborted = true;
+    };
+    params.signal?.addEventListener('abort', onAbort, { once: true });
 
     (async () => {
       try {
@@ -135,41 +139,45 @@ export function createProvider(base: string, apiKey: string, config?: Partial<Pr
         let finishReason = 'stop';
         let emittedFullMessage = false;
 
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n');
-          buffer = lines.pop() || '';
-          for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed.startsWith('data: ')) continue;
-            const data = trimmed.slice(6);
-            if (data === '[DONE]') continue;
-            try {
-              const parsed = JSON.parse(data);
-              const choice = parsed.choices?.[0];
-              if (choice) {
-                if (choice.delta?.content) {
-                  fullContent += choice.delta.content;
-                  if (!aborted) callbacks.onToken(choice.delta.content);
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split(/\r?\n/);
+            buffer = lines.pop() || '';
+            for (const line of lines) {
+              const trimmed = line.trim();
+              if (!trimmed.startsWith('data: ')) continue;
+              const data = trimmed.slice(6);
+              if (data === '[DONE]') continue;
+              try {
+                const parsed = JSON.parse(data);
+                const choice = parsed.choices?.[0];
+                if (choice) {
+                  if (choice.delta?.content) {
+                    fullContent += choice.delta.content;
+                    if (!aborted) callbacks.onToken(choice.delta.content);
+                  }
+                  if (choice.delta?.tool_calls) {
+                    toolCalls = choice.delta.tool_calls;
+                  }
+                  if (choice.message?.content && !choice.delta) {
+                    fullContent = choice.message.content;
+                    emittedFullMessage = true;
+                  }
+                  if (choice.message?.tool_calls && !choice.delta) {
+                    toolCalls = choice.message.tool_calls;
+                  }
+                  if (choice.finish_reason) finishReason = choice.finish_reason;
                 }
-                if (choice.delta?.tool_calls) {
-                  toolCalls = choice.delta.tool_calls;
-                }
-                if (choice.message?.content && !choice.delta) {
-                  fullContent = choice.message.content;
-                  emittedFullMessage = true;
-                }
-                if (choice.message?.tool_calls && !choice.delta) {
-                  toolCalls = choice.message.tool_calls;
-                }
-                if (choice.finish_reason) finishReason = choice.finish_reason;
+              } catch {
+                // Ignore malformed SSE chunks and keep streaming.
               }
-            } catch {
-              // Ignore malformed SSE chunks and keep streaming.
             }
           }
+        } finally {
+          reader.releaseLock();
         }
         if (!aborted) {
           if (emittedFullMessage && fullContent) {
@@ -182,7 +190,11 @@ export function createProvider(base: string, apiKey: string, config?: Partial<Pr
           });
         }
       } catch (err: unknown) {
-        if (!aborted) callbacks.onError(err instanceof Error ? err : new Error(String(err)));
+        if (!aborted && !params.signal?.aborted) {
+          callbacks.onError(err instanceof Error ? err : new Error(String(err)));
+        }
+      } finally {
+        params.signal?.removeEventListener('abort', onAbort);
       }
     })();
   }

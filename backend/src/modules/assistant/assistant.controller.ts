@@ -81,8 +81,30 @@ export class AssistantController {
   streamFile(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
     try {
       const file = assistantService.openGeneratedFile(req.params.filePath, { scope: req.scope });
-      res.writeHead(200, { 'Content-Type': file.contentType });
-      fs.createReadStream(file.filePath).pipe(res as DynamicValue);
+      const isActiveMarkup = /svg|html|xml/i.test(file.contentType);
+      res.writeHead(200, {
+        'Content-Type': file.contentType,
+        'X-Content-Type-Options': 'nosniff',
+        ...(isActiveMarkup
+          ? {
+              'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+              'Content-Disposition': 'attachment',
+            }
+          : {}),
+      });
+      const stream = fs.createReadStream(file.filePath);
+      stream.on('error', (streamError) => {
+        if (!res.writableEnded) {
+          res.end();
+        }
+        next(streamError);
+      });
+      res.on('close', () => {
+        if (!stream.destroyed) {
+          stream.destroy();
+        }
+      });
+      stream.pipe(res as DynamicValue);
     } catch (error) {
       next(error);
     }

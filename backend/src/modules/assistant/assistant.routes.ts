@@ -4,6 +4,7 @@ import { assistantController } from './assistant.controller.ts';
 import {
   validateAssistantFilePath,
   validateAssistantRecordId,
+  validateAssistantSettingsBody,
   validateConversationList,
   validateGalleryItem,
   validateVideoItem,
@@ -44,7 +45,11 @@ router.delete(
   assistantController.deleteVideo.bind(assistantController),
 );
 router.get('/settings', assistantController.getSettings.bind(assistantController));
-router.post('/settings', assistantController.updateSettings.bind(assistantController));
+router.post(
+  '/settings',
+  validateBody(validateAssistantSettingsBody),
+  assistantController.updateSettings.bind(assistantController),
+);
 router.get(
   '/files/*filePath',
   validateParam('filePath', validateAssistantFilePath, joinWildcardParam),

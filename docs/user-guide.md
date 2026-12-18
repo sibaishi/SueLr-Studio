@@ -1,6 +1,6 @@
 # SueLr Studio User Guide
 
-> Current product baseline: 2026-11-11.
+> Current product baseline: 2026-12-18.
 
 ## Overview
 
@@ -46,7 +46,7 @@ Current product status:
 
 2026-12-03 更新。画布上的节点、分组、工具栏、菜单、侧栏和弹窗都使用随深浅主题切换的实色底板。节点、分组和弹窗内层使用不同的色阶。背景模糊、折射和色散全局关闭，圆角、轮廓和状态提示仍可见。执行／停止按钮使用蓝色／红色实底。
 
-Updated 2026-11-22: dark and light themes share the same canvas control geometry and floating-surface layout. The title, workflow-library entry, tool rail, minimap, execution controls, document bar, and results panel use theme-specific surface colors, borders, shadows, and control feedback. Light mode also has a softer mouse glow and minimap mask. Its primary execution button uses a saturated blue-to-violet gradient calibrated independently from dark mode.
+Updated 2026-11-22: dark and light themes share the same canvas control geometry and floating-surface layout. The title, workflow-library entry, tool rail, minimap, execution controls, document bar, and results panel use theme-specific surface colors, borders, shadows, and control feedback. Light mode also has a softer mouse glow and minimap mask (as noted in the 2026-12-03 update above, execution controls now use solid blue/red fills).
 
 Canvas layout follows a 4px step, preferring 12px rhythm where practical: 24px outer insets, 36px standard controls, 32px compact controls, and 24px panel radii. Tool and document containers use 8px padding; a 36px control therefore fits a 52px container. Hairline borders, typography, and optical drawing details are exceptions. Selected toggles and pending-save actions have a tinted background; disabled controls have no hover response. Existing workflow commands and shortcuts are unchanged.
 
@@ -305,10 +305,7 @@ Workflow groups:
 
 - group selected nodes when a canvas area becomes too crowded
 - collapse a group to keep the canvas readable while preserving the internal nodes
-- use group input and output ports to route connections across the group boundary
-- drag from a group port toward the inside of the group to create an internal connection
-- drag from a group port toward the outside of the group to create an external connection
-- connect external nodes to group ports instead of wiring every internal node directly
+- connect directly to nodes inside expanded groups; collapsed groups display cross-group edges at the card boundary and reconnect visually when expanded (older workflows with group ports are migrated automatically)
 - ungroup when you need to return the child nodes to the main canvas
 
 Canvas interaction notes:
@@ -329,20 +326,9 @@ Canvas interaction notes:
 
 Connection appearance can be switched between Bézier and smooth-step styles in `Settings -> Defaults`; the preference is persisted locally.
 
-### 3. Use Save File in Workflow
+### 3. Persist Outputs with IO Nodes
 
-The `Save File` node writes output content to disk.
-
-Important behavior:
-
-- if no output directory is configured, the node skips the write but still passes content downstream
-- if an output directory is configured, it writes files to that target path
-
-This is useful for:
-
-- text results
-- generated images
-- other serialized outputs
+Outputs produced by upstream `AI` nodes are automatically materialized and saved into the local generated outputs directory when connected to a downstream `IO` node (the former standalone `Save File` node has been retired and replaced by `IO`).
 
 ### 4. External data path
 
@@ -404,7 +390,7 @@ Check:
 - the terminal running `npm start`, `start.bat`, or `start.sh` is still open
 - the frontend URL printed by the launcher
 - the backend health URL printed by the launcher
-- the latest `.run-logs/frontend-dev-*.log` and `.run-logs/backend-dev-*.log`
+- the latest `.run-logs/frontend-local-web-dev-*.log` and `.run-logs/backend-local-web-dev-*.log`
 
 ### Settings saved but external path did not take effect
 
@@ -514,7 +500,7 @@ AI 能力节点的文本、图像、视频和 Midjourney 模式使用统一的�
 
 弧光回复中的 Markdown 标题、列表、表格和引用会直接排版。代码块默认软换行，可关闭换行后横向滚动。「复制代码」保留原有缩进和换行。Markdown 文档块可切换预览和原文，并单独复制或下载。以 Markdown 标题开头的回复也可以整条复制原文或下载为 .md。
 
-每条消息可添加最多四个附件。纯文本提供文件开头，图片以缩放后的图像发送，视频提供三个带时间标记的静帧。图片和视频分析需要所选对话模型支持图像输入。当前图像和视频模型菜单保留用于后续生成，尚未调用生成渠道。
+每条消息可添加最多四个附件。纯文本提供文件开头，图片以缩放后的图像发送，视频提供三个带时间标记的静帧。图片和视频分析需要所选对话模型支持图像输入。图像和视频模型菜单用于直接发起文生图与文生视频方案（见下方生成说明）。
 
 Skills 支持启用内置指导、导入 Markdown 正文，或通过对话生成并从回复中保存。导入和保存的 Skills 保存在当前浏览器。Skills 清单支持查看正文、编辑和删除本地 Skill，以及导出为 SKILL.md。启用后，Skill 正文随对话请求提交给所选模型，每条消息最多启用 12 个。
 

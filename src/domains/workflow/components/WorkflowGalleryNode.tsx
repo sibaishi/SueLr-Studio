@@ -38,7 +38,8 @@ export const GalleryActions = createContext({
 function GalleryNodeView({ id, data, selected, isConnectable }: NodeProps<GalleryNode>) {
   const { updateNodeData } = useReactFlow<GalleryNode>();
   const actions = useContext(GalleryActions);
-  const def = getNodeDef(data.kind)!;
+  const def = getNodeDef(data.kind);
+  if (!def) return null;
   const toggleLock = () => updateNodeData(id, { locked: !data.locked });
   if (data.kind === 'group')
     return (

@@ -168,7 +168,14 @@ export function useAppBootstrap(params: UseAppBootstrapParams) {
       videoStreamingMode: settings.videoStreamingMode,
     });
 
-    debouncedSaveJSON('ai_configs', settings.apiConfigs);
+    debouncedSaveJSON(
+      'ai_configs',
+      settings.apiConfigs.map((config) => ({
+        ...config,
+        apiKey: '',
+        apiKeySet: Boolean(config.apiKeySet || config.apiKey),
+      })),
+    );
     debouncedSaveJSON('ai_active_config', settings.activeConfigId);
     debouncedSaveJSON('ai_theme', params.themeMode);
     debouncedSaveJSON('ai_image_streaming_mode', settings.imageStreamingMode);

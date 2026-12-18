@@ -1,7 +1,20 @@
 import { assertSafeRemoteDownloadUrl } from '../security/network-guards.ts';
+import { proxyAwareFetch } from './proxy-aware-fetch.ts';
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 5;
+const SENSITIVE_REDIRECT_HEADERS = new Set(['authorization', 'cookie', 'proxy-authorization', 'x-api-key']);
+
+function stripSensitiveHeaders(headers?: Record<string, string>): Record<string, string> | undefined {
+  if (!headers) return undefined;
+  const filtered: Record<string, string> = {};
+  for (const [key, value] of Object.entries(headers)) {
+    if (!SENSITIVE_REDIRECT_HEADERS.has(key.toLowerCase())) {
+      filtered[key] = value;
+    }
+  }
+  return Object.keys(filtered).length > 0 ? filtered : undefined;
+}
 
 export async function fetchRemoteDownload(
   source: string,
@@ -10,13 +23,16 @@ export async function fetchRemoteDownload(
   headers?: Record<string, string>,
 ): Promise<Response> {
   let url = new URL(source);
+  const initialOrigin = url.origin;
+  let activeHeaders = headers;
+
   for (let redirects = 0; ; redirects += 1) {
     signal.throwIfAborted();
     await assertSafeRemoteDownloadUrl(url, fieldName);
-    const response = await fetch(url.href, {
+    const response = await proxyAwareFetch(url.href, {
       signal,
       redirect: 'manual',
-      ...(headers ? { headers } : {}),
+      ...(activeHeaders ? { headers: activeHeaders } : {}),
     });
     const location = response.headers.get('location');
     if (!REDIRECT_STATUSES.has(response.status) || !location) return response;
@@ -24,6 +40,9 @@ export async function fetchRemoteDownload(
     await response.body?.cancel();
     if (redirects >= MAX_REDIRECTS) throw new Error('远程资源重定向次数超过限制');
     url = new URL(location, url);
+    if (url.origin !== initialOrigin) {
+      activeHeaders = stripSensitiveHeaders(activeHeaders);
+    }
   }
 }
 

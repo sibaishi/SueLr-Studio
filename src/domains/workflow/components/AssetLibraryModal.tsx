@@ -19,6 +19,7 @@ import {
   X,
 } from '@phosphor-icons/react';
 import { type CSSProperties, Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { toSafeHref } from '@/shared/runtime';
 import { IconButton } from '@/ui/CanvasPrimitives';
 import { DialogCloseButton } from '@/ui/DialogPrimitives';
 import { StatusNotice } from '@/ui/FeedbackPrimitives';
@@ -1174,10 +1175,12 @@ export function AssetLibraryView({
                 下载所选资产
               </MenuItem>
             ) : (
-              <a className="ui-menu-item" download={menu.asset.originalName} href={menu.asset.url}>
-                <DownloadSimple />
-                下载原文件
-              </a>
+              toSafeHref(menu.asset.url) && (
+                <a className="ui-menu-item" download={menu.asset.originalName} href={toSafeHref(menu.asset.url)}>
+                  <DownloadSimple />
+                  下载原文件
+                </a>
+              )
             ))}
         </AssetMenu>
       )}

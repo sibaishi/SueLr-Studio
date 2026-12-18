@@ -121,7 +121,14 @@ export function useStudioSettingsState() {
   const clearLogs = useCallback(() => setLogs([]), []);
 
   useEffect(() => {
-    debouncedSaveJSON('ai_configs', apiConfigs);
+    debouncedSaveJSON(
+      'ai_configs',
+      apiConfigs.map((config) => ({
+        ...config,
+        apiKey: '',
+        apiKeySet: Boolean(config.apiKeySet || config.apiKey),
+      })),
+    );
   }, [apiConfigs]);
 
   const resetUserSettings = useCallback(() => {

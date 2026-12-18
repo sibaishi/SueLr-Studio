@@ -55,7 +55,19 @@ export async function executeWorkflow(
 ): Promise<void> {
   const nodes = workflow.nodes || [];
   const edges = workflow.edges || [];
-  const abortSignal = apiConfig?.abortSignal;
+  const parentAbortSignal = apiConfig?.abortSignal;
+  const runAbortController = new AbortController();
+  const onParentAbort = () => runAbortController.abort(parentAbortSignal?.reason);
+  if (parentAbortSignal?.aborted) {
+    runAbortController.abort(parentAbortSignal.reason);
+  } else {
+    parentAbortSignal?.addEventListener('abort', onParentAbort, { once: true });
+  }
+  const abortSignal = runAbortController.signal;
+  const effectiveApiConfig: RuntimeApiConfig = {
+    ...apiConfig,
+    abortSignal,
+  };
   const workflowConcurrency = normalizeConcurrencyConfig(apiConfig?.workflowExecution);
 
   if (!nodes || nodes.length === 0) {
@@ -146,7 +158,7 @@ export async function executeWorkflow(
         });
       }
 
-      const result = await executor(node, inputs, apiConfig, (message, data) => {
+      const result = await executor(node, inputs, effectiveApiConfig, (message, data) => {
         sendSSE(WORKFLOW_SSE_EVENTS.NODE_PROGRESS, {
           nodeId: node.id,
           progress: -1,
@@ -218,28 +230,37 @@ export async function executeWorkflow(
     }
   };
 
-  while (pendingNodeIds.size > 0 || running.size > 0) {
-    startReadyOperations();
+  try {
+    while (pendingNodeIds.size > 0 || running.size > 0) {
+      startReadyOperations();
 
-    if (running.size === 0) {
-      if (firstError) throw firstError;
-      const blockedNodeId = pendingNodeIds.values().next().value;
-      const blockedNode = blockedNodeId ? nodesById.get(blockedNodeId) : undefined;
-      throw new Error(
-        `Workflow execution could not resolve dependencies for node: ${blockedNode?.id || blockedNodeId}`,
-      );
+      if (running.size === 0) {
+        if (firstError) throw firstError;
+        const blockedNodeId = pendingNodeIds.values().next().value;
+        const blockedNode = blockedNodeId ? nodesById.get(blockedNodeId) : undefined;
+        throw new Error(
+          `Workflow execution could not resolve dependencies for node: ${blockedNode?.id || blockedNodeId}`,
+        );
+      }
+
+      const settled = await Promise.race(running.values());
+      running.delete(settled.nodeId);
+      if (settled.status === 'rejected') {
+        if (!firstError) {
+          firstError = settled.error;
+          if (!runAbortController.signal.aborted) {
+            runAbortController.abort(settled.error);
+          }
+        }
+      } else {
+        completedNodeIds.add(settled.nodeId);
+      }
     }
 
-    const settled = await Promise.race(running.values());
-    running.delete(settled.nodeId);
-    if (settled.status === 'rejected') {
-      firstError = firstError || settled.error;
-    } else {
-      completedNodeIds.add(settled.nodeId);
-    }
+    if (firstError) throw firstError;
+  } finally {
+    parentAbortSignal?.removeEventListener('abort', onParentAbort);
   }
-
-  if (firstError) throw firstError;
 
   sendSSE(WORKFLOW_SSE_EVENTS.RUN_COMPLETED, {
     totalDuration: Date.now() - startTime,

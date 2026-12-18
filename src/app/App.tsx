@@ -106,24 +106,26 @@ export default function App() {
           />
         )}
         {showOnboarding && (
-          <Suspense fallback={null}>
-            <FirstRunOnboarding
-              activeConfigId={settings.activeConfigId}
-              addLog={settings.addLog}
-              addNewConfig={settings.addNewConfig}
-              apiConfigs={settings.apiConfigs}
-              applyConfig={settings.applyConfig}
-              onComplete={(openModels) => {
-                if (openModels) setSettingsModule('models');
-                localStorage.setItem('suelr_onboarding_dismissed', 'true');
-                setOnboardingDismissed(true);
-              }}
-              setApiConfigs={settings.setApiConfigs}
-              setApiKey={settings.setApiKey}
-              setBase={settings.setBase}
-              setModels={settings.setModels}
-            />
-          </Suspense>
+          <ErrorBoundary>
+            <Suspense fallback={null}>
+              <FirstRunOnboarding
+                activeConfigId={settings.activeConfigId}
+                addLog={settings.addLog}
+                addNewConfig={settings.addNewConfig}
+                apiConfigs={settings.apiConfigs}
+                applyConfig={settings.applyConfig}
+                onComplete={(openModels) => {
+                  if (openModels) setSettingsModule('models');
+                  localStorage.setItem('suelr_onboarding_dismissed', 'true');
+                  setOnboardingDismissed(true);
+                }}
+                setApiConfigs={settings.setApiConfigs}
+                setApiKey={settings.setApiKey}
+                setBase={settings.setBase}
+                setModels={settings.setModels}
+              />
+            </Suspense>
+          </ErrorBoundary>
         )}
         {canEnterWorkspace && !showOnboarding && (
           <div

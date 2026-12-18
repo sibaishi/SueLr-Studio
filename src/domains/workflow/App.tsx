@@ -1,5 +1,6 @@
 import { Cube } from '@phosphor-icons/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ErrorBoundary } from '@/app/bootstrap/ErrorBoundary';
 import AgentPanel from '@/domains/agent/AgentPanel';
 import AiStylePanel from '@/domains/workflow/components/AiStylePanel';
 import AssetLibraryModal from '@/domains/workflow/components/AssetLibraryModal';
@@ -148,7 +149,17 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
   }, [store.currentRunId]);
 
   useEffect(() => {
-    store.persistLocalDraft();
+    const timer = window.setTimeout(() => {
+      useWorkflowStore.getState().persistLocalDraft();
+    }, 300);
+    const flush = () => {
+      useWorkflowStore.getState().persistLocalDraft();
+    };
+    window.addEventListener('beforeunload', flush);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('beforeunload', flush);
+    };
   }, [store.workflowId, store.workflowName, store.nodes, store.edges]);
 
   const workflowWarningMessage = useWorkflowStore((state) => state.workflowWarningMessage);
@@ -481,23 +492,29 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
           onAutoArrange={store.autoArrangeWorkflow}
         />
 
-        {visiblePanel === 'results' && <ResultsPanel motionState={panelMotion} onOpenSettings={onOpenStudioSettings} />}
+        {visiblePanel === 'results' && (
+          <ErrorBoundary>
+            <ResultsPanel motionState={panelMotion} onOpenSettings={onOpenStudioSettings} />
+          </ErrorBoundary>
+        )}
 
-        <AgentPanel
-          captureCanvas={captureAgentCanvasContext}
-          applyCanvasPlan={applyAgentCanvasPlan}
-          runCanvas={handleExecute}
-          hidden={agentFloating ? !floatingAgentOpen : visiblePanel !== 'agent'}
-          motionState={agentFloating ? 'entering' : panelMotion}
-          floating={agentFloating}
-          onToggleMode={toggleAgentMode}
-          onClose={() => setFloatingAgentOpen(false)}
-          models={{
-            chat: availableModels.chat,
-            image: availableModels.image,
-            video: availableModels.video,
-          }}
-        />
+        <ErrorBoundary>
+          <AgentPanel
+            captureCanvas={captureAgentCanvasContext}
+            applyCanvasPlan={applyAgentCanvasPlan}
+            runCanvas={handleExecute}
+            hidden={agentFloating ? !floatingAgentOpen : visiblePanel !== 'agent'}
+            motionState={agentFloating ? 'entering' : panelMotion}
+            floating={agentFloating}
+            onToggleMode={toggleAgentMode}
+            onClose={() => setFloatingAgentOpen(false)}
+            models={{
+              chat: availableModels.chat,
+              image: availableModels.image,
+              video: availableModels.video,
+            }}
+          />
+        </ErrorBoundary>
 
         <StatusBar
           documents={store.documents}
@@ -568,22 +585,28 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
         />
       )}
 
-      {assetLibraryOpen && <AssetLibraryModal position={assetPositionRef.current} onClose={handleCloseAssets} />}
+      {assetLibraryOpen && (
+        <ErrorBoundary>
+          <AssetLibraryModal position={assetPositionRef.current} onClose={handleCloseAssets} />
+        </ErrorBoundary>
+      )}
 
       {workflowLibraryOpen && (
-        <WorkflowLibraryModal
-          workflows={store.workflowList}
-          activeWorkflowId={store.workflowId}
-          openDocumentWorkflowIds={store.documents
-            .map((document) => document.sourceWorkflowId)
-            .filter((workflowId): workflowId is string => Boolean(workflowId))}
-          isBusy={workflowLibraryBusy}
-          onClose={() => setWorkflowLibraryOpen(false)}
-          onOpenWorkflow={handleLibraryOpenWorkflow}
-          onRenameWorkflow={handleLibraryRenameWorkflow}
-          onDeleteWorkflow={handleLibraryDeleteWorkflow}
-          onDuplicateWorkflow={handleLibraryDuplicateWorkflow}
-        />
+        <ErrorBoundary>
+          <WorkflowLibraryModal
+            workflows={store.workflowList}
+            activeWorkflowId={store.workflowId}
+            openDocumentWorkflowIds={store.documents
+              .map((document) => document.sourceWorkflowId)
+              .filter((workflowId): workflowId is string => Boolean(workflowId))}
+            isBusy={workflowLibraryBusy}
+            onClose={() => setWorkflowLibraryOpen(false)}
+            onOpenWorkflow={handleLibraryOpenWorkflow}
+            onRenameWorkflow={handleLibraryRenameWorkflow}
+            onDeleteWorkflow={handleLibraryDeleteWorkflow}
+            onDuplicateWorkflow={handleLibraryDuplicateWorkflow}
+          />
+        </ErrorBoundary>
       )}
 
       <input

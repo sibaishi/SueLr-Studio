@@ -683,3 +683,124 @@ test('workflow node completed events include sanitized log outputs while preserv
   assert.equal(fs.existsSync(artifactPath), true);
   assert.equal(fs.readFileSync(artifactPath, 'utf8'), inlineImage);
 });
+
+test('executeWorkflow rejects empty graphs and cyclic graphs with validation_failed events', async () => {
+  const emptyEvents = [];
+  await executeWorkflow({ nodes: [], edges: [] }, {}, (event, data) => emptyEvents.push({ event, data }));
+  assert.equal(emptyEvents[0]?.event, WORKFLOW_SSE_EVENTS.VALIDATION_FAILED);
+
+  const cycleEvents = [];
+  await executeWorkflow(
+    {
+      nodes: [
+        { id: 'a', type: 'io', data: {} },
+        { id: 'b', type: 'io', data: {} },
+      ],
+      edges: [
+        { id: 'e1', source: 'a', target: 'b' },
+        { id: 'e2', source: 'b', target: 'a' },
+      ],
+    },
+    {},
+    (event, data) => cycleEvents.push({ event, data }),
+  );
+  assert.equal(cycleEvents[0]?.event, WORKFLOW_SSE_EVENTS.VALIDATION_FAILED);
+});
+
+test('executeWorkflow aborts sibling parallel nodes when one branch fails', async () => {
+  const originalFetch = globalThis.fetch;
+  const slowStarted = createDeferred();
+  let slowNodeAborted = false;
+
+  globalThis.fetch = async (_url, options = {}) => {
+    const body = options.body ? JSON.parse(String(options.body)) : {};
+    const prompt = JSON.stringify(body);
+    if (prompt.includes('fail-fast')) {
+      await slowStarted.promise;
+      return new Response(JSON.stringify({ error: { message: 'boom' } }), {
+        status: 500,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    slowStarted.resolve();
+    if (options.signal?.aborted) {
+      slowNodeAborted = true;
+      throw new Error('aborted');
+    }
+    return new Promise((_resolve, reject) => {
+      options.signal?.addEventListener(
+        'abort',
+        () => {
+          slowNodeAborted = true;
+          reject(new Error('aborted'));
+        },
+        { once: true },
+      );
+    });
+  };
+
+  try {
+    await assert.rejects(() =>
+      executeWorkflow(
+        {
+          nodes: [
+            { id: 'ai-fail', type: 'ai', data: { model: 'demo-chat', mode: 'chat', systemPrompt: 'fail-fast' } },
+            { id: 'ai-slow', type: 'ai', data: { model: 'demo-chat', mode: 'chat', systemPrompt: 'slow-branch' } },
+          ],
+          edges: [],
+        },
+        {
+          apiKey: 'demo-key',
+          baseUrl: 'https://93.184.216.34/v1',
+          workflowExecution: { enabled: true, maxConcurrency: 4 },
+          providerConfig: { authType: 'bearer', chatEndpoint: '/v1/chat/completions' },
+          projectModels: [
+            {
+              id: 'demo-chat',
+              modelId: 'demo-chat',
+              type: 'chat',
+              enabled: true,
+              endpointMode: 'category',
+              endpointCategory: 'chat',
+            },
+          ],
+        },
+        () => {},
+      ),
+    );
+    assert.equal(slowNodeAborted, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('updateJsonFileLocked serializes concurrent mutations and safeResolveWithin blocks symlink escapes', async () => {
+  const { safeResolveWithin, updateJsonFileLocked, readJsonFile } = await import('../src/platform/storage/index.ts');
+  const root = createStorageDir('lock-and-symlink');
+  const targetJson = path.join(root, 'counter.json');
+
+  await Promise.all(
+    Array.from({ length: 10 }, (_, idx) =>
+      updateJsonFileLocked(targetJson, { count: 0, items: [] }, async (current) => {
+        await new Promise((resolve) => setTimeout(resolve, idx % 3));
+        return { count: current.count + 1, items: [...current.items, idx] };
+      }),
+    ),
+  );
+
+  const finalValue = readJsonFile(targetJson, { count: 0, items: [] });
+  assert.equal(finalValue.count, 10);
+  assert.equal(finalValue.items.length, 10);
+
+  const baseDir = path.join(root, 'base');
+  const outsideFile = path.join(root, 'secret.txt');
+  fs.mkdirSync(baseDir, { recursive: true });
+  fs.writeFileSync(outsideFile, 'secret', 'utf8');
+  const symlinkPath = path.join(baseDir, 'escape.txt');
+  try {
+    fs.symlinkSync(outsideFile, symlinkPath);
+    assert.equal(safeResolveWithin(baseDir, 'escape.txt'), null);
+  } catch {
+    // Symlink creation may require privileges on some Windows setups.
+  }
+});

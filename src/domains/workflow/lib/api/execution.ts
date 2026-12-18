@@ -58,6 +58,7 @@ export async function executeWorkflow(
   draft: { name?: string; nodes: unknown[]; edges: unknown[] },
   callbacks: SSECallbacks,
   apiConfig?: Record<string, unknown>,
+  signal?: AbortSignal,
 ): Promise<void> {
   const url = `${API_BASE}/execute/${workflowId}`;
 
@@ -67,8 +68,10 @@ export async function executeWorkflow(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ source: 'draft', name: draft.name, nodes: draft.nodes, edges: draft.edges, apiConfig }),
+      signal,
     });
   } catch (error) {
+    if (signal?.aborted) return;
     callbacks.onWorkflowError?.({ error: `执行请求失败：${getUnknownErrorMessage(error, '网络请求失败')}` });
     return;
   }
@@ -100,7 +103,7 @@ export async function executeWorkflow(
       if (done) break;
 
       buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
+      const lines = buffer.split(/\r?\n/);
       buffer = lines.pop() || '';
 
       for (const line of lines) {
@@ -157,7 +160,7 @@ export async function executeWorkflow(
     }
     if (!reachedTerminalEvent) reportStreamDisconnect('执行连接提前结束。');
   } catch (error) {
-    if (!reachedTerminalEvent) {
+    if (!reachedTerminalEvent && !signal?.aborted) {
       reportStreamDisconnect(`执行连接已断开：${getUnknownErrorMessage(error, '无法读取执行流')}`);
     }
   } finally {

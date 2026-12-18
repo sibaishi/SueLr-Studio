@@ -3,7 +3,14 @@ import { ensureDir } from './ensure-dir.ts';
 import { getStoragePaths, type StoragePaths } from './storage-paths.ts';
 
 export { ensureDir } from './ensure-dir.ts';
-export { ensureJsonFile, readJsonFile, writeJsonFile } from './json-store.ts';
+export {
+  ensureJsonFile,
+  readJsonFile,
+  updateJsonFileLocked,
+  withFileLock,
+  writeFileAtomicAsync,
+  writeJsonFile,
+} from './json-store.ts';
 export { LEGACY_PATHS, migrateLegacyStorageIfNeeded } from './legacy-storage.ts';
 export { safeResolveWithin } from './safe-path.ts';
 export {

@@ -1,5 +1,6 @@
 import { CaretLeft, CaretRight, File, FileText, ImageBroken, MusicNote, VideoCamera } from '@phosphor-icons/react';
 import { useEffect, useState } from 'react';
+import { toSafeHref } from '@/shared/runtime';
 import { IconButton } from '@/ui/CanvasPrimitives';
 import { DialogCloseButton, DialogHeader } from '@/ui/DialogPrimitives';
 import { MediaPlayer } from '@/ui/MediaPlayer';
@@ -154,9 +155,11 @@ export function AssetQuickLook({
       </div>
       <footer>
         {assetTypeLabels[asset.type]} · {fileSize(asset.size)}
-        <a href={asset.url} download={asset.originalName}>
-          下载原文件
-        </a>
+        {toSafeHref(asset.url) && (
+          <a href={toSafeHref(asset.url)} download={asset.originalName}>
+            下载原文件
+          </a>
+        )}
       </footer>
     </ModalSurface>
   );

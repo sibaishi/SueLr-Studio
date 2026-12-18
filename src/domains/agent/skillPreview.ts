@@ -109,8 +109,11 @@ export function buildSkillCatalog(skills: PreviewSkill[], selected: string[], au
       instructions: skill.instructions || skill.description || skill.name,
       pinned: selected.includes(skill.id),
       resources: (skill.files ?? [])
-        .filter(({ path, text }) => /^(references|assets)\//.test(path) && text !== undefined)
+        .filter(
+          (file): file is { path: string; text: string } =>
+            /^(references|assets)\//.test(file.path) && file.text !== undefined,
+        )
         .slice(0, 16)
-        .map(({ path, text }) => ({ path, text: text!.slice(0, 24000) })),
+        .map(({ path, text }) => ({ path, text: text.slice(0, 24000) })),
     }));
 }

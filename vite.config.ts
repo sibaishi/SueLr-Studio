@@ -31,7 +31,7 @@ function manualChunks(id: string) {
   ) {
     return 'vendor-markdown';
   }
-  if (id.includes('/lucide-react/')) {
+  if (id.includes('@phosphor-icons/react')) {
     return 'vendor-icons';
   }
 

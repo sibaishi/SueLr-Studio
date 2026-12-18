@@ -49,8 +49,8 @@ export class CompatibleHttpAdapter extends CompatibleProviderAdapter {
     signal,
     errorCode = 'PROVIDER_REQUEST_FAILED',
   }: CompatibleRequestInput): Promise<Response> {
-    await assertSafeProviderBaseUrl(baseUrl, 'Base URL');
     const request = this.buildJsonRequest({ apiKey, providerConfig, baseUrl, endpoint, method, body, signal });
+    await assertSafeProviderBaseUrl(request.url, 'Base URL');
 
     let response: Response;
     try {
@@ -88,8 +88,8 @@ export class CompatibleHttpAdapter extends CompatibleProviderAdapter {
     signal,
     errorCode = 'PROVIDER_REQUEST_FAILED',
   }: CompatibleRequestInput): Promise<Response> {
-    await assertSafeProviderBaseUrl(baseUrl, 'Base URL');
     const request = this.buildRawRequest({ apiKey, providerConfig, baseUrl, endpoint, method, headers, body, signal });
+    await assertSafeProviderBaseUrl(request.url, 'Base URL');
 
     let response: Response;
     try {

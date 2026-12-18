@@ -792,11 +792,12 @@ export function NodeCanvasEditorModal({
     const stroke = maskedStroke.current;
     const preview = maskedPreview.current;
     if (!layer || !activeLayer || !selection || !stroke || !preview) return;
-    const overlay = preview.getContext('2d')!;
+    const overlay = preview.getContext('2d');
+    const context = layer.pixels.getContext('2d');
+    if (!overlay || !context) return;
     overlay.clearRect(0, 0, preview.width, preview.height);
     overlay.drawImage(stroke, 0, 0);
     maskSelection(overlay, selection, layer.x, layer.y);
-    const context = layer.pixels.getContext('2d')!;
     context.clearRect(0, 0, layer.pixels.width, layer.pixels.height);
     context.drawImage(activeLayer.pixels, activeLayer.x - layer.x, activeLayer.y - layer.y);
     context.save();

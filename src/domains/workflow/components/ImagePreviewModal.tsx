@@ -102,7 +102,6 @@ export function ImagePreviewModal({
     if (textContent !== undefined && textContent !== localText) {
       setLocalText(textContent);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [textContent]);
 
   const handleTextChange = useCallback(

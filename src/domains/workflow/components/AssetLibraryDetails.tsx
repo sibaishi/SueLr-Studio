@@ -1,5 +1,6 @@
 import { DownloadSimple, Trash } from '@phosphor-icons/react';
 import { useEffect, useState } from 'react';
+import { toSafeHref } from '@/shared/runtime';
 import { IconButton } from '@/ui/CanvasPrimitives';
 import { StatusNotice } from '@/ui/FeedbackPrimitives';
 import { Button, Checkbox, Select, TextInput } from '@/ui/FormPrimitives';
@@ -335,15 +336,17 @@ export function AssetDetails({
             <Button small disabled={busy || !canBackfill(asset)} onClick={onBackfill} title="在当前视口新建 IO 节点">
               新建 IO
             </Button>
-            <a
-              className="asset-library__download"
-              href={asset.url}
-              download={asset.originalName}
-              title="下载原文件"
-              aria-label="下载原文件"
-            >
-              <DownloadSimple size={17} />
-            </a>
+            {toSafeHref(asset.url) && (
+              <a
+                className="asset-library__download"
+                href={toSafeHref(asset.url)}
+                download={asset.originalName}
+                title="下载原文件"
+                aria-label="下载原文件"
+              >
+                <DownloadSimple size={17} />
+              </a>
+            )}
             <IconButton
               compact
               label="删除资产"

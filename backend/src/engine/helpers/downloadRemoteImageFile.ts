@@ -48,9 +48,25 @@ export async function fetchImageBuffer(
   return { buffer, mimeType: response.headers.get('content-type') || 'image/png' };
 }
 
+const SAFE_IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'ico', 'avif']);
+
+function extractSafeImageExtension(mimeType: string): string {
+  const baseMime = String(mimeType || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  const subtype =
+    baseMime
+      .split('/')
+      .pop()
+      ?.replace(/[^a-z0-9]/g, '') || '';
+  if (subtype === 'jpeg') return 'jpg';
+  return SAFE_IMAGE_EXTENSIONS.has(subtype) ? subtype : 'png';
+}
+
 /** Write an image buffer to the generated files directory and return its API URL. */
 export function persistImageBuffer(buffer: Buffer, mimeType: string, scope: RequestScope): string {
-  const ext = mimeType.split('/').pop() || 'png';
+  const ext = extractSafeImageExtension(mimeType);
   const fileName = `images/${randomUUID()}.${ext}`;
   const filePath = path.join(getScopedStoragePaths(scope).generatedDir, fileName);
   fs.mkdirSync(path.dirname(filePath), { recursive: true });

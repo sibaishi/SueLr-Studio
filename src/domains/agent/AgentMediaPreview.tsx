@@ -8,6 +8,7 @@ import {
   useWorkflowModalIsolation,
   workflowModalPointerBoundary,
 } from '@/domains/workflow/components/workflowModalIsolation';
+import { toSafeHref } from '@/shared/runtime';
 import { DialogCloseButton, DialogHeader } from '@/ui/DialogPrimitives';
 import { MediaPlayer } from '@/ui/MediaPlayer';
 import { ModalSurface } from '@/ui/ModalSurface';
@@ -35,6 +36,8 @@ export function AgentMediaPreview({ item, onClose }: { item: AgentPreview; onClo
       />
     );
 
+  const safeSource = toSafeHref(item.source);
+
   return createPortal(
     <ModalSurface
       ariaLabel={item.name}
@@ -57,9 +60,11 @@ export function AgentMediaPreview({ item, onClose }: { item: AgentPreview; onClo
         title={item.name}
         actions={
           <>
-            <a href={item.source} download={item.name} aria-label="下载文件">
-              <DownloadSimple size={20} />
-            </a>
+            {safeSource && (
+              <a href={safeSource} download={item.name} aria-label="下载文件">
+                <DownloadSimple size={20} />
+              </a>
+            )}
             <DialogCloseButton label="关闭预览" onClick={onClose} />
           </>
         }
@@ -67,7 +72,14 @@ export function AgentMediaPreview({ item, onClose }: { item: AgentPreview; onClo
       <div className="agent-file-dialog__body">
         {item.kind === 'video' && <MediaPlayer kind="video" src={item.source} />}
         {item.kind === 'audio' && <MediaPlayer kind="audio" src={item.source} />}
-        {item.kind === 'pdf' && <iframe title={item.name} src={item.source} />}
+        {item.kind === 'pdf' && safeSource && (
+          <iframe
+            title={item.name}
+            src={safeSource}
+            sandbox="allow-scripts allow-downloads"
+            referrerPolicy="no-referrer"
+          />
+        )}
         {item.kind === 'file' && <p>此格式可下载后查看。</p>}
       </div>
     </ModalSurface>,

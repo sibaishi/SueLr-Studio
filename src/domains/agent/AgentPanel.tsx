@@ -141,9 +141,10 @@ export default function AgentPanel({
   const [sessionListOpen, setSessionListOpen] = useState(false);
   const [storageState, setStorageState] = useState<'loading' | 'ready' | 'unavailable'>('loading');
   const [storageError, setStorageError] = useState(false);
-  const session = workspace.sessions.find(({ id }) => id === workspace.activeId)!;
+  const session = workspace.sessions.find(({ id }) => id === workspace.activeId) ?? workspace.sessions[0];
   const messages = session.messages;
   const includeCanvas = session.includeCanvas ?? true;
+  const pendingPersistPayloadRef = useRef<AgentWorkspace | null>(null);
 
   function setMessages(update: (current: DraftMessage[]) => DraftMessage[]) {
     setWorkspace((current) => ({
@@ -186,22 +187,46 @@ export default function AgentPanel({
   useEffect(() => {
     if (storageState !== 'ready') return;
     let active = true;
-    writeAgentSessions({
+    const payload: AgentWorkspace = {
       ...workspace,
       sessions: workspace.sessions.map((item) =>
         item.id === workspace.activeId ? { ...item, draft, attachments } : item,
       ),
-    })
-      .then(() => {
-        if (active) setStorageError(false);
-      })
-      .catch(() => {
-        if (active) setStorageError(true);
-      });
+    };
+    pendingPersistPayloadRef.current = payload;
+
+    const timer = window.setTimeout(() => {
+      const snapshot = pendingPersistPayloadRef.current;
+      if (!snapshot) return;
+      pendingPersistPayloadRef.current = null;
+      writeAgentSessions(snapshot)
+        .then(() => {
+          if (active) setStorageError(false);
+        })
+        .catch(() => {
+          if (active) setStorageError(true);
+        });
+    }, 350);
+
     return () => {
       active = false;
+      window.clearTimeout(timer);
     };
   }, [workspace, draft, attachments, storageState]);
+
+  useEffect(() => {
+    const flushPendingSessions = () => {
+      const snapshot = pendingPersistPayloadRef.current;
+      if (!snapshot) return;
+      pendingPersistPayloadRef.current = null;
+      void writeAgentSessions(snapshot).catch(() => undefined);
+    };
+    window.addEventListener('beforeunload', flushPendingSessions);
+    return () => {
+      window.removeEventListener('beforeunload', flushPendingSessions);
+      flushPendingSessions();
+    };
+  }, []);
   const picker = useRef<HTMLInputElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const timeline = useRef<HTMLDivElement>(null);
@@ -573,26 +598,29 @@ export default function AgentPanel({
                   </details>
                   {message.generation.result ? (
                     <div className="agent-panel__generation-media">
-                      {message.generation.result.urls.map((url, index) => {
-                        const kind = message.generation!.result!.kind;
-                        const name = `生成${kind === 'image' ? '图像' : '视频'} ${index + 1}`;
-                        const open = () => setMediaPreview({ kind, name, source: url });
-                        return (
-                          // biome-ignore lint/a11y/noStaticElementInteractions: Double-click is a pointer shortcut; the card also has a keyboard-accessible preview button.
-                          <div className="agent-panel__generation-item" key={index} onDoubleClick={open}>
-                            {kind === 'image' ? <img src={url} alt={name} /> : <MediaPlayer kind="video" src={url} />}
-                            <button
-                              type="button"
-                              className="agent-preview-trigger"
-                              title={`查看 ${name}`}
-                              aria-label={`查看 ${name}`}
-                              onClick={open}
-                            >
-                              <MagnifyingGlassPlus size={16} aria-hidden="true" />
-                            </button>
-                          </div>
-                        );
-                      })}
+                      {(() => {
+                        const generationResult = message.generation.result;
+                        return generationResult.urls.map((url, index) => {
+                          const kind = generationResult.kind;
+                          const name = `生成${kind === 'image' ? '图像' : '视频'} ${index + 1}`;
+                          const open = () => setMediaPreview({ kind, name, source: url });
+                          return (
+                            // biome-ignore lint/a11y/noStaticElementInteractions: Double-click is a pointer shortcut; the card also has a keyboard-accessible preview button.
+                            <div className="agent-panel__generation-item" key={index} onDoubleClick={open}>
+                              {kind === 'image' ? <img src={url} alt={name} /> : <MediaPlayer kind="video" src={url} />}
+                              <button
+                                type="button"
+                                className="agent-preview-trigger"
+                                title={`查看 ${name}`}
+                                aria-label={`查看 ${name}`}
+                                onClick={open}
+                              >
+                                <MagnifyingGlassPlus size={16} aria-hidden="true" />
+                              </button>
+                            </div>
+                          );
+                        });
+                      })()}
                     </div>
                   ) : (
                     <PanelButton disabled={busy} onClick={() => void generate(message)}>

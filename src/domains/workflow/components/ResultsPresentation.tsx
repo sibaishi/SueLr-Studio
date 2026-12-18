@@ -16,6 +16,7 @@ import type { GeneratedOutputFile } from '@/domains/workflow/lib/api/files';
 import { getNodeDef } from '@/domains/workflow/lib/constants';
 import { formatDurationSeconds } from '@/domains/workflow/lib/executionFormat';
 import type { ExecutionLogEntry } from '@/domains/workflow/lib/store/types';
+import { toSafeHref } from '@/shared/runtime';
 import type { GenerationRecord } from '@/shared/types/generation';
 import { StatusBadge, StatusNotice } from '@/ui/FeedbackPrimitives';
 import { MediaPlayer } from '@/ui/MediaPlayer';
@@ -308,8 +309,12 @@ function AiOutputValue({
     if (isPreviewableTextOutput(value)) {
       return <TextFileResult url={value.url} name={value.name || value.url} onBackfillText={onBackfillText} />;
     }
+    const safeUrl = toSafeHref(value.url);
+    if (!safeUrl) {
+      return <span className="workflow-results__text">{value.name || value.url}</span>;
+    }
     return (
-      <a href={value.url} target="_blank" rel="noreferrer" className="workflow-results__text">
+      <a href={safeUrl} target="_blank" rel="noreferrer" className="workflow-results__text">
         {value.name || value.url}
       </a>
     );
@@ -436,9 +441,17 @@ function VideoResult({
           ))}
         </div>
       )}
-      <a className="workflow-results__video-download" href={src} download title="下载视频" aria-label="下载视频">
-        <DownloadSimple size={14} />
-      </a>
+      {toSafeHref(src) && (
+        <a
+          className="workflow-results__video-download"
+          href={toSafeHref(src)}
+          download
+          title="下载视频"
+          aria-label="下载视频"
+        >
+          <DownloadSimple size={14} />
+        </a>
+      )}
     </div>
   );
 }
@@ -831,13 +844,16 @@ export function RunHistoryList({
                   <div key={input.nodeId} className="break-all">
                     <strong>输入 · {input.nodeId}</strong>
                     {input.text && <p className="whitespace-pre-wrap">{input.text}</p>}
-                    {input.files.map((url, index) => (
-                      <p key={url}>
-                        <a className="underline" href={url} download>
-                          下载输入素材 {index + 1}
-                        </a>
-                      </p>
-                    ))}
+                    {input.files.map((url, index) => {
+                      const safeUrl = toSafeHref(url);
+                      return safeUrl ? (
+                        <p key={url}>
+                          <a className="underline" href={safeUrl} download>
+                            下载输入素材 {index + 1}
+                          </a>
+                        </p>
+                      ) : null;
+                    })}
                   </div>
                 ))}
               {entry.error && <p>{entry.error}</p>}
@@ -855,13 +871,16 @@ export function RunHistoryList({
                   {recovering === task.id ? '正在取回视频…' : `取回视频 · ${task.nodeId}`}
                 </PanelButton>
               ))}
-              {entry.outputs.map((url, index) => (
-                <p key={url}>
-                  <a className="underline" href={url} download>
-                    下载产物 {index + 1}
-                  </a>
-                </p>
-              ))}
+              {entry.outputs.map((url, index) => {
+                const safeUrl = toSafeHref(url);
+                return safeUrl ? (
+                  <p key={url}>
+                    <a className="underline" href={safeUrl} download>
+                      下载产物 {index + 1}
+                    </a>
+                  </p>
+                ) : null;
+              })}
             </div>
           </details>
         );

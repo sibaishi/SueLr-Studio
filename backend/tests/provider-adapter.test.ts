@@ -114,3 +114,45 @@ test('remote download URL allows private targets when explicitly enabled', async
   delete process.env.APP_HOST;
   delete process.env.APP_ALLOW_PRIVATE_DOWNLOAD_URLS;
 });
+
+test('network guards always block cloud metadata targets even on loopback', async () => {
+  delete process.env.APP_HOST;
+
+  await assert.rejects(() => assertSafeProviderBaseUrl('http://169.254.169.254/latest/meta-data'), {
+    code: 'REMOTE_HOST_FORBIDDEN',
+  });
+  await assert.rejects(() => assertSafeRemoteDownloadUrl('http://[::ffff:169.254.169.254]/latest/meta-data'), {
+    code: 'REMOTE_HOST_FORBIDDEN',
+  });
+  await assert.rejects(() => assertSafeProviderBaseUrl('https://metadata.google.internal/computeMetadata/v1/'), {
+    code: 'REMOTE_HOST_FORBIDDEN',
+  });
+});
+
+test('network guards block IPv6 unspecified and IPv4-mapped loopback when exposed', async () => {
+  process.env.APP_HOST = '0.0.0.0';
+  try {
+    await assert.rejects(() => assertSafeProviderBaseUrl('https://[::]:8080/v1'), {
+      code: 'REMOTE_HOST_FORBIDDEN',
+    });
+    await assert.rejects(() => assertSafeProviderBaseUrl('https://[::ffff:127.0.0.1]:8080/v1'), {
+      code: 'REMOTE_HOST_FORBIDDEN',
+    });
+  } finally {
+    delete process.env.APP_HOST;
+  }
+});
+
+test('compatible HTTP adapter validates resolved absolute endpoint URLs against SSRF', async () => {
+  const adapter = getProviderAdapter();
+  await assert.rejects(
+    () =>
+      adapter.jsonRequest({
+        apiKey: 'demo-key',
+        baseUrl: 'https://93.184.216.34/v1',
+        endpoint: 'http://169.254.169.254/latest/meta-data',
+        body: {},
+      }),
+    { code: 'REMOTE_HOST_FORBIDDEN' },
+  );
+});

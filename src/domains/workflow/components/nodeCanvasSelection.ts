@@ -33,7 +33,8 @@ export function makeSelectionMask(selection: Marquee, feather: number) {
   if (!feather) return selection;
   const padding = Math.ceil(feather * 2);
   const pixels = raster(selection.width + padding * 2, selection.height + padding * 2);
-  const context = pixels.getContext('2d')!;
+  const context = pixels.getContext('2d');
+  if (!context) return selection;
   context.filter = `blur(${feather / 2}px)`;
   context.translate(padding - selection.x, padding - selection.y);
   if (selection.shape === 'mask') context.drawImage(selection.pixels, selection.x, selection.y);
@@ -64,12 +65,14 @@ export function combineSelection(
   const bottom =
     mode === 'add' ? Math.max(previous.y + previous.height, next.y + next.height) : previous.y + previous.height;
   const pixels = raster(right - left, bottom - top);
-  const context = pixels.getContext('2d')!;
+  const context = pixels.getContext('2d');
+  if (!context) return previous;
   context.translate(-left, -top);
   drawSelection(context, previous);
   if (mode === 'intersect') {
     const overlay = raster(pixels.width, pixels.height);
-    const overlayContext = overlay.getContext('2d')!;
+    const overlayContext = overlay.getContext('2d');
+    if (!overlayContext) return previous;
     overlayContext.translate(-left, -top);
     drawSelection(overlayContext, next);
     context.globalCompositeOperation = 'destination-in';
@@ -86,10 +89,11 @@ function describeMask(pixels: HTMLCanvasElement, x: number, y: number): Marquee 
   if (!bounds) return null;
   const { x: left, y: top, width, height } = bounds;
   const cropped = width === pixels.width && height === pixels.height ? pixels : raster(width, height);
-  if (cropped !== pixels) cropped.getContext('2d')!.drawImage(pixels, -left, -top);
+  if (cropped !== pixels) cropped.getContext('2d')?.drawImage(pixels, -left, -top);
   const step = Math.max(1, Math.ceil(Math.max(cropped.width, cropped.height) / 768));
   const preview = raster(Math.ceil(cropped.width / step), Math.ceil(cropped.height / step));
-  const context = preview.getContext('2d')!;
+  const context = preview.getContext('2d');
+  if (!context) return null;
   context.drawImage(cropped, 0, 0, cropped.width / step, cropped.height / step);
   const { data } = context.getImageData(0, 0, preview.width, preview.height);
   const inside = (x: number, y: number) =>

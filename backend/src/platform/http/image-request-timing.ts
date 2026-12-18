@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { subscribe } from 'node:diagnostics_channel';
+import { assertSafeProviderBaseUrl } from '../security/network-guards.ts';
 import { getOutboundProxySummary, IMAGE_PING_MS, imageTransport } from './proxy-aware-fetch.ts';
 
 type Timing = { protocol?: string; sentAt?: number };
@@ -25,6 +26,7 @@ subscribe('undici:request:bodySent', (message) => {
 });
 
 export async function fetchImageRequest(url: string, options: RequestInit, progress?: (message: string) => void) {
+  await assertSafeProviderBaseUrl(url, '生图请求地址');
   const timing: Timing = {};
   const start = Date.now();
   const { mode } = getOutboundProxySummary(url);

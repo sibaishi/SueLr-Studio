@@ -31,7 +31,7 @@ describe('Electron menu template', () => {
     expect(toolsMenu).toBeTruthy();
 
     const submenu = (toolsMenu?.submenu ?? []) as Array<Record<string, unknown>>;
-    expect(submenu.some((item) => String(item.label || '').includes('绠＄悊绔'))).toBe(false);
+    expect(submenu.some((item) => String(item.label || '').includes('管理端'))).toBe(false);
 
     (submenu.find((item) => item.click === onOpenDataDirectory)?.click as (() => void) | undefined)?.();
     (submenu.find((item) => item.click === onOpenLogsDirectory)?.click as (() => void) | undefined)?.();
@@ -40,5 +40,31 @@ describe('Electron menu template', () => {
     expect(onOpenDataDirectory).toHaveBeenCalledOnce();
     expect(onOpenLogsDirectory).toHaveBeenCalledOnce();
     expect(onRelaunch).toHaveBeenCalledOnce();
+  });
+
+  it('hides reload and devtools menu items when packaged', () => {
+    const devTemplate = buildApplicationMenuTemplate({
+      appName: 'SueLr Studio',
+      platform: 'darwin',
+      isPackaged: false,
+      onOpenDataDirectory: vi.fn(),
+      onOpenLogsDirectory: vi.fn(),
+      onRelaunch: vi.fn(),
+    } as never);
+    const packagedTemplate = buildApplicationMenuTemplate({
+      appName: 'SueLr Studio',
+      platform: 'darwin',
+      isPackaged: true,
+      onOpenDataDirectory: vi.fn(),
+      onOpenLogsDirectory: vi.fn(),
+      onRelaunch: vi.fn(),
+    } as never);
+
+    const getViewSubmenu = (template: Array<Record<string, unknown>>) =>
+      ((template.find((item) => item.label === '查看')?.submenu ?? []) as Array<Record<string, unknown>>);
+
+    expect(getViewSubmenu(devTemplate).some((item) => item.role === 'toggleDevTools')).toBe(true);
+    expect(getViewSubmenu(packagedTemplate).some((item) => item.role === 'toggleDevTools')).toBe(false);
+    expect(getViewSubmenu(packagedTemplate).some((item) => item.role === 'reload')).toBe(false);
   });
 });

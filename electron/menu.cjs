@@ -1,6 +1,7 @@
 function buildApplicationMenuTemplate({
   appName,
   platform,
+  isPackaged = false,
   onOpenDataDirectory,
   onOpenLogsDirectory,
   onRelaunch,
@@ -43,10 +44,14 @@ function buildApplicationMenuTemplate({
     {
       label: '查看',
       submenu: [
-        { role: 'reload' },
-        { role: 'forceReload' },
-        { role: 'toggleDevTools' },
-        { type: 'separator' },
+        ...(isPackaged
+          ? []
+          : [
+              { role: 'reload' },
+              { role: 'forceReload' },
+              { role: 'toggleDevTools' },
+              { type: 'separator' },
+            ]),
         { role: 'resetZoom' },
         { role: 'zoomIn' },
         { role: 'zoomOut' },

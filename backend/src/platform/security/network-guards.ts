@@ -18,6 +18,7 @@ interface DnsCacheEntry {
 }
 
 const BLOCKED_HOSTNAMES = new Set(['localhost']);
+const ALWAYS_BLOCKED_METADATA_HOSTS = new Set(['metadata.google.internal', 'metadata.goog']);
 const BLOCKED_IPV4_RANGES: Array<readonly [string, string]> = [
   ['0.0.0.0', '0.255.255.255'],
   ['10.0.0.0', '10.255.255.255'],
@@ -34,12 +35,41 @@ const BLOCKED_IPV4_RANGES: Array<readonly [string, string]> = [
   ['224.0.0.0', '255.255.255.255'],
 ];
 const BLOCKED_METADATA_IPV4 = new Set(['169.254.169.254']);
+const BLOCKED_METADATA_IPV6 = new Set(['fd00:ec2::254']);
 const BLOCKED_IPV6_PREFIXES = ['::1', 'fc', 'fd', 'fe8', 'fe9', 'fea', 'feb'];
 const DNS_CACHE_TTL_MS = 60_000;
+const DNS_CACHE_MAX_ENTRIES = 500;
 const dnsCache = new Map<string, DnsCacheEntry>();
+
+type DnsLookupFn = (hostname: string) => Promise<string[]>;
+let customDnsLookup: DnsLookupFn | null = null;
+
+export function setDnsLookupForTesting(lookup: DnsLookupFn | null): void {
+  customDnsLookup = lookup;
+  dnsCache.clear();
+}
 
 function ipv4ToInt(ip: string): number {
   return ip.split('.').reduce((value, part) => ((value << 8) >>> 0) + Number(part), 0) >>> 0;
+}
+
+function extractMappedIpv4FromIpv6(normalizedIpv6: string): string | null {
+  const mappedPrefix = normalizedIpv6.startsWith('::ffff:')
+    ? normalizedIpv6.slice('::ffff:'.length)
+    : normalizedIpv6.startsWith('0:0:0:0:0:ffff:')
+      ? normalizedIpv6.slice('0:0:0:0:0:ffff:'.length)
+      : null;
+  if (!mappedPrefix) return null;
+  if (net.isIP(mappedPrefix) === 4) return mappedPrefix;
+  const hexParts = mappedPrefix.split(':');
+  if (hexParts.length === 2) {
+    const hi = Number.parseInt(hexParts[0], 16);
+    const lo = Number.parseInt(hexParts[1], 16);
+    if (!Number.isNaN(hi) && !Number.isNaN(lo) && hi >= 0 && hi <= 0xffff && lo >= 0 && lo <= 0xffff) {
+      return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+    }
+  }
+  return null;
 }
 
 function isBlockedIpv4(ip: string): boolean {
@@ -48,19 +78,50 @@ function isBlockedIpv4(ip: string): boolean {
   return BLOCKED_IPV4_RANGES.some(([start, end]) => value >= ipv4ToInt(start) && value <= ipv4ToInt(end));
 }
 
-function isBlockedIpv6(ip: string): boolean {
+function isCloudMetadataIp(ip: string): boolean {
   const normalized = String(ip || '')
     .trim()
     .toLowerCase();
+  if (BLOCKED_METADATA_IPV4.has(normalized) || BLOCKED_METADATA_IPV6.has(normalized)) {
+    return true;
+  }
+  const mapped = extractMappedIpv4FromIpv6(normalized);
+  return mapped ? BLOCKED_METADATA_IPV4.has(mapped) : false;
+}
+
+function isBlockedIpv6(ip: string): boolean {
+  const normalized = String(ip || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '');
   if (!normalized) return true;
-  if (normalized === '::1') return true;
+  if (
+    normalized === '::' ||
+    normalized === '::1' ||
+    normalized === '0:0:0:0:0:0:0:0' ||
+    normalized === '0:0:0:0:0:0:0:1'
+  ) {
+    return true;
+  }
+  const mappedIpv4 = extractMappedIpv4FromIpv6(normalized);
+  if (mappedIpv4) {
+    return isBlockedIpv4(mappedIpv4);
+  }
   return BLOCKED_IPV6_PREFIXES.some((prefix) => normalized.startsWith(prefix));
 }
 
+function normalizeHostname(hostname: string): string {
+  return String(hostname || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '');
+}
+
 function isPrivateOrBlockedIp(ip: string): boolean {
-  const version = net.isIP(ip);
-  if (version === 4) return isBlockedIpv4(ip);
-  if (version === 6) return isBlockedIpv6(ip);
+  const normalized = normalizeHostname(ip);
+  const version = net.isIP(normalized);
+  if (version === 4) return isBlockedIpv4(normalized);
+  if (version === 6) return isBlockedIpv6(normalized);
   return false;
 }
 
@@ -71,9 +132,7 @@ function assertProtocol(url: URL, fieldName: string, { allowHttp = false }: Remo
 }
 
 function isLoopbackHostname(hostname: string): boolean {
-  const normalized = String(hostname || '')
-    .trim()
-    .toLowerCase();
+  const normalized = normalizeHostname(hostname);
   return normalized === 'localhost' || normalized === '127.0.0.1' || normalized === '::1';
 }
 
@@ -97,11 +156,12 @@ function assertHostname(
   fieldName: string,
   { allowPrivate = false }: RemoteUrlValidationOptions = {},
 ): void {
-  const normalized = String(hostname || '')
-    .trim()
-    .toLowerCase();
+  const normalized = normalizeHostname(hostname);
   if (!normalized) {
     throw new ValidationError('INVALID_REMOTE_URL', `${fieldName} 缺少主机名`);
+  }
+  if (ALWAYS_BLOCKED_METADATA_HOSTS.has(normalized)) {
+    throw new ValidationError('REMOTE_HOST_FORBIDDEN', `${fieldName} 不允许访问云元数据服务地址`);
   }
   if (!allowPrivate && BLOCKED_HOSTNAMES.has(normalized)) {
     throw new ValidationError('REMOTE_HOST_FORBIDDEN', `${fieldName} 不允许使用本机或内网地址`);
@@ -113,11 +173,15 @@ function assertIpAddressAllowed(
   fieldName: string,
   { allowPrivate = false }: RemoteUrlValidationOptions = {},
 ): void {
+  const normalized = normalizeHostname(ip);
+  if (isCloudMetadataIp(normalized)) {
+    throw new ValidationError('REMOTE_HOST_FORBIDDEN', `${fieldName} 不允许访问云元数据服务地址`);
+  }
   if (allowPrivate) return;
-  if (net.isIP(ip) === 4 && isBlockedIpv4(ip)) {
+  if (net.isIP(normalized) === 4 && isBlockedIpv4(normalized)) {
     throw new ValidationError('REMOTE_HOST_FORBIDDEN', `${fieldName} 不允许使用本机或内网地址`);
   }
-  if (net.isIP(ip) === 6 && isBlockedIpv6(ip)) {
+  if (net.isIP(normalized) === 6 && isBlockedIpv6(normalized)) {
     throw new ValidationError('REMOTE_HOST_FORBIDDEN', `${fieldName} 不允许使用本机或内网地址`);
   }
 }
@@ -138,15 +202,23 @@ function assertHttpAllowedForTarget(
 }
 
 async function resolveHostname(hostname: string): Promise<string[]> {
-  const cacheKey = String(hostname || '').toLowerCase();
+  const cacheKey = normalizeHostname(hostname);
   const cached = dnsCache.get(cacheKey);
   const now = Date.now();
   if (cached && cached.expiresAt > now) {
     return cached.addresses;
   }
 
-  const records = await dns.lookup(hostname, { all: true, verbatim: true });
-  const addresses = records.map((record) => record.address);
+  const addresses = customDnsLookup
+    ? await customDnsLookup(cacheKey)
+    : (await dns.lookup(cacheKey, { all: true, verbatim: true })).map((record) => record.address);
+
+  if (dnsCache.size >= DNS_CACHE_MAX_ENTRIES) {
+    const oldestKey = dnsCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      dnsCache.delete(oldestKey);
+    }
+  }
   dnsCache.set(cacheKey, { addresses, expiresAt: now + DNS_CACHE_TTL_MS });
   return addresses;
 }
@@ -161,28 +233,29 @@ export async function validateRemoteUrl(rawUrl: string | URL, options: RemoteUrl
     throw new ValidationError('INVALID_REMOTE_URL', `${fieldName} 不是合法 URL`);
   }
 
+  const normalizedHost = normalizeHostname(parsed.hostname);
   assertProtocol(parsed, fieldName, { allowHttp });
-  assertHostname(parsed.hostname, fieldName, { allowPrivate });
+  assertHostname(normalizedHost, fieldName, { allowPrivate });
 
   if (parsed.username || parsed.password) {
     throw new ValidationError('INVALID_REMOTE_URL', `${fieldName} 不允许携带用户名或密码`);
   }
 
-  if (net.isIP(parsed.hostname)) {
-    const isPrivateTarget = isPrivateOrBlockedIp(parsed.hostname);
-    assertIpAddressAllowed(parsed.hostname, fieldName, { allowPrivate });
+  if (net.isIP(normalizedHost)) {
+    const isPrivateTarget = isPrivateOrBlockedIp(normalizedHost);
+    assertIpAddressAllowed(normalizedHost, fieldName, { allowPrivate });
     assertHttpAllowedForTarget(parsed, fieldName, isPrivateTarget, allowPublicHttp);
     return parsed;
   }
 
-  if (allowPrivate && isLoopbackHostname(parsed.hostname)) {
+  if (allowPrivate && isLoopbackHostname(normalizedHost)) {
     assertHttpAllowedForTarget(parsed, fieldName, true, allowPublicHttp);
     return parsed;
   }
 
   let addresses: string[];
   try {
-    addresses = await resolveHostname(parsed.hostname);
+    addresses = await resolveHostname(normalizedHost);
   } catch {
     throw new ProviderError('REMOTE_HOST_RESOLUTION_FAILED', `${fieldName} 域名解析失败`);
   }

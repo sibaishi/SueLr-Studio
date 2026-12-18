@@ -2,7 +2,7 @@
 
 This document defines the standard release workflow for SueLr Studio. The active delivery variants are `desktop` and `local-web`; remote server deployment is no longer part of the supported release surface.
 
-> Current release baseline: 2026-11-10.
+> Current release baseline: 2026-12-18.
 
 ## Branching
 
@@ -35,7 +35,7 @@ This document defines the standard release workflow for SueLr Studio. The active
    npm.cmd run test:e2e
    ```
 
-   `npm run check` includes workflow-store structure, documentation, runtime baseline, test-surface, repository hygiene, encoding, Biome lint, typecheck, frontend unit tests, frontend build, and backend tests. Run the individual scripts only while diagnosing a failed gate.
+   `npm run check` includes version sync, workflow-store structure, documentation, runtime baseline, test-surface, repository hygiene, dead-code (Knip), encoding, Biome lint, typecheck, frontend unit tests, frontend build, and backend tests. Run the individual scripts only while diagnosing a failed gate.
 
 5. Build the target release artifact.
 
@@ -92,7 +92,9 @@ This document defines the standard release workflow for SueLr Studio. The active
 
 9. Create a GitHub Release based on the new tag and upload the appropriate variant artifact.
 
-   - `release/SueLr-Studio.exe`
+   - Windows: `release/SueLr-Studio.exe`
+   - macOS: `release/SueLr-Studio-<version>-<arch>.dmg` and `.zip` (`x64` / `arm64`)
+   - Linux: `release/SueLr-Studio-<version>-<arch>.AppImage` and `.deb` (`x64`)
 
 ## Versioning Guidance
 
@@ -118,6 +120,4 @@ This document defines the standard release workflow for SueLr Studio. The active
 
 2026-11-22：后端执行器与前端共用 `src/shared/types/generation.ts` 中的生成记录契约和参数白名单。Electron 打包 files 清单须包含该文件，避免安装包内后端运行时缺少导入模块。生成元信息通过运行时存储解析器持久化，不写入安装目录。
 
-更新于 2026-12-02：根项目安装依赖时会通过 `postinstall` 应用 `scripts/patches/glisse+1.0.2.patch`（`patch-package --patch-dir scripts/patches --error-on-fail`），为项目显式标记的玻璃表面启用大面积折射。打包前须正常安装开发依赖且应用补丁；不要跳过安装脚本后直接构建。升级 Glisse 时需重新验证或移除此补丁，并检查大弹窗、画板编辑器的实际折射与滚动／缩放性能。
-
-2026-12-03 更新。桌面界面只使用 Glisse 的静态样式，运行时不渲染折射或背景模糊。打包验收检查画布、设置、弹窗和菜单的背景滤镜均关闭。
+2026-12-03 更新（2026-12-18 核对）：桌面界面仅使用 Glisse 的静态样式，运行时已关闭折射与背景模糊；原 `scripts/patches/glisse+1.0.2.patch` 折射补丁已不再参与运行时效果（仅在依赖安装阶段保持兼容，后续升级或移除 Glisse 时可一并清理）。打包验收检查画布、设置、弹窗和菜单的背景滤镜均关闭。

@@ -12,6 +12,7 @@ import {
   logDir,
   print,
   rootDir,
+  shutdown,
   startProcess,
   waitForHttp,
 } from './local-web-common.mjs';
@@ -66,10 +67,15 @@ async function main() {
     fail(`Backend did not become healthy: ${error.message}`);
   });
 
+  const viteArgs = [viteEntry, '--host', defaultHost, '--port', String(frontendPort)];
+  if (!noBrowser) {
+    viteArgs.push('--open', 'index.html');
+  }
+
   startProcess(
     'frontend',
     process.execPath,
-    [viteEntry, '--host', defaultHost, '--port', String(frontendPort), '--open', 'index.html'],
+    viteArgs,
     rootDir,
     {
       VITE_DEV_PROXY_TARGET: backendUrl,
@@ -90,7 +96,7 @@ async function main() {
   print('[ready] Press Ctrl+C to stop frontend and backend.');
 
   if (selfTest) {
-    setTimeout(() => process.exit(0), 500);
+    setTimeout(() => shutdown(0), 500);
   }
 }
 

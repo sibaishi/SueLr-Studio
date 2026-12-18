@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { fileRawStore } from '@/domains/workflow/components/nodes/io/fileRawStore';
 import { syncActiveDocument } from '@/domains/workflow/lib/store/activeDocumentSync';
 import { createWorkflowDocumentActions } from '@/domains/workflow/lib/store/document';
 import { createWorkflowDocumentTabActions } from '@/domains/workflow/lib/store/documents';
@@ -33,7 +34,10 @@ export const useWorkflowStore = create<WorkflowState>((baseSet, get) => {
 
   return {
     ...createInitialWorkflowState(),
-    resetUserWorkspace: () => set(createResetWorkflowState()),
+    resetUserWorkspace: () => {
+      fileRawStore.clear();
+      set(createResetWorkflowState());
+    },
 
     patchNodeOutput: (nodeId, patch) =>
       set((s) => {

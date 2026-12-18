@@ -42,6 +42,23 @@ export const fileRawStore = {
       URL.revokeObjectURL(rec.objectUrl);
       store.delete(id);
     }
+    uploadUrlStore.delete(id);
+  },
+  clear() {
+    for (const rec of store.values()) {
+      URL.revokeObjectURL(rec.objectUrl);
+    }
+    store.clear();
+    uploadUrlStore.clear();
+  },
+  prune(activeIds: ReadonlySet<number>) {
+    for (const [id, rec] of store.entries()) {
+      if (!activeIds.has(id)) {
+        URL.revokeObjectURL(rec.objectUrl);
+        store.delete(id);
+        uploadUrlStore.delete(id);
+      }
+    }
   },
   has(id: number): boolean {
     return store.has(id);

@@ -1,6 +1,6 @@
 # SueLr Studio Developer Guide
 
-> Current architecture baseline: 2026-11-11.
+> Current architecture baseline: 2026-12-18.
 
 ## Overview
 
@@ -13,7 +13,7 @@ SueLr Studio is a local-first multimodal workspace made of:
 The current architecture goal is clear ownership:
 
 - `src/app/` owns shell bootstrapping and top-level navigation
-- `src/domains/` owns domain product surfaces such as chat and workflow
+- `src/domains/` owns domain product surfaces (`workflow` and `agent`)
 - `src/features/` owns cross-domain product surfaces, currently centered on settings
 - `src/providers/` owns React context providers
 - `src/shared/` owns reusable UI, hooks, API clients, provider adapters, runtime helpers, and workflow infrastructure
@@ -324,20 +324,16 @@ Current cleanup and ownership notes:
   - backend status and restart helpers
 - `src/shared/api/files.ts`
   - canonical low-level upload, uploaded-file metadata, and uploaded-file URL parsing client
-- `src/shared/hooks/useMemory.ts`
-  - reusable memory data hook
 - `src/shared/providers/`
   - shared provider adapters, configuration contracts, and model-routing helpers
 - `src/shared/runtime/`
-  - shared browser/runtime helpers such as file/image conversion, task polling, and runtime mode contracts
+  - shared browser/runtime helpers such as safe URL validation, storage helpers, and runtime mode contracts
 - `src/shared/types/`
-  - shared frontend contracts such as API config, models, chat messages, tabs, and theme types
+  - shared frontend contracts such as API config, models, generation records, and theme types
 - `src/ui/`
   - shared theme, form, feedback, media, dialog, and panel primitives
 - `src/ui/useFloatingWindow.ts`
   - shared drag and eight-edge resize geometry for floating panels; the Arc panel and the node parameter panel both use it through `useAgentWindow` and `StylePanelWindowContext`
-- `src/shared/ui/workbench/MediaWorkbench.tsx`
-  - reusable asset preview and reuse surface
 - `src/shared/workflow/node-registry.js`
   - base workflow node-definition source of truth used by the editor, persistence normalization, and backend runtime contracts
 - `src/shared/workflow/node-registry-helpers.js`
@@ -612,6 +608,7 @@ Only these public markdown docs and approved public documentation directories be
 - `docs/developer-guide.md`
 - `docs/release-sop.md`
 - `docs/imageGenV2-changes.md` as a clearly marked historical migration record
+- `docs/workflow-node-redesign.md` as a clearly marked historical node-redesign record
 
 
 Rules for future work:
@@ -624,7 +621,7 @@ Rules for future work:
 
 ## Variant Delivery Model
 
-SueLr Studio now follows the current `main` trunk plus three release variants:
+SueLr Studio follows the shared `main` trunk plus two release-variant branches:
 
 - `main`: shared product trunk in this repository
 - `release/local-web`: local browser deployment branch
@@ -679,13 +676,17 @@ Desktop shell maintenance rules:
 Current desktop shell module split:
 
 - `electron/main.cjs`
-  - assembly only; wires Electron app lifecycle, helper modules, and shared startup flow
+  - assembly only; wires Electron app lifecycle, helper modules, IPC origin guards, error dialogs, and graceful shutdown
+- `electron/preload.cjs`
+  - narrow `contextBridge` bridge exposing `focusWindow` and `setIconTheme`
 - `electron/single-instance.cjs`
   - single-instance lock and second-launch focus behavior
 - `electron/window-lifecycle.cjs`
-  - BrowserWindow creation, show/focus helpers, and close lifecycle wiring
+  - BrowserWindow creation, `will-navigate` / `will-attach-webview` guards, session permission filtering, IPC sender-frame validation, and focus/close lifecycle helpers
 - `electron/embedded-backend.cjs`
-  - embedded backend child-process spawn, readiness, and teardown orchestration
+  - in-process Express backend startup with `EADDRINUSE` port retry, readiness await, and connection-draining teardown
+- `electron/menu.cjs`, `electron/app-icon.cjs`, `electron/relaunch.cjs`, `electron/runtime-paths.cjs`
+  - packaged-aware application menu, theme-synced dock/window icons, relaunch options, and data/logs folder openers
 
 ## Local Launching
 

@@ -1,5 +1,11 @@
+import { z } from 'zod';
 import { ValidationError } from '../../app/errors/index.ts';
+import { zodValidator } from '../../app/middleware/zod-validator.ts';
 import type { DynamicValue, PlainObject } from '../types.ts';
+
+export const validateAssistantSettingsBody = zodValidator(
+  z.record(z.string().max(120), z.unknown(), { message: '设置请求体必须为对象' }),
+);
 
 function ensureObject(value: DynamicValue, message: string): PlainObject {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {

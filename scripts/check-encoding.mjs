@@ -22,7 +22,7 @@ const TEXT_EXTENSIONS = new Set([
   '.yaml',
   '.yml',
 ]);
-const SUSPICIOUS_TOKENS = ['\uFFFD', 'Ã', 'Â', 'ä¸', 'å', 'æ', 'ç', 'ðŸ'];
+const SUSPICIOUS_TOKENS = ['\uFFFD', 'Ã', 'Â', 'ä¸', 'å', 'æ', 'ç', 'ðŸ', '绠＄', '閿欒', '鎿嶄綔', '绯荤粺', '宸ヤ綔娴'];
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 const SELF_RELATIVE_PATH = 'scripts/check-encoding.mjs';
 
@@ -85,7 +85,8 @@ function classifyTextFile(absolutePath) {
   }
 }
 
-for (const filePath of walk(ROOT)) {
+const trackedFiles = walk(ROOT);
+for (const filePath of trackedFiles) {
   classifyTextFile(filePath);
 }
 
@@ -97,4 +98,4 @@ if (failures.length > 0) {
   process.exit(1);
 }
 
-console.log(`Encoding check passed for ${walk(ROOT).length} text files.`);
+console.log(`Encoding check passed for ${trackedFiles.length} text files.`);

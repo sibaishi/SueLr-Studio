@@ -1,7 +1,23 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ensureDir } from './ensure-dir.ts';
+
+const fileWriteQueues = new Map<string, Promise<unknown>>();
+
+export function withFileLock<T>(filePath: string, task: () => Promise<T> | T): Promise<T> {
+  const key = path.resolve(filePath);
+  const previous = fileWriteQueues.get(key) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(() => task());
+  const tracked = next.finally(() => {
+    if (fileWriteQueues.get(key) === tracked) {
+      fileWriteQueues.delete(key);
+    }
+  });
+  fileWriteQueues.set(key, tracked);
+  return next;
+}
 
 export function ensureJsonFile(filePath: string, fallback: unknown) {
   ensureDir(path.dirname(filePath));
@@ -28,4 +44,29 @@ export function writeJsonFile(filePath: string, value: unknown) {
   } finally {
     fs.rmSync(temporaryPath, { force: true });
   }
+}
+
+export async function writeFileAtomicAsync(filePath: string, data: Buffer | string, mode = 0o600): Promise<void> {
+  const directory = path.dirname(filePath);
+  await mkdir(directory, { recursive: true });
+  const temporaryPath = path.join(directory, `.${path.basename(filePath)}.${randomUUID()}.tmp`);
+  try {
+    await writeFile(temporaryPath, data, { flag: 'wx', mode });
+    await rename(temporaryPath, filePath);
+  } finally {
+    await rm(temporaryPath, { force: true });
+  }
+}
+
+export function updateJsonFileLocked<T>(
+  filePath: string,
+  fallback: T,
+  updater: (current: T) => T | Promise<T>,
+): Promise<T> {
+  return withFileLock(filePath, async () => {
+    const current = readJsonFile(filePath, fallback);
+    const updated = await updater(current);
+    await writeFileAtomicAsync(filePath, JSON.stringify(updated, null, 2), 0o600);
+    return updated;
+  });
 }

@@ -1,7 +1,7 @@
 {
   "name": "suelr-studio",
   "private": true,
-  "version": "2.0.17",
+  "version": "2.0.18",
   "description": "Local-first multimodal AI studio",
   "author": "SueLr",
   "license": "UNLICENSED",
@@ -138,6 +138,7 @@
     "mac": {
       "icon": "build/icon.icns",
       "category": "public.app-category.developer-tools",
+      "artifactName": "SueLr-Studio-${version}-${arch}.${ext}",
       "target": [
         {
           "target": "dmg",
@@ -158,6 +159,7 @@
     "linux": {
       "icon": "build/icon.png",
       "category": "Development",
+      "artifactName": "SueLr-Studio-${version}-${arch}.${ext}",
       "target": [
         {
           "target": "AppImage",

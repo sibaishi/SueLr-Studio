@@ -53,6 +53,136 @@ import { GridGlow } from './GridGlow';
 import { isWorkflowModalOpen } from './workflowModalIsolation';
 import './nodes/nodeAnimations.css';
 
+interface GridPointerPayload {
+  flow: { x: number; y: number };
+  screen: { x: number; y: number };
+}
+
+interface GridBackdropController {
+  onPointerMove: (payload: GridPointerPayload) => void;
+}
+
+const FLOW_EDGE_TYPES = {
+  animatedSvg: AnimatedSvgEdge,
+  animatedSvgSmoothstep: AnimatedSvgSmoothStepEdge,
+};
+const FLOW_CONNECTION_LINE_STYLE = {
+  stroke: 'var(--color-accent)',
+  strokeWidth: 2,
+};
+const FLOW_FIT_VIEW_OPTIONS = {
+  padding: 0.2,
+  minZoom: 0.35,
+  maxZoom: 1.15,
+};
+const FLOW_DEFAULT_VIEWPORT = { x: 0, y: 0, zoom: 0.96 };
+const FLOW_SNAP_GRID: [number, number] = [GRID_SIZE, GRID_SIZE];
+const FLOW_MULTI_SELECTION_KEYS = ['Meta', 'Control', 'Shift'];
+const FLOW_PRO_OPTIONS = { hideAttribution: true };
+
+function CanvasGridBackdrop({
+  containerWidth,
+  containerHeight,
+  controllerRef,
+}: {
+  containerWidth: number;
+  containerHeight: number;
+  controllerRef: { current: GridBackdropController | null };
+}) {
+  const [mouseFlowPos, setMouseFlowPos] = useState<{ x: number; y: number } | null>(null);
+  const [mouseScreenPos, setMouseScreenPos] = useState<{ x: number; y: number } | null>(null);
+  const [fadeOut, setFadeOut] = useState(1);
+
+  useEffect(() => {
+    let idleTimer: number | null = null;
+    let fadeRaf: number | null = null;
+    let moveRaf: number | null = null;
+    let pendingPointer: GridPointerPayload | null = null;
+
+    const cancelTimers = () => {
+      if (idleTimer !== null) {
+        window.clearTimeout(idleTimer);
+        idleTimer = null;
+      }
+      if (fadeRaf !== null) {
+        window.cancelAnimationFrame(fadeRaf);
+        fadeRaf = null;
+      }
+      if (moveRaf !== null) {
+        window.cancelAnimationFrame(moveRaf);
+        moveRaf = null;
+      }
+    };
+
+    const startFadeOut = () => {
+      const fadeStartedAt = performance.now();
+      const step = (now: number) => {
+        const next = Math.min(1, (now - fadeStartedAt) / 1500);
+        setFadeOut(next);
+        if (next < 1) {
+          fadeRaf = window.requestAnimationFrame(step);
+        } else {
+          fadeRaf = null;
+        }
+      };
+      fadeRaf = window.requestAnimationFrame(step);
+    };
+
+    controllerRef.current = {
+      onPointerMove(payload) {
+        pendingPointer = payload;
+        if (moveRaf === null) {
+          moveRaf = window.requestAnimationFrame(() => {
+            moveRaf = null;
+            if (!pendingPointer) return;
+            setMouseFlowPos(pendingPointer.flow);
+            setMouseScreenPos(pendingPointer.screen);
+            setFadeOut(0);
+          });
+        }
+        if (idleTimer !== null) window.clearTimeout(idleTimer);
+        if (fadeRaf !== null) {
+          window.cancelAnimationFrame(fadeRaf);
+          fadeRaf = null;
+        }
+        idleTimer = window.setTimeout(() => {
+          idleTimer = null;
+          startFadeOut();
+        }, 5000);
+      },
+    };
+
+    return () => {
+      controllerRef.current = null;
+      cancelTimers();
+    };
+  }, [controllerRef]);
+
+  return (
+    <>
+      <GridDots
+        gap={GRID_SIZE}
+        size={1.5}
+        hoverSize={2}
+        color="var(--color-grid-dot)"
+        glowColor="var(--canvas-grid-glow)"
+        glowRadius={GRID_SIZE * 4}
+        containerWidth={containerWidth}
+        containerHeight={containerHeight}
+        mouseFlowPos={mouseFlowPos}
+        fadeOut={fadeOut}
+      />
+      <GridGlow
+        radius={GRID_SIZE * 4}
+        containerWidth={containerWidth}
+        containerHeight={containerHeight}
+        mouseScreenPos={mouseScreenPos}
+        fadeOut={fadeOut}
+      />
+    </>
+  );
+}
+
 function isCanvasPointerEvent(event: { currentTarget: HTMLElement; target: EventTarget }) {
   return !isWorkflowModalOpen() && event.target instanceof Node && event.currentTarget.contains(event.target);
 }
@@ -71,10 +201,7 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
   const [edgeInsertionCandidate, setEdgeInsertionCandidate] = useState<EdgeInsertionCandidate | null>(null);
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
   const lastPointerFlowPositionRef = useRef<{ x: number; y: number } | null>(null);
-  const [lastMouseFlow, setLastMouseFlow] = useState<{ x: number; y: number } | null>(null);
-  const [mouseScreenPos, setMouseScreenPos] = useState<{ x: number; y: number } | null>(null);
-  const lastMoveTimeRef = useRef(Date.now());
-  const [fadeOut, setFadeOut] = useState(0);
+  const gridBackdropRef = useRef<GridBackdropController | null>(null);
   const ctxMenu = useFlowContextMenu({ store, reactFlow, containerRef });
 
   const reportViewportCenter = useCallback(() => {
@@ -217,19 +344,6 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
       window.removeEventListener('click', closeMenuOnWindowClick);
     };
   }, [ctxMenu, store]);
-
-  // grid glow fade-out: 5s idle → 1.5s fade
-  useEffect(() => {
-    const timer = setInterval(() => {
-      const elapsed = Date.now() - lastMoveTimeRef.current;
-      if (elapsed < 5000) {
-        setFadeOut(0);
-      } else {
-        setFadeOut(Math.min(1, (elapsed - 5000) / 1500));
-      }
-    }, 50);
-    return () => clearInterval(timer);
-  }, []);
 
   const renderModel = useMemo(
     () =>
@@ -420,9 +534,10 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
         y: event.clientY,
       });
       lastPointerFlowPositionRef.current = pos;
-      setLastMouseFlow(pos);
-      setMouseScreenPos({ x: event.clientX - rect.left, y: event.clientY - rect.top });
-      lastMoveTimeRef.current = Date.now();
+      gridBackdropRef.current?.onPointerMove({
+        flow: pos,
+        screen: { x: event.clientX - rect.left, y: event.clientY - rect.top },
+      });
     },
     [reactFlow],
   );
@@ -688,6 +803,28 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
     return FLOW_NODE_COLORS[node.type || ''] || '#8E8E93';
   }, []);
 
+  const displayedNodes = useMemo(() => {
+    const output = batchOutputNode(renderNodes);
+    return output ? [...renderNodes, output] : renderNodes;
+  }, [renderNodes]);
+
+  const defaultEdgeOptions = useMemo(
+    () => ({
+      type: store.edgeStyle === 'smoothstep' ? 'smoothstep' : 'default',
+      style: DEFAULT_WORKFLOW_EDGE_STYLE,
+      ...(store.edgeStyle === 'smoothstep' ? { pathOptions: { borderRadius: 15 } } : {}),
+    }),
+    [store.edgeStyle],
+  );
+
+  const canvasStyle = useMemo(
+    () => ({
+      background: 'var(--color-bg-canvas)',
+      cursor: edgeCut.edgeCuttingActive ? 'crosshair' : spaceHeld ? 'grab' : undefined,
+    }),
+    [edgeCut.edgeCuttingActive, spaceHeld],
+  );
+
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: React Flow 画布表面承载指针与手势交互，不适用静态语义。
     <div
@@ -711,10 +848,7 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
       }}
     >
       <ReactFlow
-        nodes={(() => {
-          const output = batchOutputNode(renderNodes);
-          return output ? [...renderNodes, output] : renderNodes;
-        })()}
+        nodes={displayedNodes}
         edges={renderEdges}
         connectionMode={ConnectionMode.Strict}
         onInit={reportViewportCenter}
@@ -734,41 +868,24 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
         onDragOver={fileDrop.onDragOver}
         onDrop={fileDrop.onDrop}
         nodeTypes={FLOW_NODE_TYPES}
-        edgeTypes={{
-          animatedSvg: AnimatedSvgEdge,
-          animatedSvgSmoothstep: AnimatedSvgSmoothStepEdge,
-        }}
+        edgeTypes={FLOW_EDGE_TYPES}
         isValidConnection={connection.isValidConnection}
-        defaultEdgeOptions={{
-          type: store.edgeStyle === 'smoothstep' ? 'smoothstep' : 'default',
-          style: DEFAULT_WORKFLOW_EDGE_STYLE,
-          ...(store.edgeStyle === 'smoothstep' ? { pathOptions: { borderRadius: 15 } } : {}),
-        }}
-        connectionLineStyle={{
-          stroke: 'var(--color-accent)',
-          strokeWidth: 2,
-        }}
+        defaultEdgeOptions={defaultEdgeOptions}
+        connectionLineStyle={FLOW_CONNECTION_LINE_STYLE}
         connectionLineType={
           store.edgeStyle === 'smoothstep' ? ConnectionLineType.SmoothStep : ConnectionLineType.Bezier
         }
         fitView
-        fitViewOptions={{
-          padding: 0.2,
-          minZoom: 0.35,
-          maxZoom: 1.15,
-        }}
-        defaultViewport={{ x: 0, y: 0, zoom: 0.96 }}
+        fitViewOptions={FLOW_FIT_VIEW_OPTIONS}
+        defaultViewport={FLOW_DEFAULT_VIEWPORT}
         snapToGrid={store.snapToGridEnabled}
-        snapGrid={[GRID_SIZE, GRID_SIZE]}
-        multiSelectionKeyCode={['Meta', 'Control', 'Shift']}
+        snapGrid={FLOW_SNAP_GRID}
+        multiSelectionKeyCode={FLOW_MULTI_SELECTION_KEYS}
         deleteKeyCode={null}
         minZoom={0.1}
         maxZoom={4}
-        proOptions={{ hideAttribution: true }}
-        style={{
-          background: 'var(--color-bg-canvas)',
-          cursor: edgeCut.edgeCuttingActive ? 'crosshair' : spaceHeld ? 'grab' : undefined,
-        }}
+        proOptions={FLOW_PRO_OPTIONS}
+        style={canvasStyle}
         panOnDrag={edgeCut.edgeCuttingActive ? false : spaceHeld ? [0, 1] : [1]}
         panOnScroll={false}
         zoomOnScroll
@@ -777,24 +894,10 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
         selectionOnDrag={!spaceHeld && !edgeCut.edgeCuttingActive}
         selectNodesOnDrag={!spaceHeld && !edgeCut.edgeCuttingActive}
       >
-        <GridDots
-          gap={GRID_SIZE}
-          size={1.5}
-          hoverSize={2}
-          color="var(--color-grid-dot)"
-          glowColor="var(--canvas-grid-glow)"
-          glowRadius={GRID_SIZE * 4}
+        <CanvasGridBackdrop
           containerWidth={containerSize.width}
           containerHeight={containerSize.height}
-          mouseFlowPos={lastMouseFlow}
-          fadeOut={fadeOut}
-        />
-        <GridGlow
-          radius={GRID_SIZE * 4}
-          containerWidth={containerSize.width}
-          containerHeight={containerSize.height}
-          mouseScreenPos={mouseScreenPos}
-          fadeOut={fadeOut}
+          controllerRef={gridBackdropRef}
         />
         <CanvasNavigation nodeColor={miniMapNodeColor} />
       </ReactFlow>

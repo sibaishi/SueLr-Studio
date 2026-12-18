@@ -141,6 +141,7 @@ At this stage, the maintained project docs are:
 - `docs/developer-guide.md`
 - `docs/release-sop.md`
 - `docs/imageGenV2-changes.md` as an archived migration record
+- `docs/workflow-node-redesign.md` as an archived node-redesign record
 
 Every public document must identify whether it is a current operating guide, an active plan, or a historical migration record. Do not silently rewrite historical decisions; add a dated status note and update the current-state sections.
 

@@ -285,9 +285,11 @@ export async function startStaticSite(name, rootDirPath, port, host = defaultHos
 
       const requestPath = req.url && req.url !== '/' ? req.url.split('?')[0] : '/index.html';
       const normalizedPath = requestPath === '/' ? '/index.html' : requestPath;
-      const targetPath = resolve(rootDirPath, `.${normalizedPath}`);
-      const fallbackPath = resolve(rootDirPath, 'index.html');
-      const filePath = existsSync(targetPath) ? targetPath : fallbackPath;
+      const normalizedRoot = resolve(rootDirPath);
+      const targetPath = resolve(normalizedRoot, `.${normalizedPath}`);
+      const fallbackPath = resolve(normalizedRoot, 'index.html');
+      const withinRoot = targetPath === normalizedRoot || targetPath.startsWith(`${normalizedRoot}/`) || targetPath.startsWith(`${normalizedRoot}\\`);
+      const filePath = withinRoot && existsSync(targetPath) ? targetPath : fallbackPath;
       const body = await readFile(filePath);
       const contentType = filePath.endsWith('.html')
         ? 'text/html; charset=utf-8'

@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import fs from 'node:fs';
 import path from 'node:path';
 import {
   isSeedanceModel,
@@ -16,7 +15,7 @@ import { createLogger } from '../logging/logger.ts';
 import { getProviderAdapter } from '../providers/index.ts';
 import { formatVideoProviderStatus } from '../providers/provider-http.ts';
 import type { RequestScope } from '../runtime/request-scope.ts';
-import { getScopedStoragePaths } from '../storage/index.ts';
+import { getScopedStoragePaths, writeFileAtomicAsync } from '../storage/index.ts';
 import { waitForAsyncTask } from './async-task-runner.ts';
 
 const REMOTE_VIDEO_DOWNLOAD_TIMEOUT_MS = 60_000;
@@ -598,16 +597,15 @@ async function downloadRemoteVideo(url: string, signal?: AbortSignal): Promise<V
   throw new ProviderError('VIDEO_DOWNLOAD_FAILED', describeVideoDownloadError(lastError));
 }
 
-function writeGeneratedVideoFile(buffer: Buffer, mimeType: string, scope?: RequestScope): string {
+async function writeGeneratedVideoFile(buffer: Buffer, mimeType: string, scope?: RequestScope): Promise<string> {
   const ext = VIDEO_MIME_EXT[mimeType] || 'mp4';
   const fileName = `videos/${randomUUID()}.${ext}`;
   const filePath = path.join(getScopedStoragePaths(scope).generatedDir, fileName);
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, buffer);
+  await writeFileAtomicAsync(filePath, buffer, 0o644);
   return `/api/outputs/${fileName}`;
 }
 
-function saveGeneratedVideoDataUrl(value: unknown, scope?: RequestScope): string | null {
+async function saveGeneratedVideoDataUrl(value: unknown, scope?: RequestScope): Promise<string | null> {
   const match = String(value || '').match(/^data:([^;]+);base64,([a-zA-Z0-9+/=\s]+)$/);
   if (!match) return null;
   return writeGeneratedVideoFile(Buffer.from(match[2], 'base64'), match[1].toLowerCase(), scope);
@@ -617,8 +615,8 @@ function videoPayloadToDataUrl(payload: VideoPayload): string {
   return 'dataUrl' in payload ? payload.dataUrl : toVideoDataUrl(payload.buffer, payload.mimeType);
 }
 
-function saveVideoPayload(payload: VideoPayload, scope?: RequestScope): string {
-  if ('dataUrl' in payload) return saveGeneratedVideoDataUrl(payload.dataUrl, scope) || payload.dataUrl;
+async function saveVideoPayload(payload: VideoPayload, scope?: RequestScope): Promise<string> {
+  if ('dataUrl' in payload) return (await saveGeneratedVideoDataUrl(payload.dataUrl, scope)) || payload.dataUrl;
   return writeGeneratedVideoFile(payload.buffer, payload.mimeType, scope);
 }
 
@@ -877,7 +875,7 @@ async function refreshVideoResultUrl(request: PollVideoTaskRequest) {
 export async function recoverVideoResult(request: PollVideoTaskRequest) {
   const url = await refreshVideoResultUrl(request);
   if (url.startsWith('data:')) {
-    const output = saveGeneratedVideoDataUrl(url, request.scope);
+    const output = await saveGeneratedVideoDataUrl(url, request.scope);
     if (!output) throw new ProviderError('VIDEO_RESULT_INVALID', '视频文件无法保存。');
     return output;
   }
@@ -1066,7 +1064,7 @@ export async function executeVideoGeneration(
   }
   return {
     video: shouldPersistGeneratedOutputs
-      ? saveVideoPayload(videoPayload, runtimeConfig.scope)
+      ? await saveVideoPayload(videoPayload, runtimeConfig.scope)
       : videoPayloadToDataUrl(videoPayload),
   };
 }
