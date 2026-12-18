@@ -15,6 +15,7 @@ import WorkflowImportReportModal, {
   WorkflowIssueDialog,
 } from '@/domains/workflow/components/WorkflowImportReportModal';
 import WorkflowLibraryModal from '@/domains/workflow/components/WorkflowLibraryModal';
+import { STYLE_PANEL_MIN_HEIGHT, StylePanelWindowContext } from '@/domains/workflow/components/WorkflowStylePanelShell';
 import { useWorkflowHistory } from '@/domains/workflow/hooks/useWorkflowHistory';
 import { useWorkflowImport } from '@/domains/workflow/hooks/useWorkflowImport';
 import { useWorkflowPageCommands } from '@/domains/workflow/hooks/useWorkflowPageCommands';
@@ -25,6 +26,7 @@ import { resolveWorkflowShortcutAction } from '@/domains/workflow/lib/hotkeys';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import { useWorkflowPageStore } from '@/domains/workflow/lib/store/selectors';
 import type { ThemeMode } from '@/shared/types';
+import { useFloatingWindow } from '@/ui/useFloatingWindow';
 import { isWorkflowModalOpen } from './components/workflowModalIsolation';
 
 interface WorkflowPageProps {
@@ -55,6 +57,12 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
   const [agentFloating, setAgentFloating] = useState(false);
   const [floatingAgentOpen, setFloatingAgentOpen] = useState(false);
   const agentOpen = agentFloating ? floatingAgentOpen : rightPanel === 'agent';
+  const nodePanelWindow = useFloatingWindow({
+    minWidth: 420,
+    minHeight: STYLE_PANEL_MIN_HEIGHT,
+    initialWidth: 420,
+  });
+  const [nodePanelFloating, setNodePanelFloating] = useState(false);
 
   function toggleAgentMode() {
     if (agentFloating) {
@@ -471,8 +479,23 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
           hasUnsavedChanges={store.hasUnsavedChanges}
         />
 
-        <AiStylePanel />
-        <IoStylePanel />
+        <StylePanelWindowContext.Provider
+          value={{
+            floating: nodePanelFloating,
+            bounds: nodePanelWindow.bounds,
+            panelRef: nodePanelWindow.panel,
+            begin: nodePanelWindow.begin,
+            move: nodePanelWindow.move,
+            end: nodePanelWindow.end,
+            onToggle: () => {
+              if (!nodePanelFloating) nodePanelWindow.place();
+              setNodePanelFloating((current) => !current);
+            },
+          }}
+        >
+          <AiStylePanel />
+          <IoStylePanel />
+        </StylePanelWindowContext.Provider>
       </div>
 
       {importErrorMessage && (

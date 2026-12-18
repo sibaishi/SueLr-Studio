@@ -2195,8 +2195,10 @@ input[type="range"]::-moz-range-thumb {
   }
 }
 
-[data-workflow-modal-overlay],
-[data-workflow-modal-overlay] * {
+/* Scope this to the overlay only. Applying `overscroll-behavior: contain` to every
+   descendant stops Chromium from wheel-scrolling a modal's scroll container when
+   the pointer is over an inner element (for example an asset-library card). */
+[data-workflow-modal-overlay] {
   overscroll-behavior: contain;
 }
 
@@ -2268,6 +2270,65 @@ input[type="range"]::-moz-range-thumb {
   right: 20px;
   height: 12px;
   cursor: ns-resize;
+}
+.workflow-style-panel-shell--floating {
+  position: fixed;
+  bottom: auto;
+  transform: none;
+  max-width: none;
+  width: auto;
+  z-index: 70;
+}
+.workflow-style-panel-shell--floating [data-style-panel-resize-handle] {
+  top: 8px;
+  height: 12px;
+  cursor: grab;
+}
+.workflow-style-panel-shell--floating [data-style-panel-resize-handle]:active {
+  cursor: grabbing;
+}
+.workflow-style-panel-shell__window-toggle {
+  position: absolute;
+  top: var(--ui-space-1);
+  right: calc(var(--ui-space-1) + 20px);
+  z-index: 4;
+}
+.workflow-style-panel-shell__resize {
+  position: absolute;
+  z-index: 2;
+  width: 20px;
+  height: 20px;
+  touch-action: none;
+}
+.workflow-style-panel-shell__resize[data-resize-edge^="n"] {
+  top: 0;
+}
+.workflow-style-panel-shell__resize[data-resize-edge^="s"] {
+  bottom: 0;
+}
+.workflow-style-panel-shell__resize[data-resize-edge$="w"] {
+  left: 0;
+}
+.workflow-style-panel-shell__resize[data-resize-edge$="e"] {
+  right: 0;
+}
+.workflow-style-panel-shell__resize:is([data-resize-edge="n"], [data-resize-edge="s"]) {
+  inset-inline: 20px;
+  width: auto;
+  height: 8px;
+  cursor: ns-resize;
+}
+.workflow-style-panel-shell__resize:is([data-resize-edge="w"], [data-resize-edge="e"]) {
+  inset-block: 20px;
+  width: 8px;
+  height: auto;
+  cursor: ew-resize;
+}
+.workflow-style-panel-shell__resize:is([data-resize-edge="nw"], [data-resize-edge="se"]) {
+  cursor: nwse-resize;
+}
+.workflow-style-panel-shell__resize:is([data-resize-edge="ne"], [data-resize-edge="sw"]) {
+  cursor: nesw-resize;
 }
 .ai-parameter-toolbar {
   position: relative;

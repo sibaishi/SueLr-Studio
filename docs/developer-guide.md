@@ -330,6 +330,8 @@ Current cleanup and ownership notes:
   - shared frontend contracts such as API config, models, chat messages, tabs, and theme types
 - `src/ui/`
   - shared theme, form, feedback, media, dialog, and panel primitives
+- `src/ui/useFloatingWindow.ts`
+  - shared drag and eight-edge resize geometry for floating panels; the Arc panel and the node parameter panel both use it through `useAgentWindow` and `StylePanelWindowContext`
 - `src/shared/ui/workbench/MediaWorkbench.tsx`
   - reusable asset preview and reuse surface
 - `src/shared/workflow/node-registry.js`

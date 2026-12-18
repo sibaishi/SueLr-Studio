@@ -216,6 +216,7 @@ Main areas:
 - floating toolbar: add nodes, open settings, adjust theme
 - center canvas: nodes and edges
 - right results panel: outputs, logs, preflight issues
+- bottom node parameter panel: shown when exactly one `AI` or `IO` node is selected
 - bottom status bar: graph and execution summary
 - workflow library: card grid with workflow covers and management actions
 
@@ -228,6 +229,8 @@ Typical flow:
 5. Save the workflow
 6. Click `Execute`
 7. Read outputs and logs in the results panel
+
+The node parameter panel docks at the bottom center. Drag its top edge to change the docked height. Click **脱离为浮动窗口** to turn it into a floating window: drag the top strip to move it and drag any edge or corner to resize it. Click **停靠到画布底部** to dock it again. The floating window stays usable together with the results panel. Deselecting the node hides the panel, but the floating mode and last position are kept when the node is selected again; reloading the page returns the panel to the docked state.
 
 To use a hand-drawn reference, click **绘制草图** on an empty IO node with no incoming connection. Choose a canvas ratio preset or enter a custom width and height (64–2048 px per side), then click **应用尺寸**. Resizing keeps the drawing centered and scales it down proportionally if needed. You can undo or redo a size change. Pressure-sensitive pens vary the brush width as you draw when the device supplies pressure to the app. Draw on the white canvas and click **保存到 IO 节点** to upload the PNG at the applied size. Connect that IO node and a prompt to an image generation node with a model that accepts reference images.
 

@@ -2153,3 +2153,102 @@ test('Arc, IO and AI use matching text input styling without a glow or resize gr
     await page.getByTestId('workflow-toggle-agent').click();
   }
 });
+
+test('节点操作面板可脱离为可拖动缩放的浮窗并停靠回画布底部', async ({ page }) => {
+  await clearLocalState(page);
+  await page.getByTestId('workflow-new').click();
+  await addWorkflowNode(page, 'io');
+  await page.locator('.react-flow__node-io').last().click();
+
+  const panel = page.locator('.workflow-style-panel-shell');
+  await expect(panel).toBeVisible();
+  const docked = (await panel.boundingBox())!;
+
+  await panel.getByRole('button', { name: '脱离为浮动窗口' }).click();
+  await expect(panel).toHaveClass(/workflow-style-panel-shell--floating/);
+  await expect(panel).toHaveCSS('position', 'fixed');
+  await expect(panel.locator('[data-resize-edge]')).toHaveCount(8);
+  const floating = (await panel.boundingBox())!;
+  expect(floating.x).toBeCloseTo(docked.x, 0);
+  expect(floating.y).toBeCloseTo(docked.y, 0);
+  expect(floating.width).toBeCloseTo(docked.width, 0);
+  expect(floating.height).toBeCloseTo(docked.height, 0);
+
+  // 顶部拖动条移动窗口，尺寸不变。
+  const handle = panel.locator('[data-style-panel-resize-handle]');
+  const handleBox = (await handle.boundingBox())!;
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(handleBox.x + handleBox.width / 2 - 40, handleBox.y + handleBox.height / 2 - 24, { steps: 3 });
+  await page.mouse.up();
+  const moved = (await panel.boundingBox())!;
+  expect(moved.x).toBeCloseTo(floating.x - 40, 0);
+  expect(moved.y).toBeCloseTo(floating.y - 24, 0);
+  expect(moved.width).toBeCloseTo(floating.width, 0);
+  expect(moved.height).toBeCloseTo(floating.height, 0);
+
+  // 先向下拉高，保证从最小高度也能覆盖上边/下边的收缩方向。
+  const southHandle = (await panel.locator('[data-resize-edge="s"]').boundingBox())!;
+  await page.mouse.move(southHandle.x + southHandle.width / 2, southHandle.y + southHandle.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(southHandle.x + southHandle.width / 2, southHandle.y + southHandle.height / 2 + 100, { steps: 3 });
+  await page.mouse.up();
+
+  for (const edge of ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw']) {
+    const before = (await panel.boundingBox())!;
+    const resizeHandle = (await panel.locator(`[data-resize-edge="${edge}"]`).boundingBox())!;
+    const dx = edge.includes('w') ? 8 : edge.includes('e') ? -8 : 0;
+    const dy = edge.includes('n') ? 8 : edge.includes('s') ? -8 : 0;
+    const x = resizeHandle.x + resizeHandle.width / 2;
+    const y = resizeHandle.y + resizeHandle.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 3 });
+    await page.mouse.up();
+    const after = (await panel.boundingBox())!;
+    expect(after.x).toBeCloseTo(before.x + (edge.includes('w') ? dx : 0), 0);
+    expect(after.y).toBeCloseTo(before.y + (edge.includes('n') ? dy : 0), 0);
+    expect(after.width).toBeCloseTo(before.width + (edge.includes('w') ? -dx : dx), 0);
+    expect(after.height).toBeCloseTo(before.height + (edge.includes('n') ? -dy : dy), 0);
+  }
+
+  // 取消选中会隐藏面板，但再次选中后仍保持浮动模式和位置。
+  await page.locator('.react-flow__pane').click({ position: { x: 20, y: 110 } });
+  await expect(page.locator('.workflow-style-panel-shell')).toHaveCount(0);
+  await page.locator('.react-flow__node-io').last().click();
+  await expect(page.locator('.workflow-style-panel-shell')).toHaveClass(/workflow-style-panel-shell--floating/);
+
+  await page.locator('.workflow-style-panel-shell').getByRole('button', { name: '停靠到画布底部' }).click();
+  await expect(page.locator('.workflow-style-panel-shell')).not.toHaveClass(/workflow-style-panel-shell--floating/);
+  await expect(page.locator('.workflow-style-panel-shell')).toHaveCSS('position', 'absolute');
+  await expect(page.locator('.workflow-style-panel-shell').getByRole('button', { name: '脱离为浮动窗口' })).toBeVisible();
+});
+
+test('资产库网格在卡片上滚轮仍可滚动', async ({ page }) => {
+  await clearLocalState(page);
+  await page.getByTestId('workflow-open-assets').click();
+  const dialog = page.getByRole('dialog', { name: '资产库', exact: true });
+  await expect(dialog).toBeVisible();
+
+  const image = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    'base64',
+  );
+  await dialog.getByTestId('asset-import').setInputFiles(
+    Array.from({ length: 30 }, (_, index) => ({
+      name: `滚动测试-${index}.png`,
+      mimeType: 'image/png',
+      buffer: image,
+    })),
+  );
+  await expect(dialog.getByRole('status')).toContainText('已导入 30 个素材', { timeout: 15_000 });
+  await expect.poll(() => dialog.locator('.asset-library__card').count()).toBeGreaterThanOrEqual(30);
+  const grid = dialog.locator('.asset-library__grid');
+  await expect.poll(() => grid.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
+
+  const card = dialog.locator('.asset-library__card').first();
+  const box = (await card.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, 400);
+  await expect.poll(() => grid.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+});

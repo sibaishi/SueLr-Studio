@@ -1,9 +1,32 @@
-import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowDown, CornersOut } from '@phosphor-icons/react';
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
+import { IconButton } from '@/ui/CanvasPrimitives';
 import { GlassSurface } from '@/ui/GlassSurface';
 import { MenuTrigger } from '@/ui/MenuPrimitives';
+import { floatingWindowResizeEdges, type useFloatingWindow } from '@/ui/useFloatingWindow';
 
 export const STYLE_PANEL_MIN_HEIGHT = 152;
 export const STYLE_PANEL_MAX_HEIGHT = 300;
+
+type FloatingWindowController = ReturnType<typeof useFloatingWindow>;
+
+export type StylePanelWindowState = Pick<FloatingWindowController, 'bounds' | 'begin' | 'move' | 'end'> & {
+  floating: boolean;
+  panelRef: FloatingWindowController['panel'];
+  onToggle: () => void;
+};
+
+export const StylePanelWindowContext = createContext<StylePanelWindowState | null>(null);
 
 export function WorkflowStylePanelShell({
   children,
@@ -16,6 +39,24 @@ export function WorkflowStylePanelShell({
   const [dragging, setDragging] = useState(false);
   const dragStartY = useRef(0);
   const dragStartHeight = useRef(0);
+  const windowState = useContext(StylePanelWindowContext);
+  const floating = windowState?.floating ?? false;
+  const floatingBounds = floating ? windowState?.bounds : undefined;
+  const floatingStyle = floatingBounds
+    ? {
+        left: floatingBounds.x,
+        top: floatingBounds.y,
+        width: floatingBounds.width,
+        height: floatingBounds.height,
+      }
+    : undefined;
+  const panelRef = windowState?.panelRef;
+  const assignPanelRef = useCallback(
+    (element: HTMLDivElement | null) => {
+      if (panelRef) panelRef.current = element;
+    },
+    [panelRef],
+  );
 
   const handleDragStart = useCallback(
     (event: React.PointerEvent) => {
@@ -48,9 +89,45 @@ export function WorkflowStylePanelShell({
   }, [dragging]);
 
   return (
-    <GlassSurface className="workflow-style-panel-shell" style={{ height }}>
-      <div data-style-panel-resize-handle onPointerDown={handleDragStart} />
+    <GlassSurface
+      ref={assignPanelRef}
+      className={`workflow-style-panel-shell${floating ? ' workflow-style-panel-shell--floating' : ''}`}
+      style={floating ? floatingStyle : { height }}
+    >
+      <div
+        data-style-panel-resize-handle
+        title={floating ? '拖动移动面板' : '拖动调整高度'}
+        onPointerDown={floating && windowState ? (event) => windowState.begin(event) : handleDragStart}
+        onPointerMove={floating ? windowState?.move : undefined}
+        onPointerUp={floating ? windowState?.end : undefined}
+        onPointerCancel={floating ? windowState?.end : undefined}
+        onLostPointerCapture={floating ? windowState?.end : undefined}
+      />
       {children}
+      {floating &&
+        windowState &&
+        floatingWindowResizeEdges.map((edge) => (
+          <div
+            key={edge}
+            className="workflow-style-panel-shell__resize"
+            data-resize-edge={edge}
+            aria-hidden="true"
+            onPointerDown={(event) => windowState.begin(event, edge)}
+            onPointerMove={windowState.move}
+            onPointerUp={windowState.end}
+            onPointerCancel={windowState.end}
+            onLostPointerCapture={windowState.end}
+          />
+        ))}
+      {windowState && (
+        <IconButton
+          compact
+          className="workflow-style-panel-shell__window-toggle"
+          label={floating ? '停靠到画布底部' : '脱离为浮动窗口'}
+          icon={floating ? <ArrowDown size={16} /> : <CornersOut size={16} />}
+          onClick={windowState.onToggle}
+        />
+      )}
     </GlassSurface>
   );
 }
