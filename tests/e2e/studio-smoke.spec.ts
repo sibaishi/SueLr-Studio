@@ -2049,7 +2049,7 @@ test('canvas gallery exercises the real asset library without project requests',
   expect(apiRequests).toEqual([]);
 });
 
-test('资产库在空白处框选，拖到分类后保留名称和标签', async ({ page }) => {
+test('资产库从结果区边缘或未选中行框选，拖到分类后保留名称和标签', async ({ page }) => {
   await page.goto('/?view=canvas-components');
   await page.getByRole('button', { name: '打开资产库' }).click();
   const assets = page.getByRole('dialog', { name: '资产库', exact: true });
@@ -2058,7 +2058,8 @@ test('资产库在空白处框选，拖到分类后保留名称和标签', async
   await expect(cards).toHaveCount(2);
   const first = (await cards.first().boundingBox())!;
   const last = (await cards.last().boundingBox())!;
-  await page.mouse.move(first.x + 4, first.y + first.height + 12);
+  const results = (await assets.getByRole('main').boundingBox())!;
+  await page.mouse.move(results.x + 6, first.y + first.height / 4);
   await page.mouse.down();
   await page.mouse.move(last.x + last.width - 5, first.y + first.height / 2, { steps: 8 });
   await expect(grid.locator('.asset-library__marquee')).toBeVisible();
@@ -2071,6 +2072,15 @@ test('资产库在空白处框选，拖到分类后保留名称和标签', async
   await expect(cards).toHaveCount(2);
   await assets.getByRole('button', { name: '查看 示例提示词' }).click();
   await expect(assets.getByRole('textbox', { name: '资产标签' })).toHaveValue('提示词');
+  await assets.getByRole('button', { name: '列表', exact: true }).click();
+  const start = (await grid.locator('[data-library-asset]:has(.asset-library__select[aria-pressed="false"])').boundingBox())!;
+  const end = (await grid.locator('[data-library-asset]:has(.asset-library__select[aria-pressed="true"])').boundingBox())!;
+  await page.mouse.move(start.x + 76, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(end.x + 150, end.y + end.height / 2, { steps: 8 });
+  await expect(grid.locator('.asset-library__marquee')).toBeVisible();
+  await page.mouse.up();
+  await expect(grid.locator('[aria-pressed="true"].asset-library__select')).toHaveCount(2);
 });
 
 test('资产库就地重命名并保存可重复使用的搜索', async ({ page }) => {
@@ -2079,7 +2089,8 @@ test('资产库就地重命名并保存可重复使用的搜索', async ({ page 
   await open.click();
   const assets = page.getByRole('dialog', { name: '资产库', exact: true });
   const original = assets.getByRole('button', { name: '查看 示例提示词', exact: true });
-  await original.press('F2');
+  await original.click();
+  await page.keyboard.press('Enter');
   const rename = assets.getByRole('textbox', { name: '重命名资产' });
   await expect(rename).toBeFocused();
   await rename.fill('项目分镜.txt');
@@ -2093,6 +2104,9 @@ test('资产库就地重命名并保存可重复使用的搜索', async ({ page 
   await rename.fill('取消编辑');
   await rename.press('Escape');
   await expect(renamed).toBeFocused();
+  await renamed.press('F2');
+  await expect(rename).toBeFocused();
+  await rename.press('Escape');
 
   const upload = assets.getByRole('button', { name: '上传素材', exact: true });
   await upload.click();

@@ -43,9 +43,11 @@ export function useAssetMarquee(enabled: boolean, select: (ids: string[], additi
     handlers: {
       onPointerDown(event: PointerEvent<HTMLDivElement>) {
         ignoreClick.current = false;
-        if (!enabled || event.target !== event.currentTarget || event.button !== 0 || event.pointerType === 'touch')
-          return;
+        if (!enabled || event.button !== 0 || event.pointerType === 'touch') return;
         const grid = event.currentTarget;
+        const target = event.target;
+        const unselected = target instanceof Element && target.closest('.asset-library__select[aria-pressed="false"]');
+        if (target !== grid && !unselected) return;
         const bounds = grid.getBoundingClientRect();
         if (event.clientX >= bounds.left + grid.clientWidth || event.clientY >= bounds.top + grid.clientHeight) return;
         gesture.current = {
@@ -55,14 +57,16 @@ export function useAssetMarquee(enabled: boolean, select: (ids: string[], additi
           additive: event.shiftKey || event.ctrlKey || event.metaKey,
           active: false,
         };
-        grid.setPointerCapture(event.pointerId);
       },
       onPointerMove(event: PointerEvent<HTMLDivElement>) {
         const current = gesture.current;
         if (!current || event.pointerId !== current.id) return;
         const next = box(current.start, point(current.grid, event));
         if (!current.active && Math.max(next.width, next.height) < 5) return;
-        current.active = true;
+        if (!current.active) {
+          current.active = true;
+          current.grid.setPointerCapture(current.id);
+        }
         setRect(next);
       },
       onPointerUp(event: PointerEvent<HTMLDivElement>) {
@@ -89,6 +93,9 @@ export function useAssetMarquee(enabled: boolean, select: (ids: string[], additi
             ids.push(id);
         }
         select(ids, additive);
+      },
+      onPointerLeave() {
+        if (!gesture.current?.active) cancel();
       },
       onPointerCancel: cancel,
       onLostPointerCapture: cancel,

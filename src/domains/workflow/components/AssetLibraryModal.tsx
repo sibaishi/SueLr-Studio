@@ -874,8 +874,14 @@ export function AssetLibraryView({
               className={`asset-library__grid ${layout === 'list' ? 'asset-library__grid--list' : ''}`}
               style={{ '--asset-tile': `${thumbnailSize}px` } as CSSProperties}
               {...marquee.handlers}
+              onClickCapture={(event) => {
+                if (marquee.ignoreClick.current && event.detail > 0) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                }
+              }}
               onClick={(event) => {
-                if (event.target === event.currentTarget && !marquee.ignoreClick.current && !blocked) clearPage();
+                if (event.target === event.currentTarget && !blocked) clearPage();
               }}
             >
               {layout === 'list' && (
@@ -920,7 +926,7 @@ export function AssetLibraryView({
                         />
                       )
                     }
-                    draggable={!onPick && sidebar && data.categories.length > 0 && !blocked}
+                    draggable={!onPick && sidebar && data.categories.length > 0 && checkedIds.has(asset.id) && !blocked}
                     onDragStart={(event) => {
                       draggedAssetIds.current = checkedIds.has(asset.id) ? batchIds : [asset.id];
                       event.dataTransfer.setData(assetDragType, 'move');
@@ -950,7 +956,15 @@ export function AssetLibraryView({
                     }}
                     onKeyDown={(event) => {
                       if (event.nativeEvent.isComposing) return;
-                      if (event.key === 'F2' && !onPick) {
+                      const renameSelected =
+                        event.key === 'Enter' &&
+                        batchIds.length === 1 &&
+                        checkedIds.has(asset.id) &&
+                        !event.altKey &&
+                        !event.ctrlKey &&
+                        !event.metaKey &&
+                        !event.shiftKey;
+                      if (!onPick && (event.key === 'F2' || renameSelected)) {
                         event.preventDefault();
                         if (!event.repeat) beginRename(asset);
                       } else if (event.key === ' ') {

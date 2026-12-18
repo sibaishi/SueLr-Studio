@@ -169,7 +169,8 @@
   min-height: 0;
   flex: 1;
   overflow-y: auto;
-  padding: var(--ui-space-1);
+  margin-inline: calc(-1 * var(--ui-space-3));
+  padding: var(--ui-space-1) calc(var(--ui-space-1) + var(--ui-space-3));
   user-select: none;
 }
 .asset-library__marquee {
