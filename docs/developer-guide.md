@@ -105,6 +105,10 @@ Updated 2026-11-22: `src/ui/MenuPrimitives.tsx` provides `MenuTrigger`, `MenuGro
 
 The former `ai-parameters.css` and `file-source.css` have been removed. The agent panel no longer imports workflow parameter styles; its existing menus reference the shared foundation classes/tokens. `WorkflowGalleryPanel` mounts the production workflow model selector and popover in the selected-node editor using local fixture models. It covers search, cascade navigation, selected/no-result/no-enabled-model states, parameter choices/quantity, toggles and file-source options without opening files or writing settings. Model IDs, capability routing, numeric constraints and runtime handlers remain with existing business callers.
 
+`WorkflowStylePanelShell` 的 `attachments` 插槽把附件栏放在面板顶部操作行左侧，浮动／停靠按钮在同一行右侧保留独立空间并复用 `IconButton`。拖动区域在操作行上方，浮窗的边角缩放区域仍由外壳管理。
+
+节点参数面板每次脱离时根据可见画布区域和停靠面板尺寸计算居中放大后的矩形，再通过 `useFloatingWindow.place` 应用视口约束。仍处于浮动模式时取消选中节点只隐藏面板，其浮动几何由页面保留。
+
 ## 工作室共用样式与组件
 
 页面由 `src/index.css` 一次性加载 `src/ui/theme.css` 和 `src/ui/foundations.css`。前者维护深浅主题色、常用语义变量与玻璃层色值，后者维护共享组件的尺寸、状态和可视焦点。设置、库与工作流媒体弹窗共用 Tab 焦点循环，媒体编辑器继续控制画布的快捷键隔离。需要在 React 属性中引用颜色时，`src/ui/theme.ts` 返回 CSS 变量。React 主题上下文只提供已解析的深浅模式，供画布网格等 Canvas 绘制代码在切换时重读当前容器样式。画布网格和光效继续由工作流样式表维护。
@@ -560,6 +564,8 @@ For the product-facing external data path entry, `desktop` and `local-web` may u
 
 ## Testing Strategy
 
+`npm run test:backend` preloads `backend/tests/helpers/isolated-storage.ts` for each Node test worker. Its temporary storage keeps generated fixtures out of the local asset library. When running an individual backend test that produces files from the repository root, include `--import ./backend/tests/helpers/isolated-storage.ts` in the Node command.
+
 Current test layers:
 
 - frontend unit coverage under `tests/`
@@ -707,7 +713,7 @@ The files module owns `GET /api/assets` and `PATCH /api/assets/:id`. Zod validat
 
 Organization metadata (display name, category, tags, favorite) is stored atomically in `files/asset-library.json` under the resolved runtime data root. Original media files remain unchanged. Corrupt organization metadata produces an explicit error and is never silently overwritten. Asset thumbnails use the existing lazy thumbnail endpoints. The initial implementation scans local files per request; very large libraries may require an indexed inventory later.
 
-The asset library uses the shared workspace `ModalSurface` and four `modal-inset-panel` sections. The preview and metadata scroll independently of the action bar. The asset stylesheet owns content layout only. The project adapter provides optional batch backfill into one new IO, using `buildIoFilePatch` and the existing node selection handler. Replacing the content of an existing IO requires confirmation and a fresh `findEditableIoNode` check.
+The asset library uses the shared workspace `ModalSurface` with a toolbar, collapsible location sidebar, browser and collapsible inspector. `useAssetPage.ts` keeps one ordered set of IDs scoped to the current page. `useAssetSelection.ts` handles modifier keys, ranges, geometry-based navigation and per-entry limits. `AssetLibraryBrowser.tsx` renders locations, cards and context actions. `AssetLibraryPreview.tsx` handles thumbnail fallback and quick look with a separate navigation index, while the full image viewer remains available. `FileSourceButton` supplies picker action text and limits. The preview and metadata scroll independently of the action bar. The asset stylesheet owns content layout only. The project adapter provides optional batch backfill into one new IO, using `buildIoFilePatch` and the existing node selection handler. Replacing the content of an existing IO requires confirmation and a fresh `findEditableIoNode` check.
 
 WorkflowLibraryModal also reuses the settings modal classes through ModalSurface and renders its header, search and browser as glass sections. Its portal remains mounted under document.body. Search data stays local; the existing workflow callbacks continue to own mutations.
 
@@ -732,6 +738,10 @@ The workflow client supports both its existing JSON format and ZIP bundles with 
 弧光的直接生成通过 `propose_direct_generation` 提案和 `POST /api/agent/generate` 执行。生成请求按用户选择的连接和模型类型校验，复用图像、视频运行服务，产物返回会话。
 
 `FileSourceButton` 复用资产库的选取模式并保留各入口原有的本地文件选择器。IO 引用已有媒体 URL，弧光和画板则将所选资产读取为文件后交给各自的附件或图层逻辑。
+
+`useAssetPage` 在资产库弹窗内记录查询条件、页码和首张可见卡片的偏移，并为多文件选材保存按选取顺序排列的资产。网格／列表和缩略图大小保存在浏览器本地。管理模式的框选、键盘选择和拖拽归类使用本页条目，归类复用 `POST /api/assets/batch` 的分类更新。选材提交通过 `POST /api/assets/resolve` 按当前运行范围重新核验最多 48 个 ID，接口省略已移除或不存在的条目，客户端保留清单并标出缺失项。组件演示通过 `AssetLibrarySource` 使用内存中的资产。
+
+就地重命名复用单项元数据接口，只提交显示名称。批量编辑的 `appendTags` 与 `tags` 互斥，服务端为每项保留既有顺序、去重并校验合并后的上限，整批校验后一次写入。常用搜索从本地恢复查询条件并应用到第一页，演示与真实资产库使用各自的存储键。
 
 弧光通过 `load_skill` 和 `read_skill_resource` 在单次对话请求中加载技能正文与引用文本。前端发送技能目录及有界资料，后端仅向上游模型提供目录、显式指定的正文，以及工具调用所需的内容。技能元数据不改变现有工具授权。
 

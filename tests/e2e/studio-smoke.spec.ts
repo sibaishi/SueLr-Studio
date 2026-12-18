@@ -1216,6 +1216,85 @@ test.describe('studio smoke', () => {
 
 });
 
+test('资产库直接多选、范围收缩、快速查看和紧凑列表', async ({ page }) => {
+  await clearLocalState(page);
+  await page.getByTestId('workflow-open-assets').click();
+  const library = page.getByRole('dialog', { name: '资产库', exact: true });
+  const prefix = `选取-${Date.now()}`;
+  const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+  await library.getByTestId('asset-import').setInputFiles(Array.from({ length: 12 }, (_, i) => ({
+    name: `${prefix}-${i}.png`, mimeType: 'image/png', buffer: image,
+  })));
+  await expect(library.getByRole('status')).toHaveText('已导入 12 个素材');
+  await library.getByRole('searchbox').fill(prefix);
+  await library.getByLabel('资产排序').selectOption('name');
+  const cards = library.locator('.asset-library__select');
+  await expect(cards).toHaveCount(12);
+  const selection = library.locator('.asset-library__select[aria-pressed=true]');
+  await cards.first().click();
+  await cards.nth(2).click({ modifiers: ['Meta'] });
+  await expect(selection).toHaveCount(2);
+  await cards.nth(2).press('Space');
+  const preview = page.getByRole('dialog', { name: '快速查看' });
+  await expect(preview.getByRole('img')).toHaveAttribute('alt', `${prefix}-2.png`);
+  await page.keyboard.press('ArrowLeft');
+  await expect(preview.getByRole('img')).toHaveAttribute('alt', `${prefix}-0.png`);
+  await page.keyboard.press('Space');
+  await expect(preview).toBeHidden();
+  await expect(cards.nth(2)).toBeFocused();
+  await expect(selection).toHaveCount(2);
+  await cards.first().click({ button: 'right' });
+  const menu = library.getByRole('group', { name: '资产操作' });
+  await expect(menu.getByRole('button', { name: '新建 IO（2）' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await expect(library).toBeVisible();
+  await cards.first().click();
+  await cards.nth(5).click({ modifiers: ['Shift'] });
+  await expect(selection).toHaveCount(6);
+  await cards.nth(2).click({ modifiers: ['Shift'] });
+  await expect(selection).toHaveCount(3);
+  await cards.first().press('Control+a');
+  await expect(selection).toHaveCount(12);
+  await cards.first().click();
+  await cards.first().press('ArrowDown');
+  await expect(cards.first()).not.toBeFocused();
+  await expect(selection).toHaveCount(1);
+  await library.getByRole('button', { name: '列表', exact: true }).click();
+  await expect(cards.nth(7)).toBeInViewport({ratio: 1});
+  await cards.first().press('ArrowDown');
+  await expect(cards.nth(1)).toBeFocused();
+  await library.getByRole('button', { name: '切换资产详情' }).click();
+  await expect(library.getByRole('button', { name: '新建 IO（1）' })).toBeVisible();
+  await library.getByRole('button', { name: '切换侧边栏' }).click();
+  await expect(library.getByRole('navigation')).toBeHidden();
+});
+
+test('资产库在窄窗中可切换侧栏、重试坏图并快速查看文本', async ({ page }) => {
+  await page.setViewportSize({width: 780, height: 600});
+  await page.goto('/?view=canvas-components');
+  await page.getByRole('button', { name: '打开资产库' }).click();
+  const library = page.getByRole('dialog', { name: '资产库', exact: true });
+  await expect(library.getByRole('navigation')).toBeHidden();
+  await library.getByRole('button', { name: '切换侧边栏' }).click();
+  await library.getByRole('button', { name: '上传素材' }).click();
+  const text = library.getByRole('button', { name: '查看 示例提示词' });
+  await expect(text).toBeVisible();
+  await expect(library.getByRole('button', { name: '查看 示例参考图' })).toHaveCount(0);
+  await text.press('Space');
+  await expect(page.getByRole('dialog', { name: '快速查看' })).toContainText('柔和背景');
+  await page.keyboard.press('Escape');
+  await expect(text).toBeFocused();
+  await library.getByTestId('asset-import').setInputFiles({
+    name: '坏图.png', mimeType: 'image/png', buffer: Buffer.from('invalid'),
+  });
+  const retry = library.getByRole('button', { name: '重新加载 坏图.png' });
+  await retry.click();
+  await expect(retry).toBeVisible();
+  await expect(library.getByRole('button', { name: '查看 坏图.png' })).toBeInViewport();
+  await expect(library.getByRole('button', { name: '新建 IO（1）' })).toBeInViewport();
+});
+
 test('资产库拖入后定位新素材，筛选和取消收藏不保留失效选择', async ({ page }) => {
   await clearLocalState(page);
   await page.getByTestId('workflow-open-assets').click();
@@ -1237,7 +1316,7 @@ test('资产库拖入后定位新素材，筛选和取消收藏不保留失效�
   const card = library.getByRole('button', { name: `查看 ${name}` });
   await expect(search).toHaveValue('');
   await expect(card).toHaveAttribute('aria-pressed', 'true');
-  await expect(library.getByRole('button', { name: '回填画布' })).toBeInViewport();
+  await expect(library.getByRole('button', { name: '新建 IO' })).toBeInViewport();
   await card.dblclick();
   await expect(page.getByRole('dialog', { name, exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
@@ -1289,10 +1368,16 @@ test('资产库文件选择器支持 IO 按顺序添加和弧光附件限额', a
   await picker.getByRole('button', { name: `查看 ${names[0]}` }).click();
   await expect(picker.getByRole('button', { name: '查看大图' })).toBeVisible();
   await picker.getByRole('button', { name: '多选', exact: true }).click();
-  await card(0).click();
+  await expect(card(0)).toHaveAttribute('aria-pressed', 'true');
   await card(2).click();
+  await card(2).press('Space');
+  await expect(page.getByRole('dialog', { name: '快速查看' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(card(2)).toBeFocused();
+  await card(2).press('Enter');
+  await expect(picker).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('asset-picker.png') });
-  await picker.getByRole('button', { name: '添加所选文件（2）' }).click();
+  await picker.getByRole('button', { name: '追加到当前 IO（2）' }).click();
   await expect(picker).toBeHidden();
   await expect.poll(() => page.evaluate(() => {
     const draft = JSON.parse(localStorage.getItem('suelr-studio-local-draft') || '{}');
@@ -1309,10 +1394,60 @@ test('资产库文件选择器支持 IO 按顺序添加和弧光附件限额', a
   await card(3).click({ modifiers: ['Shift'] });
   await card(4).click();
   await expect(picker.getByRole('alert')).toContainText('最多可选择 4 个文件');
-  await picker.getByRole('button', { name: '添加所选文件（4）' }).click();
+  await picker.getByRole('button', { name: '添加到弧光（4）' }).click();
   await expect(picker).toBeHidden();
   await expect(arc.getByLabel('待发送附件').getByRole('listitem')).toHaveCount(4);
   await expect(arc.getByRole('button', { name: '添加附件' })).toBeDisabled();
+});
+
+test('资产库跨页选材保留顺序，提交时可移除失效项并重试', async ({ page }) => {
+  await clearLocalState(page);
+  await page.getByTestId('workflow-new').click();
+  await addWorkflowNode(page, 'io');
+  const prefix = `跨页素材-${Date.now()}`;
+  const names = Array.from({ length: 52 }, (_, index) => `${prefix}-${index}.png`);
+  const image = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    'base64',
+  );
+  for (const name of names) {
+    const upload = await page.request.post('/api/files/upload', {
+      multipart: { file: { name, mimeType: 'image/png', buffer: image } },
+    });
+    expect(upload.ok()).toBeTruthy();
+  }
+  await page.locator('.react-flow__node').getByRole('button', { name: '添加文件' }).click();
+  await page.getByRole('button', { name: '从资产库添加文件' }).click();
+  const picker = page.getByRole('dialog', { name: '从资产库添加文件' });
+  const tray = picker.getByRole('list', { name: '已选素材' });
+  const search = picker.getByRole('searchbox');
+  await search.fill(prefix);
+  await picker.getByLabel('资产排序').selectOption('name');
+  await picker.getByRole('button', { name: `查看 ${names[0]}` }).click();
+  await picker.getByRole('button', { name: '下一页' }).click();
+  await picker.getByRole('button', { name: `选择 ${names[50]}` }).click();
+  await picker.getByRole('button', { name: `选择 ${names[51]}` }).click();
+  await picker.getByRole('button', { name: `上移 ${names[51]}` }).click();
+  await expect(tray.getByRole('listitem')).toHaveText([
+    new RegExp(names[0]), new RegExp(names[51]), new RegExp(names[50]),
+  ]);
+  await picker.getByRole('button', { name: '后退', exact: true }).click();
+  const first = picker.getByRole('button', { name: `选择 ${names[0]}` });
+  await expect(first).toHaveAttribute('aria-pressed', 'true');
+  const card = first.locator('..');
+  const id = await card.getAttribute('data-library-asset');
+  expect(id).toBeTruthy();
+  expect((await page.request.delete(`/api/assets/${id}`)).ok()).toBeTruthy();
+  await picker.getByRole('button', { name: '追加到当前 IO（3）' }).click();
+  await expect(picker.getByRole('alert')).toContainText('1 个所选素材已不可用');
+  await expect(tray.getByRole('listitem').first()).toContainText('不可用');
+  await picker.getByRole('button', { name: `移除 ${names[0]}` }).click();
+  await picker.getByRole('button', { name: '追加到当前 IO（2）' }).click();
+  await expect(picker).toBeHidden();
+  await expect.poll(() => page.evaluate(() => {
+    const draft = JSON.parse(localStorage.getItem('suelr-studio-local-draft') || '{}');
+    return draft.nodes?.at(-1)?.data?._fileNames;
+  })).toEqual([names[51], names[50]]);
 });
 
 test('资产库批量回填只新建一个 IO，替换已有内容需要确认', async ({ page }) => {
@@ -1401,7 +1536,7 @@ test('资产库支持导入、整理、收藏、搜索和持久化回填', async
   await page.getByTestId('workflow-open-assets').click();
   await dialog.getByLabel('搜索资产', { exact: true }).fill(`已整理-${filename}`);
   await dialog.getByRole('button', { name: '仅收藏', exact: true }).click();
-  await dialog.getByLabel('资产分类', { exact: true }).selectOption('测试参考');
+  await dialog.getByRole('navigation', { name: '资产位置' }).getByRole('button', { name: '测试参考', exact: true }).click();
   await dialog.getByRole('button', { name: `查看 已整理-${filename}`, exact: true }).click();
   await expect(dialog.getByLabel('资产标签', { exact: true })).toHaveValue('分镜，参考');
   await expect.poll(() => dialog.locator('.asset-library__thumbnail img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
@@ -1422,7 +1557,7 @@ test('资产库支持导入、整理、收藏、搜索和持久化回填', async
   await expect(previewButton).toBeFocused();
   await expect(dialog.getByLabel('资产标签', { exact: true })).toHaveValue('分镜，参考');
   await page.screenshot({ path: testInfo.outputPath('asset-library.png') });
-  await dialog.getByRole('button', { name: '回填画布', exact: true }).click();
+  await dialog.getByRole('button', { name: '新建 IO', exact: true }).click();
   await expect(dialog).not.toBeVisible();
   await expect(page.locator('.react-flow__node')).toHaveCount(initialNodes + 1);
   await expect.poll(() => page.evaluate(() => {
@@ -1480,12 +1615,23 @@ test('资产库支持多选、批量编辑和批量删除', async ({ page }) => 
   for (const bytes of Object.values(archive)) expect(Buffer.from(bytes)).toEqual(image);
   await dialog.getByRole('checkbox', { name: '修改分类' }).check();
   await dialog.getByRole('textbox', { name: '批量分类' }).fill(prefix);
-  await dialog.getByRole('checkbox', { name: '替换标签' }).check();
+  await dialog.getByRole('checkbox', { name: '修改标签' }).check();
   await dialog.getByRole('textbox', { name: '批量标签' }).fill('分镜，参考');
   await dialog.getByRole('button', { name: '保存批量编辑' }).click();
   await expect(dialog.getByRole('status')).toHaveText('已更新 2 个资产');
-  await dialog.getByLabel('资产分类', { exact: true }).selectOption(prefix);
+  await dialog.getByRole('navigation', { name: '资产位置' }).getByRole('button', { name: prefix, exact: true }).click();
   await expect(cards).toHaveCount(2);
+  await dialog.getByRole('button', { name: '全选本页' }).click();
+  await dialog.getByRole('checkbox', { name: '修改分类' }).uncheck();
+  await dialog.getByRole('checkbox', { name: '修改标签' }).check();
+  await dialog.getByLabel('标签批量操作').selectOption('append');
+  await dialog.getByRole('textbox', { name: '批量标签' }).fill('参考，新增');
+  await dialog.getByRole('button', { name: '保存批量编辑' }).click();
+  await expect(dialog.getByRole('status')).toHaveText('已更新 2 个资产');
+  await expect.poll(async () => {
+    const response = await page.request.get(`/api/assets?category=${encodeURIComponent(prefix)}`);
+    return (await response.json()).data.items.map((asset: { tags: string[] }) => asset.tags);
+  }).toEqual([['分镜', '参考', '新增'], ['分镜', '参考', '新增']]);
   await dialog.getByRole('button', { name: '全选本页' }).click();
   await dialog.getByRole('button', { name: '批量删除', exact: true }).click();
   await dialog.getByRole('button', { name: '取消', exact: true }).click();
@@ -1493,7 +1639,7 @@ test('资产库支持多选、批量编辑和批量删除', async ({ page }) => 
   await dialog.getByRole('button', { name: '批量删除', exact: true }).click();
   await dialog.getByRole('button', { name: '确认批量删除' }).click();
   await expect(dialog.getByRole('status')).toHaveText('已从资产库删除 2 个资产');
-  await dialog.getByLabel('资产分类', { exact: true }).selectOption('');
+  await dialog.getByRole('navigation', { name: '资产位置' }).getByRole('button', { name: '全部分类', exact: true }).click();
   await expect(cards).toHaveCount(1);
   await expect(dialog.getByRole('button', { name: `选择 ${prefix}-3.png` })).toBeVisible();
 });
@@ -1892,15 +2038,82 @@ test('canvas gallery exercises the real asset library without project requests',
   await expect(assets.getByRole('button', { name: '取消收藏 示例提示词' })).toBeVisible();
   await assets.getByRole('combobox', { name: '资产类型' }).selectOption('image');
   await assets.getByRole('button', { name: '查看 示例参考图' }).click();
-  await expect(assets.getByRole('button', { name: '回填画布' })).toBeInViewport();
+  await expect(assets.getByRole('button', { name: '新建 IO' })).toBeInViewport();
   await page.screenshot({ path: testInfo.outputPath('asset-library-light.png') });
   await assets.getByRole('button', { name: '查看大图' }).click();
   await page.getByRole('button', { name: '关闭大图' }).click();
   await expect(assets.getByRole('button', { name: '查看大图' })).toBeFocused();
-  await assets.getByRole('button', { name: '回填画布' }).click();
+  await assets.getByRole('button', { name: '新建 IO' }).click();
   await expect(assets).toBeHidden();
   await expect(page.locator('.react-flow__node').getByRole('img', { name: '示例参考图' })).toBeVisible();
   expect(apiRequests).toEqual([]);
+});
+
+test('资产库在空白处框选，拖到分类后保留名称和标签', async ({ page }) => {
+  await page.goto('/?view=canvas-components');
+  await page.getByRole('button', { name: '打开资产库' }).click();
+  const assets = page.getByRole('dialog', { name: '资产库', exact: true });
+  const grid = assets.locator('.asset-library__grid');
+  const cards = grid.locator('[data-library-asset]');
+  await expect(cards).toHaveCount(2);
+  const first = (await cards.first().boundingBox())!;
+  const last = (await cards.last().boundingBox())!;
+  await page.mouse.move(first.x + 4, first.y + first.height + 12);
+  await page.mouse.down();
+  await page.mouse.move(last.x + last.width - 5, first.y + first.height / 2, { steps: 8 });
+  await expect(grid.locator('.asset-library__marquee')).toBeVisible();
+  await page.mouse.up();
+  await expect(grid.locator('[aria-pressed="true"].asset-library__select')).toHaveCount(2);
+  const category = assets.getByRole('button', { name: '参考素材', exact: true });
+  await assets.getByRole('button', { name: '选择 示例提示词' }).dragTo(category);
+  await expect(assets.getByRole('status')).toHaveText('已将 2 个资产归入「参考素材」');
+  await category.click();
+  await expect(cards).toHaveCount(2);
+  await assets.getByRole('button', { name: '查看 示例提示词' }).click();
+  await expect(assets.getByRole('textbox', { name: '资产标签' })).toHaveValue('提示词');
+});
+
+test('资产库就地重命名并保存可重复使用的搜索', async ({ page }) => {
+  await page.goto('/?view=canvas-components');
+  const open = page.getByRole('button', { name: '打开资产库' });
+  await open.click();
+  const assets = page.getByRole('dialog', { name: '资产库', exact: true });
+  const original = assets.getByRole('button', { name: '查看 示例提示词', exact: true });
+  await original.press('F2');
+  const rename = assets.getByRole('textbox', { name: '重命名资产' });
+  await expect(rename).toBeFocused();
+  await rename.fill('项目分镜.txt');
+  await rename.press('Enter');
+  const renamed = assets.getByRole('button', { name: '查看 项目分镜.txt', exact: true });
+  await expect(renamed).toBeFocused();
+  await expect(assets.getByText('原始名称：示例提示词.txt')).toBeVisible();
+  await assets.getByRole('button', { name: '列表', exact: true }).click();
+  await renamed.click({ button: 'right' });
+  await assets.getByRole('button', { name: '重命名', exact: true }).click();
+  await rename.fill('取消编辑');
+  await rename.press('Escape');
+  await expect(renamed).toBeFocused();
+
+  const upload = assets.getByRole('button', { name: '上传素材', exact: true });
+  await upload.click();
+  const search = assets.getByRole('searchbox');
+  await search.fill('项目分镜');
+  await assets.getByLabel('资产排序').selectOption('name');
+  await assets.getByRole('button', { name: '保存当前搜索', exact: true }).click();
+  const name = assets.getByRole('textbox', { name: '常用搜索名称' });
+  await expect(name).toBeFocused();
+  await name.fill('分镜文案');
+  await name.press('Enter');
+  await expect(assets.getByRole('button', { name: '分镜文案', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.reload();
+  await open.click();
+  const saved = assets.getByRole('button', { name: '分镜文案', exact: true });
+  await saved.click();
+  await expect(search).toHaveValue('项目分镜');
+  await expect(upload).toHaveAttribute('aria-pressed', 'true');
+  await expect(assets.getByLabel('资产排序')).toHaveValue('name');
+  await assets.getByRole('button', { name: '移除常用搜索 分镜文案', exact: true }).click();
+  await expect(saved).toHaveCount(0);
 });
 
 test('canvas gallery exercises actual settings without project requests', async ({ page }) => {
@@ -2161,18 +2374,20 @@ test('节点操作面板可脱离为可拖动缩放的浮窗并停靠回画布�
   await page.locator('.react-flow__node-io').last().click();
 
   const panel = page.locator('.workflow-style-panel-shell');
+  const canvas = page.locator('.workflow-flow-area');
   await expect(panel).toBeVisible();
   const docked = (await panel.boundingBox())!;
+  const canvasBounds = (await canvas.boundingBox())!;
 
   await panel.getByRole('button', { name: '脱离为浮动窗口' }).click();
   await expect(panel).toHaveClass(/workflow-style-panel-shell--floating/);
   await expect(panel).toHaveCSS('position', 'fixed');
   await expect(panel.locator('[data-resize-edge]')).toHaveCount(8);
   const floating = (await panel.boundingBox())!;
-  expect(floating.x).toBeCloseTo(docked.x, 0);
-  expect(floating.y).toBeCloseTo(docked.y, 0);
-  expect(floating.width).toBeCloseTo(docked.width, 0);
-  expect(floating.height).toBeCloseTo(docked.height, 0);
+  expect(floating.x + floating.width / 2).toBeCloseTo(canvasBounds.x + canvasBounds.width / 2, 0);
+  expect(floating.y + floating.height / 2).toBeCloseTo(canvasBounds.y + canvasBounds.height / 2, 0);
+  expect(floating.width).toBeGreaterThan(docked.width);
+  expect(floating.height).toBeGreaterThan(docked.height);
 
   // 顶部拖动条移动窗口，尺寸不变。
   const handle = panel.locator('[data-style-panel-resize-handle]');
@@ -2213,15 +2428,39 @@ test('节点操作面板可脱离为可拖动缩放的浮窗并停靠回画布�
   }
 
   // 取消选中会隐藏面板，但再次选中后仍保持浮动模式和位置。
+  const customized = await panel.boundingBox();
   await page.locator('.react-flow__pane').click({ position: { x: 20, y: 110 } });
   await expect(page.locator('.workflow-style-panel-shell')).toHaveCount(0);
   await page.locator('.react-flow__node-io').last().click();
   await expect(page.locator('.workflow-style-panel-shell')).toHaveClass(/workflow-style-panel-shell--floating/);
+  expect(await panel.boundingBox()).toEqual(customized);
 
   await page.locator('.workflow-style-panel-shell').getByRole('button', { name: '停靠到画布底部' }).click();
   await expect(page.locator('.workflow-style-panel-shell')).not.toHaveClass(/workflow-style-panel-shell--floating/);
   await expect(page.locator('.workflow-style-panel-shell')).toHaveCSS('position', 'absolute');
-  await expect(page.locator('.workflow-style-panel-shell').getByRole('button', { name: '脱离为浮动窗口' })).toBeVisible();
+
+  // 停靠后调整高度并展开结果栏，再次浮出时以新的可见画布为中心。
+  const dockedHandle = (await handle.boundingBox())!;
+  const dragX = dockedHandle.x + dockedHandle.width / 2;
+  const dragY = dockedHandle.y + dockedHandle.height / 2;
+  await page.mouse.move(dragX, dragY);
+  await page.mouse.down();
+  await page.mouse.move(dragX, dragY - 40, { steps: 3 });
+  await page.mouse.up();
+  const resizedDock = (await panel.boundingBox())!;
+  expect(resizedDock.height).toBeCloseTo(docked.height + 40, 0);
+
+  await page.getByTestId('workflow-toggle-right-panel').click();
+  await expect(canvas).toHaveClass(/workflow-flow-area--with-results/);
+  const visibleCanvas = (await canvas.boundingBox())!;
+  await panel.getByRole('button', { name: '脱离为浮动窗口' }).click();
+  await expect(panel).toHaveCSS('position', 'fixed');
+  const floatedAgain = (await panel.boundingBox())!;
+  expect(floatedAgain.x + floatedAgain.width / 2).toBeCloseTo(visibleCanvas.x + visibleCanvas.width / 2, 0);
+  expect(floatedAgain.y + floatedAgain.height / 2).toBeCloseTo(visibleCanvas.y + visibleCanvas.height / 2, 0);
+  expect(floatedAgain.width).toBeGreaterThan(resizedDock.width);
+  expect(floatedAgain.height).toBeGreaterThan(resizedDock.height);
+  expect(floatedAgain.x + floatedAgain.width).toBeLessThan(visibleCanvas.x + visibleCanvas.width);
 });
 
 test('资产库网格在卡片上滚轮仍可滚动', async ({ page }) => {
@@ -2251,4 +2490,17 @@ test('资产库网格在卡片上滚轮仍可滚动', async ({ page }) => {
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.wheel(0, 400);
   await expect.poll(() => grid.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  const position = await grid.evaluate((element) => element.scrollTop);
+  await dialog.getByRole('button', { name: '上传素材', exact: true }).click();
+  await expect.poll(() => grid.evaluate((element) => element.scrollTop)).toBe(0);
+  await dialog.getByRole('button', { name: '后退', exact: true }).click();
+  await expect.poll(() => grid.evaluate((element) => element.scrollTop)).toBe(position);
+  await dialog.getByRole('button', { name: '前进', exact: true }).click();
+  await expect(dialog.getByRole('button', { name: '上传素材', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  const search = dialog.getByRole('searchbox');
+  await expect(search).toHaveAttribute('placeholder', '搜索当前位置…');
+  await search.fill('滚动测试');
+  await expect(dialog.getByRole('button', { name: '搜索全部资产' })).toBeVisible();
+  await search.clear();
+  await expect(dialog.getByRole('button', { name: '上传素材', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });

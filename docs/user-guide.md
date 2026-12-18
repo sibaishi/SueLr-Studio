@@ -230,7 +230,7 @@ Typical flow:
 6. Click `Execute`
 7. Read outputs and logs in the results panel
 
-The node parameter panel docks at the bottom center. Drag its top edge to change the docked height. Click **脱离为浮动窗口** to turn it into a floating window: drag the top strip to move it and drag any edge or corner to resize it. Click **停靠到画布底部** to dock it again. The floating window stays usable together with the results panel. Deselecting the node hides the panel, but the floating mode and last position are kept when the node is selected again; reloading the page returns the panel to the docked state.
+The node parameter panel docks at the bottom center. Drag its top edge to change the docked height. The **脱离为浮动窗口** button is on the right of the panel's top row, alongside any attachment controls. Each undock opens the panel in the center of the visible canvas and enlarges it where space allows. Drag the top strip to move the floating window or drag any edge or corner to resize it. Click **停靠到画布底部** in the same row to dock it again. The floating window stays usable together with the results panel. Deselecting the node hides the panel; reselecting a node in the same floating session brings the panel back at its current position and size. Reloading the page returns the panel to the docked state.
 
 To use a hand-drawn reference, click **绘制草图** on an empty IO node with no incoming connection. Choose a canvas ratio preset or enter a custom width and height (64–2048 px per side), then click **应用尺寸**. Resizing keeps the drawing centered and scales it down proportionally if needed. You can undo or redo a size change. Pressure-sensitive pens vary the brush width as you draw when the device supplies pressure to the app. Draw on the white canvas and click **保存到 IO 节点** to upload the PNG at the applied size. Connect that IO node and a prompt to an image generation node with a model that accepts reference images.
 
@@ -470,18 +470,27 @@ AI 能力节点的文本、图像、视频和 Midjourney 模式使用统一的�
 
 点击画布工具栏的文件夹按钮，打开资产库。上传素材和历史生成结果会自动汇总，生成结果不受当前会话限制。支持：
 
-- 点击“导入素材”或把图片、视频、音频拖到资产库。导入成功后会重置筛选，回到最近更新的第一页，并选中最后成功导入的素材。
+- 点击“导入素材”或把图片、视频、音频拖到资产库。导入成功后会重置筛选，回到最近更新的第一页。已有选材清单会保留，清单为空时选中最后成功导入的素材。
 - 搜索名称、原始名称、分类、标签，按类型、来源、分类或收藏筛选。点击“重置筛选”恢复默认排序和分组。
 - 选择卡片后预览图片、视频和音频；修改显示名称、自定义分类和逗号分隔的标签（最多 20 个，每个最多 40 字符）。
 - 点击星标收藏。切换素材或筛选时，正在编辑的名称、分类和标签会暂存在本次打开的资产库中。点击“保存整理信息”保存，或点击“撤销编辑”还原。关闭时如有未保存的整理信息，系统会提醒你。整理信息保存在本机数据目录，重启后保留。
-- “回填画布”在当前视口创建 IO 节点，直接引用已有媒体文件，不重复上传。文本和 JSON 生成结果可读入文本输入（最大 2 MB）；其他文件可下载。
+- “新建 IO”在当前视口创建 IO 节点，直接引用已有媒体文件，不重复上传。文本和 JSON 生成结果可读入文本输入（最大 2 MB）；其他文件可下载。
 - 资产按文件修改时间倒序排列，每页 48 个。运行完成后自动刷新，也可手动刷新。
 
 修改显示名称不会重命名原文件或改变现有工作流引用。资产库展示的是本机现存文件；从数据目录手动删除文件后，对应资产及工作流引用将不可用。
 
-资产库沿用设置弹窗的固定尺寸和毛玻璃底板，内部以独立面板区分顶部信息、搜索筛选、资产浏览和详情整理。尺寸仅随窗口适配，不随资产数量、搜索结果或选择状态变化；未选择资产时详情区显示引导，选择后在同一区域显示预览与整理表单。选中卡片后用左右方向键切换素材。双击图片卡片或单击详情区的图片可打开大图预览。选中文本或 JSON 数据资产后，可在详情区滚动查看原文。超过 2 MB 的文件可下载查看。详情区的表单独立滚动，回填、下载和删除入口固定在详情区底部。选中资产后点击“删除资产”，再点击“确认删除”，该条目会从资产库移除。原文件和已有画布引用会保留。浅色和深色主题的内部面板均使用实色底板，外层底板在面板间的留白中可见。
+资产库顶部可搜索、按类型筛选、排序和分组。左侧可组合筛选收藏、来源与自定义分类，点击已选条件可取消。搜索使用当前位置和类型筛选，点击「搜索全部资产」可扩大范围。清空关键词回到搜索前的位置。「后退」和「前进」恢复该次浏览的筛选、排序、页码及滚动位置。右侧显示预览和整理表单，两侧均可用顶栏按钮收起或展开。窄窗默认收起详情或侧边栏。
 
-在资产列表点击“多选”，可逐项勾选、按住 Shift 连选或“全选本页”。卡片上的数字表示选取顺序。点击“回填到同一个新 IO”可将所选素材一次加入一个新节点，媒体按选取顺序排列，文本按选取顺序分行合并。右侧支持批量删除，也可修改分类、替换标签，勾选字段后留空会清除该字段。切换分页或筛选条件会清除当前选择。
+- 网格底部的滑杆调整缩略图大小。网格／列表和缩略图大小会记住。图片加载失败时可点重试图标。列表可点击名称、修改时间、大小列头排序。修改时间支持切换升序和降序。
+- 单击选择一项。按住 ⌘（Windows 和 Linux 用 Ctrl）点击可逐项增减，Shift 点击可连续选择和缩短区间。也可点「多选」进入逐项勾选模式。从素材区空白处拖动可框选，按住 Shift、⌘ 或 Ctrl 可追加到已有选择。点击空白处取消本页选择。素材按钮上按 ⌘/Ctrl+A 全选本页，入口剩余名额不足时保留原选择。管理资产时，翻页或改变筛选、排序、分组会清除选择。
+- 在素材上按方向键移动。多选时方向键只移动焦点。按空格快速查看，左右键比较本页素材，选中多项时可从已选项按选择顺序比较。再按空格或 Esc 返回。音视频控件获得焦点后使用播放器自身按键。文本和 JSON 超过 2 MB 时请下载查看。
+- 管理资产时双击图片或点击详情中的图片打开大图。右键或点击「更多操作」可以快速查看、新建 IO、显示详情或下载。右键已选项保留整组，右键其他项改为只选该项。点击「删除资产」并确认只从库中移除条目，保留原文件和已有画布引用。
+
+卡片上的数字表示选取顺序。点击「回填到同一个新 IO」可将所选素材一次加入一个新节点，媒体按选取顺序排列，文本按选取顺序分行合并。管理资产时，把本页选中的卡片拖到侧栏已有分类，可将这批资产归入该分类，同时保留原文件、名称和标签。
+
+- 在素材卡片或列表行上按 F2，或右键选择「重命名」，可直接编辑显示名称。按 Enter 或点击勾号保存，按 Esc 取消。
+- 多选后在右侧勾选「修改标签」，可选择「追加标签」或「替换标签」。追加会保留已有标签并去重。任意一项追加后超过 20 个标签时，整批修改保持原样，可调整后重试。替换时留空会清除标签。
+- 筛选或排序后点「保存当前搜索」并命名。以后从侧栏的「常用搜索」重新应用关键词、筛选、排序和分组，从第一页开始浏览。常用搜索保存在当前浏览器或桌面客户端，侧栏可移除。
 
 工作流库与设置弹窗共用遮罩、固定尺寸外壳和面板材质，标题、搜索和工作流浏览区分别显示为独立面板。搜索结果和空状态不会改变弹窗尺寸；卡片仍支持打开、重命名、复制和删除。
 
@@ -523,7 +532,7 @@ Skills 支持启用内置指导、导入 Markdown 正文，或通过对话生成
 
 双击弧光对话中的附件或生成结果可以打开大窗预览，也可使用「查看」按钮。图片支持缩放，文本窗口显示完整正文，浏览器支持的视频、音频与 PDF 可在预览窗口查看。其他格式提供下载入口。音频、PDF 和其他未解析的附件仅在本地查看，对话模型只收到文件名。
 
-空白 IO 节点中的「添加文件」与「绘制草图」并排。IO、弧光附件和画板图层的添加入口可选择从资产库或本地添加。在资产库单击可预览，双击或在卡片上按 Enter 可直接添加。IO 和弧光可以在「多选」中按顺序添加本页文件，弧光每条消息最多 4 个附件。画板一次只能添加一张图片。
+空白 IO 节点中的「添加文件」与「绘制草图」并排。IO、弧光附件和画板图层的添加入口可选择从资产库或本地添加。在资产库单击可选中，空格预览。单选时双击或在卡片上按 Enter 可直接添加。从 IO 和弧光选材时，可跨页、跨筛选累计所选素材，在「已选素材」中预览、上移、下移或移除。点击「追加到当前 IO」或「添加到弧光」按清单顺序添加。若所选素材已从库中移除或源文件已不存在，清单会标出不可用的条目，移除后可重试。IO 每次最多选择 48 项，弧光每条消息最多 4 个附件。画板一次只能添加一张图片。
 
 在画布上直接拖动 IO 节点里的图片缩略图，放到同一节点的另一张图上即可调整顺序。悬停图片或用 Tab 聚焦时，可点右上角的 × 移除图片。把缩略图拖到画布空白处，会在松手位置新建一个 IO 节点：本节点的图片会移入新节点，上游传入的图片会作为独立引用加入新节点。
 

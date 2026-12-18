@@ -424,18 +424,20 @@ export default function AiStylePanel() {
   typeGroupsRef.current = typeGroups;
 
   return (
-    <WorkflowStylePanelShell>
-      {rawInputs.length > 0 && (
-        <NodeInputAttachments
-          groups={typeGroups}
-          onReorder={handleGroupReorder}
-          resolveThumbnail={inferImageThumbnailUrl}
-          onInsertImage={
-            currentMode === 'image' || currentMode === 'video' ? (id) => imageEditor.current?.insert(id) : undefined
-          }
-        />
-      )}
-
+    <WorkflowStylePanelShell
+      attachments={
+        rawInputs.length > 0 && (
+          <NodeInputAttachments
+            groups={typeGroups}
+            onReorder={handleGroupReorder}
+            resolveThumbnail={inferImageThumbnailUrl}
+            onInsertImage={
+              currentMode === 'image' || currentMode === 'video' ? (id) => imageEditor.current?.insert(id) : undefined
+            }
+          />
+        )
+      }
+    >
       {/* ── CHAT MODE ── */}
       {currentMode === 'chat' && (
         <TextComposer

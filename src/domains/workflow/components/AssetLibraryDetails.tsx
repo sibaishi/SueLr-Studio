@@ -2,18 +2,10 @@ import { DownloadSimple, Trash } from '@phosphor-icons/react';
 import { useEffect, useState } from 'react';
 import { IconButton } from '@/ui/CanvasPrimitives';
 import { StatusNotice } from '@/ui/FeedbackPrimitives';
-import { Button, Checkbox, TextInput } from '@/ui/FormPrimitives';
-import { MediaPlayer } from '@/ui/MediaPlayer';
+import { Button, Checkbox, Select, TextInput } from '@/ui/FormPrimitives';
 import type { AssetBatchChange, LibraryAsset } from '../lib/api/assets';
-import {
-  type AssetDraft,
-  assetTypeLabels,
-  canBackfill,
-  fileSize,
-  maxTextAssetSize,
-  parseTags,
-  validTags,
-} from './assetLibraryFields';
+import { AssetImage, AssetMedia } from './AssetLibraryPreview';
+import { type AssetDraft, assetTypeLabels, canBackfill, fileSize, parseTags, validTags } from './assetLibraryFields';
 import { type GenerationActions, ResultGenerationDetails } from './ResultGenerationDetails';
 
 export function AssetBatchDetails({
@@ -35,6 +27,7 @@ export function AssetBatchDetails({
 }) {
   const [editCategory, setEditCategory] = useState(false);
   const [editTags, setEditTags] = useState(false);
+  const [tagMode, setTagMode] = useState<'replace' | 'append'>('replace');
   const [category, setCategory] = useState('');
   const [tags, setTags] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -43,12 +36,14 @@ export function AssetBatchDetails({
     if (!selection) {
       setEditCategory(false);
       setEditTags(false);
+      setTagMode('replace');
       setCategory('');
       setTags('');
     }
   }, [selection]);
   const nextTags = parseTags(tags);
   const tagsInvalid = editTags && !validTags(nextTags);
+  const emptyAppend = editTags && tagMode === 'append' && !nextTags.length;
 
   return (
     <div className="asset-library__details-content asset-library__batch-details">
@@ -86,10 +81,14 @@ export function AssetBatchDetails({
           <form
             onSubmit={(event) => {
               event.preventDefault();
-              onApply({
-                action: 'edit',
-                patch: { ...(editCategory && { category: category.trim() }), ...(editTags && { tags: nextTags }) },
-              });
+              if (disabled || tagsInvalid || emptyAppend || (!editCategory && !editTags)) return;
+              const categoryPatch = editCategory ? { category: category.trim() } : {};
+              const patch = !editTags
+                ? categoryPatch
+                : tagMode === 'append'
+                  ? { ...categoryPatch, appendTags: nextTags }
+                  : { ...categoryPatch, tags: nextTags };
+              onApply({ action: 'edit', patch });
             }}
           >
             <label className="asset-library__batch-option">
@@ -108,23 +107,38 @@ export function AssetBatchDetails({
             )}
             <label className="asset-library__batch-option">
               <Checkbox checked={editTags} disabled={disabled} onChange={setEditTags} />
-              替换标签
+              修改标签
             </label>
             {editTags && (
-              <TextInput
-                aria-label="批量标签"
-                placeholder="逗号分隔，留空清除"
-                value={tags}
-                disabled={disabled}
-                onChange={setTags}
-              />
+              <>
+                <Select
+                  aria-label="标签批量操作"
+                  value={tagMode}
+                  disabled={disabled}
+                  onChange={(value) => setTagMode(value === 'append' ? 'append' : 'replace')}
+                >
+                  <option value="replace">替换标签</option>
+                  <option value="append">追加标签</option>
+                </Select>
+                <TextInput
+                  aria-label="批量标签"
+                  placeholder={tagMode === 'append' ? '输入要追加的标签，逗号分隔' : '逗号分隔，留空清除'}
+                  value={tags}
+                  disabled={disabled}
+                  onChange={setTags}
+                />
+              </>
             )}
             {tagsInvalid && (
               <StatusNotice tone="error" role="alert">
                 标签最多 20 个，每个最多 40 字符
               </StatusNotice>
             )}
-            <Button small type="submit" disabled={disabled || tagsInvalid || (!editCategory && !editTags)}>
+            <Button
+              small
+              type="submit"
+              disabled={disabled || tagsInvalid || emptyAppend || (!editCategory && !editTags)}
+            >
               保存批量编辑
             </Button>
             <Button small variant="danger" disabled={disabled} onClick={() => setConfirmDelete(true)}>
@@ -133,43 +147,6 @@ export function AssetBatchDetails({
           </form>
         ))}
     </div>
-  );
-}
-
-function TextAssetPreview({ url, size }: { url: string; size: number }) {
-  const [content, setContent] = useState<string | null>(null);
-  const [error, setError] = useState(false);
-  const tooLarge = size > maxTextAssetSize;
-
-  useEffect(() => {
-    if (tooLarge) return;
-    const controller = new AbortController();
-
-    async function load() {
-      try {
-        const response = await fetch(url, { signal: controller.signal });
-        if (!response.ok) throw new Error('资产文件无法读取');
-        const text = await response.text();
-        if (!controller.signal.aborted) setContent(text);
-      } catch {
-        if (!controller.signal.aborted) setError(true);
-      }
-    }
-
-    void load();
-    return () => controller.abort();
-  }, [url, tooLarge]);
-
-  if (tooLarge) return <span>文件超过 2 MB，请下载查看</span>;
-  if (error) return <span role="alert">无法读取文件，请重新选择资产后重试</span>;
-  if (content === null) return <span role="status">正在读取文本…</span>;
-  if (content === '') return <span>文件为空</span>;
-
-  return (
-    // biome-ignore lint/a11y/noNoninteractiveTabindex: The scrollable preview needs keyboard focus.
-    <pre className="asset-library__preview-text" aria-label="文本预览" role="region" tabIndex={0}>
-      {content}
-    </pre>
   );
 }
 
@@ -197,16 +174,10 @@ export function AssetPreview({
             disabled={busy}
             onClick={onOpenPreview}
           >
-            <img src={asset.url} alt={asset.name} />
+            <AssetImage key={asset.url} asset={asset} />
           </button>
-        ) : asset.type === 'video' ? (
-          <MediaPlayer kind="video" src={asset.url} />
-        ) : asset.type === 'audio' ? (
-          <MediaPlayer kind="audio" src={asset.url} />
-        ) : asset.type === 'text' || asset.type === 'data' ? (
-          <TextAssetPreview key={asset.url} url={asset.url} size={asset.size} />
         ) : (
-          <span>{assetTypeLabels[asset.type]}</span>
+          <AssetMedia key={asset.url} asset={asset} />
         )}
       </div>
       <p className="asset-library__meta">
@@ -362,7 +333,7 @@ export function AssetDetails({
         ) : (
           <>
             <Button small disabled={busy || !canBackfill(asset)} onClick={onBackfill} title="在当前视口新建 IO 节点">
-              回填画布
+              新建 IO
             </Button>
             <a
               className="asset-library__download"

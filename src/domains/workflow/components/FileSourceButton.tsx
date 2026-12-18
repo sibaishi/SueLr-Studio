@@ -15,6 +15,7 @@ export default function FileSourceButton({
   onAssets,
   assetLimit = 1,
   assetType,
+  assetAction = '追加到当前 IO',
 }: {
   children: ReactNode;
   label?: string;
@@ -23,6 +24,7 @@ export default function FileSourceButton({
   onLocal: () => void;
   onAssets: (assets: LibraryAsset[]) => Promise<void>;
   assetLimit?: number;
+  assetAction?: string;
   assetType?: LibraryAsset['type'];
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
@@ -133,6 +135,7 @@ export default function FileSourceButton({
             <AssetLibraryModal
               position={{ x: 0, y: 0 }}
               pickType={assetType}
+              pickAction={assetAction}
               onPick={onAssets}
               pickLimit={assetLimit}
               onClose={() => {

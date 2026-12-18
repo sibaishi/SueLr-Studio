@@ -90,21 +90,18 @@ export function useFloatingWindow({
     return () => window.removeEventListener('resize', fit);
   }, [margin, minWidth, minHeight]);
 
-  function place() {
+  function place(target?: FloatingWindowBounds) {
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    const limits = { margin, minWidth, minHeight };
+    if (target) {
+      setBounds(constrainFloatingWindowBounds(target, viewport, limits));
+      return;
+    }
     const rect = panel.current?.getBoundingClientRect();
     if (!rect) return;
-    setBounds((current) =>
-      constrainFloatingWindowBounds(
-        current ?? {
-          x: rect.right - Math.max(rect.width, initialWidth),
-          y: rect.top,
-          width: Math.max(rect.width, initialWidth),
-          height: rect.height,
-        },
-        { width: window.innerWidth, height: window.innerHeight },
-        { margin, minWidth, minHeight },
-      ),
-    );
+    const width = Math.max(rect.width, initialWidth);
+    const panelBounds = { x: rect.right - width, y: rect.top, width, height: rect.height };
+    setBounds((current) => constrainFloatingWindowBounds(current ?? panelBounds, viewport, limits));
   }
 
   function begin(event: ReactPointerEvent<HTMLElement>, edge?: FloatingWindowEdge) {

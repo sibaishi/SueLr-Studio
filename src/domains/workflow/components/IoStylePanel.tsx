@@ -431,9 +431,8 @@ export default function IoStylePanel() {
 
   if (!ioNode) return null;
 
-  // ═══ PANEL ═══
-  return (
-    <WorkflowStylePanelShell>
+  const attachments = (
+    <>
       {hasUpstream && rawInputs.length > 0 && (
         <NodeInputAttachments
           groups={inputGroups}
@@ -524,6 +523,11 @@ export default function IoStylePanel() {
           )}
         </NodeAttachmentStrip>
       )}
+    </>
+  );
+
+  return (
+    <WorkflowStylePanelShell attachments={attachments}>
       <input
         ref={fileInputRef}
         type="file"

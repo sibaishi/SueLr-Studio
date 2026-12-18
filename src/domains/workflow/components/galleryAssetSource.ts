@@ -93,6 +93,9 @@ export function createGalleryAssetSource(): AssetLibrarySource {
         },
       };
     },
+    async resolve(ids) {
+      return { success: true, data: assets.filter((asset) => ids.includes(asset.id)) };
+    },
     async upload(file) {
       const kind = file.type.split('/')[0];
       if (file.size > 2 * 1024 * 1024 || !['image', 'text', 'audio', 'video'].includes(kind)) {
@@ -134,10 +137,20 @@ export function createGalleryAssetSource(): AssetLibrarySource {
     async batch(ids, change) {
       const selected = new Set(ids);
       const count = assets.filter((asset) => selected.has(asset.id)).length;
-      assets =
-        change.action === 'remove'
-          ? assets.filter((asset) => !selected.has(asset.id))
-          : assets.map((asset) => (selected.has(asset.id) ? { ...asset, ...change.patch } : asset));
+      if (count !== selected.size) return { success: false, error: '部分资产已不存在，请刷新资产库后重试' };
+      if (change.action === 'remove') {
+        assets = assets.filter((asset) => !selected.has(asset.id));
+      } else {
+        const { appendTags, ...patch } = change.patch;
+        const updated = assets.map((asset) => {
+          if (!selected.has(asset.id)) return asset;
+          const tags = appendTags ? [...new Set([...asset.tags, ...appendTags])] : (patch.tags ?? asset.tags);
+          return { ...asset, ...patch, tags };
+        });
+        const overflow = updated.find((asset) => selected.has(asset.id) && asset.tags.length > 20);
+        if (overflow) return { success: false, error: `「${overflow.name}」追加后会超过 20 个标签，批量编辑未保存` };
+        assets = updated;
+      }
       return { success: true, data: { count } };
     },
   };

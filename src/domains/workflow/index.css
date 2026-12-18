@@ -2256,7 +2256,7 @@ input[type="range"]::-moz-range-thumb {
   width: calc(100% - 48px);
   display: flex;
   flex-direction: column;
-  padding: var(--ui-space-2);
+  padding: var(--ui-space-3) var(--ui-space-2) var(--ui-space-2);
   gap: var(--ui-space-3);
   border-radius: var(--ui-radius-surface);
   corner-shape: var(--ui-corner-shape);
@@ -2266,9 +2266,8 @@ input[type="range"]::-moz-range-thumb {
 .workflow-style-panel-shell [data-style-panel-resize-handle] {
   position: absolute;
   top: 0;
-  left: 20px;
-  right: 20px;
-  height: 12px;
+  inset-inline: var(--ui-space-5);
+  height: var(--ui-space-3);
   cursor: ns-resize;
 }
 .workflow-style-panel-shell--floating {
@@ -2277,21 +2276,30 @@ input[type="range"]::-moz-range-thumb {
   transform: none;
   max-width: none;
   width: auto;
+  padding-block-start: var(--ui-space-4);
   z-index: 70;
 }
 .workflow-style-panel-shell--floating [data-style-panel-resize-handle] {
-  top: 8px;
-  height: 12px;
+  top: var(--ui-space-2);
+  height: var(--ui-space-2);
   cursor: grab;
 }
 .workflow-style-panel-shell--floating [data-style-panel-resize-handle]:active {
   cursor: grabbing;
 }
+.workflow-style-panel-shell__header {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--ui-space-2);
+  padding-inline-end: var(--ui-space-3);
+}
+.workflow-style-panel-shell__header > .workflow-attachment-strip {
+  flex: 1;
+  min-width: 0;
+}
 .workflow-style-panel-shell__window-toggle {
-  position: absolute;
-  top: var(--ui-space-1);
-  right: calc(var(--ui-space-1) + 20px);
-  z-index: 4;
+  margin-inline-start: auto;
 }
 .workflow-style-panel-shell__resize {
   position: absolute;

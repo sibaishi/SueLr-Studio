@@ -92,6 +92,14 @@ test('asset library indexes history, persists organization, validates requests a
   const batch = (body) => requestJson(runtime.baseUrl, '/api/assets/batch', {
     method: 'POST', body: JSON.stringify(body),
   });
+  const resolve = (ids) => requestJson(runtime.baseUrl, '/api/assets/resolve', {
+    method: 'POST', body: JSON.stringify({ ids }),
+  });
+  const resolved = await resolve([audio.id, '0'.repeat(64), text.id, audio.id]);
+  assert.equal(resolved.status, 200);
+  assert.deepEqual(resolved.body.data.map((asset) => asset.id), [audio.id, text.id]);
+  assert.equal(resolved.body.data[1].name, '分镜参考');
+  assert.equal((await resolve(['invalid'])).status, 400);
   const patch = { category: '批量分类', tags: ['共同标签', '共同标签'] };
   const ids = [text.id, audio.id];
   assert.equal((await batch({ action: 'edit', ids, patch: {} })).status, 400);
@@ -102,9 +110,22 @@ test('asset library indexes history, persists organization, validates requests a
   assert.equal(edited.length, 2);
   assert.ok(edited.every((asset) => asset.tags.join() === '共同标签'));
   assert.equal(edited.find((asset) => asset.id === text.id).favorite, true);
+  assert.equal((await batch({ action: 'edit', ids, patch: { tags: [], appendTags: ['新增'] } })).status, 400);
+  assert.equal((await batch({ action: 'edit', ids, patch: { appendTags: [] } })).status, 400);
+  assert.equal((await batch({ action: 'edit', ids, patch: { appendTags: ['共同标签', '新增', '新增'] } })).status, 200);
+  assert.equal((await batch({ action: 'edit', ids, patch: { appendTags: ['新增'] } })).status, 200);
+  assert.ok((await resolve(ids)).body.data.every((asset) => asset.tags.join() === '共同标签,新增'));
+  const fullTags = Array.from({ length: 20 }, (_, index) => `标签-${index}`);
+  assert.equal((await batch({ action: 'edit', ids: [audio.id], patch: { tags: fullTags } })).status, 200);
+  const overflow = await batch({ action: 'edit', ids, patch: { category: '失败时保持原分类', appendTags: ['溢出'] } });
+  assert.equal(overflow.status, 400);
+  const afterOverflow = (await resolve(ids)).body.data;
+  assert.ok(afterOverflow.every((asset) => asset.category === '批量分类'));
+  assert.deepEqual(afterOverflow.map((asset) => asset.tags), [['共同标签', '新增'], fullTags]);
   assert.equal((await batch({ action: 'remove', ids: [text.id, '0'.repeat(64)] })).status, 404);
   assert.equal((await listAssets(assetQuerySchema.parse({ category: '批量分类' }))).total, 2);
   assert.equal((await batch({ action: 'remove', ids })).body.data.count, 2);
+  assert.deepEqual((await resolve(ids)).body.data, []);
   assert.equal((await batch({ action: 'remove', ids })).body.data.count, 2);
   assert.equal((await requestJson(runtime.baseUrl, '/api/assets/invalid', { method: 'DELETE' })).status, 400);
   assert.equal((await requestJson(runtime.baseUrl, `/api/assets/${'0'.repeat(64)}`, { method: 'DELETE' })).status, 404);

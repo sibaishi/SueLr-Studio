@@ -829,6 +829,7 @@ export default function AgentPanel({
               picker.current?.click();
             }}
             assetLimit={4 - attachments.length}
+            assetAction="添加到弧光"
             onAssets={async (assets) => {
               if (attachments.length + assets.length > 4) throw new Error('每条消息最多添加 4 个参考文件。');
               const files = await Promise.all(assets.map(readLibraryFile));

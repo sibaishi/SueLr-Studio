@@ -43,12 +43,24 @@ export function removeAsset(id: string) {
 }
 
 export type AssetBatchChange =
-  { action: 'remove' } | { action: 'edit'; patch: Partial<Pick<AssetMetadata, 'category' | 'tags'>> };
+  | { action: 'remove' }
+  | {
+      action: 'edit';
+      patch: { category?: string } & ({ tags?: string[]; appendTags?: never } | { tags?: never; appendTags: string[] });
+    };
 
 export function mutateAssetBatch(ids: string[], change: AssetBatchChange) {
   return workflowApiFetch<{ count: number }>('/assets/batch', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ids, ...change }),
+  });
+}
+
+export function resolveLibraryAssets(ids: string[]) {
+  return workflowApiFetch<LibraryAsset[]>('/assets/resolve', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids }),
   });
 }

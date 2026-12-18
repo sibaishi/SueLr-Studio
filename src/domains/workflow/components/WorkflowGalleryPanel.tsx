@@ -77,66 +77,70 @@ export default function WorkflowGalleryPanel({
     .flatMap((channel) => channel.cats.flatMap((category) => category.models))
     .find((item) => item.value === model)?.label;
   return (
-    <WorkflowStylePanelShell initialHeight={200}>
-      {isAi ? (
-        <NodeInputAttachments
-          groups={groups}
-          resolveThumbnail={(value) => value}
-          onReorder={(type, from, to) => {
-            setGroups((current) => {
-              const reordered = [...current[type]];
-              const [moved] = reordered.splice(from, 1);
-              reordered.splice(to, 0, moved);
-              return { ...current, [type]: reordered };
-            });
-            notify('已调整演示输入顺序。');
-          }}
-        />
-      ) : (
-        <NodeAttachmentStrip aria-label="上传附件示例">
-          {attachmentVisible && (
-            <NodeAttachmentChip title="参考图片.png">
-              <NodeAttachmentThumbnail type="image" src={galleryImage} compact />
-              <span className="workflow-attachment-label">参考图片.png</span>
-              <button
-                type="button"
-                className="workflow-attachment-remove"
-                aria-label="移除演示附件"
-                onClick={() => setAttachmentVisible(false)}
-              >
-                ×
-              </button>
-            </NodeAttachmentChip>
-          )}
-          <StylePanelPopoverButton
-            icon={<FolderOpen size={16} />}
-            label="添加文件"
-            open={open === 'files'}
-            onToggle={() => setOpen(open === 'files' ? null : 'files')}
-          >
-            <MenuGroup label="文件来源">
-              <MenuItem
-                onClick={() => {
-                  setAttachmentVisible(true);
-                  setOpen(null);
-                  notify('已添加本地示例附件。');
-                }}
-              >
-                <HardDrive size={16} /> 从本地添加文件
-              </MenuItem>
-              <MenuItem
-                onClick={() => {
-                  setAttachmentVisible(true);
-                  setOpen(null);
-                  notify('已添加示例资产。');
-                }}
-              >
-                <FolderOpen size={16} /> 从资产库添加文件
-              </MenuItem>
-            </MenuGroup>
-          </StylePanelPopoverButton>
-        </NodeAttachmentStrip>
-      )}
+    <WorkflowStylePanelShell
+      initialHeight={200}
+      attachments={
+        isAi ? (
+          <NodeInputAttachments
+            groups={groups}
+            resolveThumbnail={(value) => value}
+            onReorder={(type, from, to) => {
+              setGroups((current) => {
+                const reordered = [...current[type]];
+                const [moved] = reordered.splice(from, 1);
+                reordered.splice(to, 0, moved);
+                return { ...current, [type]: reordered };
+              });
+              notify('已调整演示输入顺序。');
+            }}
+          />
+        ) : (
+          <NodeAttachmentStrip aria-label="上传附件示例">
+            {attachmentVisible && (
+              <NodeAttachmentChip title="参考图片.png">
+                <NodeAttachmentThumbnail type="image" src={galleryImage} compact />
+                <span className="workflow-attachment-label">参考图片.png</span>
+                <button
+                  type="button"
+                  className="workflow-attachment-remove"
+                  aria-label="移除演示附件"
+                  onClick={() => setAttachmentVisible(false)}
+                >
+                  ×
+                </button>
+              </NodeAttachmentChip>
+            )}
+            <StylePanelPopoverButton
+              icon={<FolderOpen size={16} />}
+              label="添加文件"
+              open={open === 'files'}
+              onToggle={() => setOpen(open === 'files' ? null : 'files')}
+            >
+              <MenuGroup label="文件来源">
+                <MenuItem
+                  onClick={() => {
+                    setAttachmentVisible(true);
+                    setOpen(null);
+                    notify('已添加本地示例附件。');
+                  }}
+                >
+                  <HardDrive size={16} /> 从本地添加文件
+                </MenuItem>
+                <MenuItem
+                  onClick={() => {
+                    setAttachmentVisible(true);
+                    setOpen(null);
+                    notify('已添加示例资产。');
+                  }}
+                >
+                  <FolderOpen size={16} /> 从资产库添加文件
+                </MenuItem>
+              </MenuGroup>
+            </StylePanelPopoverButton>
+          </NodeAttachmentStrip>
+        )
+      }
+    >
       <TextComposer
         label={isAi ? '演示节点提示词' : '演示节点文本'}
         className="node-text-composer"

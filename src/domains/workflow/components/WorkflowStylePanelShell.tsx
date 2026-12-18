@@ -29,9 +29,11 @@ export type StylePanelWindowState = Pick<FloatingWindowController, 'bounds' | 'b
 export const StylePanelWindowContext = createContext<StylePanelWindowState | null>(null);
 
 export function WorkflowStylePanelShell({
+  attachments,
   children,
   initialHeight = STYLE_PANEL_MIN_HEIGHT,
 }: {
+  attachments?: ReactNode;
   children: ReactNode;
   initialHeight?: number;
 }) {
@@ -103,6 +105,20 @@ export function WorkflowStylePanelShell({
         onPointerCancel={floating ? windowState?.end : undefined}
         onLostPointerCapture={floating ? windowState?.end : undefined}
       />
+      {(attachments || windowState) && (
+        <div className="workflow-style-panel-shell__header">
+          {attachments}
+          {windowState && (
+            <IconButton
+              compact
+              className="workflow-style-panel-shell__window-toggle"
+              label={floating ? '停靠到画布底部' : '脱离为浮动窗口'}
+              icon={floating ? <ArrowDown size={16} /> : <CornersOut size={16} />}
+              onClick={windowState.onToggle}
+            />
+          )}
+        </div>
+      )}
       {children}
       {floating &&
         windowState &&
@@ -119,15 +135,6 @@ export function WorkflowStylePanelShell({
             onLostPointerCapture={windowState.end}
           />
         ))}
-      {windowState && (
-        <IconButton
-          compact
-          className="workflow-style-panel-shell__window-toggle"
-          label={floating ? '停靠到画布底部' : '脱离为浮动窗口'}
-          icon={floating ? <ArrowDown size={16} /> : <CornersOut size={16} />}
-          onClick={windowState.onToggle}
-        />
-      )}
     </GlassSurface>
   );
 }

@@ -1,6 +1,6 @@
 {
   "name": "suelr-studio-backend",
-  "version": "2.0.15",
+  "version": "2.0.16",
   "private": true,
   "type": "module",
   "engines": {
@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node --experimental-strip-types server.ts",
     "dev": "node --watch --experimental-strip-types server.ts",
-    "test": "node --test --experimental-strip-types \"tests/**/*.test.ts\"",
+    "test": "node --test --experimental-strip-types --import ./tests/helpers/isolated-storage.ts \"tests/**/*.test.ts\"",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

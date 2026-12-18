@@ -9,9 +9,11 @@ import {
   assetIdSchema,
   assetMetadataSchema,
   assetQuerySchema,
+  assetResolveSchema,
   listAssets,
   mutateAssetBatch,
   removeAsset,
+  resolveAssets,
   updateAsset,
 } from './asset-library.ts';
 import { filesController } from './files.controller.ts';
@@ -39,6 +41,18 @@ router.post(
   (req: RequestLike, res: ResponseLike, next: NextFunctionLike) => {
     try {
       res.json(successEnvelope(mutateAssetBatch(req.body, { scope: req.scope })));
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+router.post(
+  '/assets/resolve',
+  validateBody(zodValidator(assetResolveSchema)),
+  (req: RequestLike, res: ResponseLike, next: NextFunctionLike) => {
+    try {
+      res.json(successEnvelope(resolveAssets(req.body.ids, { scope: req.scope })));
     } catch (error) {
       next(error);
     }

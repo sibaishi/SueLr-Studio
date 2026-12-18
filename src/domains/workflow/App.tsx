@@ -29,6 +29,11 @@ import type { ThemeMode } from '@/shared/types';
 import { useFloatingWindow } from '@/ui/useFloatingWindow';
 import { isWorkflowModalOpen } from './components/workflowModalIsolation';
 
+const NODE_PANEL_FLOAT_MIN_WIDTH = 420;
+const NODE_PANEL_FLOAT_MIN_INITIAL_HEIGHT = 280;
+const NODE_PANEL_FLOAT_GROWTH = 96;
+const NODE_PANEL_FLOAT_CANVAS_INSET = 24;
+
 interface WorkflowPageProps {
   onOpenStudioSettings?: (module?: 'connection' | 'models') => void;
   onToggleTheme?: () => void;
@@ -57,12 +62,43 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
   const [agentFloating, setAgentFloating] = useState(false);
   const [floatingAgentOpen, setFloatingAgentOpen] = useState(false);
   const agentOpen = agentFloating ? floatingAgentOpen : rightPanel === 'agent';
+  const flowArea = useRef<HTMLDivElement>(null);
   const nodePanelWindow = useFloatingWindow({
-    minWidth: 420,
+    minWidth: NODE_PANEL_FLOAT_MIN_WIDTH,
     minHeight: STYLE_PANEL_MIN_HEIGHT,
-    initialWidth: 420,
   });
   const [nodePanelFloating, setNodePanelFloating] = useState(false);
+
+  function toggleNodePanelMode() {
+    if (nodePanelFloating) {
+      setNodePanelFloating(false);
+      return;
+    }
+
+    const canvas = flowArea.current?.getBoundingClientRect();
+    const docked = nodePanelWindow.panel.current?.getBoundingClientRect();
+    if (!canvas || !docked) return;
+
+    const canvasPadding = NODE_PANEL_FLOAT_CANVAS_INSET * 2;
+    const width = Math.max(
+      NODE_PANEL_FLOAT_MIN_WIDTH,
+      Math.min(docked.width + NODE_PANEL_FLOAT_GROWTH, canvas.width - canvasPadding),
+    );
+    const height = Math.max(
+      STYLE_PANEL_MIN_HEIGHT,
+      Math.min(
+        Math.max(NODE_PANEL_FLOAT_MIN_INITIAL_HEIGHT, docked.height + NODE_PANEL_FLOAT_GROWTH),
+        canvas.height - canvasPadding,
+      ),
+    );
+    nodePanelWindow.place({
+      x: canvas.left + (canvas.width - width) / 2,
+      y: canvas.top + (canvas.height - height) / 2,
+      width,
+      height,
+    });
+    setNodePanelFloating(true);
+  }
 
   function toggleAgentMode() {
     if (agentFloating) {
@@ -420,7 +456,10 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
           rightPanelCollapsed={rightPanelCollapsed}
           isExecuting={store.isExecuting}
         />
-        <div className={`workflow-flow-area ${rightPanelCollapsed ? '' : 'workflow-flow-area--with-results'}`}>
+        <div
+          ref={flowArea}
+          className={`workflow-flow-area ${rightPanelCollapsed ? '' : 'workflow-flow-area--with-results'}`}
+        >
           <FlowCanvas onViewportCenterChange={handleCanvasCenterChange} />
         </div>
         {!store.isHydratingWorkflow && store.nodes.length === 0 && <EmptyCanvasHint />}
@@ -487,10 +526,7 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
             begin: nodePanelWindow.begin,
             move: nodePanelWindow.move,
             end: nodePanelWindow.end,
-            onToggle: () => {
-              if (!nodePanelFloating) nodePanelWindow.place();
-              setNodePanelFloating((current) => !current);
-            },
+            onToggle: toggleNodePanelMode,
           }}
         >
           <AiStylePanel />

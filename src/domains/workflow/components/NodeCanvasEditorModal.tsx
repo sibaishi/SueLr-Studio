@@ -2458,6 +2458,7 @@ export function NodeCanvasEditorModal({
                   className="canvas-icon"
                   label="导入图片"
                   assetType="image"
+                  assetAction="添加到画板"
                   disabled={isBusy}
                   onLocal={() => importInput.current?.click()}
                   onAssets={async ([asset]) => importLayer(await readLibraryFile(asset), true)}

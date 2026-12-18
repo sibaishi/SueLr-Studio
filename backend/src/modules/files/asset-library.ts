@@ -23,6 +23,7 @@ export const assetMetadataSchema = z
 export const assetIdSchema = z.string().regex(/^[a-f0-9]{64}$/);
 const pageSize = 48;
 const batchIdsSchema = z.array(assetIdSchema).min(1).max(pageSize);
+export const assetResolveSchema = z.object({ ids: batchIdsSchema }).strict();
 export const assetBatchSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('remove'), ids: batchIdsSchema }).strict(),
   z
@@ -31,7 +32,12 @@ export const assetBatchSchema = z.discriminatedUnion('action', [
       ids: batchIdsSchema,
       patch: assetMetadataSchema
         .pick({ category: true, tags: true })
-        .refine(({ category, tags }) => category !== undefined || tags !== undefined, '请至少选择一个要修改的字段'),
+        .extend({ appendTags: assetMetadataSchema.shape.tags.unwrap().min(1).optional() })
+        .refine(
+          ({ category, tags, appendTags }) => category !== undefined || tags !== undefined || appendTags !== undefined,
+          '请至少选择一个要修改的字段',
+        )
+        .refine(({ tags, appendTags }) => tags === undefined || appendTags === undefined, '替换和追加标签只能选一种'),
     })
     .strict(),
 ]);
@@ -187,6 +193,11 @@ export async function listAssets(query: Query, options: ScopeOptions = {}) {
   };
 }
 
+export function resolveAssets(ids: string[], options: ScopeOptions = {}) {
+  const assets = new Map(inventory(options).map((asset) => [asset.id, asset]));
+  return [...new Set(ids)].flatMap((id) => assets.get(id) ?? []);
+}
+
 function mergeMetadata(current: Metadata | undefined, patch: Metadata) {
   return { ...current, ...patch, ...(patch.tags ? { tags: [...new Set(patch.tags)] } : {}) };
 }
@@ -207,14 +218,26 @@ export async function updateAsset(id: string, patch: Metadata, options: ScopeOpt
 export function mutateAssetBatch(request: z.infer<typeof assetBatchSchema>, options: ScopeOptions = {}) {
   const ids = [...new Set(request.ids)];
   const metadata = readMetadata(options);
-  const activeIds = new Set(inventory(options, metadata).map((asset) => asset.id));
+  const assets = new Map(inventory(options, metadata).map((asset) => [asset.id, asset]));
   for (const id of ids) {
-    if (!activeIds.has(id) && !(request.action === 'remove' && metadata[id]?.removed)) {
+    if (!assets.has(id) && !(request.action === 'remove' && metadata[id]?.removed)) {
       throw new NotFoundError('ASSET_NOT_FOUND', '部分资产已不存在，请刷新资产库后重试');
     }
   }
-  for (const id of ids) {
-    metadata[id] = request.action === 'remove' ? { removed: true } : mergeMetadata(metadata[id], request.patch);
+  if (request.action === 'remove') {
+    for (const id of ids) metadata[id] = { removed: true };
+  } else {
+    const { appendTags, ...patch } = request.patch;
+    for (const id of ids) {
+      const tags = appendTags && [...new Set([...(metadata[id]?.tags ?? []), ...appendTags])];
+      if (tags && tags.length > 20) {
+        throw new ValidationError(
+          'ASSET_TAG_LIMIT',
+          `「${assets.get(id)?.name}」追加后会超过 20 个标签，批量编辑未保存`,
+        );
+      }
+      metadata[id] = mergeMetadata(metadata[id], tags ? { ...patch, tags } : patch);
+    }
   }
   writeJsonFile(metadataFile(options), metadata);
   return { count: ids.length };
