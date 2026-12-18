@@ -5,10 +5,12 @@ import {
   categorizeLegacyModel,
   migrateProjectModels,
   normalizeProjectModels,
+  type ProjectModel,
 } from '../../engine/helpers/projectModels.ts';
 import { configureOutboundProxy, proxyAwareFetch } from '../../platform/http/proxy-aware-fetch.ts';
 import { getProviderAdapter } from '../../platform/providers/index.ts';
 import { parseProviderErrorResponse, toProviderError } from '../../platform/providers/provider-http.ts';
+import type { RequestScope } from '../../platform/runtime/request-scope.ts';
 import { assertSafeProviderBaseUrl } from '../../platform/security/network-guards.ts';
 import {
   clearStoredStorageRootOverride,
@@ -22,12 +24,135 @@ import {
   writeJsonFile,
   writeStoredStorageRootOverride,
 } from '../../platform/storage/index.ts';
-import type { DynamicValue, PlainObject } from '../types.ts';
-import { normalizeModelOverrides, sanitizeProviderConfig } from './settings.shared.ts';
+import type { PlainObject } from '../types.ts';
+import { normalizeModelOverrides, type ProviderConfigShape, sanitizeProviderConfig } from './settings.shared.ts';
 
 const SETTINGS_VERSION = 1;
 
-const DEFAULT_SETTINGS: DynamicValue = {
+export type ThemeMode = 'dark' | 'light' | 'system';
+export type StreamingMode = 'stream' | 'non-stream';
+export type OutboundProxyMode = 'system' | 'direct' | 'custom';
+export type CustomRoleTool = 'generate_image' | 'generate_video' | 'video_generate';
+export type ModelCategory = 'chat' | 'image' | 'video' | 'audio';
+
+export type OutboundProxyConfig = {
+  mode: OutboundProxyMode;
+  httpProxy: string;
+  httpsProxy: string;
+  noProxy: string;
+};
+
+export type CustomRole = {
+  id: string;
+  name: string;
+  icon: string;
+  systemPrompt: string;
+  tools: CustomRoleTool[];
+  isCustom: true;
+};
+
+export type ApiConfigModel = {
+  id: string;
+  cat: ModelCategory;
+};
+
+export type SettingsConfigEntry = {
+  id: string;
+  name: string;
+  label?: string;
+  base: string;
+  apiKey: string;
+  enabled?: boolean;
+  models: ApiConfigModel[];
+  providerConfig: ProviderConfigShape;
+  projectModels: ProjectModel[];
+};
+
+export type PublicSettingsConfigEntry = Omit<SettingsConfigEntry, 'apiKey'> & {
+  apiKey: string;
+  apiKeySet: boolean;
+};
+
+export type WorkflowConcurrencyConfig = {
+  enabled: boolean;
+  maxConcurrency: number;
+};
+
+export type StudioSettings = {
+  version: number;
+  migrations: {
+    legacyImported: boolean;
+  };
+  ui: {
+    theme: ThemeMode;
+    customRoles: CustomRole[];
+    imageStreamingMode: StreamingMode;
+    videoStreamingMode: StreamingMode;
+  };
+  runtime: {
+    activeConfigId: string;
+    outboundProxy: OutboundProxyConfig;
+    configs: SettingsConfigEntry[];
+  };
+  workflow: {
+    snapToGrid: boolean;
+    concurrency: WorkflowConcurrencyConfig;
+  };
+};
+
+export type ClassifiedModels = {
+  all: string[];
+  chat: string[];
+  image: string[];
+  video: string[];
+  audio: string[];
+};
+
+export type AvailableProjectModelOption = {
+  label: string;
+  value: string;
+  modelId: string;
+  configId: string;
+  configName: string;
+};
+
+export type AvailableProjectModelsByCategory = {
+  all: AvailableProjectModelOption[];
+  chat: AvailableProjectModelOption[];
+  image: AvailableProjectModelOption[];
+  video: AvailableProjectModelOption[];
+  audio: AvailableProjectModelOption[];
+};
+
+export type RuntimeApiConfig = {
+  apiKey: string;
+  outboundProxy: OutboundProxyConfig;
+  workflowExecution: WorkflowConcurrencyConfig;
+  baseUrl: string;
+  projectModels: ProjectModel[];
+  providerConfig: ProviderConfigShape;
+  configId: string;
+  configs: SettingsConfigEntry[];
+};
+
+export type FetchModelsInput = {
+  apiKey?: string;
+  baseUrl?: string;
+  providerConfig?: Partial<ProviderConfigShape>;
+};
+
+type RuntimeSectionPatch = {
+  activeConfigId?: string;
+  outboundProxy?: OutboundProxyConfig;
+  configs?: SettingsConfigEntry[];
+};
+
+const ALLOWED_THEMES: readonly ThemeMode[] = ['dark', 'light', 'system'];
+const ALLOWED_PROXY_MODES: readonly OutboundProxyMode[] = ['system', 'direct', 'custom'];
+const ALLOWED_ROLE_TOOLS: readonly CustomRoleTool[] = ['generate_image', 'generate_video', 'video_generate'];
+const ALLOWED_MODEL_CATEGORIES: readonly ModelCategory[] = ['chat', 'image', 'video', 'audio'];
+
+const DEFAULT_SETTINGS: StudioSettings = {
   version: SETTINGS_VERSION,
   migrations: {
     legacyImported: false,
@@ -57,7 +182,7 @@ const DEFAULT_SETTINGS: DynamicValue = {
   },
 };
 
-const DEFAULT_PROVIDER_CONFIG: DynamicValue = {
+const DEFAULT_PROVIDER_CONFIG: ProviderConfigShape = sanitizeProviderConfig({
   authType: 'bearer',
   chatEndpoint: '/v1/chat/completions',
   modelsEndpoint: '/v1/models',
@@ -66,43 +191,51 @@ const DEFAULT_PROVIDER_CONFIG: DynamicValue = {
   imageTimeoutMs: DEFAULT_IMAGE_TIMEOUT_MS,
   videoEndpoint: '/v1/video/generations',
   modelOverrides: {},
-};
+});
 
-function assertPlainObject(value: DynamicValue, message: string): asserts value is PlainObject {
+function assertPlainObject(value: unknown, message: string): asserts value is PlainObject {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new ValidationError('VALIDATION_ERROR', message);
   }
 }
 
-function isPlainObject(value: DynamicValue): value is PlainObject {
+function isPlainObject(value: unknown): value is PlainObject {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
-function cleanOptionalString(value: DynamicValue, maxLength = 5000) {
+function cleanOptionalString(value: unknown, maxLength = 5000): string {
   if (value === undefined || value === null) return '';
   return String(value).trim().slice(0, maxLength);
 }
 
-function cleanSecretOverride(value: DynamicValue, maxLength = 5000) {
+function cleanSecretOverride(value: unknown, maxLength = 5000): string {
   const normalized = cleanOptionalString(value, maxLength);
   return normalized === 'use-stored' ? '' : normalized;
 }
 
-function validateEnum<T extends string>(value: DynamicValue, allowed: T[], fallback: T) {
-  return allowed.includes(value) ? value : fallback;
+function validateEnum<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
+  return typeof value === 'string' && (allowed as readonly string[]).includes(value) ? (value as T) : fallback;
 }
 
-function validateBoolean(value: DynamicValue, fallback = false) {
+function validateBoolean(value: unknown, fallback = false): boolean {
   return typeof value === 'boolean' ? value : fallback;
 }
 
-function validatePositiveInteger(value: DynamicValue, fallback: number, { min = 1, max = 999 } = {}) {
+function validatePositiveInteger(value: unknown, fallback: number, { min = 1, max = 999 } = {}): number {
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return fallback;
   return Math.min(max, Math.max(min, Math.round(parsed)));
 }
 
-function createDefaultRuntimeConfig() {
+function isCustomRoleTool(value: unknown): value is CustomRoleTool {
+  return typeof value === 'string' && (ALLOWED_ROLE_TOOLS as readonly string[]).includes(value);
+}
+
+function isModelCategory(value: unknown): value is ModelCategory {
+  return typeof value === 'string' && (ALLOWED_MODEL_CATEGORIES as readonly string[]).includes(value);
+}
+
+function createDefaultRuntimeConfig(): SettingsConfigEntry {
   return {
     id: 'default',
     name: 'Default',
@@ -114,20 +247,22 @@ function createDefaultRuntimeConfig() {
   };
 }
 
-function cloneDefaultSettings() {
+function cloneDefaultSettings(): StudioSettings {
   return structuredClone(DEFAULT_SETTINGS);
 }
 
-function readLegacyBackendSettings() {
-  return readJsonFile(LEGACY_PATHS.backendSettingsFile, null);
+function readLegacyBackendSettings(): PlainObject | null {
+  const value = readJsonFile<unknown>(LEGACY_PATHS.backendSettingsFile, null);
+  return isPlainObject(value) ? value : null;
 }
 
-function readLegacyAssistantSettings() {
-  return readJsonFile(LEGACY_PATHS.backendAssistantSettingsFile, null);
+function readLegacyAssistantSettings(): PlainObject | null {
+  const value = readJsonFile<unknown>(LEGACY_PATHS.backendAssistantSettingsFile, null);
+  return isPlainObject(value) ? value : null;
 }
 
-function readLegacyAppConfigSettings() {
-  const appConfig = readJsonFile<DynamicValue>(path.join(STORAGE_PATHS.configDir, 'app-config.json'), null);
+function readLegacyAppConfigSettings(): RuntimeSectionPatch {
+  const appConfig = readJsonFile<unknown>(path.join(STORAGE_PATHS.configDir, 'app-config.json'), null);
   if (!isPlainObject(appConfig)) return {};
 
   const network = isPlainObject(appConfig.network) ? appConfig.network : {};
@@ -136,45 +271,50 @@ function readLegacyAppConfigSettings() {
   };
 }
 
-function getActiveLegacyConfig(settings: DynamicValue) {
-  if (!settings || !Array.isArray(settings.ai_configs)) return null;
+function getActiveLegacyConfig(settings: unknown): PlainObject | null {
+  if (!isPlainObject(settings) || !Array.isArray(settings.ai_configs)) return null;
   const activeId = cleanOptionalString(settings.ai_active_config, 120);
-  return settings.ai_configs.find((config: DynamicValue) => config?.id === activeId) || settings.ai_configs[0] || null;
+  const found =
+    settings.ai_configs.find((config) => isPlainObject(config) && config.id === activeId) || settings.ai_configs[0];
+  return isPlainObject(found) ? found : null;
 }
 
-function normalizeStreamingMode(value: DynamicValue, fallback: string) {
+function normalizeStreamingMode(value: unknown, fallback: StreamingMode): StreamingMode {
   if (value === 'real' || value === 'stream') return 'stream';
   if (value === 'non-stream') return 'non-stream';
   return fallback;
 }
 
-function sanitizeRole(value: DynamicValue) {
+function sanitizeRole(value: unknown): CustomRole | null {
   if (!isPlainObject(value)) return null;
   const id = cleanOptionalString(value.id, 120);
   const name = cleanOptionalString(value.name, 80);
   const icon = cleanOptionalString(value.icon, 40);
   const systemPrompt = cleanOptionalString(value.systemPrompt, 20000);
-  const tools = Array.isArray(value.tools)
-    ? value.tools.filter((tool) => ['generate_image', 'generate_video', 'video_generate'].includes(tool))
-    : [];
+  const tools = Array.isArray(value.tools) ? value.tools.filter(isCustomRoleTool) : [];
   if (!id || !name || !systemPrompt) return null;
   return { id, name, icon, systemPrompt, tools, isCustom: true };
 }
 
-function sanitizeRoleList(value: DynamicValue) {
+function sanitizeRoleList(value: unknown): CustomRole[] {
   if (!Array.isArray(value)) return [];
-  return value.map(sanitizeRole).filter(Boolean);
+  return value.map(sanitizeRole).filter((role): role is CustomRole => role !== null);
 }
 
-function sanitizeApiConfig(value: DynamicValue) {
+function sanitizeApiConfig(value: unknown): SettingsConfigEntry | null {
   if (!isPlainObject(value)) return null;
   const id = cleanOptionalString(value.id, 120);
   if (!id) return null;
 
+  const rawProviderConfig = isPlainObject(value.providerConfig) ? value.providerConfig : undefined;
   const providerConfig = sanitizeProviderConfig({
     ...DEFAULT_PROVIDER_CONFIG,
-    ...(isPlainObject(value.providerConfig) ? value.providerConfig : {}),
+    ...(rawProviderConfig || {}),
   });
+  const rawModelOverrides =
+    rawProviderConfig && isPlainObject(rawProviderConfig.modelOverrides)
+      ? (rawProviderConfig.modelOverrides as Record<string, { type?: unknown; endpoint?: unknown }>)
+      : undefined;
 
   return {
     id,
@@ -184,20 +324,25 @@ function sanitizeApiConfig(value: DynamicValue) {
     enabled: value.enabled !== false,
     models: Array.isArray(value.models)
       ? value.models
-          .map((item) => {
+          .map((item): ApiConfigModel | null => {
             if (!isPlainObject(item)) return null;
             const modelId = cleanOptionalString(item.id, 200);
-            const cat = ['chat', 'image', 'video', 'audio'].includes(item.cat) ? item.cat : 'chat';
+            const cat: ModelCategory = isModelCategory(item.cat) ? item.cat : 'chat';
             return modelId ? { id: modelId, cat } : null;
           })
-          .filter(Boolean)
+          .filter((model): model is ApiConfigModel => model !== null)
       : [],
     providerConfig,
-    projectModels: normalizeProjectModels(migrateProjectModels(value)),
+    projectModels: normalizeProjectModels(
+      migrateProjectModels({
+        projectModels: value.projectModels,
+        providerConfig: rawModelOverrides ? { modelOverrides: rawModelOverrides } : undefined,
+      }),
+    ),
   };
 }
 
-function sanitizeApiConfigForPublic(value: DynamicValue) {
+function sanitizeApiConfigForPublic(value: unknown): PublicSettingsConfigEntry | null {
   const config = sanitizeApiConfig(value);
   if (!config) return null;
   return {
@@ -207,9 +352,9 @@ function sanitizeApiConfigForPublic(value: DynamicValue) {
   };
 }
 
-function sanitizeApiConfigList(value: DynamicValue) {
+function sanitizeApiConfigList(value: unknown): SettingsConfigEntry[] {
   if (!Array.isArray(value)) return [];
-  const deduped = new Map<string, DynamicValue>();
+  const deduped = new Map<string, SettingsConfigEntry>();
   for (const item of value) {
     const normalized = sanitizeApiConfig(item);
     if (!normalized) continue;
@@ -218,12 +363,12 @@ function sanitizeApiConfigList(value: DynamicValue) {
   return Array.from(deduped.values());
 }
 
-function sanitizeOutboundProxy(value: DynamicValue) {
+function sanitizeOutboundProxy(value: unknown): OutboundProxyConfig {
   if (!isPlainObject(value)) {
     return { ...DEFAULT_SETTINGS.runtime.outboundProxy };
   }
 
-  const mode = ['system', 'direct', 'custom'].includes(value.mode) ? value.mode : 'system';
+  const mode = validateEnum(value.mode, ALLOWED_PROXY_MODES, 'system');
   return {
     mode,
     httpProxy: cleanOptionalString(value.httpProxy, 2000),
@@ -232,7 +377,7 @@ function sanitizeOutboundProxy(value: DynamicValue) {
   };
 }
 
-function sanitizeWorkflowConcurrency(value: DynamicValue) {
+function sanitizeWorkflowConcurrency(value: unknown): WorkflowConcurrencyConfig {
   const defaults = DEFAULT_SETTINGS.workflow.concurrency;
   if (!isPlainObject(value)) return { ...defaults };
   return {
@@ -241,7 +386,7 @@ function sanitizeWorkflowConcurrency(value: DynamicValue) {
   };
 }
 
-function buildRuntimeSectionFromLegacyAssistant(settings: DynamicValue) {
+function buildRuntimeSectionFromLegacyAssistant(settings: PlainObject | null): RuntimeSectionPatch {
   if (!settings) return {};
   const activeConfig = getActiveLegacyConfig(settings);
   const configs = sanitizeApiConfigList(settings.ai_configs);
@@ -257,10 +402,10 @@ function buildRuntimeSectionFromLegacyAssistant(settings: DynamicValue) {
   };
 }
 
-function buildUiSectionFromLegacyAssistant(settings: DynamicValue) {
+function buildUiSectionFromLegacyAssistant(settings: PlainObject | null): Partial<StudioSettings['ui']> {
   if (!settings) return {};
   return {
-    theme: validateEnum(settings.ai_theme, ['dark', 'light', 'system'], DEFAULT_SETTINGS.ui.theme),
+    theme: validateEnum(settings.ai_theme, ALLOWED_THEMES, DEFAULT_SETTINGS.ui.theme),
     customRoles: sanitizeRoleList(settings.ai_custom_roles),
     imageStreamingMode: normalizeStreamingMode(
       settings.ai_image_streaming_mode,
@@ -273,8 +418,8 @@ function buildUiSectionFromLegacyAssistant(settings: DynamicValue) {
   };
 }
 
-function buildRuntimeSectionFromLegacyBackend(settings: DynamicValue) {
-  if (!settings || !isPlainObject(settings)) return {};
+function buildRuntimeSectionFromLegacyBackend(settings: PlainObject | null): RuntimeSectionPatch {
+  if (!settings) return {};
   const defaultConfigId = cleanOptionalString(settings.activeConfigId || 'default', 120) || 'default';
   const config = sanitizeApiConfig({
     id: defaultConfigId,
@@ -291,13 +436,13 @@ function buildRuntimeSectionFromLegacyBackend(settings: DynamicValue) {
   };
 }
 
-function mergeRuntimeSections(...sections: DynamicValue[]) {
-  const merged = {
+function mergeRuntimeSections(...sections: Array<RuntimeSectionPatch | null | undefined>): StudioSettings['runtime'] {
+  const merged: StudioSettings['runtime'] = {
     activeConfigId: '',
     outboundProxy: { ...DEFAULT_SETTINGS.runtime.outboundProxy },
-    configs: [] as DynamicValue[],
+    configs: [],
   };
-  const byId = new Map<string, DynamicValue>();
+  const byId = new Map<string, SettingsConfigEntry>();
 
   for (const section of sections) {
     if (!section) continue;
@@ -318,87 +463,100 @@ function mergeRuntimeSections(...sections: DynamicValue[]) {
   return merged;
 }
 
-function mergeSettingsPreservingSecrets(current: DynamicValue, patch: DynamicValue) {
-  const next = {
+function mergeSettingsPreservingSecrets(current: StudioSettings, patch: PlainObject): PlainObject {
+  const patchUi = isPlainObject(patch.ui) ? patch.ui : {};
+  const patchRuntime = isPlainObject(patch.runtime) ? patch.runtime : {};
+  const patchWorkflow = isPlainObject(patch.workflow) ? patch.workflow : {};
+  const patchMigrations = isPlainObject(patch.migrations) ? patch.migrations : {};
+
+  const nextRuntime: PlainObject = {
+    ...current.runtime,
+    ...patchRuntime,
+  };
+
+  const next: PlainObject = {
     ...current,
     ...patch,
     ui: {
       ...current.ui,
-      ...(isPlainObject(patch.ui) ? patch.ui : {}),
+      ...patchUi,
     },
-    runtime: {
-      ...current.runtime,
-      ...(isPlainObject(patch.runtime) ? patch.runtime : {}),
-    },
+    runtime: nextRuntime,
     workflow: {
       ...current.workflow,
-      ...(isPlainObject(patch.workflow) ? patch.workflow : {}),
+      ...patchWorkflow,
     },
     migrations: {
       ...current.migrations,
-      ...(isPlainObject(patch.migrations) ? patch.migrations : {}),
+      ...patchMigrations,
     },
   };
 
-  if (Array.isArray(patch.runtime?.configs)) {
-    const currentById = new Map<string, DynamicValue>(
-      (current.runtime?.configs || []).map((config: DynamicValue) => [config.id, config]),
+  if (Array.isArray(patchRuntime.configs)) {
+    const currentById = new Map<string, SettingsConfigEntry>(
+      (current.runtime.configs || []).map((config) => [config.id, config]),
     );
-    next.runtime.configs = patch.runtime.configs.map((config: DynamicValue) => {
-      const previous = currentById.get(config.id);
+    nextRuntime.configs = patchRuntime.configs.map((config) => {
+      if (!isPlainObject(config)) return config;
+      const id = cleanOptionalString(config.id, 120);
+      const previous = currentById.get(id);
       const apiKey = cleanOptionalString(config.apiKey, 4000) || previous?.apiKey || '';
       return { ...config, apiKey };
     });
   } else if (Array.isArray(patch.ai_configs)) {
-    const currentById = new Map<string, DynamicValue>(
-      (current.runtime?.configs || []).map((config: DynamicValue) => [config.id, config]),
+    const currentById = new Map<string, SettingsConfigEntry>(
+      (current.runtime.configs || []).map((config) => [config.id, config]),
     );
     const configs = sanitizeApiConfigList(patch.ai_configs);
-    next.runtime.configs = configs.map((config: DynamicValue) => {
+    nextRuntime.configs = configs.map((config) => {
       const previous = currentById.get(config.id);
       const apiKey = cleanOptionalString(config.apiKey, 4000) || previous?.apiKey || '';
       return { ...config, apiKey };
     });
   }
   // 清理顶层 ai_configs 避免残留
-  const { ai_configs: legacyAiConfigs, ...withoutLegacyConfigs } = next as DynamicValue;
+  const { ai_configs: legacyAiConfigs, ...withoutLegacyConfigs } = next;
   void legacyAiConfigs;
   return withoutLegacyConfigs;
 }
 
-function sanitizeSettingsShape(input: DynamicValue) {
+function sanitizeSettingsShape(input: unknown): StudioSettings {
   const value = isPlainObject(input) ? input : {};
+  const valueMigrations = isPlainObject(value.migrations) ? value.migrations : {};
+  const valueUi = isPlainObject(value.ui) ? value.ui : {};
+  const valueRuntime = isPlainObject(value.runtime) ? value.runtime : {};
+  const valueWorkflow = isPlainObject(value.workflow) ? value.workflow : {};
   const settings = cloneDefaultSettings();
 
   settings.version = SETTINGS_VERSION;
   settings.migrations = {
-    legacyImported: Boolean(value.migrations?.legacyImported),
+    legacyImported: Boolean(valueMigrations.legacyImported),
   };
   settings.ui = {
-    theme: validateEnum(value.ui?.theme, ['dark', 'light', 'system'], DEFAULT_SETTINGS.ui.theme),
-    customRoles: sanitizeRoleList(value.ui?.customRoles),
-    imageStreamingMode: normalizeStreamingMode(value.ui?.imageStreamingMode, DEFAULT_SETTINGS.ui.imageStreamingMode),
-    videoStreamingMode: normalizeStreamingMode(value.ui?.videoStreamingMode, DEFAULT_SETTINGS.ui.videoStreamingMode),
+    theme: validateEnum(valueUi.theme, ALLOWED_THEMES, DEFAULT_SETTINGS.ui.theme),
+    customRoles: sanitizeRoleList(valueUi.customRoles),
+    imageStreamingMode: normalizeStreamingMode(valueUi.imageStreamingMode, DEFAULT_SETTINGS.ui.imageStreamingMode),
+    videoStreamingMode: normalizeStreamingMode(valueUi.videoStreamingMode, DEFAULT_SETTINGS.ui.videoStreamingMode),
   };
   settings.runtime = mergeRuntimeSections(
     {
-      activeConfigId: cleanOptionalString(value.runtime?.activeConfigId, 120),
-      outboundProxy: sanitizeOutboundProxy(value.runtime?.outboundProxy),
-      configs: sanitizeApiConfigList(value.runtime?.configs),
+      activeConfigId: cleanOptionalString(valueRuntime.activeConfigId, 120),
+      outboundProxy: sanitizeOutboundProxy(valueRuntime.outboundProxy),
+      configs: sanitizeApiConfigList(valueRuntime.configs),
     },
     {
       configs: sanitizeApiConfigList(value.ai_configs),
     },
   );
   settings.workflow = {
-    snapToGrid: validateBoolean(value.workflow?.snapToGrid, DEFAULT_SETTINGS.workflow.snapToGrid),
-    concurrency: sanitizeWorkflowConcurrency(value.workflow?.concurrency),
+    snapToGrid: validateBoolean(valueWorkflow.snapToGrid, DEFAULT_SETTINGS.workflow.snapToGrid),
+    concurrency: sanitizeWorkflowConcurrency(valueWorkflow.concurrency),
   };
 
   return settings;
 }
 
-function migrateLegacySettings() {
+function migrateLegacySettings(): StudioSettings {
   const legacyBackend = readLegacyBackendSettings();
   const legacyAssistant = readLegacyAssistantSettings();
   const legacyAppConfig = readLegacyAppConfigSettings();
@@ -419,9 +577,10 @@ function migrateLegacySettings() {
   });
 }
 
-function mergeLegacyAppConfigIntoSettings(settings: DynamicValue) {
+function mergeLegacyAppConfigIntoSettings(settings: unknown): unknown {
   const legacyAppConfig = readLegacyAppConfigSettings();
-  if (!isPlainObject(legacyAppConfig) || Object.keys(legacyAppConfig).length === 0) return settings;
+  if (Object.keys(legacyAppConfig).length === 0) return settings;
+  if (!isPlainObject(settings)) return settings;
 
   const runtime = isPlainObject(settings.runtime) ? settings.runtime : {};
   const currentProxy = isPlainObject(runtime.outboundProxy) ? sanitizeOutboundProxy(runtime.outboundProxy) : null;
@@ -435,10 +594,10 @@ function mergeLegacyAppConfigIntoSettings(settings: DynamicValue) {
   };
 }
 
-function ensureSettings() {
+function ensureSettings(): void {
   ensureStorageDirectories();
   migrateLegacyStorageIfNeeded();
-  const existing = readJsonFile(STORAGE_PATHS.settingsFile, null);
+  const existing = readJsonFile<unknown>(STORAGE_PATHS.settingsFile, null);
   if (!existing) {
     writeJsonFile(STORAGE_PATHS.settingsFile, migrateLegacySettings());
     return;
@@ -451,13 +610,13 @@ function ensureSettings() {
   }
 }
 
-function getActiveRuntimeConfig(settings: DynamicValue = readSettingsInternal()) {
+function getActiveRuntimeConfig(settings: StudioSettings = readSettingsInternal()): SettingsConfigEntry | null {
   const configs = settings.runtime.configs || [];
   const activeId = settings.runtime.activeConfigId;
-  return configs.find((config: DynamicValue) => config.id === activeId) || configs[0] || null;
+  return configs.find((config) => config.id === activeId) || configs[0] || null;
 }
 
-function buildRuntimeApiConfigInternal(overrides: DynamicValue = {}, scope?: DynamicValue) {
+function buildRuntimeApiConfigInternal(overrides: PlainObject = {}, scope?: RequestScope): RuntimeApiConfig {
   const settings = readSettingsForScope(scope);
   const effectiveOutboundProxy = sanitizeOutboundProxy(settings.runtime?.outboundProxy);
   configureOutboundProxy(effectiveOutboundProxy);
@@ -465,18 +624,18 @@ function buildRuntimeApiConfigInternal(overrides: DynamicValue = {}, scope?: Dyn
   const storedConfigs = settings.runtime.configs || [];
   const configs =
     overrideConfigs.length > 0
-      ? overrideConfigs.map((config: DynamicValue) => {
-          const stored = storedConfigs.find((item: DynamicValue) => item.id === config.id);
+      ? overrideConfigs.map((config) => {
+          const stored = storedConfigs.find((item) => item.id === config.id);
           return {
             ...config,
             apiKey: cleanSecretOverride(config.apiKey, 4000) || stored?.apiKey || '',
           };
         })
       : storedConfigs;
-  const enabledConfigs = configs.filter((config: DynamicValue) => config.enabled !== false);
+  const enabledConfigs = configs.filter((config) => config.enabled !== false);
   const requestedConfigId = cleanOptionalString(overrides.configId, 120);
   const active =
-    (requestedConfigId ? configs.find((config: DynamicValue) => config.id === requestedConfigId) : null) ||
+    (requestedConfigId ? configs.find((config) => config.id === requestedConfigId) : null) ||
     getActiveRuntimeConfig({ ...settings, runtime: { ...settings.runtime, configs } });
   const providerConfig = sanitizeProviderConfig({
     ...DEFAULT_PROVIDER_CONFIG,
@@ -497,22 +656,24 @@ function buildRuntimeApiConfigInternal(overrides: DynamicValue = {}, scope?: Dyn
   };
 }
 
-function getProviderModelId(model: DynamicValue) {
+function getProviderModelId(model: unknown): string {
   if (typeof model === 'string') return model;
-  return cleanOptionalString(model?.id, 200);
+  if (!isPlainObject(model)) return '';
+  return cleanOptionalString(model.id, 200);
 }
 
-function isProviderModelAvailable(model: DynamicValue) {
+function isProviderModelAvailable(model: unknown): boolean {
   if (typeof model === 'string') return true;
-  const status = cleanOptionalString(model?.status, 80).toLowerCase();
+  if (!isPlainObject(model)) return false;
+  const status = cleanOptionalString(model.status, 80).toLowerCase();
   return !['shutdown', 'stopped', 'offline'].includes(status);
 }
 
-function inferProviderModelType(model: DynamicValue) {
+function inferProviderModelType(model: unknown): string {
   const modelId = getProviderModelId(model);
   if (!modelId) return '';
-  if (typeof model !== 'string') {
-    const domain = cleanOptionalString(model?.domain, 80).toLowerCase();
+  if (isPlainObject(model)) {
+    const domain = cleanOptionalString(model.domain, 80).toLowerCase();
     if (domain === 'imagegeneration') return 'image';
     if (domain === 'videogeneration') return 'video';
     if (domain === 'llm' || domain === 'vlm' || domain === 'router') return 'chat';
@@ -524,8 +685,8 @@ function inferProviderModelType(model: DynamicValue) {
   return categorizeLegacyModel(modelId);
 }
 
-function classifyModels(providerModels: DynamicValue, providerConfig: DynamicValue) {
-  const overrides = normalizeModelOverrides(providerConfig.modelOverrides);
+function classifyModels(providerModels: unknown, providerConfig?: Partial<ProviderConfigShape>): ClassifiedModels {
+  const overrides = normalizeModelOverrides(providerConfig?.modelOverrides);
   const discoveredModels = (Array.isArray(providerModels) ? providerModels : [])
     .filter(isProviderModelAvailable)
     .map((model) => ({
@@ -534,7 +695,7 @@ function classifyModels(providerModels: DynamicValue, providerConfig: DynamicVal
     }))
     .filter((model) => model.id && model.type);
   const all = [...new Set([...discoveredModels.map((model) => model.id), ...Object.keys(overrides)])];
-  const groups: Record<string, string[]> = { all, chat: [], image: [], video: [], audio: [] };
+  const groups: ClassifiedModels = { all, chat: [], image: [], video: [], audio: [] };
   const discoveredTypes = new Map(discoveredModels.map((model) => [model.id, model.type]));
 
   for (const modelId of all) {
@@ -548,32 +709,32 @@ function classifyModels(providerModels: DynamicValue, providerConfig: DynamicVal
   return groups;
 }
 
-function readSettingsInternal() {
+function readSettingsInternal(): StudioSettings {
   ensureSettings();
-  return sanitizeSettingsShape(readJsonFile(STORAGE_PATHS.settingsFile, cloneDefaultSettings()));
+  return sanitizeSettingsShape(readJsonFile<unknown>(STORAGE_PATHS.settingsFile, cloneDefaultSettings()));
 }
 
-function shouldUseScopedSettings(_scope?: DynamicValue): boolean {
+function shouldUseScopedSettings(_scope?: RequestScope): boolean {
   return false;
 }
 
-function getSettingsFileForScope(scope?: DynamicValue): string {
+function getSettingsFileForScope(scope?: RequestScope): string {
   void scope;
   return STORAGE_PATHS.settingsFile;
 }
 
-function ensureSettingsForScope(scope?: DynamicValue) {
+function ensureSettingsForScope(scope?: RequestScope): void {
   void scope;
   ensureSettings();
 }
 
-function readSettingsForScope(scope?: DynamicValue) {
+function readSettingsForScope(scope?: RequestScope): StudioSettings {
   if (!shouldUseScopedSettings(scope)) return readSettingsInternal();
   ensureSettingsForScope(scope);
-  return sanitizeSettingsShape(readJsonFile(getSettingsFileForScope(scope), cloneDefaultSettings()));
+  return sanitizeSettingsShape(readJsonFile<unknown>(getSettingsFileForScope(scope), cloneDefaultSettings()));
 }
 
-function writeSettingsForScope(settings: DynamicValue, scope?: DynamicValue) {
+function writeSettingsForScope(settings: StudioSettings, scope?: RequestScope): void {
   writeJsonFile(getSettingsFileForScope(scope), settings);
 }
 
@@ -582,7 +743,7 @@ export class SettingsRepository {
     return getEffectiveStorageRootInfo();
   }
 
-  updateStorageSettings(patch: DynamicValue) {
+  updateStorageSettings(patch: unknown) {
     assertPlainObject(patch, '外部路径设置更新体必须为对象');
     const customRoot = cleanOptionalString(patch.customRoot);
     if (!customRoot) {
@@ -597,11 +758,11 @@ export class SettingsRepository {
     return this.readStorageSettings();
   }
 
-  readSettings(scope?: DynamicValue) {
+  readSettings(scope?: RequestScope): StudioSettings {
     return readSettingsForScope(scope);
   }
 
-  updateSettings(patch: DynamicValue, scope?: DynamicValue) {
+  updateSettings(patch: unknown, scope?: RequestScope): StudioSettings {
     assertPlainObject(patch, '设置更新体必须为对象');
     const current = this.readSettings(scope);
     const next = mergeSettingsPreservingSecrets(current, patch);
@@ -610,7 +771,7 @@ export class SettingsRepository {
     return sanitized;
   }
 
-  updateActiveRuntimeConfig(patch: DynamicValue, scope?: DynamicValue) {
+  updateActiveRuntimeConfig(patch: unknown, scope?: RequestScope): StudioSettings {
     assertPlainObject(patch, '运行时设置更新体必须为对象');
     const settings = this.readSettings(scope);
     const active = getActiveRuntimeConfig(settings);
@@ -633,9 +794,7 @@ export class SettingsRepository {
       providerConfig,
     };
 
-    const configs = settings.runtime.configs.map((config: DynamicValue) =>
-      config.id === active.id ? updatedConfig : config,
-    );
+    const configs = settings.runtime.configs.map((config) => (config.id === active.id ? updatedConfig : config));
     const next = sanitizeSettingsShape({
       ...settings,
       runtime: {
@@ -647,7 +806,7 @@ export class SettingsRepository {
     return next;
   }
 
-  resetSettings(scope?: DynamicValue) {
+  resetSettings(scope?: RequestScope): StudioSettings {
     const defaults = cloneDefaultSettings();
     defaults.runtime.configs = [createDefaultRuntimeConfig()];
     defaults.runtime.activeConfigId = 'default';
@@ -655,23 +814,26 @@ export class SettingsRepository {
     return defaults;
   }
 
-  buildRuntimeApiConfig(overrides: DynamicValue = {}, scope?: DynamicValue) {
+  buildRuntimeApiConfig(overrides: PlainObject = {}, scope?: RequestScope): RuntimeApiConfig {
     return buildRuntimeApiConfigInternal(overrides, scope);
   }
 
-  buildSettingsResponse(settings?: DynamicValue) {
+  buildSettingsResponse(settings?: StudioSettings) {
     const currentSettings = settings || this.readSettings();
     const active = getActiveRuntimeConfig(currentSettings);
     const projectModels = normalizeProjectModels(active?.projectModels || []);
     const { outboundProxy: _legacyOutboundProxy, ...publicRuntime } = currentSettings.runtime;
 
     // 从所有 enabled 配置中收集模型，附上 configId 和 configName
-    const configModels: Record<
-      string,
-      Array<{ label: string; value: string; modelId: string; configId: string; configName: string }>
-    > = { all: [], chat: [], image: [], video: [], audio: [] };
+    const configModels: AvailableProjectModelsByCategory = {
+      all: [],
+      chat: [],
+      image: [],
+      video: [],
+      audio: [],
+    };
     const seenPairs = new Set<string>();
-    const allConfigs: DynamicValue[] = currentSettings.runtime.configs || [];
+    const allConfigs: SettingsConfigEntry[] = currentSettings.runtime.configs || [];
     for (const config of allConfigs) {
       if (config.enabled === false) continue;
       const configId = String(config.id || '');
@@ -682,7 +844,7 @@ export class SettingsRepository {
         const pairKey = `${configId}::${model.modelId}`;
         if (seenPairs.has(pairKey)) continue;
         seenPairs.add(pairKey);
-        const opt = {
+        const opt: AvailableProjectModelOption = {
           label: model.modelId,
           value: `${configId}::${model.modelId}`,
           modelId: model.modelId,
@@ -702,7 +864,7 @@ export class SettingsRepository {
       ui: currentSettings.ui,
       runtime: {
         ...publicRuntime,
-        configs: currentSettings.runtime.configs.map((config: DynamicValue) => ({
+        configs: currentSettings.runtime.configs.map((config) => ({
           ...config,
           apiKey: undefined,
           apiKeySet: Boolean(config.apiKey),
@@ -724,7 +886,7 @@ export class SettingsRepository {
     };
   }
 
-  buildStudioSettingsResponse(settings?: DynamicValue) {
+  buildStudioSettingsResponse(settings?: StudioSettings) {
     const currentSettings = settings || this.readSettings();
     return {
       version: currentSettings.version,
@@ -733,34 +895,38 @@ export class SettingsRepository {
       runtime: {
         ...currentSettings.runtime,
         configs: currentSettings.runtime.configs
-          .map((config: DynamicValue) => sanitizeApiConfigForPublic(config))
-          .filter(Boolean),
+          .map((config) => sanitizeApiConfigForPublic(config))
+          .filter((config): config is PublicSettingsConfigEntry => config !== null),
       },
       workflow: currentSettings.workflow,
     };
   }
 
-  async fetchModelsFromProvider({ apiKey, baseUrl, providerConfig }: DynamicValue) {
+  async fetchModelsFromProvider({ apiKey, baseUrl, providerConfig }: FetchModelsInput): Promise<ClassifiedModels> {
     if (!apiKey) {
       throw new ValidationError('SETTINGS_API_KEY_REQUIRED', '请先在 Studio 设置页配置 API Key');
     }
 
     await assertSafeProviderBaseUrl(baseUrl || 'https://api.openai.com/v1', 'Base URL');
 
+    const sanitizedProviderConfig = sanitizeProviderConfig(providerConfig || DEFAULT_PROVIDER_CONFIG);
     const adapter = getProviderAdapter();
     const request = adapter.buildRawRequest({
       apiKey,
-      providerConfig,
+      providerConfig: sanitizedProviderConfig,
       baseUrl: baseUrl || 'https://api.openai.com/v1',
-      endpoint: providerConfig.modelsEndpoint || '/models',
-      headers: { 'Content-Type': undefined as DynamicValue },
+      endpoint: providerConfig?.modelsEndpoint || '/models',
       signal: AbortSignal.timeout(15000),
-    } as DynamicValue);
-    (request.options.headers as DynamicValue)['Content-Type'] = undefined;
+    });
+    const { 'Content-Type': _ignoredContentType, ...headersWithoutContentType } = request.options.headers;
+    const requestOptions: RequestInit = {
+      ...request.options,
+      headers: headersWithoutContentType,
+    };
 
     let response: Response;
     try {
-      response = await proxyAwareFetch(request.url, request.options);
+      response = await proxyAwareFetch(request.url, requestOptions);
     } catch (error) {
       throw toProviderError(error, 'PROVIDER_FETCH_FAILED', request.url);
     }
@@ -769,12 +935,11 @@ export class SettingsRepository {
       throw new ProviderError('PROVIDER_FETCH_FAILED', await parseProviderErrorResponse(response, '获取模型失败'));
     }
 
-    const data = await response.json();
-    const allModels = (data.data || [])
-      .filter((model: DynamicValue) => getProviderModelId(model))
-      .sort((left: DynamicValue, right: DynamicValue) =>
-        String(getProviderModelId(left)).localeCompare(String(getProviderModelId(right))),
-      );
+    const data: unknown = await response.json();
+    const rawModels = isPlainObject(data) && Array.isArray(data.data) ? data.data : [];
+    const allModels = rawModels
+      .filter((model) => Boolean(getProviderModelId(model)))
+      .sort((left, right) => String(getProviderModelId(left)).localeCompare(String(getProviderModelId(right))));
 
     return classifyModels(allModels, providerConfig);
   }

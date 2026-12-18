@@ -1,0 +1,229 @@
+.workflow-import-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--ui-space-6);
+  background: var(--modal-backdrop);
+}
+
+.workflow-import-modal__dialog {
+  width: min(720px, 100%);
+  max-height: min(84vh, 920px);
+  overflow: auto;
+  padding: var(--ui-space-5);
+}
+
+.workflow-import-modal__header {
+  margin-bottom: var(--ui-space-4);
+}
+
+.workflow-import-modal__status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  border-radius: var(--ui-radius-pill);
+  corner-shape: round;
+  --lg-corner-shape: round;
+  padding: var(--ui-space-2) var(--ui-space-3);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.workflow-import-modal__status--success {
+  background: color-mix(in srgb, var(--color-success) 12%, transparent);
+  color: var(--color-success);
+}
+
+.workflow-import-modal__status--warning {
+  background: rgba(255, 149, 0, 0.12);
+  color: #ff9500;
+}
+
+.workflow-import-modal__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-4);
+}
+
+.workflow-import-modal__section {
+  border-radius: var(--ui-radius-surface);
+  corner-shape: var(--ui-corner-shape);
+  padding: var(--ui-space-4);
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border);
+}
+
+.workflow-import-modal__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+}
+
+.workflow-import-modal__item {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--color-text-secondary);
+  word-break: break-word;
+}
+
+.workflow-import-modal__footer {
+  margin-top: var(--ui-space-3);
+}
+
+.workflow-confirm-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 1400;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--ui-space-5);
+  background: var(--modal-backdrop);
+}
+
+.workflow-confirm-modal__dialog {
+  width: min(420px, calc(100vw - 44px));
+  overflow: hidden;
+  color: var(--color-text-primary);
+}
+
+.workflow-confirm-modal__dialog--danger {
+  border-color: color-mix(in srgb, var(--color-danger) 44%, var(--color-border));
+}
+
+.workflow-confirm-modal__header {
+  padding: var(--ui-space-4) var(--ui-space-4) var(--ui-space-2);
+}
+
+.workflow-confirm-modal__dialog--danger .ui-dialog-eyebrow {
+  color: var(--ui-panel-danger);
+}
+
+.workflow-confirm-modal__body {
+  padding: 0 var(--ui-space-5) var(--ui-space-5);
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  line-height: 1.7;
+  white-space: pre-line;
+}
+
+.workflow-confirm-modal__footer {
+  padding: var(--ui-space-2) var(--ui-space-4) var(--ui-space-4);
+}
+
+.workflow-confirm-modal__footer button {
+  min-width: 96px;
+}
+
+.workflow-library-modal {
+  z-index: 1220;
+}
+
+.workflow-library-modal__panel {
+  display: flex;
+  flex-direction: column;
+  padding: var(--ui-space-3);
+  gap: var(--ui-space-3);
+  outline: none;
+}
+
+.workflow-library-modal__content {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  padding: var(--ui-space-3);
+  gap: var(--ui-space-4);
+}
+
+.workflow-library-modal__summary {
+  flex-shrink: 0;
+  color: var(--color-text-tertiary);
+  text-align: right;
+  font-size: 11px;
+}
+
+.workflow-library-modal__toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-3);
+  padding: var(--ui-space-3);
+  flex-shrink: 0;
+}
+
+.workflow-library-modal__search {
+  flex: 1 1 360px;
+}
+
+.workflow-library-modal__section-title {
+  margin-top: var(--ui-space-2);
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.workflow-library-modal__body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-3);
+  min-height: 0;
+  overflow: auto;
+  padding: var(--ui-space-1);
+  flex: 1;
+  align-content: flex-start;
+}
+
+.workflow-library-modal__card {
+  flex: 0 0 148px;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--ui-radius-surface);
+  corner-shape: var(--ui-corner-shape);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-secondary);
+  padding: var(--ui-space-3);
+  min-height: 212px;
+  cursor: pointer;
+}
+
+.workflow-library-modal__card--active {
+  border-color: color-mix(in srgb, var(--color-accent) 44%, var(--color-border));
+  background: color-mix(in srgb, var(--color-accent) 9%, var(--color-bg-secondary));
+}
+
+.workflow-library-modal__card-name {
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 14px;
+  font-weight: 750;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0;
+  line-height: 1.3;
+}
+
+.workflow-library-modal__card-name:hover {
+  color: var(--color-accent);
+}
+
+.workflow-library-modal__card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+}
+
+.workflow-library-modal__rename-input {
+  min-height: var(--ui-control-compact-size);
+  padding-block: var(--ui-space-1);
+  font-size: 13px;
+  font-weight: 650;
+}

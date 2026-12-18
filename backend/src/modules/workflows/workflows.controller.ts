@@ -1,6 +1,10 @@
 import { successEnvelope } from '../../app/http/envelope.ts';
-import type { NextFunctionLike, RequestLike, ResponseLike } from '../types.ts';
+import type { NextFunctionLike, PlainObject, RequestLike, ResponseLike } from '../types.ts';
 import { workflowsService } from './workflows.service.ts';
+
+function asPlainObject(value: unknown): PlainObject {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as PlainObject) : {};
+}
 
 export class WorkflowsController {
   list(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
@@ -13,7 +17,7 @@ export class WorkflowsController {
 
   get(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
     try {
-      res.json(successEnvelope(workflowsService.getById(req.params.id, { scope: req.scope })));
+      res.json(successEnvelope(workflowsService.getById(req.params?.id ?? '', { scope: req.scope })));
     } catch (error) {
       next(error);
     }
@@ -21,7 +25,7 @@ export class WorkflowsController {
 
   create(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
     try {
-      res.json(successEnvelope(workflowsService.create(req.body, { scope: req.scope })));
+      res.json(successEnvelope(workflowsService.create(asPlainObject(req.body), { scope: req.scope })));
     } catch (error) {
       next(error);
     }
@@ -29,7 +33,9 @@ export class WorkflowsController {
 
   update(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
     try {
-      res.json(successEnvelope(workflowsService.update(req.params.id, req.body, { scope: req.scope })));
+      res.json(
+        successEnvelope(workflowsService.update(req.params?.id ?? '', asPlainObject(req.body), { scope: req.scope })),
+      );
     } catch (error) {
       next(error);
     }
@@ -37,7 +43,7 @@ export class WorkflowsController {
 
   remove(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
     try {
-      workflowsService.delete(req.params.id, { scope: req.scope });
+      workflowsService.delete(req.params?.id ?? '', { scope: req.scope });
       res.json(successEnvelope(null));
     } catch (error) {
       next(error);
@@ -46,7 +52,7 @@ export class WorkflowsController {
 
   duplicate(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
     try {
-      res.json(successEnvelope(workflowsService.duplicate(req.params.id, { scope: req.scope })));
+      res.json(successEnvelope(workflowsService.duplicate(req.params?.id ?? '', { scope: req.scope })));
     } catch (error) {
       next(error);
     }
@@ -54,7 +60,7 @@ export class WorkflowsController {
 
   export(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
     try {
-      res.json(successEnvelope(workflowsService.export(req.params.id, { scope: req.scope })));
+      res.json(successEnvelope(workflowsService.export(req.params?.id ?? '', { scope: req.scope })));
     } catch (error) {
       next(error);
     }
@@ -62,10 +68,10 @@ export class WorkflowsController {
 
   import(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
     try {
-      const generateNewId = req.query.generateNewId === 'true';
+      const generateNewId = req.query?.generateNewId === 'true';
       const mode =
-        typeof req.query.mode === 'string' ? req.query.mode : generateNewId ? 'generate_new_id' : 'preserve_id';
-      const result = workflowsService.import(req.body, { generateNewId, mode, scope: req.scope });
+        typeof req.query?.mode === 'string' ? req.query.mode : generateNewId ? 'generate_new_id' : 'preserve_id';
+      const result = workflowsService.import(asPlainObject(req.body), { generateNewId, mode, scope: req.scope });
       res.json(
         successEnvelope({
           workflow: result.workflow,
@@ -79,7 +85,7 @@ export class WorkflowsController {
 
   importDraft(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
     try {
-      const result = workflowsService.importDraft(req.body, { scope: req.scope });
+      const result = workflowsService.importDraft(asPlainObject(req.body), { scope: req.scope });
       res.json(
         successEnvelope({
           workflow: result.workflow,

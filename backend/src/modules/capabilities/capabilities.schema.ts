@@ -1,39 +1,27 @@
-import { ValidationError } from '../../app/errors/index.ts';
-import type { DynamicValue, PlainObject } from '../types.ts';
-
-type BoundedNumberOptions = {
-  min?: number;
-  max?: number;
-  integer?: boolean;
-};
+import { z } from 'zod';
+import { zodValidator } from '../../app/middleware/zod-validator.ts';
 
 type MediaDataPrefix = `${string}/`;
 
-function ensureObject(payload: DynamicValue, message: string): PlainObject {
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-    throw new ValidationError('VALIDATION_ERROR', message);
-  }
-  return payload as PlainObject;
+const plainObjectSchema = z.record(z.string(), z.unknown(), { message: '请求体必须为对象' });
+
+const apiConfigSchema = z
+  .unknown()
+  .optional()
+  .transform(
+    (value): Record<string, unknown> =>
+      value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {},
+  );
+
+function optionalTrimmedString(maxLength = 5000) {
+  return z
+    .unknown()
+    .optional()
+    .transform((value) => (value === undefined || value === null ? '' : String(value).trim().slice(0, maxLength)));
 }
 
-function cleanOptionalString(value: DynamicValue, maxLength = 5000): string {
-  if (value === undefined || value === null) return '';
-  return String(value).trim().slice(0, maxLength);
-}
-
-function validateRequiredString(value: DynamicValue, fieldName: string, maxLength = 5000): string {
-  const normalized = cleanOptionalString(value, maxLength);
-  if (!normalized) {
-    throw new ValidationError('VALIDATION_ERROR', `${fieldName} 不能为空`);
-  }
-  return normalized;
-}
-
-function validateArray(value: DynamicValue, fieldName: string): DynamicValue[] {
-  if (!Array.isArray(value)) {
-    throw new ValidationError('VALIDATION_ERROR', `${fieldName} 必须为数组`);
-  }
-  return value;
+function requiredTrimmedString(fieldName: string, maxLength = 5000) {
+  return optionalTrimmedString(maxLength).refine((value) => value.length > 0, `${fieldName} 不能为空`);
 }
 
 function formatRange(min?: number, max?: number): string {
@@ -43,44 +31,53 @@ function formatRange(min?: number, max?: number): string {
   return '允许范围内';
 }
 
-function validateBoundedNumber(
-  value: DynamicValue,
+function boundedNumberSchema(
   fieldName: string,
-  { min, max, integer = false }: BoundedNumberOptions = {},
-): number | undefined {
-  if (value === undefined || value === null || value === '') return undefined;
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed)) {
-    throw new ValidationError('VALIDATION_ERROR', `${fieldName} 必须为数字`);
-  }
-  if (integer && !Number.isInteger(parsed)) {
-    throw new ValidationError('VALIDATION_ERROR', `${fieldName} 必须为整数`);
-  }
-  if ((min !== undefined && parsed < min) || (max !== undefined && parsed > max)) {
-    throw new ValidationError('VALIDATION_ERROR', `${fieldName} 必须在 ${formatRange(min, max)} 之间`);
-  }
-  return parsed;
+  { min, max, integer = false }: { min?: number; max?: number; integer?: boolean } = {},
+) {
+  return z
+    .unknown()
+    .optional()
+    .superRefine((value, ctx) => {
+      if (value === undefined || value === null || value === '') return;
+      const parsed = Number(value);
+      if (!Number.isFinite(parsed)) {
+        ctx.addIssue({ code: 'custom', message: `${fieldName} 必须为数字` });
+        return;
+      }
+      if (integer && !Number.isInteger(parsed)) {
+        ctx.addIssue({ code: 'custom', message: `${fieldName} 必须为整数` });
+        return;
+      }
+      if ((min !== undefined && parsed < min) || (max !== undefined && parsed > max)) {
+        ctx.addIssue({ code: 'custom', message: `${fieldName} 必须在 ${formatRange(min, max)} 之间` });
+      }
+    })
+    .transform((value): number | undefined => {
+      if (value === undefined || value === null || value === '') return undefined;
+      return Number(value);
+    });
 }
 
-function validateVideoDuration(value: DynamicValue): number | undefined {
-  if (value === undefined || value === null || value === '') return undefined;
-  const parsed = validateBoundedNumber(value, 'duration', { integer: true });
-  if (parsed === undefined) return undefined;
-  if (parsed === -1 || (parsed >= 4 && parsed <= 15)) return parsed;
-  throw new ValidationError('VALIDATION_ERROR', 'duration 必须为 -1 或 4 到 15 的整数');
-}
-
-function validateEnum<TValue extends string>(
-  value: DynamicValue,
+function optionalEnumSchema<TValue extends string>(
   fieldName: string,
   allowedValues: readonly TValue[],
-): TValue | undefined {
-  const normalized = cleanOptionalString(value, 80);
-  if (!normalized) return undefined;
-  if (!allowedValues.includes(normalized as TValue)) {
-    throw new ValidationError('VALIDATION_ERROR', `${fieldName} 不在允许范围内`);
-  }
-  return normalized as TValue;
+  lowercase = false,
+) {
+  return z
+    .unknown()
+    .optional()
+    .transform((value) => {
+      if (value === undefined || value === null) return '';
+      const trimmed = String(value).trim().slice(0, 80);
+      return lowercase ? trimmed.toLowerCase() : trimmed;
+    })
+    .superRefine((value, ctx) => {
+      if (value && !allowedValues.includes(value as TValue)) {
+        ctx.addIssue({ code: 'custom', message: `${fieldName} 不在允许范围内` });
+      }
+    })
+    .transform((value): TValue | undefined => (value ? (value as TValue) : undefined));
 }
 
 function getUrlLabel(allowedDataTypes: readonly MediaDataPrefix[]): string {
@@ -90,124 +87,176 @@ function getUrlLabel(allowedDataTypes: readonly MediaDataPrefix[]): string {
   return '链接格式';
 }
 
-function validateUrlOrEmpty(
-  value: DynamicValue,
-  fieldName: string,
-  allowedDataTypes: readonly MediaDataPrefix[] = [],
-): string {
-  if (value === undefined || value === null) return '';
-  const normalized = String(value).trim();
-  if (!normalized) return '';
-
+function isValidMediaUrl(
+  normalized: string,
+  allowedDataTypes: readonly MediaDataPrefix[],
+): { ok: boolean; tooLong?: boolean } {
   const isHttp = /^https?:\/\//i.test(normalized);
   const isApiPath = normalized.startsWith('/api/');
   const dataMatch = normalized.match(/^data:([^;]+);base64,[a-zA-Z0-9+/=\s]+$/);
   const isAllowedDataUrl = Boolean(
     dataMatch && allowedDataTypes.some((prefix) => dataMatch[1]?.toLowerCase().startsWith(prefix)),
   );
+  if (!isHttp && !isApiPath && !isAllowedDataUrl) return { ok: false };
+  if ((isHttp || isApiPath) && normalized.length > 2000) return { ok: false, tooLong: true };
+  return { ok: true };
+}
 
-  if (!isHttp && !isApiPath && !isAllowedDataUrl) {
-    throw new ValidationError('VALIDATION_ERROR', `${fieldName} 不是允许的${getUrlLabel(allowedDataTypes)}`);
+function urlOrEmptySchema(fieldName: string, allowedDataTypes: readonly MediaDataPrefix[] = []) {
+  return z
+    .unknown()
+    .optional()
+    .transform((value) => (value === undefined || value === null ? '' : String(value).trim()))
+    .superRefine((normalized, ctx) => {
+      if (!normalized) return;
+      const check = isValidMediaUrl(normalized, allowedDataTypes);
+      if (!check.ok) {
+        ctx.addIssue({
+          code: 'custom',
+          message: check.tooLong ? `${fieldName} 过长` : `${fieldName} 不是允许的${getUrlLabel(allowedDataTypes)}`,
+        });
+      }
+    });
+}
+
+function optionalUrlArraySchema(fieldName: string, allowedDataTypes: readonly MediaDataPrefix[]) {
+  return z
+    .unknown()
+    .optional()
+    .superRefine((value, ctx) => {
+      if (value === undefined) return;
+      if (!Array.isArray(value)) {
+        ctx.addIssue({ code: 'custom', message: `${fieldName} 必须为数组` });
+        return;
+      }
+      for (let index = 0; index < value.length; index += 1) {
+        const item = value[index];
+        const normalized = item === undefined || item === null ? '' : String(item).trim();
+        if (!normalized) continue;
+        const check = isValidMediaUrl(normalized, allowedDataTypes);
+        if (!check.ok) {
+          ctx.addIssue({
+            code: 'custom',
+            message: check.tooLong
+              ? `${fieldName}[${index}] 过长`
+              : `${fieldName}[${index}] 不是允许的${getUrlLabel(allowedDataTypes)}`,
+          });
+          return;
+        }
+      }
+    })
+    .transform((value): string[] | undefined => {
+      if (value === undefined || !Array.isArray(value)) return undefined;
+      return value.map((item) => (item === undefined || item === null ? '' : String(item).trim())).filter(Boolean);
+    });
+}
+
+function optionalArraySchema(fieldName: string) {
+  return z
+    .unknown()
+    .optional()
+    .superRefine((value, ctx) => {
+      if (value !== undefined && !Array.isArray(value)) {
+        ctx.addIssue({ code: 'custom', message: `${fieldName} 必须为数组` });
+      }
+    })
+    .transform((value): unknown[] | undefined => (Array.isArray(value) ? value : undefined));
+}
+
+const videoDurationSchema = boundedNumberSchema('duration', { integer: true }).superRefine((parsed, ctx) => {
+  if (parsed === undefined) return;
+  if (parsed !== -1 && (parsed < 4 || parsed > 15)) {
+    ctx.addIssue({ code: 'custom', message: 'duration 必须为 -1 或 4 到 15 的整数' });
   }
-  if ((isHttp || isApiPath) && normalized.length > 2000) {
-    throw new ValidationError('VALIDATION_ERROR', `${fieldName} 过长`);
-  }
-  return normalized;
-}
+});
 
-function validateUrlArray(
-  value: DynamicValue,
-  fieldName: string,
-  allowedDataTypes: readonly MediaDataPrefix[],
-): string[] | undefined {
-  if (value === undefined) return undefined;
-  return validateArray(value, fieldName)
-    .map((item, index) => validateUrlOrEmpty(item, `${fieldName}[${index}]`, allowedDataTypes))
-    .filter(Boolean);
-}
+const chatBodySchema = plainObjectSchema.pipe(
+  z.object({
+    apiConfig: apiConfigSchema,
+    model: requiredTrimmedString('model', 200),
+    messages: optionalArraySchema('messages').transform((value) => value ?? []),
+    tools: optionalArraySchema('tools'),
+    stream: z
+      .unknown()
+      .optional()
+      .transform((value) => value === true),
+  }),
+);
 
-function normalizeApiConfig(value: DynamicValue): PlainObject {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-}
-
-export function validateChatBody(payload: DynamicValue) {
-  const body = ensureObject(payload, '请求体必须为对象');
-  return {
-    apiConfig: normalizeApiConfig(body.apiConfig),
-    model: validateRequiredString(body.model, 'model', 200),
-    messages: body.messages === undefined ? [] : validateArray(body.messages, 'messages'),
-    tools: body.tools === undefined ? undefined : validateArray(body.tools, 'tools'),
-    stream: body.stream === true,
-  };
-}
-
-export function validateImageBody(payload: DynamicValue) {
-  const body = ensureObject(payload, '请求体必须为对象');
-  return {
-    apiConfig: normalizeApiConfig(body.apiConfig),
-    model: cleanOptionalString(body.model, 200),
-    prompt: validateRequiredString(body.prompt, 'prompt', 12000),
-    imageMode: validateEnum(body.imageMode, 'imageMode', ['standalone', 'chat']),
-    ratio: validateEnum(body.ratio, 'ratio', ['auto', '1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3']),
-    width: validateBoundedNumber(body.width, 'width', { min: 16, max: 4096, integer: true }),
-    height: validateBoundedNumber(body.height, 'height', { min: 16, max: 4096, integer: true }),
-    quality: validateEnum(body.quality, 'quality', ['low', 'medium', 'high', 'auto']),
-    resolution: validateEnum(
-      cleanOptionalString(body.resolution || body.outputResolution || body.output_resolution, 40).toLowerCase(),
-      'resolution',
-      ['auto', '512px', '1k', '2k', '4k'],
-    ),
-    n: validateBoundedNumber(body.n, 'n', { min: 1, max: 10, integer: true }),
-    output_format: validateEnum(body.output_format || body.outputFormat, 'output_format', ['png', 'jpeg', 'webp']),
-    image: validateUrlArray(body.image, 'image', ['image/']),
-    mask: validateUrlOrEmpty(body.mask, 'mask', ['image/']),
-  };
-}
-
-export function validateVideoBody(payload: DynamicValue) {
-  const body = ensureObject(payload, '请求体必须为对象');
-  const normalized = {
-    apiConfig: normalizeApiConfig(body.apiConfig),
-    model: validateRequiredString(body.model, 'model', 200),
-    prompt: cleanOptionalString(body.prompt, 12000),
-    duration: validateVideoDuration(body.duration),
-    aspect_ratio: cleanOptionalString(body.aspect_ratio, 40),
-    image_url: validateUrlOrEmpty(body.image_url, 'image_url', ['image/']),
-    image_urls: validateUrlArray(body.image_urls, 'image_urls', ['image/']),
-    video_url: validateUrlOrEmpty(body.video_url, 'video_url', ['video/']),
-    video_urls: validateUrlArray(body.video_urls, 'video_urls', ['video/']),
-    input_audio: validateUrlOrEmpty(body.input_audio, 'input_audio', ['audio/']),
-    input_audios: validateUrlArray(body.input_audios, 'input_audios', ['audio/']),
-    messages: body.messages === undefined ? undefined : validateArray(body.messages, 'messages'),
-  };
-
-  const hasInput = Boolean(
-    normalized.prompt ||
-      normalized.image_url ||
-      normalized.image_urls?.length ||
-      normalized.video_url ||
-      normalized.video_urls?.length ||
-      normalized.input_audio ||
-      normalized.input_audios?.length ||
-      normalized.messages?.length,
+const imageBodySchema = plainObjectSchema
+  .transform(
+    (body): Record<string, unknown> => ({
+      ...body,
+      resolution: body.resolution || body.outputResolution || body.output_resolution,
+      output_format: body.output_format || body.outputFormat,
+    }),
+  )
+  .pipe(
+    z.object({
+      apiConfig: apiConfigSchema,
+      model: optionalTrimmedString(200),
+      prompt: requiredTrimmedString('prompt', 12000),
+      imageMode: optionalEnumSchema('imageMode', ['standalone', 'chat'] as const),
+      ratio: optionalEnumSchema('ratio', ['auto', '1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3'] as const),
+      width: boundedNumberSchema('width', { min: 16, max: 4096, integer: true }),
+      height: boundedNumberSchema('height', { min: 16, max: 4096, integer: true }),
+      quality: optionalEnumSchema('quality', ['low', 'medium', 'high', 'auto'] as const),
+      resolution: optionalEnumSchema('resolution', ['auto', '512px', '1k', '2k', '4k'] as const, true),
+      n: boundedNumberSchema('n', { min: 1, max: 10, integer: true }),
+      output_format: optionalEnumSchema('output_format', ['png', 'jpeg', 'webp'] as const),
+      image: optionalUrlArraySchema('image', ['image/']),
+      mask: urlOrEmptySchema('mask', ['image/']),
+    }),
   );
 
-  if (!hasInput) {
-    throw new ValidationError('VALIDATION_ERROR', '视频生成输入不能为空');
-  }
+const videoBodySchema = plainObjectSchema
+  .pipe(
+    z.object({
+      apiConfig: apiConfigSchema,
+      model: requiredTrimmedString('model', 200),
+      prompt: optionalTrimmedString(12000),
+      duration: videoDurationSchema,
+      aspect_ratio: optionalTrimmedString(40),
+      image_url: urlOrEmptySchema('image_url', ['image/']),
+      image_urls: optionalUrlArraySchema('image_urls', ['image/']),
+      video_url: urlOrEmptySchema('video_url', ['video/']),
+      video_urls: optionalUrlArraySchema('video_urls', ['video/']),
+      input_audio: urlOrEmptySchema('input_audio', ['audio/']),
+      input_audios: optionalUrlArraySchema('input_audios', ['audio/']),
+      messages: optionalArraySchema('messages'),
+    }),
+  )
+  .refine(
+    (normalized) =>
+      Boolean(
+        normalized.prompt ||
+          normalized.image_url ||
+          normalized.image_urls?.length ||
+          normalized.video_url ||
+          normalized.video_urls?.length ||
+          normalized.input_audio ||
+          normalized.input_audios?.length ||
+          normalized.messages?.length,
+      ),
+    '视频生成输入不能为空',
+  );
 
-  return normalized;
-}
+const taskIdSchema = requiredTrimmedString('taskId', 200);
 
-export function validateTaskId(value: DynamicValue): string {
-  const taskId = cleanOptionalString(value, 200);
-  if (!taskId) throw new ValidationError('VALIDATION_ERROR', 'taskId 不能为空');
-  return taskId;
-}
+const videoStatusBodySchema = z
+  .unknown()
+  .optional()
+  .transform((value) =>
+    value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {},
+  )
+  .pipe(
+    z.object({
+      apiConfig: apiConfigSchema,
+    }),
+  );
 
-export function validateVideoStatusBody(payload: DynamicValue) {
-  const body = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
-  return {
-    apiConfig: normalizeApiConfig(body.apiConfig),
-  };
-}
+export const validateChatBody = zodValidator(chatBodySchema);
+export const validateImageBody = zodValidator(imageBodySchema);
+export const validateVideoBody = zodValidator(videoBodySchema);
+export const validateTaskId = zodValidator(taskIdSchema);
+export const validateVideoStatusBody = zodValidator(videoStatusBodySchema);

@@ -8,24 +8,25 @@ import {
   ensureResourceOwnership,
   isResourceVisibleForRequestScope,
 } from '../../platform/runtime/index.ts';
+import type { RequestScope } from '../../platform/runtime/request-scope.ts';
 import { APP_VERSION } from '../../platform/runtime/version.ts';
-import type { DynamicValue, PlainObject } from '../types.ts';
+import type { PlainObject } from '../types.ts';
 import { assistantRepository } from './assistant.repository.ts';
 
-type ScopeOptions = { scope?: DynamicValue };
+type ScopeOptions = { scope?: RequestScope };
 type ParsedDataUrl = { mimeType: string; buffer: Buffer };
 type AssistantAssetKind = 'image' | 'video';
 type AssistantAssetPayload = {
   id: string;
-  url?: DynamicValue;
-  data?: DynamicValue;
+  url?: unknown;
+  data?: unknown;
   kind: AssistantAssetKind;
-  scope?: DynamicValue;
+  scope?: RequestScope;
 };
 type RemoteVideoCandidatePayload = {
   id: string;
-  candidateUrls?: DynamicValue[];
-  scope?: DynamicValue;
+  candidateUrls?: unknown[];
+  scope?: RequestScope;
 };
 
 const MIME_MAP: Record<string, string> = {
@@ -61,7 +62,7 @@ const REMOTE_VIDEO_MAX_BYTES = 50 * 1024 * 1024;
 
 const logger = createLogger({ module: 'assistant-service' });
 
-function parseDataUrl(value: DynamicValue): ParsedDataUrl | null {
+function parseDataUrl(value: unknown): ParsedDataUrl | null {
   const match = String(value || '').match(/^data:([^;]+);base64,([a-zA-Z0-9+/=\s]+)$/);
   if (!match) return null;
   return {
@@ -114,12 +115,12 @@ export class AssistantService {
     return applyOwnershipToList(visible, options.scope);
   }
 
-  saveConversations(conversations: DynamicValue[], options: ScopeOptions = {}) {
+  saveConversations(conversations: unknown[], options: ScopeOptions = {}) {
     this.repository.save('conversations', applyOwnershipToList(conversations, options.scope));
     logger.info('assistant conversations updated', { count: conversations.length });
   }
 
-  deleteConversation(id: DynamicValue, _options: ScopeOptions = {}) {
+  deleteConversation(id: unknown, _options: ScopeOptions = {}) {
     const next = this.repository
       .load('conversations')
       .filter(
@@ -201,7 +202,7 @@ export class AssistantService {
   saveImage(body: PlainObject, options: ScopeOptions = {}) {
     const gallery = this.repository.load('gallery');
     const localUrl = this.materializeAssistantAsset({
-      id: body.id,
+      id: String(body.id || ''),
       url: body.url || body.localUrl,
       data: body.data,
       kind: 'image',
@@ -235,10 +236,10 @@ export class AssistantService {
     this.repository.save('gallery', next);
   }
 
-  deleteImage(id: DynamicValue, _options: ScopeOptions = {}) {
+  deleteImage(id: unknown, _options: ScopeOptions = {}) {
     const gallery = this.repository.load('gallery');
     const item = gallery.find((entry) => entry.id === id && isResourceVisibleForRequestScope(entry, _options.scope));
-    if (item?.localUrl?.startsWith('/api/assistant/files/')) {
+    if (typeof item?.localUrl === 'string' && item.localUrl.startsWith('/api/assistant/files/')) {
       const rel = item.localUrl.replace('/api/assistant/files/', '');
       this.repository.deleteGeneratedFile(rel, { scope: _options.scope });
     }
@@ -257,12 +258,12 @@ export class AssistantService {
   }
 
   async saveVideo(video: PlainObject, options: ScopeOptions = {}) {
-    const videos = this.repository.load('videos');
     let localUrl = '';
+    const videoId = String(video.id || '');
 
     if (Array.isArray(video.candidateUrls) && video.candidateUrls.length > 0) {
       localUrl = await this.materializeRemoteVideoCandidates({
-        id: video.id,
+        id: videoId,
         candidateUrls: video.candidateUrls,
         scope: options.scope,
       });
@@ -270,7 +271,7 @@ export class AssistantService {
 
     if (!localUrl) {
       localUrl = this.materializeAssistantAsset({
-        id: video.id,
+        id: videoId,
         url: video.url || video.localUrl,
         data: video.data,
         kind: 'video',
@@ -289,8 +290,7 @@ export class AssistantService {
     ) as PlainObject;
     record.data = undefined;
 
-    videos.push(record);
-    this.repository.save('videos', videos);
+    await this.repository.update('videos', (videos) => [...videos, record]);
     logger.info('assistant video stored', { videoId: video.id, localUrl: record.localUrl });
     return { localUrl: record.localUrl };
   }
@@ -302,10 +302,10 @@ export class AssistantService {
     this.repository.save('videos', next);
   }
 
-  deleteVideo(id: DynamicValue, _options: ScopeOptions = {}) {
+  deleteVideo(id: unknown, _options: ScopeOptions = {}) {
     const videos = this.repository.load('videos');
     const item = videos.find((video) => video.id === id && isResourceVisibleForRequestScope(video, _options.scope));
-    if (item?.localUrl?.startsWith('/api/assistant/files/')) {
+    if (typeof item?.localUrl === 'string' && item.localUrl.startsWith('/api/assistant/files/')) {
       const rel = item.localUrl.replace('/api/assistant/files/', '');
       this.repository.deleteGeneratedFile(rel, { scope: _options.scope });
     }

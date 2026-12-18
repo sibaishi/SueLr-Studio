@@ -1,6 +1,5 @@
 import path from 'node:path';
 import { ensureJsonFile, readJsonFile, STORAGE_PATHS, writeJsonFile } from '../../platform/storage/index.ts';
-import type { DynamicValue } from '../types.ts';
 import type { UploadMetadataStore, UploadRecord } from './types.ts';
 
 const STORE_FILE = () => path.join(STORAGE_PATHS.filesDir, 'upload-metadata.json');
@@ -12,10 +11,11 @@ function createEmptyStore(): UploadMetadataStore {
 function readStore(): UploadMetadataStore {
   const filePath = STORE_FILE();
   ensureJsonFile(filePath, createEmptyStore());
-  const value = readJsonFile(filePath, createEmptyStore()) as DynamicValue;
+  const value: unknown = readJsonFile<unknown>(filePath, createEmptyStore());
   if (!value || typeof value !== 'object' || Array.isArray(value)) return createEmptyStore();
-  if (!value.items || typeof value.items !== 'object' || Array.isArray(value.items)) return createEmptyStore();
-  return value;
+  const items = (value as { items?: unknown }).items;
+  if (!items || typeof items !== 'object' || Array.isArray(items)) return createEmptyStore();
+  return value as UploadMetadataStore;
 }
 
 function writeStore(store: UploadMetadataStore) {
@@ -27,12 +27,12 @@ export class UploadMetadataRepository {
     return readStore().items;
   }
 
-  get(filename: DynamicValue): UploadRecord | null {
+  get(filename: unknown): UploadRecord | null {
     const store = readStore();
     return store.items[String(filename || '')] || null;
   }
 
-  set(filename: DynamicValue, record: UploadRecord) {
+  set(filename: unknown, record: UploadRecord) {
     const key = String(filename || '').trim();
     if (!key) return null;
     const store = readStore();
@@ -41,7 +41,7 @@ export class UploadMetadataRepository {
     return store.items[key];
   }
 
-  patch(filename: DynamicValue, patch: UploadRecord) {
+  patch(filename: unknown, patch: UploadRecord) {
     const key = String(filename || '').trim();
     if (!key) return null;
     const store = readStore();
@@ -51,7 +51,7 @@ export class UploadMetadataRepository {
     return store.items[key];
   }
 
-  delete(filename: DynamicValue) {
+  delete(filename: unknown) {
     const key = String(filename || '').trim();
     if (!key) return;
     const store = readStore();

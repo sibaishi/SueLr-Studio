@@ -1,7 +1,11 @@
 import { successEnvelope } from '../../app/http/envelope.ts';
 import { createRequestAbortSignal } from '../../app/http/request-abort.ts';
-import type { NextFunctionLike, RequestLike, ResponseLike } from '../types.ts';
+import type { NextFunctionLike, PlainObject, RequestLike, ResponseLike } from '../types.ts';
 import { capabilitiesService } from './capabilities.service.ts';
+
+function asPlainObject(value: unknown): PlainObject {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as PlainObject) : {};
+}
 
 export class CapabilitiesController {
   runtime(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
@@ -16,7 +20,8 @@ export class CapabilitiesController {
   async chat(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
     try {
       const options = { scope: req.scope, signal: createRequestAbortSignal(req, res) };
-      if (req.query.stream === 'true' || req.body.stream === true) {
+      const body = asPlainObject(req.body);
+      if (req.query?.stream === 'true' || body.stream === true) {
         const upstream = await capabilitiesService.chatStream(req.body, options);
         const contentType = upstream.headers.get('content-type') || '';
 
@@ -85,11 +90,9 @@ export class CapabilitiesController {
 
   async getVideoStatus(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
     try {
-      res.json(
-        successEnvelope(
-          await capabilitiesService.getVideoStatus(req.params.taskId, req.body?.apiConfig || {}, { scope: req.scope }),
-        ),
-      );
+      const taskId = req.params?.taskId ?? '';
+      const apiConfig = asPlainObject(asPlainObject(req.body).apiConfig);
+      res.json(successEnvelope(await capabilitiesService.getVideoStatus(taskId, apiConfig, { scope: req.scope })));
     } catch (error) {
       next(error);
     }

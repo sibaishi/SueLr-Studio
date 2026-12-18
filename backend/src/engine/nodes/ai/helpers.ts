@@ -1,4 +1,10 @@
-import type { DynamicValue, RuntimeApiConfig } from '../types.ts';
+import type { RuntimeApiConfig } from '../types.ts';
+
+export type ChatContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string | null } };
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
 
 // ── image dedup ───────────────────────────────────────────────
 
@@ -7,7 +13,7 @@ import type { DynamicValue, RuntimeApiConfig } from '../types.ts';
  * extractImagesFromResponse picks up both, producing duplicate entries.
  * Prefer URLs; for data-only cases, deduplicate identical data URIs.
  */
-export function dedupePreferUrl(images: DynamicValue[]): DynamicValue[] {
+export function dedupePreferUrl(images: string[]): string[] {
   if (images.length <= 1) return images;
   const urlEntries: string[] = [];
   const dataEntries: string[] = [];
@@ -60,9 +66,13 @@ export function classifyByValue(value: unknown): 'text' | 'image' | 'video' | 'a
 
 // ── chat content builder ──────────────────────────────────────
 
-export async function buildChatContent(text: string, images: DynamicValue[], scope: RuntimeApiConfig['scope']) {
+export async function buildChatContent(
+  text: string,
+  images: unknown[],
+  scope: RuntimeApiConfig['scope'],
+): Promise<string | ChatContentPart[]> {
   const { fileToBase64 } = await import('../../helpers/fileHelper.ts');
-  const parts: DynamicValue[] = [];
+  const parts: ChatContentPart[] = [];
   if (text) parts.push({ type: 'text', text });
   for (const img of images) {
     if (!img) continue;
@@ -74,8 +84,9 @@ export async function buildChatContent(text: string, images: DynamicValue[], sco
 }
 
 export async function parseChatResult(response: Response) {
-  const data = (await response.json()) as DynamicValue;
-  const msg = data.choices?.[0]?.message || {};
+  const data = asRecord(await response.json());
+  const firstChoice = Array.isArray(data.choices) ? asRecord(data.choices[0]) : {};
+  const msg = asRecord(firstChoice.message);
   return {
     data,
     message: msg,

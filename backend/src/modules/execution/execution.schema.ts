@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { createPlainObjectSchema, createSafeIdSchema, isPlainObject } from '../../app/http/contract-schemas.ts';
 import { zodValidator } from '../../app/middleware/zod-validator.ts';
-import type { DynamicValue, PlainObject } from '../types.ts';
+import type { PlainObject } from '../types.ts';
 
 const workflowIdSchema = createSafeIdSchema('workflow.id', 120, /^[a-zA-Z0-9._-]+$/);
 
@@ -39,14 +39,14 @@ const validateExecutionWorkflowIdBoundary = zodValidator(workflowIdSchema);
 const validateExecutionRunIdBoundary = zodValidator(runIdSchema);
 const validateExecutionBodyBoundary = zodValidator(executionBodySchema);
 
-export function validateExecutionWorkflowId(value: DynamicValue): string {
+export function validateExecutionWorkflowId(value: unknown): string {
   return validateExecutionWorkflowIdBoundary(String(value || ''));
 }
 
-export function validateExecutionRunId(value: DynamicValue): string {
+export function validateExecutionRunId(value: unknown): string {
   return validateExecutionRunIdBoundary(String(value || ''));
 }
 
-export function validateExecutionBody(value: DynamicValue): PlainObject {
+export function validateExecutionBody(value: unknown): PlainObject {
   return validateExecutionBodyBoundary(value);
 }

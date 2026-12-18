@@ -6,13 +6,14 @@ import { createPlainObjectSchema, createSafeIdSchema, isPlainObject } from '../.
 import { zodValidator } from '../../app/middleware/zod-validator.ts';
 import { getNodeContract, getNodeDataDefaults } from '../../engine/contracts/node-registry.ts';
 import { ensureResourceOwnership } from '../../platform/runtime/index.ts';
-import type { DynamicValue, PlainObject } from '../types.ts';
+import type { RequestScopeInput } from '../../platform/runtime/request-scope.ts';
+import type { PlainObject } from '../types.ts';
 import { CURRENT_WORKFLOW_SCHEMA_VERSION } from './workflow-migrations.ts';
 
 type WorkflowNormalizeOptions = {
   preserveCreatedAt?: boolean;
   updatedAt?: number;
-  scope?: DynamicValue;
+  scope?: RequestScopeInput;
 };
 
 const workflowIdSchema = createSafeIdSchema('workflow.id', 120, /^[a-zA-Z0-9._-]+$/);
@@ -29,7 +30,7 @@ export const workflowImportQuerySchema = z
 const validateWorkflowIdBoundary = zodValidator(workflowIdSchema);
 const ensureWorkflowBodyBoundary = zodValidator(workflowBodySchema);
 
-export function validateWorkflowId(value: DynamicValue, fieldName = 'workflow.id') {
+export function validateWorkflowId(value: unknown, fieldName = 'workflow.id') {
   if (fieldName === 'workflow.id') return validateWorkflowIdBoundary(String(value || ''));
   const normalized = String(value || '').trim();
   if (!normalized) throw new ValidationError('VALIDATION_ERROR', `${fieldName} 不能为空`);
@@ -38,11 +39,11 @@ export function validateWorkflowId(value: DynamicValue, fieldName = 'workflow.id
   return normalized;
 }
 
-export function ensureWorkflowBody(value: DynamicValue): PlainObject {
+export function ensureWorkflowBody(value: unknown): PlainObject {
   return ensureWorkflowBodyBoundary(value);
 }
 
-function normalizeNode(node: DynamicValue, index: number) {
+function normalizeNode(node: unknown, index: number) {
   if (!isPlainObject(node)) {
     throw new ValidationError('VALIDATION_ERROR', `workflow.nodes[${index}] 必须为对象`, { path: `nodes[${index}]` });
   }
@@ -92,7 +93,7 @@ function normalizeNode(node: DynamicValue, index: number) {
   };
 }
 
-function normalizeEdge(edge: DynamicValue, index: number, nodeIds: Set<string>) {
+function normalizeEdge(edge: unknown, index: number, nodeIds: Set<string>) {
   if (!isPlainObject(edge)) {
     throw new ValidationError('VALIDATION_ERROR', `workflow.edges[${index}] 必须为对象`, { path: `edges[${index}]` });
   }
@@ -123,8 +124,8 @@ function normalizeEdge(edge: DynamicValue, index: number, nodeIds: Set<string>) 
   };
 }
 
-export function normalizePersistedWorkflow(payload: DynamicValue, options: WorkflowNormalizeOptions = {}) {
-  const body = omitRetiredWorkflowNodes(ensureWorkflowBody(payload));
+export function normalizePersistedWorkflow(payload: unknown, options: WorkflowNormalizeOptions = {}) {
+  const body = omitRetiredWorkflowNodes(ensureWorkflowBody(payload)) as PlainObject;
   const id = validateWorkflowId(body.id, 'workflow.id');
   const name = String(body.name || '')
     .trim()

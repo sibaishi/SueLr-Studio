@@ -9,7 +9,7 @@ import {
   validateWorkflow,
 } from './executor-helpers.ts';
 import { NODE_EXECUTORS } from './nodes/index.ts';
-import type { DynamicValue, ProgressCallback, RuntimeApiConfig, WorkflowNode } from './nodes/types.ts';
+import type { ProgressCallback, RuntimeApiConfig, WorkflowNode } from './nodes/types.ts';
 
 type WorkflowEdge = {
   id?: string;
@@ -22,24 +22,24 @@ type WorkflowEdge = {
 type Workflow = {
   nodes?: WorkflowNode[];
   edges?: WorkflowEdge[];
-  [key: string]: DynamicValue;
+  [key: string]: unknown;
 };
 
-type WorkflowOutputs = Record<string, Record<string, DynamicValue> | undefined>;
-type SendSSE = (event: string, data: Record<string, DynamicValue>) => unknown;
+type WorkflowOutputs = Record<string, Record<string, unknown> | undefined>;
+type SendSSE = (event: string, data: Record<string, unknown>) => unknown;
 type NodeExecutor = (
   node: WorkflowNode,
-  inputs: Record<string, DynamicValue>,
+  inputs: Record<string, unknown>,
   apiConfig: RuntimeApiConfig,
   progress: ProgressCallback,
-) => Promise<Record<string, DynamicValue>> | Record<string, DynamicValue>;
+) => Promise<Record<string, unknown>> | Record<string, unknown>;
 
 type ExecutionContext = {
-  publishNodeOutputs?: (result: Record<string, DynamicValue>) => Promise<Record<string, DynamicValue>>;
+  publishNodeOutputs?: (result: Record<string, unknown>) => Promise<Record<string, unknown>>;
   getNodeLogOutputs?: (
-    result: Record<string, DynamicValue>,
+    result: Record<string, unknown>,
     context: { node: WorkflowNode; nodes: WorkflowNode[]; workflow: Workflow },
-  ) => DynamicValue;
+  ) => unknown;
 };
 
 type WorkflowError = Error & {
@@ -68,7 +68,11 @@ export async function executeWorkflow(
     ...apiConfig,
     abortSignal,
   };
-  const workflowConcurrency = normalizeConcurrencyConfig(apiConfig?.workflowExecution);
+  const workflowExecution =
+    apiConfig?.workflowExecution && typeof apiConfig.workflowExecution === 'object'
+      ? (apiConfig.workflowExecution as { enabled?: unknown; maxConcurrency?: unknown })
+      : undefined;
+  const workflowConcurrency = normalizeConcurrencyConfig(workflowExecution);
 
   if (!nodes || nodes.length === 0) {
     sendSSE(WORKFLOW_SSE_EVENTS.VALIDATION_FAILED, { error: '工作流中没有节点' });
@@ -108,7 +112,7 @@ export async function executeWorkflow(
   let failCount = 0;
   const sortedIndexByNodeId = new Map(sorted.map((node, index) => [String(node.id || ''), index]));
 
-  const runNode = async (node: WorkflowNode, index: number, total: number): Promise<Record<string, DynamicValue>> => {
+  const runNode = async (node: WorkflowNode, index: number, total: number): Promise<Record<string, unknown>> => {
     if (abortSignal?.aborted) {
       throw new Error('工作流已手动停止');
     }

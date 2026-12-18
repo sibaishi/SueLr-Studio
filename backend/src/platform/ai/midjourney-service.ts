@@ -1,8 +1,8 @@
 import { ProviderError } from '../../app/errors/index.ts';
-import { resolveModelRuntime } from '../../engine/helpers/apiConfig.ts';
 import { getProviderAdapter } from '../providers/index.ts';
 import type { RequestScope } from '../runtime/request-scope.ts';
 import { waitForAsyncTask } from './async-task-runner.ts';
+import { resolveModelRuntime } from './runtime-config.ts';
 
 type JsonRecord = Record<string, unknown>;
 type ProgressHandler = (message: string) => void;

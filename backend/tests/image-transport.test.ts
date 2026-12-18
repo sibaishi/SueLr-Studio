@@ -80,7 +80,7 @@ test('an incomplete JSON envelope preserves intact Seedream and Gemini images bu
     `{"data":[{"b64_json":"${data}`,
     `{"candidates":[{"content":{"parts":[{"inlineData":{"data":"${data}","mimeType":"image/png"}`,
   ]) {
-    const parsed = await parseImageApiResponse(new Response(partial), 'test', undefined);
+    const parsed = (await parseImageApiResponse(new Response(partial), 'test', undefined)) as { outputs: string[] };
     assert.deepEqual(parsed.outputs, [`data:image/png;base64,${data}`]);
   }
   const incomplete = png.subarray(0, -16);

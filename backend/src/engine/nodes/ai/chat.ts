@@ -1,13 +1,13 @@
 import { runChatCompletion } from '../../../platform/ai/chat-service.ts';
 import type { resolveRuntimeApiConfig } from '../../helpers/apiConfig.ts';
 import { cleanModelText } from '../cleanModelText.ts';
-import type { DynamicValue, ProgressCallback, RuntimeApiConfig } from '../types.ts';
+import type { ProgressCallback, RuntimeApiConfig } from '../types.ts';
 import { recordGenerationResult } from './generation-record.ts';
-import { buildChatContent, parseChatResult } from './helpers.ts';
+import { buildChatContent, type ChatContentPart, parseChatResult } from './helpers.ts';
 
 export async function executeChatMode(
   prompt: string,
-  images: DynamicValue[],
+  images: unknown[],
   nodeData: Record<string, unknown>,
   runtimeConfig: ReturnType<typeof resolveRuntimeApiConfig>,
   apiConfig: RuntimeApiConfig,
@@ -15,7 +15,7 @@ export async function executeChatMode(
 ) {
   const model = String(runtimeConfig.model || nodeData.model || 'gpt-4o-mini');
   const systemPrompt = String(nodeData.systemPrompt || '你是一个有帮助的 AI 助手。');
-  const prependSystem = (userPart: DynamicValue): DynamicValue => {
+  const prependSystem = (userPart: string | ChatContentPart[]): string | ChatContentPart[] => {
     const sp = systemPrompt || '';
     if (typeof userPart === 'string') return sp ? `${sp}\n${userPart}` : userPart;
     if (Array.isArray(userPart)) return sp ? [{ type: 'text', text: `${sp}\n` }, ...userPart] : userPart;

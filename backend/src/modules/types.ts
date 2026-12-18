@@ -1,27 +1,36 @@
-// biome-ignore lint/suspicious/noExplicitAny: Module controllers and service dependencies receive dynamic Express/runtime payloads.
-export type DynamicValue = any;
+import type { RequestScope } from '../platform/runtime/request-scope.ts';
+
+export type PlainObject = Record<string, unknown>;
 
 export type RequestLike = {
-  body?: DynamicValue;
-  headers?: Record<string, DynamicValue>;
+  body?: unknown;
+  headers?: Record<string, string | string[] | undefined>;
+  params?: Record<string, string>;
+  query?: Record<string, unknown>;
+  file?: {
+    filename?: string;
+    mimetype?: string;
+    originalname?: string;
+    path?: string;
+    size?: number;
+  };
   on: (event: 'aborted', listener: () => void) => unknown;
   off?: (event: 'aborted', listener: () => void) => unknown;
-  scope?: DynamicValue;
-  [key: string]: DynamicValue;
+  scope?: RequestScope;
 };
 
 export type ResponseLike = {
-  json(data: DynamicValue): DynamicValue;
+  json(data: unknown): unknown;
+  status?: (code: number) => ResponseLike;
+  setHeader?: (name: string, value: string | number | readonly string[]) => unknown;
+  flushHeaders?: () => void;
   on: (event: 'close' | 'finish', listener: () => void) => unknown;
-  off?: (event: 'close', listener: () => void) => unknown;
-  write: (...args: DynamicValue[]) => boolean;
-  writeHead: (statusCode: number, headers?: Record<string, DynamicValue>) => unknown;
-  end: () => unknown;
+  off?: (event: 'close' | 'finish', listener: () => void) => unknown;
+  write: (chunk: string | Uint8Array) => boolean;
+  writeHead: (statusCode: number, headers?: Record<string, string | number | readonly string[]>) => unknown;
+  end: (chunk?: unknown) => unknown;
   writableEnded: boolean;
   destroyed?: boolean;
-  [key: string]: DynamicValue;
 };
 
 export type NextFunctionLike = (error?: unknown) => void;
-
-export type PlainObject = Record<string, DynamicValue>;

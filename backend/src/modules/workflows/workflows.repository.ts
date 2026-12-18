@@ -6,7 +6,7 @@ import { NotFoundError, ValidationError } from '../../app/errors/index.ts';
 import { createLogger } from '../../platform/logging/logger.ts';
 import { ensureStorageDirectories, STORAGE_PATHS, safeResolveWithin } from '../../platform/storage/index.ts';
 import { writeJsonFile } from '../../platform/storage/json-store.ts';
-import type { DynamicValue, PlainObject } from '../types.ts';
+import type { PlainObject } from '../types.ts';
 import { BUILTIN_WORKFLOW_TEMPLATES } from './workflow-templates.ts';
 
 const logger = createLogger({ module: 'workflows-repository' });
@@ -49,19 +49,25 @@ export class WorkflowsRepository {
     return workflows;
   }
 
-  read(id: string) {
+  read(id: string): { filePath: string; workflow: PlainObject } {
     const filePath = this.getFilePath(id);
     if (!fs.existsSync(filePath)) throw new NotFoundError('WORKFLOW_NOT_FOUND', '工作流不存在');
-    const workflow = omitRetiredWorkflowNodes(JSON.parse(fs.readFileSync(filePath, 'utf-8')));
+    const workflow = omitRetiredWorkflowNodes(JSON.parse(fs.readFileSync(filePath, 'utf-8'))) as PlainObject;
     if (Array.isArray(workflow?.nodes)) {
-      workflow.nodes = workflow.nodes.map((node: DynamicValue) =>
-        typeof node?.type === 'string' ? { ...node, type: normalizeWorkflowNodeType(node.type) } : node,
-      );
+      workflow.nodes = workflow.nodes.map((node: unknown) => {
+        if (node && typeof node === 'object' && !Array.isArray(node)) {
+          const record = node as PlainObject;
+          if (typeof record.type === 'string') {
+            return { ...record, type: normalizeWorkflowNodeType(record.type) };
+          }
+        }
+        return node;
+      });
     }
     return { filePath, workflow };
   }
 
-  save(id: string, workflow: DynamicValue) {
+  save<T>(id: string, workflow: T): T {
     const filePath = this.getFilePath(id);
     writeJsonFile(filePath, workflow);
     return workflow;

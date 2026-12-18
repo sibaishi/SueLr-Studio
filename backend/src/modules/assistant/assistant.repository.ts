@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { deleteGeneratedThumbnail, ensureGeneratedThumbnailFromBuffer } from '../../platform/media/image-thumbnails.ts';
+import type { RequestScope } from '../../platform/runtime/request-scope.ts';
 import {
   ensureJsonFile,
   ensureStorageDirectories,
@@ -8,12 +9,13 @@ import {
   readJsonFile,
   STORAGE_PATHS,
   safeResolveWithin,
+  updateJsonFileLocked,
   writeJsonFile,
 } from '../../platform/storage/index.ts';
-import type { DynamicValue } from '../types.ts';
+import type { PlainObject } from '../types.ts';
 
 type AssistantStoreType = 'conversations' | 'gallery' | 'videos';
-type WriteOptions = { scope?: DynamicValue };
+type WriteOptions = { scope?: RequestScope };
 
 const DATA_FILE_MAP = {
   conversations: STORAGE_PATHS.conversationsFile,
@@ -29,12 +31,19 @@ export class AssistantRepository {
     ensureJsonFile(STORAGE_PATHS.videosFile, []);
   }
 
-  load(type: AssistantStoreType): DynamicValue[] {
-    return readJsonFile(DATA_FILE_MAP[type], []);
+  load(type: AssistantStoreType): PlainObject[] {
+    return readJsonFile<PlainObject[]>(DATA_FILE_MAP[type], []);
   }
 
-  save(type: AssistantStoreType, data: DynamicValue) {
+  save(type: AssistantStoreType, data: unknown) {
     writeJsonFile(DATA_FILE_MAP[type], data);
+  }
+
+  update(
+    type: AssistantStoreType,
+    updater: (current: PlainObject[]) => PlainObject[] | Promise<PlainObject[]>,
+  ): Promise<PlainObject[]> {
+    return updateJsonFileLocked<PlainObject[]>(DATA_FILE_MAP[type], [], updater);
   }
 
   writeAssistantFile(

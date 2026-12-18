@@ -35,6 +35,7 @@ test('generation snapshots survive AI → IO → output listing without credenti
   const files = await repository.listGeneratedOutputs();
   assert.equal(files.length, 1);
   const record = files[0].generation;
+  assert.ok(record);
   assert.equal(record.prompt, '你好\n再见');
   assert.equal(record.nodeId, 'ai-1');
   assert.equal(record.workflowId, 'workflow-1');

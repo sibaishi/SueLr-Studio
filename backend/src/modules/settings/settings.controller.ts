@@ -1,9 +1,23 @@
 import { successEnvelope } from '../../app/http/envelope.ts';
-import type { NextFunctionLike, RequestLike, ResponseLike } from '../types.ts';
+import type { RequestScope } from '../../platform/runtime/request-scope.ts';
+import type { NextFunctionLike, PlainObject } from '../types.ts';
 import { settingsService } from './settings.service.ts';
 
+type SettingsRequest = {
+  body?: unknown;
+  scope?: RequestScope;
+};
+
+type SettingsResponse = {
+  json(data: unknown): unknown;
+};
+
+function toPlainObject(value: unknown): PlainObject {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as PlainObject) : {};
+}
+
 export class SettingsController {
-  getSettings(_req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
+  getSettings(_req: SettingsRequest, res: SettingsResponse, next: NextFunctionLike) {
     try {
       res.json(successEnvelope(settingsService.getSettingsResponse(_req.scope)));
     } catch (error) {
@@ -11,7 +25,7 @@ export class SettingsController {
     }
   }
 
-  updateSettings(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
+  updateSettings(req: SettingsRequest, res: SettingsResponse, next: NextFunctionLike) {
     try {
       res.json(successEnvelope(settingsService.updateRuntimeConfig(req.body, req.scope)));
     } catch (error) {
@@ -19,7 +33,7 @@ export class SettingsController {
     }
   }
 
-  resetSettings(_req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
+  resetSettings(_req: SettingsRequest, res: SettingsResponse, next: NextFunctionLike) {
     try {
       res.json({
         ...successEnvelope(settingsService.resetSettings(_req.scope)),
@@ -30,9 +44,9 @@ export class SettingsController {
     }
   }
 
-  async testApi(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
+  async testApi(req: SettingsRequest, res: SettingsResponse, next: NextFunctionLike) {
     try {
-      const { models } = await settingsService.discoverModels({ ...req.body, scope: req.scope });
+      const { models } = await settingsService.discoverModels({ ...toPlainObject(req.body), scope: req.scope });
       res.json(
         successEnvelope({
           message: `连接成功，已加载 ${models.all.length} 个模型`,
@@ -50,7 +64,7 @@ export class SettingsController {
     }
   }
 
-  getModels(_req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
+  getModels(_req: SettingsRequest, res: SettingsResponse, next: NextFunctionLike) {
     try {
       res.json(successEnvelope(settingsService.getSettingsResponse(_req.scope).availableProjectModels));
     } catch (error) {
@@ -58,16 +72,16 @@ export class SettingsController {
     }
   }
 
-  async discoverModels(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
+  async discoverModels(req: SettingsRequest, res: SettingsResponse, next: NextFunctionLike) {
     try {
-      const { models } = await settingsService.discoverModels({ ...req.body, scope: req.scope });
+      const { models } = await settingsService.discoverModels({ ...toPlainObject(req.body), scope: req.scope });
       res.json(successEnvelope(models));
     } catch (error) {
       next(error);
     }
   }
 
-  getStudioSettings(_req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
+  getStudioSettings(_req: SettingsRequest, res: SettingsResponse, next: NextFunctionLike) {
     try {
       res.json(successEnvelope(settingsService.getStudioSettings(_req.scope)));
     } catch (error) {
@@ -75,7 +89,7 @@ export class SettingsController {
     }
   }
 
-  getStorageSettings(_req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
+  getStorageSettings(_req: SettingsRequest, res: SettingsResponse, next: NextFunctionLike) {
     try {
       res.json(successEnvelope(settingsService.getStorageSettings()));
     } catch (error) {
@@ -83,7 +97,7 @@ export class SettingsController {
     }
   }
 
-  updateStorageSettings(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
+  updateStorageSettings(req: SettingsRequest, res: SettingsResponse, next: NextFunctionLike) {
     try {
       res.json(successEnvelope(settingsService.updateStorageSettings(req.body)));
     } catch (error) {
@@ -91,7 +105,7 @@ export class SettingsController {
     }
   }
 
-  resetStorageSettings(_req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
+  resetStorageSettings(_req: SettingsRequest, res: SettingsResponse, next: NextFunctionLike) {
     try {
       res.json(successEnvelope(settingsService.resetStorageSettings()));
     } catch (error) {
@@ -99,7 +113,7 @@ export class SettingsController {
     }
   }
 
-  async selectDirectory(_req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
+  async selectDirectory(_req: SettingsRequest, res: SettingsResponse, next: NextFunctionLike) {
     try {
       res.json(successEnvelope(await settingsService.selectDirectory()));
     } catch (error) {
@@ -107,7 +121,7 @@ export class SettingsController {
     }
   }
 
-  async restartBackend(_req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
+  async restartBackend(_req: SettingsRequest, res: SettingsResponse, next: NextFunctionLike) {
     try {
       res.json(successEnvelope(await settingsService.requestBackendRestart()));
     } catch (error) {
@@ -115,7 +129,7 @@ export class SettingsController {
     }
   }
 
-  updateStudioSettings(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
+  updateStudioSettings(req: SettingsRequest, res: SettingsResponse, next: NextFunctionLike) {
     try {
       res.json(successEnvelope(settingsService.updateStudioSettings(req.body, req.scope)));
     } catch (error) {

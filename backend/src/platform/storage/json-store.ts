@@ -9,12 +9,14 @@ const fileWriteQueues = new Map<string, Promise<unknown>>();
 export function withFileLock<T>(filePath: string, task: () => Promise<T> | T): Promise<T> {
   const key = path.resolve(filePath);
   const previous = fileWriteQueues.get(key) ?? Promise.resolve();
-  const next = previous.catch(() => undefined).then(() => task());
-  const tracked = next.finally(() => {
-    if (fileWriteQueues.get(key) === tracked) {
-      fileWriteQueues.delete(key);
-    }
-  });
+  const next = previous.then(() => task());
+  const tracked = next
+    .catch(() => undefined)
+    .finally(() => {
+      if (fileWriteQueues.get(key) === tracked) {
+        fileWriteQueues.delete(key);
+      }
+    });
   fileWriteQueues.set(key, tracked);
   return next;
 }

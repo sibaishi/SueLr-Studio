@@ -7,14 +7,14 @@ import {
 } from '../../../../../src/shared/workflow/video-capabilities.ts';
 import { executeVideoGeneration, type VideoResultTask } from '../../../platform/ai/video-service.ts';
 import type { resolveRuntimeApiConfig } from '../../helpers/apiConfig.ts';
-import type { DynamicValue, ProgressCallback, RuntimeApiConfig } from '../types.ts';
+import type { ProgressCallback, RuntimeApiConfig } from '../types.ts';
 import { recordGenerationResult } from './generation-record.ts';
 
 export async function executeVideoMode(
   prompt: string,
-  images: DynamicValue[],
-  videos: DynamicValue[],
-  audios: DynamicValue[],
+  images: unknown[],
+  videos: unknown[],
+  audios: unknown[],
   nodeData: Record<string, unknown>,
   runtimeConfig: ReturnType<typeof resolveRuntimeApiConfig>,
   apiConfig: RuntimeApiConfig,

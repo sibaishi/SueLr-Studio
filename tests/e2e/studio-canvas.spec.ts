@@ -1,0 +1,283 @@
+import { expect, test } from '@playwright/test';
+import { addWorkflowNode, clearLocalState, openSettings } from './helpers/studio-helpers';
+
+test('result image size labels stay readable and use the original image dimensions', async ({ page }) => {
+  const source = '/api/outputs/images/layout-source.png';
+  const thumbnail = '/api/outputs/images/layout-thumbnail.png';
+  await page.route('**/api/files/generated', (route) =>
+    route.fulfill({
+      json: {
+        success: true,
+        data: [{
+          id: 'layout-source', name: 'layout-source.png', relativePath: 'images/layout-source.png',
+          url: source, thumbnailUrl: thumbnail, type: 'image', mimeType: 'image/png', size: 100, modifiedAt: Date.now(),
+        }],
+      },
+    }),
+  );
+  for (const [url, width, height] of [[source, 1600, 900], [thumbnail, 160, 90]] as const) {
+    await page.route(`**${url}`, (route) =>
+      route.fulfill({
+        contentType: 'image/svg+xml',
+        body: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="orange"/></svg>`,
+      }),
+    );
+  }
+  await page.addInitScript(() => localStorage.setItem('suelr_onboarding_dismissed', 'true'));
+  await page.goto('/');
+  await page.getByTestId('workflow-toggle-right-panel').click();
+  const image = page.getByRole('button', { name: '预览结果图片' });
+  await expect(image.locator('img')).toHaveAttribute('src', thumbnail);
+  const badge = image.locator('.workflow-results__media-size');
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+    await expect(badge).toHaveText('1600 × 900');
+    await expect(badge).toHaveCSS('color', 'rgb(255, 255, 255)');
+    await expect(badge).toHaveCSS('background-color', 'rgb(37, 37, 43)');
+  }
+});
+
+test('image parameter menus stay anchored without moving the toolbar', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await page.addInitScript(() => localStorage.setItem('suelr_onboarding_dismissed', 'true'));
+  await page.goto('/');
+  await page.getByTestId('workflow-import-file').setInputFiles({
+    name: 'layout-menu.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({
+      id: 'layout-menu', name: 'layout-menu', version: 1, edges: [], settings: {},
+      nodes: [{ id: 'layout-ai', type: 'ai', position: { x: 180, y: 50 }, data: { mode: 'image', model: 'nano-banana-2.1', ratio: '3:2' } }],
+    })),
+  });
+  await page.getByRole('dialog', { name: '工作流导入结果' }).getByRole('button', { name: '关闭', exact: true }).click();
+  await page.getByRole('button', { name: 'layout-menu，未保存', exact: true }).click();
+  await page.getByRole('button', { name: 'Fit View', exact: true }).click();
+  await page.locator('.react-flow__node-ai').click();
+  const toolbar = page.getByRole('group', { name: '图像生成参数' });
+  const controls = toolbar.locator('.workflow-panel-popover-root > .ui-menu-trigger');
+  const ratio = toolbar.getByRole('button', { name: /比例/ });
+  const popover = toolbar.locator('.workflow-panel-popover');
+  const readPositions = () =>
+    controls.evaluateAll((buttons) => buttons.map((button) => {
+      const { x, y } = button.getBoundingClientRect();
+      return [x, y];
+    }));
+  const closed = await readPositions();
+  await ratio.click();
+  await expect(popover).toHaveCSS('position', 'absolute');
+  await expect(popover).toHaveAttribute('data-direction', 'up');
+  expect(await readPositions()).toEqual(closed);
+  const triggerBox = (await ratio.boundingBox())!;
+  const menuBox = (await popover.boundingBox())!;
+  expect(Math.abs(menuBox.x - triggerBox.x)).toBeLessThan(1);
+  expect(triggerBox.y - menuBox.y - menuBox.height).toBeCloseTo(8, 0);
+  await popover.getByRole('button', { name: '16:9', exact: true }).focus();
+  await page.keyboard.press('Escape');
+  await expect(popover).toBeHidden();
+  await expect(ratio).toBeFocused();
+
+  await page.setViewportSize({ width: 520, height: 720 });
+  const format = toolbar.getByRole('button', { name: /格式/ });
+  await format.click();
+  await expect(popover).toBeVisible();
+  const narrowMenu = (await popover.boundingBox())!;
+  expect(narrowMenu.x).toBeGreaterThanOrEqual(8);
+  expect(narrowMenu.x + narrowMenu.width).toBeLessThanOrEqual(512);
+  await format.press('Escape');
+
+  await page.locator('.workflow-style-panel-shell').evaluate((element: HTMLElement) => { element.style.bottom = '400px'; });
+  await ratio.click();
+  await expect(popover).toHaveAttribute('data-direction', 'down');
+  const topButton = (await ratio.boundingBox())!;
+  const lowerMenu = (await popover.boundingBox())!;
+  expect(lowerMenu.y - topButton.y - topButton.height).toBeCloseTo(8, 0);
+});
+
+test('settings, asset library and menus use solid surfaces in both themes', async ({ page }) => {
+  await clearLocalState(page);
+  const themes = [
+    { name: 'dark', frame: 'rgb(40, 40, 40)', inset: 'rgb(48, 48, 52)' },
+    { name: 'light', frame: 'rgb(255, 255, 255)', inset: 'rgb(245, 245, 247)' },
+  ];
+  for (const theme of themes) {
+    await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme.name);
+    await openSettings(page);
+    const settings = page.locator('.ui-workspace-dialog__panel');
+    await expect(settings.locator(':scope > .ui-glass-backdrop')).toHaveCSS('background-color', theme.frame);
+    await expect(settings.locator(':scope > .ui-glass-backdrop')).toHaveCSS('backdrop-filter', 'none');
+    await expect(settings.locator('main.modal-inset-panel > .ui-glass-backdrop')).toHaveCSS('background-color', theme.inset);
+    await expect(settings.locator('main.modal-inset-panel > .ui-glass-backdrop')).toHaveCSS('backdrop-filter', 'none');
+    await expect(page.locator('.react-flow')).toHaveCSS('filter', 'none');
+    await page.keyboard.press('Escape');
+    await expect(settings).toBeHidden();
+
+    await page.getByRole('button', { name: '打开资产库' }).click();
+    const assets = page.locator('.ui-workspace-dialog__panel.asset-library');
+    await expect(assets.locator(':scope > .ui-glass-backdrop')).toHaveCSS('background-color', theme.frame);
+    const assetsInset = assets.locator('main.modal-inset-panel > .ui-glass-backdrop');
+    await expect(assetsInset).toHaveCSS('background-color', theme.inset);
+    await expect(assetsInset).toHaveCSS('backdrop-filter', 'none');
+    const typeFilter = assets.getByRole('combobox', { name: '资产类型' });
+    const filtered = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === '/api/assets' && url.searchParams.get('type') === 'audio';
+    });
+    await typeFilter.selectOption('audio');
+    expect((await filtered).ok()).toBe(true);
+    await assets.getByRole('button', { name: '关闭资产库' }).click();
+
+    await page.getByTestId('workflow-add-node').click();
+    const menu = page.locator('.workflow-context-menu--panel');
+    await expect(menu).toHaveCSS('background-color', theme.frame);
+    await expect(menu).toHaveCSS('backdrop-filter', 'none');
+    await expect(page.locator('.react-flow')).toHaveCSS('filter', 'none');
+    await expect(menu.locator('.menu-group')).toHaveCSS('backdrop-filter', 'none');
+    await page.getByTestId('workflow-node-catalog-item-io').click();
+    await expect(menu).toBeHidden();
+  }
+});
+
+test('canvas menus support keyboard selection and creating a connected node', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.addInitScript(() => localStorage.setItem('suelr_onboarding_dismissed', 'true'));
+  await page.goto('/');
+  await page.getByTestId('workflow-new').click();
+  await expect(page.locator('.react-flow__node')).toHaveCount(0);
+  const add = page.getByTestId('workflow-add-node');
+  const catalog = page.getByRole('dialog', { name: '新建节点' });
+  await add.click();
+  await expect(catalog.getByRole('button').first()).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(catalog).toBeHidden();
+  await expect(add).toBeFocused();
+
+  await page.mouse.dblclick(1100, 230);
+  await catalog.getByTestId('workflow-node-catalog-item-io').focus();
+  await page.keyboard.press('Space');
+  await expect(catalog).toBeHidden();
+  const node = page.locator('.react-flow__node').last();
+  await expect(node).toBeVisible();
+
+  await node.click({ button: 'right' });
+  const nodeMenu = page.getByRole('group', { name: '节点右键菜单' });
+  const copy = nodeMenu.getByRole('button', { name: '复制节点', exact: true });
+  await expect(copy).toBeFocused();
+  await expect(nodeMenu.getByRole('button', { name: '删除节点' })).toHaveAttribute('data-tone', 'danger');
+  await copy.click();
+  await page.mouse.click(980, 560);
+  await page.mouse.click(980, 560, { button: 'right' });
+  const paneMenu = page.getByRole('group', { name: '画布右键菜单' });
+  await expect(paneMenu.getByRole('button', { name: '粘贴节点' })).toBeEnabled();
+  await page.keyboard.press('Escape');
+
+  const output = await node.locator('.react-flow__handle.source').first().boundingBox();
+  if (!output) throw new Error('Missing IO output handle');
+  await page.mouse.move(output.x + output.width / 2, output.y + output.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(980, 560, { steps: 14 });
+  await page.mouse.up();
+  const connect = page.getByRole('dialog', { name: '连接到新节点' });
+  await connect.getByTestId('workflow-node-catalog-item-ai').click();
+  await expect(connect).toBeHidden();
+  await expect(page.locator('.react-flow__edge')).toHaveCount(1);
+
+  await page.mouse.click(1220, 650);
+  await page.mouse.click(1220, 650, { button: 'right' });
+  await paneMenu.getByRole('button', { name: '粘贴节点' }).click();
+  await expect(page.locator('.react-flow__node')).toHaveCount(3);
+});
+
+test('节点操作面板可脱离为可拖动缩放的浮窗并停靠回画布底部', async ({ page }) => {
+  await clearLocalState(page);
+  await page.getByTestId('workflow-new').click();
+  await addWorkflowNode(page, 'io');
+  await page.locator('.react-flow__node-io').last().click();
+
+  const panel = page.locator('.workflow-style-panel-shell');
+  const canvas = page.locator('.workflow-flow-area');
+  await expect(panel).toBeVisible();
+  const docked = (await panel.boundingBox())!;
+  const canvasBounds = (await canvas.boundingBox())!;
+
+  await panel.getByRole('button', { name: '脱离为浮动窗口' }).click();
+  await expect(panel).toHaveClass(/workflow-style-panel-shell--floating/);
+  await expect(panel).toHaveCSS('position', 'fixed');
+  await expect(panel.locator('[data-resize-edge]')).toHaveCount(8);
+  const floating = (await panel.boundingBox())!;
+  expect(floating.x + floating.width / 2).toBeCloseTo(canvasBounds.x + canvasBounds.width / 2, 0);
+  expect(floating.y + floating.height / 2).toBeCloseTo(canvasBounds.y + canvasBounds.height / 2, 0);
+  expect(floating.width).toBeGreaterThan(docked.width);
+  expect(floating.height).toBeGreaterThan(docked.height);
+
+  // 顶部拖动条移动窗口，尺寸不变。
+  const handle = panel.locator('[data-style-panel-resize-handle]');
+  const handleBox = (await handle.boundingBox())!;
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(handleBox.x + handleBox.width / 2 - 40, handleBox.y + handleBox.height / 2 - 24, { steps: 3 });
+  await page.mouse.up();
+  const moved = (await panel.boundingBox())!;
+  expect(moved.x).toBeCloseTo(floating.x - 40, 0);
+  expect(moved.y).toBeCloseTo(floating.y - 24, 0);
+  expect(moved.width).toBeCloseTo(floating.width, 0);
+  expect(moved.height).toBeCloseTo(floating.height, 0);
+
+  // 先向下拉高，保证从最小高度也能覆盖上边/下边的收缩方向。
+  const southHandle = (await panel.locator('[data-resize-edge="s"]').boundingBox())!;
+  await page.mouse.move(southHandle.x + southHandle.width / 2, southHandle.y + southHandle.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(southHandle.x + southHandle.width / 2, southHandle.y + southHandle.height / 2 + 100, { steps: 3 });
+  await page.mouse.up();
+
+  for (const edge of ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw']) {
+    const before = (await panel.boundingBox())!;
+    const resizeHandle = (await panel.locator(`[data-resize-edge="${edge}"]`).boundingBox())!;
+    const dx = edge.includes('w') ? 8 : edge.includes('e') ? -8 : 0;
+    const dy = edge.includes('n') ? 8 : edge.includes('s') ? -8 : 0;
+    const x = resizeHandle.x + resizeHandle.width / 2;
+    const y = resizeHandle.y + resizeHandle.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 3 });
+    await page.mouse.up();
+    const after = (await panel.boundingBox())!;
+    expect(after.x).toBeCloseTo(before.x + (edge.includes('w') ? dx : 0), 0);
+    expect(after.y).toBeCloseTo(before.y + (edge.includes('n') ? dy : 0), 0);
+    expect(after.width).toBeCloseTo(before.width + (edge.includes('w') ? -dx : dx), 0);
+    expect(after.height).toBeCloseTo(before.height + (edge.includes('n') ? -dy : dy), 0);
+  }
+
+  // 取消选中会隐藏面板，但再次选中后仍保持浮动模式和位置。
+  const customized = await panel.boundingBox();
+  await page.locator('.react-flow__pane').click({ position: { x: 20, y: 110 } });
+  await expect(page.locator('.workflow-style-panel-shell')).toHaveCount(0);
+  await page.locator('.react-flow__node-io').last().click();
+  await expect(page.locator('.workflow-style-panel-shell')).toHaveClass(/workflow-style-panel-shell--floating/);
+  expect(await panel.boundingBox()).toEqual(customized);
+
+  await page.locator('.workflow-style-panel-shell').getByRole('button', { name: '停靠到画布底部' }).click();
+  await expect(page.locator('.workflow-style-panel-shell')).not.toHaveClass(/workflow-style-panel-shell--floating/);
+  await expect(page.locator('.workflow-style-panel-shell')).toHaveCSS('position', 'absolute');
+
+  // 停靠后调整高度并展开结果栏，再次浮出时以新的可见画布为中心。
+  const dockedHandle = (await handle.boundingBox())!;
+  const dragX = dockedHandle.x + dockedHandle.width / 2;
+  const dragY = dockedHandle.y + dockedHandle.height / 2;
+  await page.mouse.move(dragX, dragY);
+  await page.mouse.down();
+  await page.mouse.move(dragX, dragY - 40, { steps: 3 });
+  await page.mouse.up();
+  const resizedDock = (await panel.boundingBox())!;
+  expect(resizedDock.height).toBeCloseTo(docked.height + 40, 0);
+
+  await page.getByTestId('workflow-toggle-right-panel').click();
+  await expect(canvas).toHaveClass(/workflow-flow-area--with-results/);
+  const visibleCanvas = (await canvas.boundingBox())!;
+  await panel.getByRole('button', { name: '脱离为浮动窗口' }).click();
+  await expect(panel).toHaveCSS('position', 'fixed');
+  const floatedAgain = (await panel.boundingBox())!;
+  expect(floatedAgain.x + floatedAgain.width / 2).toBeCloseTo(visibleCanvas.x + visibleCanvas.width / 2, 0);
+  expect(floatedAgain.y + floatedAgain.height / 2).toBeCloseTo(visibleCanvas.y + visibleCanvas.height / 2, 0);
+  expect(floatedAgain.width).toBeGreaterThan(resizedDock.width);
+  expect(floatedAgain.height).toBeGreaterThan(resizedDock.height);
+  expect(floatedAgain.x + floatedAgain.width).toBeLessThan(visibleCanvas.x + visibleCanvas.width);
+});

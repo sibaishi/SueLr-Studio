@@ -1,4 +1,4 @@
-import { generateImages } from '../../engine/helpers/imageGeneration.ts';
+import { generateImages } from './image/index.ts';
 
 type ProgressHandler = (message: string) => void;
 

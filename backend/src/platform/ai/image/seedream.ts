@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { ValidationError } from '../../app/errors/index.ts';
-import type { ProviderRequestInput } from '../../platform/providers/base-adapter.ts';
-import { getProviderAdapter } from '../../platform/providers/index.ts';
+import { ValidationError } from '../../../app/errors/index.ts';
+import type { ProviderRequestInput } from '../../providers/base-adapter.ts';
+import { getProviderAdapter } from '../../providers/index.ts';
 
 export const seedreamModel = 'seedream-5.5';
 export const seedreamRatio = z.enum(['auto', '1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3']);

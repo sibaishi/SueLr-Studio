@@ -1,21 +1,52 @@
 import { AppError, ConflictError, fromLegacyError } from '../../app/errors/index.ts';
 import { createLogger } from '../../platform/logging/logger.ts';
 import { getRuntimeCapabilities } from '../../platform/runtime/index.ts';
+import type { RequestScope } from '../../platform/runtime/request-scope.ts';
+import type { EffectiveStorageRootInfo } from '../../platform/storage/storage-bootstrap.ts';
 import { scheduleBackendRestart } from '../../platform/system/restart-backend.ts';
 import { selectDirectory as selectSystemDirectory } from '../../platform/system/select-directory.ts';
 import { executionService } from '../execution/execution.service.ts';
-import type { DynamicValue, PlainObject } from '../types.ts';
+import type { PlainObject } from '../types.ts';
 import { settingsRepository } from './settings.repository.ts';
 
 const logger = createLogger({ module: 'settings-service' });
 
-type SettingsServiceOptions = {
-  executionService?: DynamicValue;
-  restartBackend?: () => Promise<DynamicValue>;
-  getRuntimeCapabilities?: () => DynamicValue;
+type ExecutionServiceLike = {
+  runningExecutions?: { size: number };
 };
 
-function sanitizeStorageSettingsForRuntime(settings: DynamicValue, runtime: DynamicValue) {
+type RestartBackendResult =
+  Awaited<ReturnType<typeof scheduleBackendRestart>> | { mode?: string; restartRequired?: boolean };
+
+type RuntimeCapabilitiesFull = ReturnType<typeof getRuntimeCapabilities>;
+type RuntimeCapabilityKey = keyof RuntimeCapabilitiesFull;
+type RuntimeCapabilitiesLike = Partial<RuntimeCapabilitiesFull>;
+
+type SettingsServiceOptions = {
+  executionService?: ExecutionServiceLike;
+  restartBackend?: () => Promise<RestartBackendResult>;
+  getRuntimeCapabilities?: () => RuntimeCapabilitiesLike;
+};
+
+type SanitizedStorageSettings = EffectiveStorageRootInfo & {
+  pathsRedacted: boolean;
+  canManagePath: boolean;
+};
+
+function isRequestScope(value: unknown): value is RequestScope {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const candidate = value as Record<string, unknown>;
+  return (
+    typeof candidate.userId === 'string' &&
+    typeof candidate.workspaceId === 'string' &&
+    (candidate.runtimeMode === 'desktop' || candidate.runtimeMode === 'local-web')
+  );
+}
+
+function sanitizeStorageSettingsForRuntime(
+  settings: EffectiveStorageRootInfo,
+  runtime: RuntimeCapabilitiesLike,
+): SanitizedStorageSettings {
   void runtime;
   if (!settings) return settings;
   return {
@@ -27,9 +58,9 @@ function sanitizeStorageSettingsForRuntime(settings: DynamicValue, runtime: Dyna
 
 export class SettingsService {
   repository;
-  executionService;
-  restartBackend;
-  getRuntimeCapabilities;
+  executionService: ExecutionServiceLike | undefined;
+  restartBackend: () => Promise<RestartBackendResult>;
+  getRuntimeCapabilities: () => RuntimeCapabilitiesLike;
 
   constructor(repository = settingsRepository, options: SettingsServiceOptions = {}) {
     this.repository = repository;
@@ -38,22 +69,22 @@ export class SettingsService {
     this.getRuntimeCapabilities = options.getRuntimeCapabilities || getRuntimeCapabilities;
   }
 
-  getExecutionService() {
+  getExecutionService(): ExecutionServiceLike {
     return this.executionService || executionService;
   }
 
-  getRuntimeCapabilitiesSnapshot() {
+  getRuntimeCapabilitiesSnapshot(): RuntimeCapabilitiesLike {
     return this.getRuntimeCapabilities();
   }
 
-  assertCapability(key: string, code: string, message: string) {
+  assertCapability(key: RuntimeCapabilityKey, code: string, message: string): void {
     if (this.getRuntimeCapabilitiesSnapshot()?.[key]) {
       return;
     }
     throw new AppError(403, code, message);
   }
 
-  getSettingsResponse(scope?: DynamicValue) {
+  getSettingsResponse(scope?: RequestScope) {
     try {
       return this.repository.buildSettingsResponse(this.repository.readSettings(scope));
     } catch (error) {
@@ -61,7 +92,7 @@ export class SettingsService {
     }
   }
 
-  getStudioSettings(scope?: DynamicValue) {
+  getStudioSettings(scope?: RequestScope) {
     try {
       return this.repository.buildStudioSettingsResponse(this.repository.readSettings(scope));
     } catch (error) {
@@ -80,7 +111,7 @@ export class SettingsService {
     }
   }
 
-  updateStorageSettings(patch: PlainObject) {
+  updateStorageSettings(patch: unknown) {
     this.assertCapability(
       'canSelectDirectory',
       'STORAGE_PATH_MANAGEMENT_UNAVAILABLE',
@@ -127,7 +158,7 @@ export class SettingsService {
   async requestBackendRestart() {
     this.assertCapability('canRestartBackend', 'BACKEND_RESTART_UNAVAILABLE', '当前运行模式不支持重启后端');
 
-    if (this.getExecutionService()?.runningExecutions?.size > 0) {
+    if ((this.getExecutionService()?.runningExecutions?.size ?? 0) > 0) {
       throw new ConflictError('PROJECT_BUSY', '项目正在运行中，请稍后再试');
     }
 
@@ -143,7 +174,7 @@ export class SettingsService {
     }
   }
 
-  updateRuntimeConfig(patch: PlainObject, scope?: DynamicValue) {
+  updateRuntimeConfig(patch: unknown, scope?: RequestScope) {
     try {
       const updated = this.repository.updateActiveRuntimeConfig(patch, scope);
       logger.info('runtime settings updated');
@@ -153,7 +184,7 @@ export class SettingsService {
     }
   }
 
-  updateStudioSettings(patch: PlainObject, scope?: DynamicValue) {
+  updateStudioSettings(patch: unknown, scope?: RequestScope) {
     try {
       const updated = this.repository.updateSettings(patch, scope);
       logger.info('studio settings updated');
@@ -163,7 +194,7 @@ export class SettingsService {
     }
   }
 
-  resetSettings(scope?: DynamicValue) {
+  resetSettings(scope?: RequestScope) {
     try {
       const nextSettings = this.repository.resetSettings(scope);
       logger.info('settings reset');
@@ -173,7 +204,7 @@ export class SettingsService {
     }
   }
 
-  buildRuntimeConfig(overrides: PlainObject = {}, scope?: DynamicValue) {
+  buildRuntimeConfig(overrides: PlainObject = {}, scope?: RequestScope) {
     try {
       return this.repository.buildRuntimeApiConfig(overrides, scope);
     } catch (error) {
@@ -183,7 +214,8 @@ export class SettingsService {
 
   async discoverModels(payload: PlainObject = {}) {
     try {
-      const runtimeConfig = this.repository.buildRuntimeApiConfig(payload, payload.scope);
+      const scope = isRequestScope(payload.scope) ? payload.scope : undefined;
+      const runtimeConfig = this.repository.buildRuntimeApiConfig(payload, scope);
       const models = await this.repository.fetchModelsFromProvider(runtimeConfig);
       return {
         runtimeConfig,

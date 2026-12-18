@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import path, { resolve } from 'node:path';
 import cors from 'cors';
-import express from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import agentRoutes from '../modules/agent/agent.routes.ts';
 import assistantRoutes from '../modules/assistant/assistant.routes.ts';
@@ -11,7 +11,6 @@ import storageRoutes from '../modules/files/files.routes.ts';
 import { filesService } from '../modules/files/files.service.ts';
 import imageRoutes from '../modules/images/images.routes.ts';
 import settingsRoutes from '../modules/settings/settings.routes.ts';
-import type { NextFunctionLike, RequestLike, ResponseLike } from '../modules/types.ts';
 import workflowRoutes from '../modules/workflows/workflows.routes.ts';
 import { getRequestContext } from '../platform/logging/request-context.ts';
 import { getProcessInstanceId } from '../platform/logging/runtime-observability.ts';
@@ -24,6 +23,7 @@ import {
 } from '../platform/media/image-thumbnails.ts';
 import { getMimeType } from '../platform/media/media-resolver.ts';
 import { getRuntimeCapabilities, summarizeScopeFoundation } from '../platform/runtime/index.ts';
+import type { RequestScope } from '../platform/runtime/request-scope.ts';
 import { APP_VERSION } from '../platform/runtime/version.ts';
 import {
   ensureStorageDirectories,
@@ -59,8 +59,11 @@ function buildAllowedOrigins(): string[] {
   ];
 }
 
-function getWildcardParam(req: RequestLike, name: string): string {
-  const value = req.params?.[name] ?? req.params?.[0];
+type ScopedRequest = Request & { scope?: RequestScope };
+
+function getWildcardParam(req: ScopedRequest, name: string): string {
+  const params = req.params as Record<string, string | string[] | undefined>;
+  const value = params?.[name] ?? params?.[0];
   return Array.isArray(value) ? value.join('/') : String(value || '');
 }
 
@@ -83,7 +86,7 @@ const validateRuntimeAssetFilename = zodValidator(
 
 const ACTIVE_MEDIA_EXTENSIONS = new Set(['.svg', '.svgz', '.html', '.htm', '.xhtml', '.xml']);
 
-function applyStaticFileSecurityHeaders(res: ResponseLike, filePath: string): void {
+function applyStaticFileSecurityHeaders(res: Response, filePath: string): void {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   if (ACTIVE_MEDIA_EXTENSIONS.has(path.extname(filePath).toLowerCase())) {
     res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox");
@@ -115,7 +118,7 @@ export function createApp() {
       allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id'],
     }),
   );
-  app.use((_req: RequestLike, res: ResponseLike, next: NextFunctionLike) => {
+  app.use((_req: ScopedRequest, res: Response, next: NextFunction) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -127,7 +130,7 @@ export function createApp() {
   app.use(requestContextMiddleware);
   app.use(requestLoggerMiddleware);
 
-  app.get('/api/files/.thumbnails/:filename', async (req: RequestLike, res: ResponseLike, next: NextFunctionLike) => {
+  app.get('/api/files/.thumbnails/:filename', async (req: ScopedRequest, res: Response, next: NextFunction) => {
     try {
       const filename = String(req.params?.filename || '');
       const storagePaths = getScopedStoragePaths(req.scope);
@@ -149,7 +152,7 @@ export function createApp() {
     }
   });
 
-  app.get('/api/outputs/*relativePath', async (req: RequestLike, res: ResponseLike, next: NextFunctionLike) => {
+  app.get('/api/outputs/*relativePath', async (req: ScopedRequest, res: Response, next: NextFunction) => {
     try {
       const relativePath = getWildcardParam(req, 'relativePath');
       const storagePaths = getScopedStoragePaths(req.scope);
@@ -175,21 +178,21 @@ export function createApp() {
     }
   });
 
-  app.get('/api/outputs/*relativePath', (req: RequestLike, res: ResponseLike, next: NextFunctionLike) => {
+  app.get('/api/outputs/*relativePath', (req: ScopedRequest, res: Response, next: NextFunction) => {
     const relativePath = getWildcardParam(req, 'relativePath');
     const filePath = safeResolveWithin(getScopedStoragePaths(req.scope).generatedDir, relativePath);
     if (!filePath || !existsSync(filePath)) return next();
     applyStaticFileSecurityHeaders(res, filePath);
     res.sendFile(relativePath, { root: getScopedStoragePaths(req.scope).generatedDir });
   });
-  app.get('/api/files/*relativePath', (req: RequestLike, res: ResponseLike, next: NextFunctionLike) => {
+  app.get('/api/files/*relativePath', (req: ScopedRequest, res: Response, next: NextFunction) => {
     const relativePath = getWildcardParam(req, 'relativePath');
     const filePath = safeResolveWithin(getScopedStoragePaths(req.scope).uploadsDir, relativePath);
     if (!filePath || !existsSync(filePath)) return next();
     applyStaticFileSecurityHeaders(res, filePath);
     res.sendFile(relativePath, { root: getScopedStoragePaths(req.scope).uploadsDir });
   });
-  app.get('/api/runtime/workflows/:runId/*filename', (req: RequestLike, res: ResponseLike, next: NextFunctionLike) => {
+  app.get('/api/runtime/workflows/:runId/*filename', (req: ScopedRequest, res: Response, next: NextFunction) => {
     const runId = validateRuntimeAssetRunId(String(req.params?.runId || ''));
     const filename = validateRuntimeAssetFilename(getWildcardParam(req, 'filename'));
     const filePath = resolveWorkflowRuntimeAsset(runId, filename, req.scope);
@@ -208,11 +211,11 @@ export function createApp() {
   app.use('/api/settings', settingsRoutes);
   app.use('/api', storageRoutes);
 
-  app.get('/api/health', (_req: RequestLike, res: ResponseLike) => {
+  app.get('/api/health', (_req: ScopedRequest, res: Response) => {
     res.json(successEnvelope({ status: 'ok', version: APP_VERSION, timestamp: Date.now() }));
   });
 
-  app.get('/api/status', (_req: RequestLike, res: ResponseLike) => {
+  app.get('/api/status', (_req: ScopedRequest, res: Response) => {
     res.json(
       successEnvelope({
         ok: true,
@@ -224,7 +227,7 @@ export function createApp() {
     );
   });
 
-  app.use('/api', (req: RequestLike, res: ResponseLike) => {
+  app.use('/api', (req: ScopedRequest, res: Response) => {
     const requestPath = String(req.originalUrl || req.path || '').split('?', 1)[0];
     res.status(404).json(
       errorEnvelope({
@@ -237,7 +240,7 @@ export function createApp() {
   const frontendDist = process.env.APP_FRONTEND_DIST ? resolve(process.env.APP_FRONTEND_DIST) : '';
   if (frontendDist && existsSync(resolve(frontendDist, 'index.html'))) {
     app.use(express.static(frontendDist));
-    app.get('/{*splat}', (req: RequestLike, res: ResponseLike, next: NextFunctionLike) => {
+    app.get('/{*splat}', (req: ScopedRequest, res: Response, next: NextFunction) => {
       if (String(req.path || '').startsWith('/api/')) {
         next();
         return;
@@ -246,7 +249,7 @@ export function createApp() {
     });
   }
 
-  app.use((error: Error, _req: RequestLike, res: ResponseLike, next: NextFunctionLike) => {
+  app.use((error: Error, _req: ScopedRequest, res: Response, next: NextFunction) => {
     if (error?.message === 'CORS origin not allowed') {
       res.status(403).json(errorEnvelope({ code: 'CORS_FORBIDDEN', message: '当前来源未被允许访问 API' }));
       return;

@@ -20,7 +20,7 @@ import {
   writeWorkflowRuntimeAsset,
 } from '../../platform/storage/workflow-runtime-assets.ts';
 import { settingsService } from '../settings/settings.service.ts';
-import type { DynamicValue, PlainObject } from '../types.ts';
+import type { PlainObject } from '../types.ts';
 import { workflowsRepository } from '../workflows/workflows.repository.ts';
 import {
   collectExecutionOutputUrls,
@@ -36,9 +36,21 @@ import { createExecutionSnapshot } from './execution-snapshot.ts';
 const logger = createLogger({ module: 'execution-service' });
 const RECENT_RUN_TTL_MS = 5 * 60 * 1000;
 
+type ExecutionScopeOptions = {
+  scope?: RequestScope;
+};
+
 type RunStatus = PlainObject & {
   status: string;
   runId: string;
+  workflowId?: string;
+  source?: string;
+  snapshotVersion?: number;
+  finishedAt?: number;
+  totalDuration?: number;
+  successCount?: number;
+  failCount?: number;
+  error?: string;
 };
 
 type RunningExecution = {
@@ -61,22 +73,21 @@ type ExecutionRepository = {
 
 type SseResponse = {
   writableEnded?: boolean;
-  write: (...args: DynamicValue[]) => boolean;
+  write: (chunk: string | Uint8Array) => boolean;
   end: () => unknown;
 };
 
-function cleanString(value: DynamicValue, maxLength = 5000): string {
+function asPlainObject(value: unknown): PlainObject {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as PlainObject) : {};
+}
+
+function cleanString(value: unknown, maxLength = 5000): string {
   if (value === undefined || value === null) return '';
   return String(value).trim().slice(0, maxLength);
 }
 
-function buildRunLogData(event: string, data: DynamicValue) {
-  if (
-    event === WORKFLOW_SSE_EVENTS.NODE_COMPLETED &&
-    data &&
-    typeof data === 'object' &&
-    data.logOutputs !== undefined
-  ) {
+function buildRunLogData(event: string, data: PlainObject): PlainObject {
+  if (event === WORKFLOW_SSE_EVENTS.NODE_COMPLETED && data.logOutputs !== undefined) {
     return {
       ...data,
       outputs: data.logOutputs,
@@ -98,16 +109,16 @@ function createNodeOutputPublisher(runId: string, scope?: RequestScope) {
       return url;
     }
     if (Array.isArray(value)) {
-      const items = [];
+      const items: unknown[] = [];
       for (const item of value) items.push(await publish(item));
       return items;
     }
     if (!value || typeof value !== 'object') return value;
-    const entries = [];
+    const entries: Array<[string, unknown]> = [];
     for (const [key, item] of Object.entries(value)) entries.push([key, await publish(item)]);
     return Object.fromEntries(entries);
   }
-  return async (result: Record<string, DynamicValue>) => (await publish(result)) as Record<string, DynamicValue>;
+  return async (result: PlainObject) => (await publish(result)) as PlainObject;
 }
 
 export class ExecutionService {
@@ -126,7 +137,7 @@ export class ExecutionService {
     return this.runningExecutions.get(runId) || null;
   }
 
-  listHistory(workflowId: string, options: PlainObject = {}) {
+  listHistory(workflowId: string, options: ExecutionScopeOptions = {}) {
     return listExecutionHistory(workflowId, options.scope).map((entry) =>
       publicExecutionHistory(
         entry.status === 'running' && !this.getRun(entry.runId) ? { ...entry, status: 'interrupted' } : entry,
@@ -179,14 +190,14 @@ export class ExecutionService {
     }
   }
 
-  getStatus(runId: string, _options: PlainObject = {}) {
+  getStatus(runId: string, options: ExecutionScopeOptions = {}) {
     this.pruneRecentExecutions();
 
     const run = this.getRun(runId);
     if (!run) {
       const recentRun = this.recentExecutions.get(runId);
       if (recentRun) {
-        if (!isResourceVisibleForScope(recentRun, _options.scope)) {
+        if (!isResourceVisibleForScope(recentRun, options.scope)) {
           return { status: 'idle', runId };
         }
         logger.info('execution status resolved from recent cache', {
@@ -196,8 +207,8 @@ export class ExecutionService {
         });
         return recentRun.status;
       }
-      const entry = readExecutionHistory(runId, _options.scope);
-      if (entry && isResourceVisibleForScope(entry, _options.scope)) {
+      const entry = readExecutionHistory(runId, options.scope);
+      if (entry && isResourceVisibleForScope(entry, options.scope)) {
         return entry.status === 'running'
           ? { ...publicExecutionHistory(entry), status: 'failed', error: '上次运行被后端重启中断。' }
           : publicExecutionHistory(entry);
@@ -211,7 +222,7 @@ export class ExecutionService {
       return { status: 'idle', runId };
     }
 
-    if (!isResourceVisibleForScope(run, _options.scope)) {
+    if (!isResourceVisibleForScope(run, options.scope)) {
       return { status: 'idle', runId };
     }
 
@@ -229,7 +240,7 @@ export class ExecutionService {
     };
   }
 
-  cancel(runId: string, _options: PlainObject = {}) {
+  cancel(runId: string, options: ExecutionScopeOptions = {}) {
     const run = this.runningExecutions.get(runId);
     if (!run) {
       logger.warn('execution cancel ignored because run was missing', {
@@ -238,7 +249,7 @@ export class ExecutionService {
       });
       return false;
     }
-    if (!isResourceVisibleForScope(run, _options.scope)) {
+    if (!isResourceVisibleForScope(run, options.scope)) {
       logger.warn('execution cancel ignored because run is outside request scope', {
         runId,
         processInstanceId: getProcessInstanceId(),
@@ -262,7 +273,7 @@ export class ExecutionService {
     }
   }
 
-  rememberRecentExecution(status: RunStatus, _scope: PlainObject = {}, now = Date.now()) {
+  rememberRecentExecution(status: RunStatus, _scope?: RequestScope, now = Date.now()) {
     this.pruneRecentExecutions(now);
     this.recentExecutions.set(status.runId, {
       status,
@@ -274,10 +285,10 @@ export class ExecutionService {
     workflowId: string,
     body: PlainObject,
     res: SseResponse,
-    requestId: string,
-    _options: PlainObject = {},
+    requestId?: string,
+    options: ExecutionScopeOptions = {},
   ) {
-    const scope = _options.scope;
+    const scope = options.scope;
     const persistedWorkflow =
       body.source === 'draft'
         ? (() => {
@@ -329,18 +340,22 @@ export class ExecutionService {
     const startedAt = Date.now();
     const outputs = new Set<string>();
     const videoRecoveries: VideoRecovery[] = [];
-    const upstreamTargets = new Set(snapshot.edges.map((edge: PlainObject) => edge.target));
+    const upstreamTargets = new Set(snapshot.edges.map((edge) => edge.target));
     const inputs = snapshot.nodes
-      .filter((node: PlainObject) => node.type === 'io' && !upstreamTargets.has(node.id))
+      .filter((node) => node.type === 'io' && !upstreamTargets.has(node.id))
       .slice(0, 50)
-      .map((node: PlainObject) => {
-        const content = [node.data?.fileUrl, ...[node.data?.content].flat(2)];
+      .map((node) => {
+        const nodeData = asPlainObject(node.data);
+        const content = [nodeData.fileUrl, ...[nodeData.content].flat(2)];
         return {
           nodeId: cleanString(node.id, 120),
-          text: typeof node.data?.text === 'string' ? node.data.text.slice(0, 2000) : '',
+          text: typeof nodeData.text === 'string' ? nodeData.text.slice(0, 2000) : '',
           files: [
             ...new Set<string>(
-              content.filter((value: unknown) => typeof value === 'string' && /^\/api\/(files|outputs)\//.test(value)),
+              content.filter(
+                (value: unknown): value is string =>
+                  typeof value === 'string' && /^\/api\/(files|outputs)\//.test(value),
+              ),
             ),
           ].slice(0, 20),
         };
@@ -366,7 +381,8 @@ export class ExecutionService {
     };
     persistHistory(history);
 
-    const sendSSE = (event: string, data: DynamicValue) => {
+    const sendSSE = (event: string, rawData: PlainObject) => {
+      let data = rawData;
       runLogger.log(event, buildRunLogData(event, data));
       if (event === WORKFLOW_SSE_EVENTS.NODE_COMPLETED) collectExecutionOutputUrls(data.outputs, outputs);
       if (event === WORKFLOW_SSE_EVENTS.NODE_FAILED && history.failures.length < 100) {
@@ -381,9 +397,9 @@ export class ExecutionService {
           source: snapshot.source,
           snapshotVersion: snapshot.snapshotVersion,
           finishedAt: Date.now(),
-          totalDuration: data.totalDuration,
-          successCount: data.successCount,
-          failCount: data.failCount,
+          totalDuration: typeof data.totalDuration === 'number' ? data.totalDuration : undefined,
+          successCount: typeof data.successCount === 'number' ? data.successCount : undefined,
+          failCount: typeof data.failCount === 'number' ? data.failCount : undefined,
         };
       } else if (event === WORKFLOW_SSE_EVENTS.RUN_FAILED || event === WORKFLOW_SSE_EVENTS.VALIDATION_FAILED) {
         terminalStatus = {
@@ -393,7 +409,7 @@ export class ExecutionService {
           source: snapshot.source,
           snapshotVersion: snapshot.snapshotVersion,
           finishedAt: Date.now(),
-          error: data.error,
+          error: typeof data.error === 'string' ? data.error : undefined,
         };
       } else if (event === WORKFLOW_SSE_EVENTS.RUN_CANCELLED) {
         terminalStatus = {
@@ -403,7 +419,7 @@ export class ExecutionService {
           source: snapshot.source,
           snapshotVersion: snapshot.snapshotVersion,
           finishedAt: Date.now(),
-          error: data.error,
+          error: typeof data.error === 'string' ? data.error : undefined,
         };
       }
       if (terminalStatus) {
@@ -438,7 +454,7 @@ export class ExecutionService {
     });
 
     try {
-      const apiConfig = settingsService.buildRuntimeConfig(body.apiConfig || {}, scope);
+      const apiConfig = settingsService.buildRuntimeConfig(asPlainObject(body.apiConfig), scope);
       await runWithRequestContext({ requestId, runId: runLogger.runId }, async () => {
         await executeWorkflow(
           snapshot,
@@ -456,8 +472,8 @@ export class ExecutionService {
           sendSSE,
           {
             publishNodeOutputs: createNodeOutputPublisher(snapshot.runId, scope),
-            getNodeLogOutputs(outputs: DynamicValue) {
-              return sanitizeNodeOutputsForLogs(outputs, runLogger);
+            getNodeLogOutputs(nodeOutputs: PlainObject) {
+              return sanitizeNodeOutputsForLogs(nodeOutputs, runLogger);
             },
           },
         );

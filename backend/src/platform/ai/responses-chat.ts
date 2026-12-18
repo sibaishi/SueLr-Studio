@@ -1,40 +1,95 @@
 import { ProviderError } from '../../app/errors/index.ts';
-import type { DynamicValue } from '../../modules/types.ts';
 
-function toInputPart(part: DynamicValue, role: string) {
-  if (part?.type === 'image_url') {
-    return { type: 'input_image', image_url: part.image_url?.url, detail: part.image_url?.detail ?? 'auto' };
+interface ChatMessagePart {
+  type?: unknown;
+  text?: unknown;
+  image_url?: { url?: unknown; detail?: unknown };
+  [key: string]: unknown;
+}
+
+interface ChatToolCallLike {
+  id?: unknown;
+  function?: { name?: unknown; arguments?: unknown };
+}
+
+interface ChatMessageLike {
+  role?: unknown;
+  content?: unknown;
+  tool_call_id?: unknown;
+  tool_calls?: ChatToolCallLike[];
+}
+
+interface ChatToolLike {
+  type?: unknown;
+  function?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+interface ResponsesAnnotation {
+  type?: unknown;
+  url?: unknown;
+}
+
+interface ResponsesContentPart {
+  type?: unknown;
+  refusal?: unknown;
+  text?: unknown;
+  annotations?: ResponsesAnnotation[];
+}
+
+interface ResponsesOutputItem {
+  type?: unknown;
+  call_id?: unknown;
+  name?: unknown;
+  arguments?: unknown;
+  content?: ResponsesContentPart[];
+}
+
+interface ResponsesApiResult {
+  id?: unknown;
+  model?: unknown;
+  status?: unknown;
+  error?: unknown;
+  output?: ResponsesOutputItem[];
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function toInputPart(part: unknown, role: string): unknown {
+  if (!isRecord(part)) return part;
+  const typed = part as ChatMessagePart;
+  if (typed.type === 'image_url') {
+    return { type: 'input_image', image_url: typed.image_url?.url, detail: typed.image_url?.detail ?? 'auto' };
   }
-  if (part?.type === 'text') {
-    return { type: role === 'assistant' ? 'output_text' : 'input_text', text: part.text };
+  if (typed.type === 'text') {
+    return { type: role === 'assistant' ? 'output_text' : 'input_text', text: typed.text };
   }
   return part;
 }
 
-export function buildResponsesChatBody(
-  model: string,
-  messages: DynamicValue[],
-  tools: DynamicValue[] = [],
-  maxTokens?: number,
-) {
-  const input = messages.flatMap((message): DynamicValue[] => {
-    if (message?.role === 'tool') {
+export function buildResponsesChatBody(model: string, messages: unknown[], tools: unknown[] = [], maxTokens?: number) {
+  const input = messages.flatMap((raw): unknown[] => {
+    const message = isRecord(raw) ? (raw as ChatMessageLike) : {};
+    const role = typeof message.role === 'string' ? message.role : '';
+    if (role === 'tool') {
       return [{ type: 'function_call_output', call_id: message.tool_call_id, output: message.content ?? '' }];
     }
 
-    const items: DynamicValue[] = [];
-    if (message?.content != null) {
+    const items: unknown[] = [];
+    if (message.content != null) {
       const content = Array.isArray(message.content)
-        ? message.content.map((part: DynamicValue) => toInputPart(part, message.role))
+        ? message.content.map((part) => toInputPart(part, role))
         : message.content;
       items.push({ role: message.role, content });
     }
-    for (const call of message?.tool_calls || []) {
+    for (const call of Array.isArray(message.tool_calls) ? message.tool_calls : []) {
       items.push({
         type: 'function_call',
-        call_id: call.id,
-        name: call.function?.name,
-        arguments: call.function?.arguments,
+        call_id: call?.id,
+        name: call?.function?.name,
+        arguments: call?.function?.arguments,
       });
     }
     return items;
@@ -46,23 +101,27 @@ export function buildResponsesChatBody(
     store: false,
     tools: [
       { type: 'web_search' },
-      ...tools.map((tool) =>
-        tool?.type === 'function' && tool.function ? { ...tool.function, type: 'function' } : tool,
-      ),
+      ...tools.map((rawTool) => {
+        if (!isRecord(rawTool)) return rawTool;
+        const tool = rawTool as ChatToolLike;
+        return tool.type === 'function' && isRecord(tool.function) ? { ...tool.function, type: 'function' } : tool;
+      }),
     ],
     ...(typeof maxTokens === 'number' ? { max_output_tokens: maxTokens } : {}),
   };
 }
 
 export async function toChatCompletionResponse(response: Response): Promise<Response> {
-  const result: DynamicValue = await response.json();
+  const raw: unknown = await response.json();
+  const result = isRecord(raw) ? (raw as ResponsesApiResult) : {};
   if (result.error || !Array.isArray(result.output)) {
     throw new ProviderError('CHAT_FAILED', '原生联网接口未返回有效的 Responses API 结果');
   }
   const texts: string[] = [];
   const sources = new Set<string>();
-  const toolCalls: DynamicValue[] = [];
+  const toolCalls: Array<{ id: unknown; type: 'function'; function: { name: unknown; arguments: unknown } }> = [];
   for (const item of result.output) {
+    if (!isRecord(item)) continue;
     if (item.type === 'function_call') {
       toolCalls.push({
         id: item.call_id,
@@ -71,12 +130,18 @@ export async function toChatCompletionResponse(response: Response): Promise<Resp
       });
     }
     if (item.type !== 'message') continue;
-    for (const part of item.content || []) {
-      if (part.type === 'refusal' && part.refusal) texts.push(part.refusal);
+    for (const part of Array.isArray(item.content) ? item.content : []) {
+      if (!isRecord(part)) continue;
+      if (part.type === 'refusal' && typeof part.refusal === 'string' && part.refusal) texts.push(part.refusal);
       if (part.type !== 'output_text') continue;
-      if (part.text) texts.push(part.text);
-      for (const annotation of part.annotations || []) {
-        if (annotation.type === 'url_citation' && /^https?:\/\/[^\s<>]+$/i.test(annotation.url || '')) {
+      if (typeof part.text === 'string' && part.text) texts.push(part.text);
+      for (const annotation of Array.isArray(part.annotations) ? part.annotations : []) {
+        if (
+          isRecord(annotation) &&
+          annotation.type === 'url_citation' &&
+          typeof annotation.url === 'string' &&
+          /^https?:\/\/[^\s<>]+$/i.test(annotation.url)
+        ) {
           sources.add(annotation.url);
         }
       }

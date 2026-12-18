@@ -17,9 +17,17 @@ The current architecture goal is clear ownership:
 - `src/features/` owns cross-domain product surfaces, currently centered on settings
 - `src/providers/` owns React context providers
 - `src/shared/` owns reusable UI, hooks, API clients, provider adapters, runtime helpers, and workflow infrastructure
-- `backend/src/modules/` owns HTTP feature modules
+- `backend/src/modules/` owns HTTP feature modules (all API boundaries validated via Zod; concurrent JSON writes serialized via `withFileLock` / `updateJsonFileLocked`)
 - `backend/src/engine/` owns workflow runtime and node execution
-- `backend/src/platform/` owns infrastructure such as AI adapters, storage, logging, and system helpers
+- `backend/src/platform/` owns infrastructure such as AI adapters (`platform/ai/image/`, `platform/ai/video/`, `platform/ai/runtime-config.ts`, `platform/ai/project-models.ts`), storage, logging, and system helpers. `platform/` must not import from `engine/`, and `backend/src/` enforces strict typing with zero `DynamicValue = any` or `noExplicitAny` suppressions (guarded by `backend/tests/architecture-layering.test.ts`).
+
+Frontend large surfaces are decomposed into focused submodules while keeping thin orchestration entrypoints:
+
+- `src/domains/workflow/components/NodeCanvasEditorModal.tsx` composes `src/domains/workflow/components/node-canvas/`
+- `src/domains/workflow/components/AssetLibraryModal.tsx` composes `src/domains/workflow/components/asset-library/`
+- `src/features/settings/components/SettingsPanel.tsx` composes `src/features/settings/components/settings-panel/`
+- `src/domains/workflow/index.css` imports cascade-ordered stylesheets under `src/domains/workflow/styles/`
+- `tests/e2e/` splits Playwright E2E coverage into domain specs (`studio-smoke.spec.ts`, `studio-canvas.spec.ts`, `studio-canvas-editor.spec.ts`, `studio-assets.spec.ts`, `studio-agent.spec.ts`, `studio-gallery.spec.ts`) sharing `tests/e2e/helpers/studio-helpers.ts`
 
 This document is the first place a maintainer should look before searching the whole repo.
 
@@ -30,7 +38,7 @@ Repository note:
 
 ## 生图长连接与断线处理
 
-`imageGenShared.ts` 通过 `platform/http/image-request-timing.ts` 调用 `imageTransport.fetch`。图片请求单独缓存 Undici Agent，保留原有代理选择及 CONNECT 隧道。HTTPS 通过 ALPN 优先协商 HTTP/2，PING 周期为 20 秒。HTTP/1.1 使用 TCP keepalive。心跳无法延长网关对单个请求的硬性时限。
+`backend/src/platform/ai/image/shared.ts`（`engine/helpers/imageGenShared.ts` 保留薄重导出）通过 `platform/http/image-request-timing.ts` 调用 `imageTransport.fetch`。图片请求单独缓存 Undici Agent，保留原有代理选择及 CONNECT 隧道。HTTPS 通过 ALPN 优先协商 HTTP/2，PING 周期为 20 秒。HTTP/1.1 使用 TCP keepalive。心跳无法延长网关对单个请求的硬性时限。
 
 `requestImageApi` 为 Gemini、图片生成与编辑、对话生图和 Seedream 独立入口管理一次请求的完整生命周期。`platform/http/image-timeout.ts` 将外部取消与本地超时合并到同一个信号。上传、建连重试和等待响应头共用 `imageTimeoutMs`，默认值为 1200000。收到响应头后清除等待计时器，读取成功或错误响应时仅由非空数据块刷新空闲计时器。空闲上限取配置与 300000 毫秒中的较小值。整次请求的上限取配置与 1200000 毫秒中的较大值，心跳和数据均不会延长该上限。结果 URL 的下载独立使用 60 秒等待和空闲上限，保留原有大小限制。手动取消时跳过残片恢复和 URL 回退。
 
@@ -44,7 +52,7 @@ Repository note:
 
 ## 图生图参考图优化
 
-通用生图与工作流的 `generateImages` 在素材解析后、供应商请求封装前调用 `image-reference-optimization.ts`，仅处理发送用的内联参考图，按输入顺序逐张处理并复用结果。模型路由后的 `providerConfig.optimizeImageReferences` 默认启用，可按连接关闭。蒙版编辑保留原始像素对齐，外部 URL 保留原有分发方式。生成来源仍记录原始素材，节点进度只记录优化前后的尺寸、格式和体积。独立 Seedream HTTP 入口沿用其上传契约。
+通用生图与工作流的 `generateImages` 在素材解析后、供应商请求封装前调用 `platform/ai/image/reference-optimization.ts`，仅处理发送用的内联参考图，按输入顺序逐张处理并复用结果。模型路由后的 `providerConfig.optimizeImageReferences` 默认启用，可按连接关闭。蒙版编辑保留原始像素对齐，外部 URL 保留原有分发方式。生成来源仍记录原始素材，节点进度只记录优化前后的尺寸、格式和体积。独立 Seedream HTTP 入口沿用其上传契约。
 
 工作流节点通过执行事件发布内联媒体时，先把原始字节写入本次运行的临时存储，界面通过 `/api/runtime/workflows/` 加载。执行图继续使用节点返回的原值，输出 IO 按原有规则归档到 `/api/outputs/`。草稿只保存可长期访问的媒体地址。本地 IO 输入保留文件地址，供后端适配器按需读取。
 
@@ -54,7 +62,7 @@ Repository note:
 
 `POST /api/images/seedream-5.5` 由 `backend/src/modules/images/seedream.ts` 实现。JSON 用于文生图，multipart 文件用于图生图。入口按请求范围读取已启用连接，使用连接的文生图与图生图路径，或模型明确定义的自定义路径。尺寸按精确比例换算，参考图临时落盘并在请求结束时清理。上游统一请求 `b64_json`，结果通过现有生成文件存储归档。
 
-工作流的 `generateImages` 对模型 ID 为 `seedream-5.5` 的图片接口复用 `backend/src/engine/helpers/imageGenSeedream.ts`，跳过 Ark、对话和 Gemini 路径。每次请求发送 `model`、`prompt`、`n=1`、`size=1.5K|2K|4K`、`ratio` 和 `response_format=b64_json`，图生图按原顺序追加 `image[]`。工作流的自动档位映射为 1.5K。下载或解码后读取原图元数据，比例相对偏差超过 1% 或长边低于档位参考值（1440、1920、3840 像素）时记录警告。这些阈值仅用于诊断，不触发重试或缩放。
+工作流的 `generateImages` 对模型 ID 为 `seedream-5.5` 的图片接口复用 `backend/src/platform/ai/image/seedream.ts`，跳过 Ark、对话和 Gemini 路径。每次请求发送 `model`、`prompt`、`n=1`、`size=1.5K|2K|4K`、`ratio` 和 `response_format=b64_json`，图生图按原顺序追加 `image[]`。工作流的自动档位映射为 1.5K。下载或解码后读取原图元数据，比例相对偏差超过 1% 或长边低于档位参考值（1440、1920、3840 像素）时记录警告。这些阈值仅用于诊断，不触发重试或缩放。
 
 ## Canvas Visual Foundations
 

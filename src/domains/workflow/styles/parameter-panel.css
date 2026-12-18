@@ -1,0 +1,257 @@
+/* Workflow parameter panel layout; menu/control visuals live in ui/foundations.css. */
+.workflow-style-panel-shell {
+  position: absolute;
+  bottom: 80px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 640px;
+  width: calc(100% - 48px);
+  display: flex;
+  flex-direction: column;
+  padding: var(--ui-space-3) var(--ui-space-2) var(--ui-space-2);
+  gap: var(--ui-space-3);
+  border-radius: var(--ui-radius-surface);
+  corner-shape: var(--ui-corner-shape);
+  z-index: 30;
+  cursor: default;
+}
+.workflow-style-panel-shell [data-style-panel-resize-handle] {
+  position: absolute;
+  top: 0;
+  inset-inline: var(--ui-space-5);
+  height: var(--ui-space-3);
+  cursor: ns-resize;
+}
+.workflow-style-panel-shell--floating {
+  position: fixed;
+  bottom: auto;
+  transform: none;
+  max-width: none;
+  width: auto;
+  padding-block-start: var(--ui-space-4);
+  z-index: 70;
+}
+.workflow-style-panel-shell--floating [data-style-panel-resize-handle] {
+  top: var(--ui-space-2);
+  height: var(--ui-space-2);
+  cursor: grab;
+}
+.workflow-style-panel-shell--floating [data-style-panel-resize-handle]:active {
+  cursor: grabbing;
+}
+.workflow-style-panel-shell__header {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--ui-space-2);
+  padding-inline-end: var(--ui-space-3);
+}
+.workflow-style-panel-shell__header > .workflow-attachment-strip {
+  flex: 1;
+  min-width: 0;
+}
+.workflow-style-panel-shell__window-toggle {
+  margin-inline-start: auto;
+}
+.workflow-style-panel-shell__resize {
+  position: absolute;
+  z-index: 2;
+  width: 20px;
+  height: 20px;
+  touch-action: none;
+}
+.workflow-style-panel-shell__resize[data-resize-edge^="n"] {
+  top: 0;
+}
+.workflow-style-panel-shell__resize[data-resize-edge^="s"] {
+  bottom: 0;
+}
+.workflow-style-panel-shell__resize[data-resize-edge$="w"] {
+  left: 0;
+}
+.workflow-style-panel-shell__resize[data-resize-edge$="e"] {
+  right: 0;
+}
+.workflow-style-panel-shell__resize:is([data-resize-edge="n"], [data-resize-edge="s"]) {
+  inset-inline: 20px;
+  width: auto;
+  height: 8px;
+  cursor: ns-resize;
+}
+.workflow-style-panel-shell__resize:is([data-resize-edge="w"], [data-resize-edge="e"]) {
+  inset-block: 20px;
+  width: 8px;
+  height: auto;
+  cursor: ew-resize;
+}
+.workflow-style-panel-shell__resize:is([data-resize-edge="nw"], [data-resize-edge="se"]) {
+  cursor: nwse-resize;
+}
+.workflow-style-panel-shell__resize:is([data-resize-edge="ne"], [data-resize-edge="sw"]) {
+  cursor: nesw-resize;
+}
+.ai-parameter-toolbar {
+  position: relative;
+  align-self: flex-end;
+  display: flex;
+  gap: var(--ui-space-1);
+  max-width: calc(100% - 16px);
+  margin: 0 var(--ui-space-2) var(--ui-space-2);
+}
+.workflow-video-param-hint {
+  margin: var(--ui-space-1) 0 0;
+  color: var(--t-text2);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.workflow-panel-popover-root {
+  position: relative;
+  min-width: 0;
+}
+.workflow-panel-popover.ui-menu-popover {
+  left: 0;
+  right: auto;
+}
+.workflow-panel-popover-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  margin-bottom: var(--ui-space-1);
+  padding: var(--ui-space-2);
+  color: var(--t-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.workflow-panel-popover-heading > span:first-child {
+  display: flex;
+  color: var(--t-text2);
+}
+.workflow-panel-popover-content {
+  padding: var(--ui-space-2);
+}
+.ai-parameter-dimensions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ui-space-2);
+}
+.ai-parameter-dimensions + .ai-parameter-dimensions {
+  margin-top: var(--ui-space-2);
+}
+.ai-parameter-note,
+.ai-model-empty {
+  margin: var(--ui-space-2) 0;
+  color: var(--t-text2);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.workflow-ratio-preview {
+  display: block;
+  border: 1.5px solid currentColor;
+  border-radius: var(--ui-radius-detail);
+  corner-shape: var(--ui-corner-shape);
+}
+.ai-model-picker {
+  width: min(236px, calc(100vw - 92px));
+}
+.workflow-panel-popover:has(.ai-model-picker) {
+  width: max-content;
+  max-width: calc(100vw - 64px);
+}
+.ai-model-picker:has(.ai-model-column:nth-child(2)) {
+  width: min(340px, calc(100vw - 92px));
+}
+.ai-model-picker:has(.ai-model-column:nth-child(3)) {
+  width: min(568px, calc(100vw - 92px));
+}
+.ai-model-cascade {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ui-space-2);
+  margin-top: var(--ui-space-2);
+}
+.ai-model-cascade .ui-menu-group + .ui-menu-group {
+  margin-top: 0;
+}
+.ai-model-column {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.ai-model-column:nth-child(2) {
+  flex: 0.75;
+}
+.ai-model-column:nth-child(2):has(+ .ai-model-column) {
+  flex: 1;
+}
+.ai-model-column:nth-child(3) {
+  flex: 1.5;
+}
+.ai-model-column-items {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--ui-space-1);
+  max-height: min(244px, 36vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--t-text) 20%, transparent) transparent;
+}
+.ai-model-branch {
+  min-height: 36px;
+  padding-inline: var(--ui-space-1);
+  border-color: var(--t-border);
+  background: color-mix(in srgb, var(--t-text) 3%, var(--t-bg));
+}
+.ai-model-column .ui-menu-item span {
+  overflow-wrap: anywhere;
+}
+.ai-model-branch > span:not(.ai-model-module-icon) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-model-module-icon {
+  --model-module-accent: var(--t-blue);
+  display: grid;
+  flex: 0 0 24px;
+  height: 24px;
+  place-items: center;
+  border-radius: var(--ui-radius-small);
+  corner-shape: var(--ui-corner-shape);
+  background: color-mix(in srgb, var(--model-module-accent) 13%, var(--modal-panel-bg));
+  color: var(--model-module-accent);
+}
+.ai-model-column:nth-child(2) .ai-model-module-icon {
+  --model-module-accent: var(--t-purple);
+}
+.workflow-file-source {
+  position: fixed;
+  z-index: 1240;
+  display: grid;
+  width: 180px;
+  padding: var(--ui-space-1);
+  color: var(--color-text-primary);
+}
+.workflow-file-source .ui-menu-item {
+  justify-content: flex-start;
+}
+.workflow-file-picker-boundary {
+  position: fixed;
+  inset: 0;
+  z-index: 1220;
+}
+@media (max-width: 460px) {
+  .ai-parameter-toolbar .ui-menu-trigger {
+    padding-inline: var(--ui-space-1);
+  }
+  .ai-parameter-toolbar .ui-menu-trigger-icon {
+    display: none;
+  }
+}
+
+.menu-surface.workflow-file-source {
+  padding: var(--ui-space-1);
+}

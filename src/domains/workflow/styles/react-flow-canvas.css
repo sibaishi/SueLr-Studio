@@ -1,0 +1,450 @@
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--color-text-tertiary);
+  border-radius: var(--ui-radius-pill);
+  corner-shape: round;
+  --lg-corner-shape: round;
+}
+
+.react-flow {
+  background: var(--color-bg-canvas) !important;
+}
+
+.workflow-grid-dots {
+  opacity: 1;
+}
+
+/* ==================== Grid Dots — mouse-proximity glow ==================== */
+
+.workflow-grid-glow-halo {
+  mix-blend-mode: normal; /* light theme default */
+}
+
+[data-theme="dark"] .workflow-grid-glow-halo {
+  mix-blend-mode: screen;
+}
+
+.react-flow__edge-path {
+  stroke: var(--color-text-tertiary);
+  stroke-width: 2;
+}
+
+.react-flow__edge.selected .react-flow__edge-path,
+.react-flow__edge:hover .react-flow__edge-path {
+  stroke: var(--color-accent);
+  stroke-width: 2.5;
+}
+
+.react-flow__edge.animated .react-flow__edge-path {
+  stroke: var(--color-accent);
+}
+
+.react-flow__edge.workflow-edge-insertion-target .react-flow__edge-path {
+  opacity: 0.18;
+  stroke-linecap: round;
+  transition:
+    opacity 120ms ease,
+    stroke-width 120ms ease;
+}
+
+.react-flow__edge.workflow-edge-insertion-preview .react-flow__edge-path {
+  stroke: var(--workflow-edge-preview-color, var(--color-accent));
+  stroke-linecap: round;
+  filter: drop-shadow(
+      0 0 4px color-mix(in srgb, var(--workflow-edge-preview-color, var(--color-accent)) 72%, transparent)
+    )
+    drop-shadow(0 0 13px color-mix(in srgb, var(--workflow-edge-preview-color, var(--color-accent)) 34%, transparent));
+  animation: workflow-edge-insertion-glow 900ms ease-in-out infinite;
+}
+
+.react-flow__edge.workflow-edge-insertion-preview {
+  pointer-events: none;
+}
+
+.react-flow__edge.workflow-edge-insertion-preview .react-flow__edge-path {
+  stroke-width: 5;
+  opacity: 0.94;
+}
+
+@keyframes workflow-edge-insertion-glow {
+  0% {
+    filter: drop-shadow(
+        0 0 3px color-mix(in srgb, var(--workflow-edge-preview-color, var(--color-accent)) 52%, transparent)
+      )
+      drop-shadow(0 0 8px color-mix(in srgb, var(--workflow-edge-preview-color, var(--color-accent)) 22%, transparent));
+  }
+  50% {
+    filter: drop-shadow(
+        0 0 6px color-mix(in srgb, var(--workflow-edge-preview-color, var(--color-accent)) 92%, transparent)
+      )
+      drop-shadow(0 0 18px color-mix(in srgb, var(--workflow-edge-preview-color, var(--color-accent)) 44%, transparent));
+  }
+  100% {
+    filter: drop-shadow(
+        0 0 3px color-mix(in srgb, var(--workflow-edge-preview-color, var(--color-accent)) 52%, transparent)
+      )
+      drop-shadow(0 0 8px color-mix(in srgb, var(--workflow-edge-preview-color, var(--color-accent)) 22%, transparent));
+  }
+}
+
+.react-flow__connection-path {
+  stroke: var(--color-accent);
+  stroke-width: 2;
+  stroke-dasharray: 5 5;
+}
+
+.react-flow__selection {
+  background: rgba(0, 122, 255, 0.08);
+  border: 1px dashed rgba(0, 122, 255, 0.5);
+}
+
+.react-flow__nodesselection-rect {
+  pointer-events: none !important;
+}
+
+.react-flow__controls {
+  border-radius: var(--ui-radius-control) !important;
+  corner-shape: var(--ui-corner-shape) !important;
+  overflow: hidden;
+  border: 1px solid var(--glass-border) !important;
+  box-shadow: var(--glass-shadow) !important;
+  background: var(--glass-bg) !important;
+}
+
+.react-flow__controls-button {
+  background: transparent !important;
+  border-bottom: 1px solid var(--color-border) !important;
+  fill: var(--color-text-secondary) !important;
+  width: 32px !important;
+  height: 32px !important;
+}
+
+.react-flow__controls-button:last-child {
+  border-bottom: 0 !important;
+}
+
+.react-flow__controls-button:hover {
+  background: var(--glass-bg-hover) !important;
+  fill: var(--color-text-primary) !important;
+}
+
+.react-flow__controls-button svg {
+  width: 14px;
+  height: 14px;
+}
+
+.react-flow__minimap {
+  background: var(--glass-bg) !important;
+  border-radius: var(--ui-radius-control) !important;
+  corner-shape: var(--ui-corner-shape) !important;
+  overflow: hidden;
+  border: 1px solid var(--glass-border) !important;
+  box-shadow: var(--glass-shadow) !important;
+}
+
+.react-flow__minimap-node {
+  rx: 3;
+  ry: 3;
+}
+
+.workflow-minimap-group {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  padding: var(--ui-space-2);
+  margin: var(--canvas-inset) var(--canvas-inset) var(--canvas-bottom-clearance) var(--canvas-inset) !important;
+  border-radius: var(--ui-surface-radius);
+  corner-shape: var(--ui-corner-shape);
+  overflow: hidden;
+}
+
+.workflow-minimap-group .react-flow__controls,
+.workflow-minimap-group .react-flow__minimap {
+  position: static !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  corner-shape: round !important;
+  --lg-corner-shape: round;
+  box-shadow: none !important;
+  background: transparent !important;
+
+  margin: 0 !important;
+}
+
+.workflow-minimap-group .react-flow__minimap {
+  border-radius: var(--ui-radius-control) !important;
+  corner-shape: var(--ui-corner-shape) !important;
+}
+
+.workflow-minimap-group .react-flow__controls {
+  padding: 0;
+}
+
+.workflow-minimap-group .react-flow__controls-button {
+  border-bottom: none !important;
+}
+
+.react-flow__minimap-node {
+  rx: 3;
+  ry: 3;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in {
+  animation: fadeIn var(--transition-normal);
+}
+
+@keyframes workflowResultsSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes workflowResultsSlideOut {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+
+  to {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workflow-results--entering,
+  .workflow-results--leaving {
+    animation: none;
+  }
+}
+
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: var(--ui-radius-detail);
+  corner-shape: var(--ui-corner-shape);
+  outline: none;
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  corner-shape: round;
+  --lg-corner-shape: round;
+  background: var(--color-accent);
+  cursor: pointer;
+  border: 2px solid white;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+}
+
+input[type="range"]::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  corner-shape: round;
+  --lg-corner-shape: round;
+  background: var(--color-accent);
+  cursor: pointer;
+  border: 2px solid white;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+}
+
+.line-clamp-2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+@media (max-width: 760px) {
+  :root {
+    --toolbar-height: auto;
+    --sidebar-width: min(84vw, 320px);
+    --panel-width: min(86vw, 340px);
+    --statusbar-height: auto;
+  }
+
+  .workflow-toolbar {
+    margin: var(--ui-space-3) var(--ui-space-3) 0;
+  }
+
+  .workflow-toolbar__frame {
+    padding: var(--ui-space-3);
+    gap: var(--ui-space-2);
+  }
+
+  .node-text-composer {
+    flex: 1;
+  }
+
+  .workflow-shell {
+    position: relative;
+    padding: var(--ui-space-3);
+    gap: var(--ui-space-3);
+  }
+
+  .workflow-canvas-surface {
+    border-radius: 0;
+    corner-shape: round;
+    --lg-corner-shape: round;
+  }
+
+  .workflow-canvas-identity {
+    position: fixed;
+    top: var(--canvas-inset);
+    left: var(--canvas-inset);
+    width: min(232px, calc(100% - 2 * var(--canvas-inset)));
+    height: 48px;
+    padding: var(--ui-space-2);
+    border-radius: var(--ui-radius-pill);
+    corner-shape: round;
+    --lg-corner-shape: round;
+  }
+
+  .workflow-library-fab {
+    position: fixed;
+    top: calc(var(--canvas-inset) + 48px + var(--ui-space-3));
+    left: var(--canvas-inset);
+    transform: none;
+  }
+
+  .workflow-canvas-run-controls {
+    position: fixed;
+    left: auto;
+    right: var(--canvas-inset);
+    bottom: var(--canvas-bottom-clearance);
+  }
+
+  .workflow-results {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    z-index: 30;
+    max-width: calc(100vw - 20px);
+  }
+
+  .workflow-results {
+    right: 0;
+  }
+
+  .workflow-workbench {
+    padding: var(--ui-space-3);
+  }
+
+  .workflow-results__summary {
+    grid-template-columns: 1fr;
+  }
+
+  .workflow-document-tabs,
+  .workflow-document-tabs-shell {
+    width: 100%;
+  }
+
+  .workflow-statusbar {
+    left: var(--canvas-inset);
+    right: var(--canvas-inset);
+    padding-bottom: var(--canvas-bottom-inset);
+  }
+
+  .workflow-statusbar__frame {
+    height: auto;
+    min-height: var(--canvas-bottom-bar-height);
+    overflow-x: auto;
+  }
+
+  .workflow-statusbar__items {
+    width: 100%;
+  }
+
+  .workflow-import-modal {
+    padding: var(--ui-space-3);
+  }
+
+  .workflow-import-modal__header {
+    flex-direction: column;
+  }
+
+  .react-flow__minimap {
+    display: none;
+  }
+}
+
+/* Scope this to the overlay only. Applying `overscroll-behavior: contain` to every
+   descendant stops Chromium from wheel-scrolling a modal's scroll container when
+   the pointer is over an inner element (for example an asset-library card). */
+[data-workflow-modal-overlay] {
+  overscroll-behavior: contain;
+}
+
+/* Canvas chrome uses shared foundations; these rules adapt React Flow controls only. */
+[data-theme="light"] .workflow-page {
+  --canvas-minimap-mask: rgba(15, 23, 42, 0.06);
+  --canvas-grid-glow: rgba(0, 122, 255, 0.48);
+  --canvas-grid-halo: radial-gradient(circle, rgba(0, 122, 255, 0.1) 0%, rgba(0, 122, 255, 0.025) 40%, transparent 70%);
+}
+.workflow-minimap-group .react-flow__controls-button {
+  color: var(--ui-control-fg) !important;
+  fill: currentColor !important;
+}
+.workflow-minimap-group .react-flow__controls-button:hover {
+  background: var(--ui-control-hover) !important;
+}
+.workflow-minimap-group .react-flow__controls-button:active {
+  background: var(--ui-control-down) !important;
+}
+
+.workflow-document-tab__select {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  min-width: 0;
+  flex: 1;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius-control);
+  corner-shape: var(--ui-corner-shape);
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+.workflow-document-tab__close {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.workflow-document-tab :focus-visible {
+  outline: 2px solid var(--ui-focus-color);
+  outline-offset: 2px;
+}

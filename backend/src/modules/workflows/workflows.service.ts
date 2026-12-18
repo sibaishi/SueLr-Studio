@@ -1,8 +1,9 @@
 import { NotFoundError } from '../../app/errors/index.ts';
 import { createLogger } from '../../platform/logging/logger.ts';
 import { ensureResourceOwnership } from '../../platform/runtime/index.ts';
+import type { RequestScope } from '../../platform/runtime/request-scope.ts';
 import { isResourceVisibleForScope } from '../../platform/storage/index.ts';
-import type { DynamicValue, PlainObject } from '../types.ts';
+import type { PlainObject } from '../types.ts';
 import { migrateWorkflowDocument } from './workflow-migrations.ts';
 import { exportWorkflowDocument, importWorkflowDocument } from './workflows.import-export.ts';
 import { workflowsRepository } from './workflows.repository.ts';
@@ -10,14 +11,18 @@ import { normalizePersistedWorkflow } from './workflows.schema.ts';
 
 const logger = createLogger({ module: 'workflows-service' });
 
-type ScopeOptions = { scope?: DynamicValue };
+type ScopeOptions = { scope?: RequestScope };
 type WorkflowImportOptions = ScopeOptions & {
   id?: string;
   generateNewId?: boolean;
   mode?: string;
 };
 
-function assertWorkflowVisible(workflow: PlainObject, scope: DynamicValue) {
+function asRequestScope(value: unknown): RequestScope | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as RequestScope) : undefined;
+}
+
+function assertWorkflowVisible(workflow: PlainObject, scope?: RequestScope) {
   if (!isResourceVisibleForScope(workflow, scope)) {
     throw new NotFoundError('WORKFLOW_NOT_FOUND', '工作流不存在');
   }
@@ -40,11 +45,11 @@ export class WorkflowsService {
         id: workflow.id,
         name: workflow.name,
         description: workflow.description,
-        nodeCount: workflow.nodes?.length || 0,
+        nodeCount: Array.isArray(workflow.nodes) ? workflow.nodes.length : 0,
         updatedAt: workflow.updatedAt,
         coverUrl: typeof workflow.coverUrl === 'string' ? workflow.coverUrl : undefined,
       }))
-      .sort((left, right) => (right.updatedAt || 0) - (left.updatedAt || 0));
+      .sort((left, right) => (Number(right.updatedAt) || 0) - (Number(left.updatedAt) || 0));
   }
 
   getById(id: string, options: ScopeOptions = {}) {
@@ -55,7 +60,7 @@ export class WorkflowsService {
   }
 
   create(input: PlainObject, options: ScopeOptions = {}) {
-    const id = input.id || `wf_${Date.now()}`;
+    const id = input.id ? String(input.id) : `wf_${Date.now()}`;
     const { workflow: migrated } = migrateWorkflowDocument({ ...input, id });
     const workflow = normalizePersistedWorkflow(migrated, { preserveCreatedAt: false, scope: options.scope });
     this.repository.save(id, workflow);
@@ -77,7 +82,7 @@ export class WorkflowsService {
     const updated = normalizePersistedWorkflow(migrated, {
       preserveCreatedAt: true,
       updatedAt: Date.now(),
-      scope: existing.scope || options.scope,
+      scope: asRequestScope(existing.scope) || options.scope,
     });
     this.repository.save(id, updated);
     logger.info('workflow updated', {
@@ -105,7 +110,7 @@ export class WorkflowsService {
         createdAt: Date.now(),
         updatedAt: Date.now(),
       },
-      { preserveCreatedAt: true, updatedAt: Date.now(), scope: source.scope || options.scope },
+      { preserveCreatedAt: true, updatedAt: Date.now(), scope: asRequestScope(source.scope) || options.scope },
     );
     this.repository.save(newId, duplicated);
     logger.info('workflow duplicated', { workflowId: id, duplicatedWorkflowId: newId });

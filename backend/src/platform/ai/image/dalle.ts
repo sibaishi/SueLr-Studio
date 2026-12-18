@@ -1,6 +1,6 @@
-import { fetchRemoteDownload, readDownloadBuffer } from '../../platform/http/remote-download.ts';
+import { fetchRemoteDownload, readDownloadBuffer } from '../../http/remote-download.ts';
+import type { ProviderRequestResult } from '../../providers/base-adapter.ts';
 import {
-  type DynamicValue,
   type LooseRecord,
   logOutgoingRequest,
   type ProgressCallback,
@@ -8,26 +8,28 @@ import {
   REMOTE_IMAGE_MAX_BYTES,
   requestImageApi,
   summarizeFormData,
-} from './imageGenShared.ts';
+} from './shared.ts';
 
-export function dataUrlToBlob(dataUrl: DynamicValue): Blob {
-  const matches = String(dataUrl).match(/^data:([^;]+);base64,(.+)$/);
+export function dataUrlToBlob(dataUrl: unknown): Blob {
+  const text = String(dataUrl);
+  const matches = text.match(/^data:([^;]+);base64,(.+)$/);
   if (!matches) {
-    return new Blob([dataUrl], { type: 'application/octet-stream' });
+    return new Blob([text], { type: 'application/octet-stream' });
   }
   const mime = matches[1] || 'application/octet-stream';
   const buffer = Buffer.from(matches[2], 'base64');
   return new Blob([buffer], { type: mime });
 }
 
-export async function imageSourceToBlob(imageSource: DynamicValue): Promise<Blob | null> {
+export async function imageSourceToBlob(imageSource: unknown): Promise<Blob | null> {
   if (!imageSource) return null;
-  if (String(imageSource).startsWith('data:')) {
-    return dataUrlToBlob(imageSource);
+  const source = String(imageSource);
+  if (source.startsWith('data:')) {
+    return dataUrlToBlob(source);
   }
-  if (String(imageSource).startsWith('http://') || String(imageSource).startsWith('https://')) {
+  if (source.startsWith('http://') || source.startsWith('https://')) {
     const response = await fetchRemoteDownload(
-      imageSource,
+      source,
       '编辑图片地址',
       AbortSignal.timeout(REMOTE_IMAGE_DOWNLOAD_TIMEOUT_MS),
     );
@@ -41,11 +43,11 @@ export async function imageSourceToBlob(imageSource: DynamicValue): Promise<Blob
       type: response.headers.get('content-type') || 'application/octet-stream',
     });
   }
-  return new Blob([imageSource], { type: 'application/octet-stream' });
+  return new Blob([source], { type: 'application/octet-stream' });
 }
 
 export async function callImageEditApiWithAdapter(
-  request: LooseRecord,
+  request: ProviderRequestResult,
   payload: LooseRecord,
   timeoutMs: number,
   sendProgress: ProgressCallback,
@@ -56,7 +58,7 @@ export async function callImageEditApiWithAdapter(
     type: 'form-data',
     url: request.url,
     method: 'POST',
-    body: summarizeFormData(request.options.body),
+    body: request.options.body instanceof FormData ? summarizeFormData(request.options.body) : request.options.body,
   });
 
   return requestImageApi(
@@ -66,6 +68,6 @@ export async function callImageEditApiWithAdapter(
     externalSignal,
     sendProgress,
     '图像编辑',
-    payload.model,
+    typeof payload.model === 'string' ? payload.model : undefined,
   );
 }

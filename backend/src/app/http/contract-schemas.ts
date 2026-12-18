@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import type { DynamicValue, PlainObject } from '../../modules/types.ts';
+import type { PlainObject } from '../../modules/types.ts';
 
-export function isPlainObject(value: DynamicValue): value is PlainObject {
+export function isPlainObject(value: unknown): value is PlainObject {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 

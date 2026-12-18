@@ -1,0 +1,285 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { loadWorkflowImage } from '@/domains/workflow/lib/browserImage';
+import { type Marquee, maskSelection } from '../nodeCanvasSelection';
+import type { CanvasRect } from '../nodeCanvasTransform';
+import {
+  createClearedLayerPixels,
+  createLayer,
+  createPixels,
+  createResizedActiveLayerPixels,
+  exceedsCanvasLimits,
+  pushSnapshotHistory,
+  resizeCanvasLayers,
+  resizeImageLayers,
+} from './canvasDocument';
+import {
+  type CanvasDimensions,
+  type CanvasLayer,
+  type CanvasSnapshot,
+  SKETCH_DIMENSIONS,
+  type SnapshotHistory,
+} from './types';
+
+interface UseCanvasDocumentStateOptions {
+  src?: string;
+  isSketch: boolean;
+  selection: Marquee | null;
+  setSelection: (selection: Marquee | null) => void;
+  setCursorPoint: (point: { x: number; y: number } | null) => void;
+  setError: (error: string) => void;
+  setIsImporting: (importing: boolean) => void;
+}
+
+export function useCanvasDocumentState({
+  src,
+  isSketch,
+  selection,
+  setSelection,
+  setCursorPoint,
+  setError,
+  setIsImporting,
+}: UseCanvasDocumentStateOptions) {
+  const [loadedImage, setLoadedImage] = useState<HTMLImageElement | null>(null);
+  const [history, setHistory] = useState<SnapshotHistory>({ entries: [], index: -1 });
+  const [savedSnapshot, setSavedSnapshot] = useState<CanvasSnapshot | null>(null);
+  const layerCount = useRef(0);
+
+  const initialDimensions = useMemo(() => {
+    if (isSketch) return SKETCH_DIMENSIONS;
+    if (!loadedImage) return null;
+    return {
+      width: loadedImage.naturalWidth || loadedImage.width,
+      height: loadedImage.naturalHeight || loadedImage.height,
+    };
+  }, [isSketch, loadedImage]);
+
+  const snapshot = history.entries[history.index];
+  const dimensions = snapshot ?? initialDimensions;
+  const activeLayer = snapshot?.layers.find((layer) => layer.id === snapshot.activeId);
+  const isDirty = Boolean(snapshot && snapshot !== savedSnapshot);
+  const width = dimensions?.width;
+  const height = dimensions?.height;
+  const imageDimensions = useMemo(() => (width && height ? { width, height } : null), [width, height]);
+
+  useEffect(() => {
+    if (src === undefined) return;
+    let cancelled = false;
+
+    void loadWorkflowImage(src, { crossOrigin: 'anonymous' })
+      .then((image) => {
+        if (cancelled) return;
+        setLoadedImage(image);
+        setError('');
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setLoadedImage(null);
+        setError('源图加载失败，暂时不能进入画板。请检查图片链接或重新上传后再试。');
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [src, setError]);
+
+  useEffect(() => {
+    if (!initialDimensions) return;
+    const { width: nextWidth, height: nextHeight } = initialDimensions;
+    if (exceedsCanvasLimits(nextWidth, nextHeight)) {
+      setError('源图尺寸超出画板限制，请先缩小图片。');
+      return;
+    }
+    const drawing = createLayer('绘制层', createPixels(1, 1));
+    const layers = [drawing];
+    if (loadedImage) {
+      const original = createPixels(nextWidth, nextHeight);
+      original.getContext('2d')?.drawImage(loadedImage, 0, 0);
+      layers.unshift(createLayer('原图', original, true));
+    }
+    const initial = { width: nextWidth, height: nextHeight, layers, activeId: drawing.id };
+    layerCount.current = 0;
+    setHistory({ entries: [initial], index: 0 });
+    setSavedSnapshot(initial);
+    setSelection(null);
+  }, [initialDimensions, loadedImage, setError, setSelection]);
+
+  function commit(next: CanvasSnapshot) {
+    setHistory((current) => pushSnapshotHistory(current, next));
+  }
+
+  function stepHistory(direction: number) {
+    setSelection(null);
+    setHistory((current) => {
+      const index = current.index + direction;
+      return index >= 0 && index < current.entries.length ? { ...current, index } : current;
+    });
+  }
+
+  function updateLayer(patch: Partial<CanvasLayer>, id = activeLayer?.id) {
+    if (!snapshot || !id) return;
+    commit({
+      ...snapshot,
+      layers: snapshot.layers.map((layer) => (layer.id === id ? { ...layer, ...patch } : layer)),
+    });
+  }
+
+  function addLayer(layer: CanvasLayer) {
+    if (!snapshot) return;
+    const index = snapshot.layers.findIndex((item) => item.id === snapshot.activeId) + 1;
+    const layers = [...snapshot.layers];
+    layers.splice(index, 0, layer);
+    commit({ ...snapshot, layers, activeId: layer.id });
+  }
+
+  function addEmptyLayer() {
+    addLayer(createLayer(`图层 ${++layerCount.current}`, createPixels(1, 1)));
+  }
+
+  function reorderLayer(direction: number) {
+    if (!snapshot || !activeLayer) return;
+    const index = snapshot.layers.indexOf(activeLayer);
+    const layers = [...snapshot.layers];
+    if (!layers[index + direction]) return;
+    layers.splice(index, 1);
+    layers.splice(index + direction, 0, activeLayer);
+    commit({ ...snapshot, layers });
+  }
+
+  function deleteLayer() {
+    if (!snapshot || !activeLayer || activeLayer.locked || snapshot.layers.length < 2) return;
+    const index = snapshot.layers.indexOf(activeLayer);
+    const layers = snapshot.layers.filter((layer) => layer.id !== activeLayer.id);
+    commit({ ...snapshot, layers, activeId: layers[Math.max(0, index - 1)].id });
+  }
+
+  function duplicateLayer() {
+    if (!activeLayer) return;
+    const marquee = selection;
+    if (!marquee) {
+      addLayer({ ...activeLayer, id: crypto.randomUUID(), name: `${activeLayer.name}副本`, locked: false });
+      return;
+    }
+    const { x, y, width: marqueeWidth, height: marqueeHeight } = marquee;
+    if (exceedsCanvasLimits(marqueeWidth, marqueeHeight)) {
+      setError('选区尺寸过大，请缩小选区后再复制。');
+      return;
+    }
+    const pixels = createPixels(marqueeWidth, marqueeHeight);
+    const context = pixels.getContext('2d');
+    if (context) {
+      context.drawImage(activeLayer.pixels, activeLayer.x - x, activeLayer.y - y);
+      maskSelection(context, marquee, x, y);
+    }
+    addLayer({ ...createLayer('选区副本', pixels), x, y, opacity: activeLayer.opacity, blend: activeLayer.blend });
+  }
+
+  async function importLayer(file?: File, fromLibrary = false) {
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    setIsImporting(true);
+    setError('');
+    try {
+      const image = await loadWorkflowImage(url);
+      if (exceedsCanvasLimits(image.width, image.height)) {
+        throw new Error('图片尺寸超出画板限制。');
+      }
+      const pixels = createPixels(image.width, image.height);
+      pixels.getContext('2d')?.drawImage(image, 0, 0);
+      addLayer(createLayer(file.name, pixels));
+    } catch (nextError) {
+      if (fromLibrary) throw nextError;
+      setError(nextError instanceof Error ? nextError.message : '无法导入图片。');
+    } finally {
+      URL.revokeObjectURL(url);
+      setIsImporting(false);
+    }
+  }
+
+  function clearLayer() {
+    if (!activeLayer || activeLayer.locked || !activeLayer.visible) return;
+    updateLayer({ pixels: createClearedLayerPixels(activeLayer, selection) });
+  }
+
+  function resizeCanvas(nextDimensions: CanvasDimensions, anchorX: number, anchorY: number) {
+    if (!snapshot || (snapshot.width === nextDimensions.width && snapshot.height === nextDimensions.height)) return;
+    const layers = resizeCanvasLayers(snapshot, nextDimensions, anchorX, anchorY);
+    setSelection(null);
+    setCursorPoint(null);
+    commit({ ...snapshot, ...nextDimensions, layers });
+  }
+
+  function resizeImage(nextDimensions: CanvasDimensions) {
+    if (!snapshot || (snapshot.width === nextDimensions.width && snapshot.height === nextDimensions.height)) return;
+    const result = resizeImageLayers(snapshot, nextDimensions);
+    if ('error' in result) {
+      setError(result.error);
+      return;
+    }
+    setError('');
+    setSelection(null);
+    setCursorPoint(null);
+    commit({ ...snapshot, ...nextDimensions, layers: result.layers });
+  }
+
+  function resizeActiveLayer(nextDimensions: CanvasDimensions, layerBounds: CanvasRect) {
+    if (!activeLayer || activeLayer.locked) return;
+    setError('');
+    updateLayer(createResizedActiveLayerPixels(activeLayer, layerBounds, nextDimensions));
+  }
+
+  function cropToSelection() {
+    if (!snapshot || !selection) return;
+    const x = Math.max(0, selection.x);
+    const y = Math.max(0, selection.y);
+    const nextWidth = Math.min(snapshot.width, selection.x + selection.width) - x;
+    const nextHeight = Math.min(snapshot.height, selection.y + selection.height) - y;
+    if (nextWidth <= 0 || nextHeight <= 0) return;
+    const layers = snapshot.layers.map((layer) => ({ ...layer, x: layer.x - x, y: layer.y - y }));
+    commit({ ...snapshot, width: nextWidth, height: nextHeight, layers });
+    setSelection(null);
+  }
+
+  function activateLayer(activeId: string, isBusy: boolean) {
+    if (!snapshot || snapshot.activeId === activeId || isBusy) return;
+    const next = { ...snapshot, activeId };
+    setHistory((current) => ({
+      ...current,
+      entries: current.entries.map((entry, index) => (index === current.index ? next : entry)),
+    }));
+    if (snapshot === savedSnapshot) setSavedSnapshot(next);
+  }
+
+  function dropLayer(draggedId: string, targetId: string, above: boolean, isBusy: boolean) {
+    if (!snapshot || !draggedId || targetId === draggedId || isBusy) return;
+    const source = snapshot.layers.find((layer) => layer.id === draggedId);
+    if (!source) return;
+    const layers = snapshot.layers.filter((layer) => layer !== source);
+    const index = layers.findIndex((layer) => layer.id === targetId);
+    layers.splice(index + Number(above), 0, source);
+    if (layers.some((layer, i) => layer !== snapshot.layers[i])) commit({ ...snapshot, layers });
+  }
+
+  return {
+    history,
+    snapshot,
+    activeLayer,
+    imageDimensions,
+    isDirty,
+    setSavedSnapshot,
+    commit,
+    stepHistory,
+    updateLayer,
+    addEmptyLayer,
+    reorderLayer,
+    deleteLayer,
+    duplicateLayer,
+    importLayer,
+    clearLayer,
+    resizeCanvas,
+    resizeImage,
+    resizeActiveLayer,
+    cropToSelection,
+    activateLayer,
+    dropLayer,
+  };
+}

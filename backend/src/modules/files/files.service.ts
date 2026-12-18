@@ -1,15 +1,17 @@
+import type { Request } from 'express';
 import multer from 'multer';
 import { createLogger } from '../../platform/logging/logger.ts';
 import { deleteUploadThumbnail } from '../../platform/media/image-thumbnails.ts';
 import { ensureResourceOwnership } from '../../platform/runtime/index.ts';
+import type { RequestScope } from '../../platform/runtime/request-scope.ts';
 import { isResourceVisibleForScope } from '../../platform/storage/index.ts';
-import type { DynamicValue } from '../types.ts';
 import { filesRepository } from './files.repository.ts';
 import type { ListGeneratedOutputsOptions, ScopeOptions, UploadedFileLike } from './types.ts';
 import { enqueueUploadImageProcessing, resumePendingUploadImageProcessing } from './upload-image-processor.ts';
 import { uploadMetadataRepository } from './upload-metadata.repository.ts';
 
 const logger = createLogger({ module: 'files-service' });
+type ScopedUploadRequest = Request & { scope?: RequestScope };
 
 export class FilesService {
   repository;
@@ -25,10 +27,14 @@ export class FilesService {
   createUploader() {
     const repository = this.repository;
     const storage = multer.diskStorage({
-      destination: (req: DynamicValue, _file: DynamicValue, cb: (error: Error | null, destination: string) => void) => {
+      destination: (
+        req: ScopedUploadRequest,
+        _file: Express.Multer.File,
+        cb: (error: Error | null, destination: string) => void,
+      ) => {
         cb(null, repository.getUploadsDir({ scope: req.scope }));
       },
-      filename: (_req: DynamicValue, file: UploadedFileLike, cb: (error: Error | null, filename: string) => void) => {
+      filename: (_req: Request, file: Express.Multer.File, cb: (error: Error | null, filename: string) => void) => {
         cb(null, repository.createUploadName(file.originalname));
       },
     });
@@ -87,26 +93,27 @@ export class FilesService {
     };
   }
 
-  getUploadMetadata(filename: DynamicValue, _options: ScopeOptions = {}) {
+  getUploadMetadata(filename: unknown, _options: ScopeOptions = {}) {
     this.resumePendingUploadProcessingIfNeeded();
-    const record = uploadMetadataRepository.get(filename);
+    const normalizedFilename = String(filename || '');
+    const record = uploadMetadataRepository.get(normalizedFilename);
     if (!record) return null;
 
-    const visible = isResourceVisibleForScope(record as DynamicValue, _options.scope);
+    const visible = isResourceVisibleForScope(record, _options.scope);
     const fileExists =
       visible &&
       (record.filePath
         ? this.repository.uploadedFileExists(record.filePath)
-        : this.repository.uploadExists(filename, _options));
+        : this.repository.uploadExists(normalizedFilename, _options));
     if (!fileExists) {
-      uploadMetadataRepository.delete(filename);
+      uploadMetadataRepository.delete(normalizedFilename);
       return null;
     }
 
     return {
-      url: record.url || `/api/files/${filename}`,
+      url: record.url || `/api/files/${normalizedFilename}`,
       thumbnailUrl: record.thumbnailUrl || '',
-      fileName: record.fileName || filename,
+      fileName: record.fileName || normalizedFilename,
       fileSize: record.fileSize || 0,
       mimeType: record.mimeType || '',
       width: record.width,
@@ -117,11 +124,12 @@ export class FilesService {
     };
   }
 
-  deleteUpload(filename: DynamicValue, _options: ScopeOptions = {}) {
-    this.repository.deleteUpload(filename, _options);
-    deleteUploadThumbnail(filename, { scope: _options.scope });
-    uploadMetadataRepository.delete(filename);
-    logger.info('file deleted', { filename });
+  deleteUpload(filename: unknown, _options: ScopeOptions = {}) {
+    const normalizedFilename = String(filename || '');
+    this.repository.deleteUpload(normalizedFilename, _options);
+    deleteUploadThumbnail(normalizedFilename, { scope: _options.scope });
+    uploadMetadataRepository.delete(normalizedFilename);
+    logger.info('file deleted', { filename: normalizedFilename });
   }
 
   async listGeneratedOutputs(_options: ListGeneratedOutputsOptions = {}) {

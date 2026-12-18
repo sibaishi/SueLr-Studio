@@ -1,5 +1,5 @@
 import { resolveRuntimeApiConfig } from '../../helpers/apiConfig.ts';
-import type { DynamicValue, NodeInputs, ProgressCallback, RuntimeApiConfig, WorkflowNode } from '../types.ts';
+import type { NodeInputs, ProgressCallback, RuntimeApiConfig, WorkflowNode } from '../types.ts';
 import { executeAudioMode } from './audio.ts';
 import { executeChatMode } from './chat.ts';
 import { classifyByValue } from './helpers.ts';
@@ -77,10 +77,11 @@ export async function execute(
 
   // Process per-type with independent edge ordering
   let prompt = '';
-  const images: DynamicValue[] = [];
+  const images: unknown[] = [];
   const imageIds: string[] = [];
-  const videos: DynamicValue[] = [];
-  const audios: DynamicValue[] = [];
+  const videos: unknown[] = [];
+  const audios: unknown[] = [];
+  const inputImageIds = Array.isArray(inputs._inputImageIds) ? inputs._inputImageIds : [];
 
   for (const idx of getOrderedEdgeIndices('text')) {
     for (const t of edgeItems[idx].texts) {
@@ -88,20 +89,22 @@ export async function execute(
     }
   }
   for (const idx of getOrderedEdgeIndices('image')) {
+    const edgeImageIds = Array.isArray(inputImageIds[idx]) ? inputImageIds[idx] : [];
     for (const [i, img] of edgeItems[idx].images.entries()) {
       if (images.length >= 30) break;
       images.push(img);
-      imageIds.push(inputs._inputImageIds?.[idx]?.[i] ?? (i === 0 ? edgeIds[idx] : '') ?? '');
+      const rawId = edgeImageIds[i];
+      imageIds.push(typeof rawId === 'string' ? rawId : ((i === 0 ? edgeIds[idx] : '') ?? ''));
     }
   }
   for (const idx of getOrderedEdgeIndices('video')) {
     for (const vid of edgeItems[idx].videos) {
-      if (videos.length < 10) videos.push(vid as DynamicValue);
+      if (videos.length < 10) videos.push(vid);
     }
   }
   for (const idx of getOrderedEdgeIndices('audio')) {
     for (const aud of edgeItems[idx].audios) {
-      if (audios.length < 10) audios.push(aud as DynamicValue);
+      if (audios.length < 10) audios.push(aud);
     }
   }
 

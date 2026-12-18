@@ -1,7 +1,8 @@
-import type { DynamicValue, PlainObject } from '../types.ts';
+import type { RequestScope } from '../../platform/runtime/request-scope.ts';
+import type { PlainObject } from '../types.ts';
 
 export type ScopeOptions = {
-  scope?: DynamicValue;
+  scope?: RequestScope;
 };
 
 export type ListGeneratedOutputsOptions = ScopeOptions & {
@@ -29,7 +30,7 @@ export type UploadRecord = PlainObject & {
   url?: string;
   width?: number;
   height?: number;
-  scope?: DynamicValue;
+  scope?: RequestScope;
 };
 
 export type UploadMetadataStore = {

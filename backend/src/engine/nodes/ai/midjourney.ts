@@ -1,12 +1,12 @@
 import { executeMidjourneyImagine, type MidjourneyMode } from '../../../platform/ai/midjourney-service.ts';
 import type { resolveRuntimeApiConfig } from '../../helpers/apiConfig.ts';
 import { fetchImageBuffer, persistImageBuffer } from '../../helpers/downloadRemoteImageFile.ts';
-import type { DynamicValue, ProgressCallback, RuntimeApiConfig } from '../types.ts';
+import type { ProgressCallback, RuntimeApiConfig } from '../types.ts';
 import { recordGenerationResult } from './generation-record.ts';
 
 export async function executeMidjourneyMode(
   prompt: string,
-  _images: DynamicValue[],
+  _images: unknown[],
   nodeData: Record<string, unknown>,
   runtimeConfig: ReturnType<typeof resolveRuntimeApiConfig>,
   apiConfig: RuntimeApiConfig,
@@ -48,16 +48,17 @@ export async function executeMidjourneyMode(
   const workflowImages: string[] = [];
   const scope = apiConfig.scope;
   if (!scope) throw new Error('Midjourney image persistence requires an execution scope');
+  const resolvedScope = scope;
 
   async function downloadUnique(image: string): Promise<string> {
-    const fetched = await fetchImageBuffer(image, scope, apiConfig.abortSignal, sendProgress);
+    const fetched = await fetchImageBuffer(image, resolvedScope, apiConfig.abortSignal, sendProgress);
     const fingerprint = `${fetched.buffer.byteLength}:${fetched.buffer.slice(0, 64).toString('hex')}`;
     const duplicatePath = dedupFingerprints.get(fingerprint);
     if (duplicatePath) {
       sendProgress?.('跳过重复图片');
       return duplicatePath;
     }
-    const localPath = persistImageBuffer(fetched.buffer, fetched.mimeType, scope);
+    const localPath = persistImageBuffer(fetched.buffer, fetched.mimeType, resolvedScope);
     dedupFingerprints.set(fingerprint, localPath);
     return localPath;
   }

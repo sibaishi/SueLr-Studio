@@ -1,13 +1,13 @@
 import { ValidationError } from '../../app/errors/index.ts';
-import type { DynamicValue, PlainObject } from '../types.ts';
+import type { PlainObject } from '../types.ts';
 
 export const CURRENT_WORKFLOW_SCHEMA_VERSION = 1;
 
-function isPlainObject(value: DynamicValue): value is PlainObject {
+function isPlainObject(value: unknown): value is PlainObject {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
-export function migrateWorkflowDocument(input: DynamicValue) {
+export function migrateWorkflowDocument(input: unknown) {
   if (!isPlainObject(input)) {
     throw new ValidationError('WORKFLOW_IMPORT_INVALID', '工作流数据必须为对象');
   }

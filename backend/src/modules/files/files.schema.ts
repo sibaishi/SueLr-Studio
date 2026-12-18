@@ -1,5 +1,6 @@
+import { z } from 'zod';
 import { ValidationError } from '../../app/errors/index.ts';
-import type { DynamicValue } from '../types.ts';
+import { zodValidator } from '../../app/middleware/zod-validator.ts';
 import type { UploadedFileLike } from './types.ts';
 
 const ALLOWED_MIME_TYPES = new Set([
@@ -40,6 +41,16 @@ const ALLOWED_EXTENSIONS = new Set([
 
 const MISSING_UPLOAD_BASENAME_MESSAGE = '文件无文件名，请重命名后重新上传';
 
+export const filenameSchema = z
+  .preprocess((value) => String(value ?? '').trim(), z.string())
+  .refine((value) => value.length > 0, 'filename 不能为空')
+  .refine((value) => value.length <= 200, 'filename 长度超限')
+  .refine(
+    (value) => value !== '.' && value !== '..' && !/[\\/]/.test(value) && !value.startsWith('.'),
+    'filename 不是允许的文件名',
+  )
+  .refine((value) => /^[a-zA-Z0-9._-]+$/.test(value), 'filename 包含非法字符');
+
 export function validateUploadFile(file: Partial<UploadedFileLike> | undefined | null) {
   if (!file) throw new ValidationError('UPLOAD_FILE_REQUIRED', '未选择文件');
   const originalName = String(file.originalname || '').trim();
@@ -53,18 +64,8 @@ export function validateUploadFile(file: Partial<UploadedFileLike> | undefined |
   return file;
 }
 
-export function validateFilename(value: DynamicValue) {
-  const normalized = String(value || '').trim();
-  if (!normalized) throw new ValidationError('VALIDATION_ERROR', 'filename 不能为空');
-  if (normalized.length > 200) throw new ValidationError('VALIDATION_ERROR', 'filename 长度超限');
-  if (normalized === '.' || normalized === '..')
-    throw new ValidationError('VALIDATION_ERROR', 'filename 不是允许的文件名');
-  if (/[\\/]/.test(normalized)) throw new ValidationError('VALIDATION_ERROR', 'filename 不是允许的文件名');
-  if (!/^[a-zA-Z0-9._-]+$/.test(normalized)) throw new ValidationError('VALIDATION_ERROR', 'filename 包含非法字符');
-  if (normalized.startsWith('.')) throw new ValidationError('VALIDATION_ERROR', 'filename 不是允许的文件名');
-  return normalized;
-}
+export const validateFilename = zodValidator(filenameSchema);
 
-export function validateUploadMetadataQuery(value: DynamicValue) {
+export function validateUploadMetadataQuery(value: unknown) {
   return validateFilename(value);
 }

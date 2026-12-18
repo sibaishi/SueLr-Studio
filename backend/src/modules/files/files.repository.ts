@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { v4 as uuidv4 } from 'uuid';
+import type { GenerationRecord } from '../../../../src/shared/types/generation.ts';
 import { NotFoundError, ValidationError } from '../../app/errors/index.ts';
 import {
   deleteGeneratedThumbnail,
@@ -17,9 +18,24 @@ import {
   STORAGE_PATHS,
   safeResolveWithin,
 } from '../../platform/storage/index.ts';
-import type { DynamicValue, PlainObject } from '../types.ts';
+import type { PlainObject } from '../types.ts';
 import { readImageDimensions } from './image-metadata.ts';
 import type { ListGeneratedOutputsOptions, ScopeOptions } from './types.ts';
+
+type GeneratedOutputItem = PlainObject & {
+  id: string;
+  name: string;
+  relativePath: string;
+  url: string;
+  thumbnailUrl: string;
+  type: string;
+  mimeType: string;
+  width?: number;
+  height?: number;
+  size: number;
+  modifiedAt: number;
+  generation: GenerationRecord | null;
+};
 
 const OUTPUT_FILE_TYPES = new Map([
   ['.png', { type: 'image', mimeType: 'image/png' }],
@@ -53,7 +69,7 @@ function toOutputUrl(relativePath: string) {
   return `/api/outputs/${relativePath.split(path.sep).map(encodeURIComponent).join('/')}`;
 }
 
-function decodeMojibakeText(value: DynamicValue) {
+function decodeMojibakeText(value: unknown) {
   const text = String(value || '');
   if (!text) return '';
   try {
@@ -81,17 +97,17 @@ export class FilesRepository {
     return `${uuidv4()}${extension}`;
   }
 
-  decodeOriginalName(name: DynamicValue) {
+  decodeOriginalName(name: unknown) {
     return decodeMojibakeText(name);
   }
 
-  resolveUploadFile(filename: DynamicValue, options: ScopeOptions = {}) {
-    const filePath = safeResolveWithin(getScopedStoragePaths(options.scope).uploadsDir, filename);
+  resolveUploadFile(filename: unknown, options: ScopeOptions = {}) {
+    const filePath = safeResolveWithin(getScopedStoragePaths(options.scope).uploadsDir, String(filename || ''));
     if (!filePath) throw new ValidationError('FILE_ACCESS_DENIED', '非法路径');
     return filePath;
   }
 
-  deleteUpload(filename: DynamicValue, options: ScopeOptions = {}) {
+  deleteUpload(filename: unknown, options: ScopeOptions = {}) {
     const filePath = this.resolveUploadFile(filename, options);
     if (!fs.existsSync(filePath)) {
       throw new NotFoundError('FILE_NOT_FOUND', '文件不存在');
@@ -99,25 +115,25 @@ export class FilesRepository {
     fs.unlinkSync(filePath);
   }
 
-  deleteUploadedFilePath(filePath: DynamicValue) {
-    if (!filePath) return;
+  deleteUploadedFilePath(filePath: unknown) {
+    if (typeof filePath !== 'string' || !filePath) return;
     const resolved = safeResolveWithin(STORAGE_PATHS.uploadsDir, path.basename(filePath));
     if (!resolved || resolved !== filePath || !fs.existsSync(resolved)) return;
     fs.unlinkSync(resolved);
   }
 
-  uploadExists(filename: DynamicValue, options: ScopeOptions = {}) {
+  uploadExists(filename: unknown, options: ScopeOptions = {}) {
     return fs.existsSync(this.resolveUploadFile(filename, options));
   }
 
-  uploadedFileExists(filePath: DynamicValue) {
-    return Boolean(filePath && fs.existsSync(filePath));
+  uploadedFileExists(filePath: unknown) {
+    return Boolean(typeof filePath === 'string' && filePath && fs.existsSync(filePath));
   }
 
   async listGeneratedOutputs(options: ListGeneratedOutputsOptions = {}) {
     ensureStorageDirectories();
     const root = getScopedStoragePaths(options.scope).generatedDir;
-    const items: PlainObject[] = [];
+    const items: GeneratedOutputItem[] = [];
     const modifiedAfterMs = Number(options.modifiedAfterMs || 0);
 
     const visit = async (dir: string): Promise<void> => {
@@ -161,7 +177,7 @@ export class FilesRepository {
           modifiedAt: stat.mtimeMs,
           generation: await readOutputGeneration(relativePath.split(path.sep).join('/'), options.scope),
         };
-        const scopedOutput = ensureResourceOwnership(output as DynamicValue, options.scope) as PlainObject;
+        const scopedOutput: GeneratedOutputItem = ensureResourceOwnership(output, options.scope);
         if (!isResourceVisibleForScope(scopedOutput, options.scope)) continue;
         items.push(scopedOutput);
         if (fileType.type === 'image' && !output.thumbnailUrl) {

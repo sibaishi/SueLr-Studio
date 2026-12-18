@@ -46,7 +46,7 @@ test('Gemini and chat interleave labels only for explicitly numbered image reque
   const payload = { prompt: '第2张参考图', image: [blue, red], numberImages: true };
   const parts = buildGeminiImageParts(payload.prompt, payload.image, payload);
   assert.deepEqual(
-    parts.map((part) => part.text || part.inlineData.data),
+    parts.map((part) => ('text' in part ? part.text : 'inlineData' in part ? part.inlineData.data : '')),
     [payload.prompt, '第1张参考图', 'Yg==', '第2张参考图', 'YQ=='],
   );
   assert.equal(buildGeminiImageParts('普通提示', [red]).length, 2);

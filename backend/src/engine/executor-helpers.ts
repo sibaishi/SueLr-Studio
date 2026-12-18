@@ -1,7 +1,7 @@
 import { WORKFLOW_SSE_EVENTS } from '../platform/logging/workflow-events.ts';
 import { getNodeTypeLabel } from './contracts/node-registry.ts';
 import { inputImageIds } from './nodes/ai/prompt-images.ts';
-import type { DynamicValue, WorkflowNode } from './nodes/types.ts';
+import type { WorkflowNode } from './nodes/types.ts';
 
 type WorkflowEdge = {
   id?: string;
@@ -11,9 +11,9 @@ type WorkflowEdge = {
   targetHandle?: string;
 };
 
-type WorkflowOutputs = Record<string, Record<string, DynamicValue> | undefined>;
+type WorkflowOutputs = Record<string, Record<string, unknown> | undefined>;
 
-type SendSSE = (event: string, data: Record<string, DynamicValue>) => unknown;
+type SendSSE = (event: string, data: Record<string, unknown>) => unknown;
 
 export function getNodeDisplayName(node: WorkflowNode | undefined, nodes: WorkflowNode[]): string {
   if (!node) return '未知节点';
@@ -121,7 +121,7 @@ export function topoSort(nodes: WorkflowNode[], edges: WorkflowEdge[]): Workflow
   return result;
 }
 
-function resolveLegacyOutputAlias(sourceOutput: Record<string, DynamicValue> | undefined, sourceHandle?: string) {
+function resolveLegacyOutputAlias(sourceOutput: Record<string, unknown> | undefined, sourceHandle?: string): unknown {
   if (!sourceOutput || typeof sourceOutput !== 'object') return undefined;
 
   if (sourceHandle === 'image' && Array.isArray(sourceOutput.images)) {
@@ -156,15 +156,16 @@ export function collectInputs(
   edges: WorkflowEdge[],
   outputs: WorkflowOutputs,
   nodes?: WorkflowNode[],
-): Record<string, DynamicValue> {
-  const collected: Record<string, DynamicValue[]> = {};
+): Record<string, unknown> {
+  const collected: Record<string, unknown[]> = {};
   const typeMap = nodes
     ? new Map(nodes.filter((n) => n.id && n.type).map((n) => [String(n.id), String(n.type)]))
     : null;
   const collectedTypes: Record<string, string[]> = {};
   const collectedEdgeIds: Record<string, string[]> = {};
-  const bindImages =
-    node.type === 'ai' && ['image', 'video'].includes(node.data?.mode) && /@image\d/i.test(node.data?.prompt || '');
+  const nodeMode = typeof node.data?.mode === 'string' ? node.data.mode : '';
+  const nodePrompt = typeof node.data?.prompt === 'string' ? node.data.prompt : '';
+  const bindImages = node.type === 'ai' && ['image', 'video'].includes(nodeMode) && /@image\d/i.test(nodePrompt);
   const imageIds: string[][] = [];
   edges
     .filter((edge) => edge.target === node.id)
@@ -199,20 +200,20 @@ export function collectInputs(
         }
       }
     });
-  const result = Object.fromEntries(
+  const result: Record<string, unknown> = Object.fromEntries(
     Object.entries(collected).map(([key, values]) => [key, values.length === 1 ? values[0] : values]),
-  ) as Record<string, DynamicValue>;
+  );
   if (bindImages) result._inputImageIds = imageIds;
   if (typeMap) {
     for (const [handle, types] of Object.entries(collectedTypes)) {
       if (collected[handle].length > 0) {
-        (result as Record<string, unknown>)[`_${handle}Types`] = types;
+        result[`_${handle}Types`] = types;
       }
     }
   }
   for (const [handle, edgeIds] of Object.entries(collectedEdgeIds)) {
     if (collected[handle].length > 0) {
-      (result as Record<string, unknown>)[`_${handle}EdgeIds`] = edgeIds;
+      result[`_${handle}EdgeIds`] = edgeIds;
     }
   }
   return result;

@@ -6,7 +6,7 @@ import type { GenerationRecord } from '../../../../src/shared/types/generation.t
 import { assetGroupLabel, compareAssets } from '../../../../src/shared/workflow/asset-order.ts';
 import { NotFoundError, ValidationError } from '../../app/errors/index.ts';
 import { readOutputGeneration } from '../../platform/media/output-generation.ts';
-import { getScopedStoragePaths, writeJsonFile } from '../../platform/storage/index.ts';
+import { getScopedStoragePaths, withFileLock, writeJsonFile } from '../../platform/storage/index.ts';
 import { getStoredFileType } from './files.repository.ts';
 import type { ScopeOptions } from './types.ts';
 import { uploadMetadataRepository } from './upload-metadata.repository.ts';
@@ -203,47 +203,52 @@ function mergeMetadata(current: Metadata | undefined, patch: Metadata) {
 }
 
 export async function updateAsset(id: string, patch: Metadata, options: ScopeOptions = {}) {
-  const metadata = readMetadata(options);
-  const asset = inventory(options, metadata).find((item) => item.id === id);
-  if (!asset) throw new NotFoundError('ASSET_NOT_FOUND', '资产文件不存在，请刷新资产库');
-  metadata[id] = mergeMetadata(metadata[id], patch);
-  writeJsonFile(metadataFile(options), metadata);
+  const { asset, nextMeta } = await withFileLock(metadataFile(options), () => {
+    const metadata = readMetadata(options);
+    const found = inventory(options, metadata).find((item) => item.id === id);
+    if (!found) throw new NotFoundError('ASSET_NOT_FOUND', '资产文件不存在，请刷新资产库');
+    metadata[id] = mergeMetadata(metadata[id], patch);
+    writeJsonFile(metadataFile(options), metadata);
+    return { asset: found, nextMeta: metadata[id] };
+  });
   return {
     ...asset,
-    ...metadata[id],
+    ...nextMeta,
     generation: await readAssetGeneration(asset, options),
   };
 }
 
-export function mutateAssetBatch(request: z.infer<typeof assetBatchSchema>, options: ScopeOptions = {}) {
+export async function mutateAssetBatch(request: z.infer<typeof assetBatchSchema>, options: ScopeOptions = {}) {
   const ids = [...new Set(request.ids)];
-  const metadata = readMetadata(options);
-  const assets = new Map(inventory(options, metadata).map((asset) => [asset.id, asset]));
-  for (const id of ids) {
-    if (!assets.has(id) && !(request.action === 'remove' && metadata[id]?.removed)) {
-      throw new NotFoundError('ASSET_NOT_FOUND', '部分资产已不存在，请刷新资产库后重试');
-    }
-  }
-  if (request.action === 'remove') {
-    for (const id of ids) metadata[id] = { removed: true };
-  } else {
-    const { appendTags, ...patch } = request.patch;
+  await withFileLock(metadataFile(options), () => {
+    const metadata = readMetadata(options);
+    const assets = new Map(inventory(options, metadata).map((asset) => [asset.id, asset]));
     for (const id of ids) {
-      const tags = appendTags && [...new Set([...(metadata[id]?.tags ?? []), ...appendTags])];
-      if (tags && tags.length > 20) {
-        throw new ValidationError(
-          'ASSET_TAG_LIMIT',
-          `「${assets.get(id)?.name}」追加后会超过 20 个标签，批量编辑未保存`,
-        );
+      if (!assets.has(id) && !(request.action === 'remove' && metadata[id]?.removed)) {
+        throw new NotFoundError('ASSET_NOT_FOUND', '部分资产已不存在，请刷新资产库后重试');
       }
-      metadata[id] = mergeMetadata(metadata[id], tags ? { ...patch, tags } : patch);
     }
-  }
-  writeJsonFile(metadataFile(options), metadata);
+    if (request.action === 'remove') {
+      for (const id of ids) metadata[id] = { removed: true };
+    } else {
+      const { appendTags, ...patch } = request.patch;
+      for (const id of ids) {
+        const tags = appendTags && [...new Set([...(metadata[id]?.tags ?? []), ...appendTags])];
+        if (tags && tags.length > 20) {
+          throw new ValidationError(
+            'ASSET_TAG_LIMIT',
+            `「${assets.get(id)?.name}」追加后会超过 20 个标签，批量编辑未保存`,
+          );
+        }
+        metadata[id] = mergeMetadata(metadata[id], tags ? { ...patch, tags } : patch);
+      }
+    }
+    writeJsonFile(metadataFile(options), metadata);
+  });
   return { count: ids.length };
 }
 
-export function removeAsset(id: string, options: ScopeOptions = {}) {
-  mutateAssetBatch({ action: 'remove', ids: [id] }, options);
+export async function removeAsset(id: string, options: ScopeOptions = {}) {
+  await mutateAssetBatch({ action: 'remove', ids: [id] }, options);
   return { id };
 }

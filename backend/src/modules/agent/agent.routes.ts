@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { type Request, type Response, Router } from 'express';
 import { z } from 'zod';
 import { ProviderError, ValidationError } from '../../app/errors/index.ts';
 import { successEnvelope } from '../../app/http/envelope.ts';
@@ -6,8 +6,8 @@ import { createRequestAbortSignal } from '../../app/http/request-abort.ts';
 import { zodValidator } from '../../app/middleware/zod-validator.ts';
 import { findProjectModel } from '../../engine/helpers/projectModels.ts';
 import { runChatCompletion } from '../../platform/ai/chat-service.ts';
+import type { RequestScope } from '../../platform/runtime/request-scope.ts';
 import { settingsService } from '../settings/settings.service.ts';
-import type { RequestLike, ResponseLike } from '../types.ts';
 
 import { canvasTool, parseCanvasPlan } from './agentCanvasTool.ts';
 import { generateAgentMedia, generationRequest, generationTool, parseGenerationPlan } from './agentGeneration.ts';
@@ -86,7 +86,9 @@ const validate = zodValidator(requestSchema);
 const router = Router();
 const validateGeneration = zodValidator(generationRequest);
 
-router.post('/generate', async (req: RequestLike, res: ResponseLike) => {
+type ScopedRequest = Request & { scope?: RequestScope };
+
+router.post('/generate', async (req: ScopedRequest, res: Response) => {
   const input = validateGeneration(req.body);
   const signal = createRequestAbortSignal(req, res);
   try {
@@ -97,7 +99,7 @@ router.post('/generate', async (req: RequestLike, res: ResponseLike) => {
   }
 });
 
-router.post('/chat', async (req: RequestLike, res: ResponseLike) => {
+router.post('/chat', async (req: ScopedRequest, res: Response) => {
   const input = validate(req.body);
   const runtime = settingsService.buildRuntimeConfig({ configId: input.configId }, req.scope);
   const model = findProjectModel(runtime.projectModels, input.model);

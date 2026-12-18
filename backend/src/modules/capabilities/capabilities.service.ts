@@ -1,29 +1,68 @@
 import { ProviderError, ValidationError } from '../../app/errors/index.ts';
 import { runChatCompletion } from '../../platform/ai/chat-service.ts';
+import type { VideoMessage, VideoProviderConfig } from '../../platform/ai/video/types.ts';
 import { executeVideoGeneration, pollVideoTask, submitVideoGeneration } from '../../platform/ai/video-service.ts';
 import { createLogger } from '../../platform/logging/logger.ts';
 import { getRuntimeCapabilities } from '../../platform/runtime/index.ts';
-import { imagesService } from '../images/images.service.ts';
+import type { RequestScope } from '../../platform/runtime/request-scope.ts';
+import { type ImagesGenerateOptions, imagesService } from '../images/images.service.ts';
 import { settingsService } from '../settings/settings.service.ts';
-import type { DynamicValue, PlainObject } from '../types.ts';
+import type { PlainObject } from '../types.ts';
 
 const logger = createLogger({ module: 'capabilities-service' });
 
-type CapabilitiesServiceDependencies = {
-  settingsService?: DynamicValue;
-  imagesService?: DynamicValue;
-};
+interface CapabilitiesRuntimeConfig {
+  apiKey?: string;
+  baseUrl: string;
+  providerConfig?: PlainObject;
+  projectModels?: unknown[];
+  [key: string]: unknown;
+}
+
+interface CapabilitiesSettingsServiceLike {
+  buildRuntimeConfig(apiConfig?: PlainObject, scope?: RequestScope): CapabilitiesRuntimeConfig;
+}
+
+interface CapabilitiesImagesServiceLike {
+  generate(body: unknown, options?: ImagesGenerateOptions): Promise<unknown>;
+}
+
+interface CapabilitiesServiceDependencies {
+  settingsService?: CapabilitiesSettingsServiceLike;
+  imagesService?: CapabilitiesImagesServiceLike;
+}
+
+export interface CapabilitiesOptions {
+  scope?: RequestScope;
+  signal?: AbortSignal;
+}
+
+function asPlainObject(value: unknown): PlainObject {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as PlainObject) : {};
+}
+
+function getOptionalString(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
+function getOptionalArray(value: unknown): unknown[] | undefined {
+  return Array.isArray(value) ? value : undefined;
+}
+
+function getErrorInfo(error: unknown): { code?: unknown; message?: unknown; status?: unknown } {
+  return error && typeof error === 'object' ? (error as { code?: unknown; message?: unknown; status?: unknown }) : {};
+}
 
 export class CapabilitiesService {
-  settingsService;
-  imagesService;
+  settingsService: CapabilitiesSettingsServiceLike;
+  imagesService: CapabilitiesImagesServiceLike;
 
   constructor(dependencies: CapabilitiesServiceDependencies = {}) {
     this.settingsService = dependencies.settingsService || settingsService;
     this.imagesService = dependencies.imagesService || imagesService;
   }
 
-  buildRuntimeConfig(apiConfig: PlainObject = {}, scope?: DynamicValue) {
+  buildRuntimeConfig(apiConfig: PlainObject = {}, scope?: RequestScope): CapabilitiesRuntimeConfig {
     return this.settingsService.buildRuntimeConfig(apiConfig || {}, scope);
   }
 
@@ -32,112 +71,121 @@ export class CapabilitiesService {
     return getRuntimeCapabilities();
   }
 
-  async chat(body: DynamicValue, _options: PlainObject = {}) {
+  async chat(body: unknown, options: CapabilitiesOptions = {}) {
     try {
-      const runtimeConfig = this.buildRuntimeConfig(body.apiConfig || {}, _options.scope);
+      const payload = asPlainObject(body);
+      const runtimeConfig = this.buildRuntimeConfig(asPlainObject(payload.apiConfig), options.scope);
       const response = await runChatCompletion({
         apiKey: runtimeConfig.apiKey,
         baseUrl: runtimeConfig.baseUrl,
         providerConfig: runtimeConfig.providerConfig,
         projectModels: runtimeConfig.projectModels,
-        model: body.model,
-        messages: body.messages || [],
-        tools: body.tools,
+        model: getOptionalString(payload.model),
+        messages: payload.messages || [],
+        tools: getOptionalArray(payload.tools),
         stream: false,
-        signal: _options.signal,
-        scope: _options.scope,
+        signal: options.signal,
+        scope: options.scope,
       });
       return response.json();
     } catch (error: unknown) {
-      const normalizedError = error as DynamicValue;
-      logger.error('chat capability failed', { code: normalizedError?.code, message: normalizedError?.message });
-      throw normalizedError?.status
-        ? normalizedError
+      const errorInfo = getErrorInfo(error);
+      logger.error('chat capability failed', { code: errorInfo.code, message: errorInfo.message });
+      throw errorInfo.status
+        ? error
         : new ProviderError('CHAT_FAILED', error instanceof Error ? error.message : 'Chat failed');
     }
   }
 
-  async chatStream(body: DynamicValue, _options: PlainObject = {}) {
+  async chatStream(body: unknown, options: CapabilitiesOptions = {}) {
     try {
-      const runtimeConfig = this.buildRuntimeConfig(body.apiConfig || {}, _options.scope);
+      const payload = asPlainObject(body);
+      const runtimeConfig = this.buildRuntimeConfig(asPlainObject(payload.apiConfig), options.scope);
       return await runChatCompletion({
         apiKey: runtimeConfig.apiKey,
         baseUrl: runtimeConfig.baseUrl,
         providerConfig: runtimeConfig.providerConfig,
         projectModels: runtimeConfig.projectModels,
-        model: body.model,
-        messages: body.messages || [],
-        tools: body.tools,
+        model: getOptionalString(payload.model),
+        messages: payload.messages || [],
+        tools: getOptionalArray(payload.tools),
         stream: true,
-        signal: _options.signal,
-        scope: _options.scope,
+        signal: options.signal,
+        scope: options.scope,
       });
     } catch (error: unknown) {
-      const normalizedError = error as DynamicValue;
-      logger.error('chat stream capability failed', { code: normalizedError?.code, message: normalizedError?.message });
-      throw normalizedError?.status
-        ? normalizedError
+      const errorInfo = getErrorInfo(error);
+      logger.error('chat stream capability failed', { code: errorInfo.code, message: errorInfo.message });
+      throw errorInfo.status
+        ? error
         : new ProviderError('CHAT_STREAM_FAILED', error instanceof Error ? error.message : 'Chat stream failed');
     }
   }
 
-  async image(body: DynamicValue, options: PlainObject = {}) {
+  async image(body: unknown, options: ImagesGenerateOptions = {}) {
     return this.imagesService.generate(body, options);
   }
 
-  async submitVideo(body: DynamicValue, _options: PlainObject = {}) {
+  async submitVideo(body: unknown, options: CapabilitiesOptions = {}) {
     try {
-      const runtimeConfig = this.buildRuntimeConfig(body.apiConfig || {}, _options.scope);
+      const payload = asPlainObject(body);
+      const runtimeConfig = this.buildRuntimeConfig(asPlainObject(payload.apiConfig), options.scope);
       return await submitVideoGeneration({
         apiKey: runtimeConfig.apiKey,
         baseUrl: runtimeConfig.baseUrl,
-        providerConfig: runtimeConfig.providerConfig,
+        providerConfig: runtimeConfig.providerConfig as VideoProviderConfig | undefined,
         projectModels: runtimeConfig.projectModels,
-        scope: _options.scope,
-        model: body.model,
-        prompt: body.prompt,
-        duration: body.duration,
-        aspect_ratio: body.aspect_ratio,
-        image_url: body.image_url,
-        image_urls: body.image_urls,
-        video_url: body.video_url,
-        video_urls: body.video_urls,
-        input_audio: body.input_audio,
-        input_audios: body.input_audios,
-        messages: body.messages,
+        scope: options.scope,
+        model: getOptionalString(payload.model),
+        prompt: payload.prompt,
+        duration: payload.duration,
+        aspect_ratio: getOptionalString(payload.aspect_ratio),
+        image_url: payload.image_url,
+        image_urls: getOptionalArray(payload.image_urls),
+        video_url: payload.video_url,
+        video_urls: getOptionalArray(payload.video_urls),
+        input_audio: payload.input_audio,
+        input_audios: getOptionalArray(payload.input_audios),
+        messages: getOptionalArray(payload.messages) as VideoMessage[] | undefined,
         signal: undefined,
       });
     } catch (error: unknown) {
-      const normalizedError = error as DynamicValue;
-      throw normalizedError?.status
-        ? normalizedError
+      const errorInfo = getErrorInfo(error);
+      throw errorInfo.status
+        ? error
         : new ProviderError('VIDEO_SUBMIT_FAILED', error instanceof Error ? error.message : 'Video submit failed');
     }
   }
 
-  async video(body: DynamicValue, _options: PlainObject = {}) {
+  async video(body: unknown, options: CapabilitiesOptions = {}) {
     try {
-      const runtimeConfig = this.buildRuntimeConfig(body.apiConfig || {}, _options.scope);
+      const payload = asPlainObject(body);
+      const runtimeConfig = this.buildRuntimeConfig(asPlainObject(payload.apiConfig), options.scope);
+      const imageUrls = getOptionalArray(payload.image_urls);
+      const videoUrls = getOptionalArray(payload.video_urls);
+      const inputAudios = getOptionalArray(payload.input_audios);
+      const bodySignal = payload.signal instanceof AbortSignal ? payload.signal : undefined;
       return await executeVideoGeneration(
         {
-          model: body.model,
-          prompt: body.prompt,
-          duration: body.duration,
-          aspect_ratio: body.aspect_ratio,
-          reference: body.image_urls?.length ? body.image_urls : body.image_url,
-          video: body.video_urls?.length ? body.video_urls : body.video_url,
-          audio: body.input_audios?.length ? body.input_audios : body.input_audio,
+          model: getOptionalString(payload.model),
+          prompt: payload.prompt,
+          duration: payload.duration,
+          aspect_ratio: getOptionalString(payload.aspect_ratio),
+          reference: imageUrls?.length ? imageUrls : payload.image_url,
+          video: videoUrls?.length ? videoUrls : payload.video_url,
+          audio: inputAudios?.length ? inputAudios : payload.input_audio,
         },
         {
           ...runtimeConfig,
-          scope: _options.scope,
-          abortSignal: body.signal,
+          providerConfig: runtimeConfig.providerConfig as VideoProviderConfig | undefined,
+          scope: options.scope,
+          abortSignal: bodySignal,
         },
       );
     } catch (error: unknown) {
-      const normalizedError = error as DynamicValue;
-      throw normalizedError?.status
-        ? normalizedError
+      const errorInfo = getErrorInfo(error);
+      throw errorInfo.status
+        ? error
         : new ProviderError(
             'VIDEO_GENERATE_FAILED',
             error instanceof Error ? error.message : 'Video generation failed',
@@ -145,21 +193,21 @@ export class CapabilitiesService {
     }
   }
 
-  async getVideoStatus(taskId: string, apiConfig: PlainObject = {}, _options: PlainObject = {}) {
+  async getVideoStatus(taskId: string, apiConfig: PlainObject = {}, options: CapabilitiesOptions = {}) {
     if (!taskId) throw new ValidationError('VALIDATION_ERROR', 'taskId 不能为空');
     try {
-      const runtimeConfig = this.buildRuntimeConfig(apiConfig || {}, _options.scope);
+      const runtimeConfig = this.buildRuntimeConfig(apiConfig || {}, options.scope);
       return await pollVideoTask({
         baseUrl: runtimeConfig.baseUrl,
         apiKey: runtimeConfig.apiKey,
-        providerConfig: runtimeConfig.providerConfig,
+        providerConfig: runtimeConfig.providerConfig as VideoProviderConfig | undefined,
         taskId,
         signal: undefined,
       });
     } catch (error: unknown) {
-      const normalizedError = error as DynamicValue;
-      throw normalizedError?.status
-        ? normalizedError
+      const errorInfo = getErrorInfo(error);
+      throw errorInfo.status
+        ? error
         : new ProviderError('VIDEO_STATUS_FAILED', error instanceof Error ? error.message : 'Video status failed');
     }
   }

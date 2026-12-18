@@ -1,7 +1,7 @@
 import { openAsBlob } from 'node:fs';
 import { unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import type { NextFunction, Request, Response } from 'express';
+import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import multer from 'multer';
 import sharp from 'sharp';
 import { z } from 'zod';
@@ -10,6 +10,7 @@ import { successEnvelope } from '../../app/http/envelope.ts';
 import { createRequestAbortSignal } from '../../app/http/request-abort.ts';
 import { zodValidator } from '../../app/middleware/zod-validator.ts';
 import { persistImageBuffer } from '../../engine/helpers/downloadRemoteImageFile.ts';
+import { findProjectModel } from '../../engine/helpers/projectModels.ts';
 import {
   buildSeedreamBody,
   buildSeedreamRequest,
@@ -20,11 +21,10 @@ import {
   seedreamPrompt,
   seedreamRatioFromPixels,
   seedreamSize,
-} from '../../engine/helpers/imageGenSeedream.ts';
-import { requestImageApi } from '../../engine/helpers/imageGenShared.ts';
-import { findProjectModel } from '../../engine/helpers/projectModels.ts';
+} from '../../platform/ai/image/seedream.ts';
+import { requestImageApi } from '../../platform/ai/image/shared.ts';
+import { createDefaultRequestScope, type RequestScope } from '../../platform/runtime/request-scope.ts';
 import { settingsService } from '../settings/settings.service.ts';
-import type { RequestLike, ResponseLike } from '../types.ts';
 
 const inputSchema = z
   .strictObject({
@@ -56,13 +56,14 @@ const responseSchema = z.object({
 });
 type Input = z.infer<typeof inputSchema>;
 type UploadedImage = { fieldname: string; path: string };
+type ScopedRequest = Request & { scope?: RequestScope };
 
 const imageMimes = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp' } as const;
 const upload = multer({
   dest: tmpdir(),
   // Multer reports a limit at the boundary, so permit the inclusive maximum.
   limits: { fileSize: maxImageBytes + 1, files: maxImageCount, fields: 9, fieldSize: 16 * 1024 },
-  fileFilter(_req: RequestLike, file: UploadedImage, callback: (error: Error | null, accept?: boolean) => void) {
+  fileFilter(_req: Request, file: Express.Multer.File, callback: multer.FileFilterCallback) {
     if (file.fieldname === 'image' || file.fieldname === 'image[]') {
       callback(null, true);
     } else {
@@ -116,7 +117,7 @@ async function readReferences(files: UploadedImage[]) {
   return images;
 }
 
-async function generate(input: Input, files: UploadedImage[], req: RequestLike, signal: AbortSignal) {
+async function generate(input: Input, files: UploadedImage[], req: ScopedRequest, signal: AbortSignal) {
   const pixels = input.size && /x/i.test(input.size) ? input.size : undefined;
   const body = buildSeedreamBody(
     input.prompt,
@@ -188,14 +189,14 @@ async function generate(input: Input, files: UploadedImage[], req: RequestLike, 
   if (!mime)
     throw new ProviderError('SEEDREAM_INVALID_RESPONSE', '上游返回的 Base64 不是有效的 PNG、JPEG 或 WebP 图片');
   signal.throwIfAborted();
-  const url = persistImageBuffer(buffer, mime, req.scope);
+  const url = persistImageBuffer(buffer, mime, req.scope ?? createDefaultRequestScope());
   return input.response_format === 'url' ? { images: [url] } : { images: [url], b64_json: base64 };
 }
 
-export const seedreamImageRoute = [
+export const seedreamImageRoute: RequestHandler[] = [
   readUpload,
-  async (req: RequestLike, res: ResponseLike) => {
-    const files: UploadedImage[] = req.files ?? [];
+  async (req: ScopedRequest, res: Response) => {
+    const files: UploadedImage[] = Array.isArray(req.files) ? req.files : [];
     try {
       const multipart = req.is('multipart/form-data');
       if (!multipart && !req.is('application/json')) {

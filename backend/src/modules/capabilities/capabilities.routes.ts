@@ -1,5 +1,6 @@
-import { Router } from 'express';
+import { type RequestHandler, Router } from 'express';
 import { validateBody, validateParam } from '../../app/middleware/validate-request.ts';
+import type { NextFunctionLike, RequestLike, ResponseLike } from '../types.ts';
 import { capabilitiesController } from './capabilities.controller.ts';
 import {
   validateChatBody,
@@ -11,20 +12,37 @@ import {
 
 const router = Router();
 
-router.get('/runtime', capabilitiesController.runtime.bind(capabilitiesController));
-router.post('/chat', validateBody(validateChatBody), capabilitiesController.chat.bind(capabilitiesController));
-router.post('/image', validateBody(validateImageBody), capabilitiesController.image.bind(capabilitiesController));
-router.post('/video', validateBody(validateVideoBody), capabilitiesController.submitVideo.bind(capabilitiesController));
+const toHandler =
+  (fn: (req: RequestLike, res: ResponseLike, next: NextFunctionLike) => void | Promise<void>): RequestHandler =>
+  (req, res, next) =>
+    fn(req as unknown as RequestLike, res as unknown as ResponseLike, next);
+
+router.get('/runtime', toHandler(capabilitiesController.runtime.bind(capabilitiesController)));
+router.post(
+  '/chat',
+  validateBody(validateChatBody),
+  toHandler(capabilitiesController.chat.bind(capabilitiesController)),
+);
+router.post(
+  '/image',
+  validateBody(validateImageBody),
+  toHandler(capabilitiesController.image.bind(capabilitiesController)),
+);
+router.post(
+  '/video',
+  validateBody(validateVideoBody),
+  toHandler(capabilitiesController.submitVideo.bind(capabilitiesController)),
+);
 router.get(
   '/video/:taskId',
   validateParam('taskId', validateTaskId),
-  capabilitiesController.getVideoStatus.bind(capabilitiesController),
+  toHandler(capabilitiesController.getVideoStatus.bind(capabilitiesController)),
 );
 router.post(
   '/video/:taskId/status',
   validateParam('taskId', validateTaskId),
   validateBody(validateVideoStatusBody),
-  capabilitiesController.getVideoStatus.bind(capabilitiesController),
+  toHandler(capabilitiesController.getVideoStatus.bind(capabilitiesController)),
 );
 
 export default router;

@@ -1,26 +1,38 @@
 import { successEnvelope } from '../../app/http/envelope.ts';
 import { createLogger } from '../../platform/logging/logger.ts';
 import { getProcessInstanceId } from '../../platform/logging/runtime-observability.ts';
-import type { DynamicValue, NextFunctionLike, RequestLike, ResponseLike } from '../types.ts';
+import type { NextFunctionLike, PlainObject, RequestLike, ResponseLike } from '../types.ts';
 import { executionService } from './execution.service.ts';
 
 const logger = createLogger({ module: 'execution-controller' });
 
-function interceptRunIdFromChunk(chunk: DynamicValue): string | null {
-  const payload = Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
+type ExecutionRequest = RequestLike & { requestId?: string };
+
+function asPlainObject(value: unknown): PlainObject {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as PlainObject) : {};
+}
+
+function interceptRunIdFromChunk(chunk: string | Uint8Array): string | null {
+  const payload = Buffer.isBuffer(chunk)
+    ? chunk.toString('utf8')
+    : chunk instanceof Uint8Array
+      ? Buffer.from(chunk).toString('utf8')
+      : String(chunk);
   const match = payload.match(/event: workflow_snapshot_built\ndata: (.+?)\n\n/s);
   if (!match) return null;
 
   try {
-    const data = JSON.parse(match[1]);
-    return typeof data.runId === 'string' ? data.runId : null;
+    const data: unknown = JSON.parse(match[1]);
+    return data && typeof data === 'object' && typeof (data as { runId?: unknown }).runId === 'string'
+      ? (data as { runId: string }).runId
+      : null;
   } catch {
     return null;
   }
 }
 
 export class ExecutionController {
-  async execute(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
+  async execute(req: ExecutionRequest, res: ResponseLike, next: NextFunctionLike) {
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -28,7 +40,7 @@ export class ExecutionController {
       'X-Accel-Buffering': 'no',
     });
 
-    const workflowId = req.params.id;
+    const workflowId = req.params?.id ?? '';
     let activeRunId: string | null = null;
     let hasLoggedRunAssociation = false;
     const heartbeat = setInterval(() => {
@@ -50,7 +62,7 @@ export class ExecutionController {
 
     try {
       const originalWrite = res.write.bind(res);
-      res.write = (chunk: DynamicValue, encoding?: DynamicValue, callback?: DynamicValue) => {
+      res.write = (chunk: string | Uint8Array) => {
         activeRunId = interceptRunIdFromChunk(chunk) || activeRunId;
         if (activeRunId && !hasLoggedRunAssociation) {
           hasLoggedRunAssociation = true;
@@ -59,9 +71,9 @@ export class ExecutionController {
             processInstanceId: getProcessInstanceId(),
           });
         }
-        return originalWrite(chunk, encoding, callback);
+        return originalWrite(chunk);
       };
-      await executionService.execute(workflowId, req.body, res, req.requestId, { scope: req.scope });
+      await executionService.execute(workflowId, asPlainObject(req.body), res, req.requestId, { scope: req.scope });
     } catch (error) {
       clearInterval(heartbeat);
       if (!res.writableEnded) {
@@ -78,20 +90,25 @@ export class ExecutionController {
   }
 
   listHistory(req: RequestLike, res: ResponseLike) {
-    res.json(successEnvelope(executionService.listHistory(req.params.id, { scope: req.scope })));
+    res.json(successEnvelope(executionService.listHistory(req.params?.id ?? '', { scope: req.scope })));
   }
 
   async recoverVideo(req: RequestLike, res: ResponseLike) {
-    res.json(successEnvelope(await executionService.recoverVideo(req.params.runId, req.params.recoveryId, req.scope)));
+    res.json(
+      successEnvelope(
+        await executionService.recoverVideo(req.params?.runId ?? '', req.params?.recoveryId ?? '', req.scope),
+      ),
+    );
   }
 
   getStatus(req: RequestLike, res: ResponseLike) {
-    res.json(successEnvelope(executionService.getStatus(req.params.runId, { scope: req.scope })));
+    res.json(successEnvelope(executionService.getStatus(req.params?.runId ?? '', { scope: req.scope })));
   }
 
   cancel(req: RequestLike, res: ResponseLike) {
-    const cancelled = executionService.cancel(req.params.runId, { scope: req.scope });
-    res.json(successEnvelope({ runId: req.params.runId, message: cancelled ? '已取消执行' : '没有正在执行的任务' }));
+    const runId = req.params?.runId ?? '';
+    const cancelled = executionService.cancel(runId, { scope: req.scope });
+    res.json(successEnvelope({ runId, message: cancelled ? '已取消执行' : '没有正在执行的任务' }));
   }
 }
 

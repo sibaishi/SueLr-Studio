@@ -1,10 +1,9 @@
 import { ProviderError, ValidationError } from '../../app/errors/index.ts';
-import { resolveModelRuntime } from '../../engine/helpers/apiConfig.ts';
 import { localUrlToDataUrl } from '../media/media-resolver.ts';
 import { getProviderAdapter } from '../providers/index.ts';
 import type { RequestScope } from '../runtime/request-scope.ts';
-
 import { buildResponsesChatBody, toChatCompletionResponse } from './responses-chat.ts';
+import { resolveModelRuntime } from './runtime-config.ts';
 
 interface ChatContentImageUrl {
   url?: unknown;

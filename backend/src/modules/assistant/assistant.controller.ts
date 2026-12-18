@@ -1,8 +1,12 @@
 import fs from 'node:fs';
 import { successEnvelope } from '../../app/http/envelope.ts';
 import { settingsService } from '../settings/settings.service.ts';
-import type { DynamicValue, NextFunctionLike, RequestLike, ResponseLike } from '../types.ts';
+import type { NextFunctionLike, PlainObject, RequestLike, ResponseLike } from '../types.ts';
 import { assistantService } from './assistant.service.ts';
+
+function asPlainObject(value: unknown): PlainObject {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as PlainObject) : {};
+}
 
 export class AssistantController {
   getStatus(req: RequestLike, res: ResponseLike) {
@@ -13,14 +17,22 @@ export class AssistantController {
     res.json(successEnvelope(assistantService.getConversations({ scope: req.scope })));
   }
 
-  saveConversations(req: RequestLike, res: ResponseLike) {
-    assistantService.saveConversations(req.body, { scope: req.scope });
-    res.json(successEnvelope(null));
+  async saveConversations(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
+    try {
+      await assistantService.saveConversations(Array.isArray(req.body) ? req.body : [], { scope: req.scope });
+      res.json(successEnvelope(null));
+    } catch (error) {
+      next(error);
+    }
   }
 
-  deleteConversation(req: RequestLike, res: ResponseLike) {
-    assistantService.deleteConversation(req.params.id, { scope: req.scope });
-    res.json(successEnvelope(null));
+  async deleteConversation(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
+    try {
+      await assistantService.deleteConversation(req.params?.id ?? '', { scope: req.scope });
+      res.json(successEnvelope(null));
+    } catch (error) {
+      next(error);
+    }
   }
 
   getImages(req: RequestLike, res: ResponseLike) {
@@ -29,21 +41,29 @@ export class AssistantController {
 
   async saveImage(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
     try {
-      const data = await assistantService.saveImage(req.body, { scope: req.scope });
+      const data = await assistantService.saveImage(asPlainObject(req.body), { scope: req.scope });
       res.json(successEnvelope(data));
     } catch (error) {
       next(error);
     }
   }
 
-  clearImages(req: RequestLike, res: ResponseLike) {
-    assistantService.clearImages({ scope: req.scope });
-    res.json(successEnvelope(null));
+  async clearImages(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
+    try {
+      await assistantService.clearImages({ scope: req.scope });
+      res.json(successEnvelope(null));
+    } catch (error) {
+      next(error);
+    }
   }
 
-  deleteImage(req: RequestLike, res: ResponseLike) {
-    assistantService.deleteImage(req.params.id, { scope: req.scope });
-    res.json(successEnvelope(null));
+  async deleteImage(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
+    try {
+      await assistantService.deleteImage(req.params?.id ?? '', { scope: req.scope });
+      res.json(successEnvelope(null));
+    } catch (error) {
+      next(error);
+    }
   }
 
   getVideos(req: RequestLike, res: ResponseLike) {
@@ -52,21 +72,29 @@ export class AssistantController {
 
   async saveVideo(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
     try {
-      const data = await assistantService.saveVideo(req.body, { scope: req.scope });
+      const data = await assistantService.saveVideo(asPlainObject(req.body), { scope: req.scope });
       res.json(successEnvelope(data));
     } catch (error) {
       next(error);
     }
   }
 
-  clearVideos(req: RequestLike, res: ResponseLike) {
-    assistantService.clearVideos({ scope: req.scope });
-    res.json(successEnvelope(null));
+  async clearVideos(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
+    try {
+      await assistantService.clearVideos({ scope: req.scope });
+      res.json(successEnvelope(null));
+    } catch (error) {
+      next(error);
+    }
   }
 
-  deleteVideo(req: RequestLike, res: ResponseLike) {
-    assistantService.deleteVideo(req.params.id, { scope: req.scope });
-    res.json(successEnvelope(null));
+  async deleteVideo(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
+    try {
+      await assistantService.deleteVideo(req.params?.id ?? '', { scope: req.scope });
+      res.json(successEnvelope(null));
+    } catch (error) {
+      next(error);
+    }
   }
 
   getSettings(req: RequestLike, res: ResponseLike) {
@@ -74,13 +102,13 @@ export class AssistantController {
   }
 
   updateSettings(req: RequestLike, res: ResponseLike) {
-    settingsService.updateStudioSettings(req.body, req.scope);
+    settingsService.updateStudioSettings(asPlainObject(req.body), req.scope);
     res.json(successEnvelope(null));
   }
 
   streamFile(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
     try {
-      const file = assistantService.openGeneratedFile(req.params.filePath, { scope: req.scope });
+      const file = assistantService.openGeneratedFile(req.params?.filePath ?? '', { scope: req.scope });
       const isActiveMarkup = /svg|html|xml/i.test(file.contentType);
       res.writeHead(200, {
         'Content-Type': file.contentType,
@@ -104,7 +132,7 @@ export class AssistantController {
           stream.destroy();
         }
       });
-      stream.pipe(res as DynamicValue);
+      stream.pipe(res as unknown as NodeJS.WritableStream);
     } catch (error) {
       next(error);
     }

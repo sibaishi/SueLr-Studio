@@ -1,6 +1,6 @@
 import sharp from 'sharp';
-import { ValidationError } from '../../app/errors/index.ts';
-import type { ProgressCallback } from './imageGenShared.ts';
+import { ValidationError } from '../../../app/errors/index.ts';
+import type { ProgressCallback } from './shared.ts';
 
 const maxLongEdge = 2048;
 const mib = 1024 * 1024;

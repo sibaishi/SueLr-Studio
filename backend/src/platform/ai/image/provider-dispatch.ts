@@ -1,0 +1,314 @@
+import type { getProviderAdapter } from '../../providers/index.ts';
+import type { EndpointCategory } from '../project-models.ts';
+import {
+  callImageEditApiWithAdapter as callDalleImageEditApiWithAdapter,
+  imageSourceToBlob as dalleImageSourceToBlob,
+} from './dalle.ts';
+import {
+  buildGeminiImageGenerationConfig as buildGeminiConfig,
+  buildGeminiImageParts as buildGeminiParts,
+  callGeminiGenerateContentApi as callGeminiApi,
+} from './gemini.ts';
+import {
+  buildChatImageRequestBody,
+  buildGenericImageRequestBody,
+  callImageGenerationApiWithAdapter as callGenericImageGenerationApiWithAdapter,
+  callImageGenerationViaChatApiWithAdapter as callGenericImageGenerationViaChatApiWithAdapter,
+} from './generic.ts';
+import {
+  type ImagePayload,
+  type ImageRuntimeConfig,
+  isVolcengineArkRuntime,
+  SUPPORTED_RATIOS,
+} from './normalization.ts';
+import { type buildSeedreamBody, buildSeedreamRequest } from './seedream.ts';
+import type { LooseRecord, ProgressCallback } from './shared.ts';
+
+export function isChatCompletionsEndpoint(endpoint: unknown): boolean {
+  return String(endpoint || '')
+    .toLowerCase()
+    .includes('/chat/completions');
+}
+
+export function isGeminiGenerateContentEndpoint(endpoint: unknown): boolean {
+  return String(endpoint || '')
+    .toLowerCase()
+    .includes(':generatecontent');
+}
+
+function shouldRetryWithoutResponseFormat(error: unknown): boolean {
+  const message = String((error as { message?: unknown })?.message || error || '');
+  return (
+    /API 调用失败 \([45]\d\d\)/.test(message) &&
+    /response_format/i.test(message) &&
+    /(unsupported|not supported|rejected|unknown|unrecognized|invalid|extra|cannot unmarshal|type|required|不支持|未知|无效)/i.test(
+      message,
+    )
+  );
+}
+
+function shouldRetryWithoutOutputFormat(error: unknown): boolean {
+  const message = String((error as { message?: unknown })?.message || error || '');
+  return (
+    /API 调用失败 \([45]\d\d\)/.test(message) &&
+    /output_format/i.test(message) &&
+    /(unsupported|not supported|rejected|unknown|unrecognized|invalid|extra|cannot unmarshal|type|required|不支持|未知|无效)/i.test(
+      message,
+    )
+  );
+}
+
+function shouldRetryWithBaseImageModel(error: unknown): boolean {
+  const message = String((error as { message?: unknown })?.message || error || '');
+  return /(无可用渠道|distributor|model unavailable|service unavailable|\b503\b|\(503\))/i.test(message);
+}
+
+export interface ImageAttemptDispatchContext {
+  adapter: ReturnType<typeof getProviderAdapter>;
+  apiKey: string;
+  baseUrl: string;
+  providerConfig?: LooseRecord;
+  runtimeConfig: ImageRuntimeConfig;
+  payload: ImagePayload;
+  seedream?: ReturnType<typeof buildSeedreamBody>;
+  seedreamImages: Blob[];
+  seedreamEndpoint: string;
+  includeResolutionInBody: boolean;
+  timeoutMs: number;
+  abortSignal?: AbortSignal;
+  sendProgress?: ProgressCallback;
+  resolveImageEndpoint: (model: string, purpose?: EndpointCategory) => string;
+}
+
+export async function executeImageGenerationAttempt(ctx: ImageAttemptDispatchContext) {
+  const {
+    adapter,
+    apiKey,
+    baseUrl,
+    providerConfig,
+    runtimeConfig,
+    payload,
+    seedream,
+    seedreamImages,
+    seedreamEndpoint,
+    includeResolutionInBody,
+    timeoutMs,
+    abortSignal,
+    sendProgress,
+    resolveImageEndpoint,
+  } = ctx;
+
+  if (seedream) {
+    const edit = seedreamImages.length > 0;
+    const requestConfig = buildSeedreamRequest(
+      {
+        apiKey,
+        baseUrl,
+        providerConfig,
+        endpoint: edit ? resolveImageEndpoint(payload.model, 'image-edit') : seedreamEndpoint,
+      },
+      seedream,
+      seedreamImages,
+    );
+    const call = edit ? callDalleImageEditApiWithAdapter : callGenericImageGenerationApiWithAdapter;
+    return call(requestConfig, seedream, timeoutMs, sendProgress, abortSignal);
+  }
+
+  const executeForModel = async (activeModel: string) => {
+    const imageEndpoint = resolveImageEndpoint(activeModel);
+    const usesGeminiGenerateContent = isGeminiGenerateContentEndpoint(imageEndpoint);
+    const usesChatPayload = isChatCompletionsEndpoint(imageEndpoint);
+    const usesArkImageGenerationPayload =
+      isVolcengineArkRuntime(baseUrl) && !usesChatPayload && !usesGeminiGenerateContent;
+    const shouldUseEditEndpoint =
+      (payload.image.length > 0 || payload.mask) &&
+      !usesArkImageGenerationPayload &&
+      !usesChatPayload &&
+      !usesGeminiGenerateContent;
+
+    if (shouldUseEditEndpoint) {
+      const requestBody = {
+        ...payload,
+        model: activeModel,
+        n: 1,
+        resolution: includeResolutionInBody ? payload.resolution : undefined,
+      } as ImagePayload;
+      const endpoint = resolveImageEndpoint(requestBody.model, 'image-edit');
+      const form = new FormData();
+      form.append('model', requestBody.model);
+      form.append('prompt', requestBody.prompt);
+      if (requestBody.size) form.append('size', requestBody.size);
+      if (requestBody.quality) form.append('quality', requestBody.quality);
+      if (requestBody.resolution) form.append('resolution', requestBody.resolution);
+      if (requestBody.output_format) form.append('output_format', requestBody.output_format);
+      if (requestBody.n) form.append('n', String(requestBody.n));
+      for (let imageIndex = 0; imageIndex < requestBody.image.length; imageIndex += 1) {
+        const blob = await dalleImageSourceToBlob(requestBody.image[imageIndex]);
+        if (!blob && runtimeConfig.numberImages) throw new Error('参考图转换失败，请重新选择图片。');
+        if (blob) {
+          const extension = blob.type === 'image/jpeg' ? 'jpg' : blob.type === 'image/webp' ? 'webp' : 'png';
+          form.append('image', blob, `image_${imageIndex}.${extension}`);
+        }
+      }
+      if (requestBody.mask) {
+        const maskBlob = await dalleImageSourceToBlob(requestBody.mask);
+        if (maskBlob) form.append('mask', maskBlob, 'mask.png');
+      }
+      const requestConfig = adapter.buildRawRequest({
+        apiKey,
+        providerConfig,
+        baseUrl,
+        endpoint,
+        method: 'POST',
+        headers: {},
+        body: form,
+      });
+      delete (requestConfig.options.headers as Record<string, string | undefined>)['Content-Type'];
+      return callDalleImageEditApiWithAdapter(requestConfig, requestBody, timeoutMs, sendProgress, abortSignal);
+    }
+
+    if (usesGeminiGenerateContent) {
+      const requestBody = {
+        contents: [
+          {
+            role: 'user',
+            parts: buildGeminiParts(payload.prompt, payload.image, {
+              numberImages: runtimeConfig.numberImages,
+            }),
+          },
+        ],
+        generationConfig: buildGeminiConfig({ ...payload, model: activeModel }, SUPPORTED_RATIOS),
+      };
+      return callGeminiApi(
+        adapter,
+        baseUrl,
+        resolveImageEndpoint(activeModel),
+        apiKey,
+        requestBody,
+        timeoutMs,
+        sendProgress,
+        abortSignal,
+      );
+    }
+
+    if (usesChatPayload) {
+      const chatPayload = { ...payload, model: activeModel, numberImages: runtimeConfig.numberImages };
+      const callWithRequestBody = (requestBody: LooseRecord) => {
+        const requestConfig = adapter.buildJsonRequest({
+          apiKey,
+          providerConfig,
+          baseUrl,
+          endpoint: resolveImageEndpoint(String(requestBody.model || activeModel)),
+          method: 'POST',
+          body: requestBody,
+        });
+        return callGenericImageGenerationViaChatApiWithAdapter(
+          requestConfig,
+          {
+            model: activeModel,
+            prompt: payload.prompt,
+            image: payload.image,
+            size: payload.size,
+            aspect_ratio: payload.aspect_ratio,
+            quality: payload.quality,
+            output_format: payload.output_format,
+            response_format: requestBody.response_format,
+          },
+          timeoutMs,
+          sendProgress,
+          abortSignal,
+        );
+      };
+
+      try {
+        return await callWithRequestBody(
+          buildChatImageRequestBody(chatPayload, true, true, { includeResolution: includeResolutionInBody }),
+        );
+      } catch (error) {
+        if (shouldRetryWithoutOutputFormat(error)) {
+          sendProgress?.('上游不支持 output_format，已忽略输出格式重试一次');
+          return callWithRequestBody(
+            buildChatImageRequestBody(chatPayload, true, false, { includeResolution: includeResolutionInBody }),
+          );
+        }
+        if (shouldRetryWithoutResponseFormat(error)) {
+          sendProgress?.('上游不支持 response_format=url，已降级为默认返回格式重试一次');
+          return callWithRequestBody(
+            buildChatImageRequestBody(chatPayload, false, true, { includeResolution: includeResolutionInBody }),
+          );
+        }
+        throw error;
+      }
+    }
+
+    const callWithRequestBody = (requestBody: LooseRecord) => {
+      const requestConfig = adapter.buildJsonRequest({
+        apiKey,
+        providerConfig,
+        baseUrl,
+        endpoint: resolveImageEndpoint(String(requestBody.model || activeModel)),
+        method: 'POST',
+        body: requestBody,
+      });
+      return callGenericImageGenerationApiWithAdapter(requestConfig, requestBody, timeoutMs, sendProgress, abortSignal);
+    };
+
+    try {
+      return await callWithRequestBody(
+        buildGenericImageRequestBody({ ...payload, model: activeModel }, usesArkImageGenerationPayload, true, true, {
+          includeResolution: includeResolutionInBody,
+        }),
+      );
+    } catch (error) {
+      const canRetryOutputFormat = Boolean(payload.output_format) && shouldRetryWithoutOutputFormat(error);
+      if (canRetryOutputFormat) {
+        sendProgress?.('Image endpoint retry: drop output_format after first failure');
+        try {
+          return await callWithRequestBody(
+            buildGenericImageRequestBody(
+              { ...payload, model: activeModel },
+              usesArkImageGenerationPayload,
+              true,
+              false,
+              { includeResolution: includeResolutionInBody },
+            ),
+          );
+        } catch (retryError) {
+          if (shouldRetryWithoutResponseFormat(retryError)) {
+            sendProgress?.('Image endpoint retry: drop response_format after second failure');
+            return callWithRequestBody(
+              buildGenericImageRequestBody(
+                { ...payload, model: activeModel },
+                usesArkImageGenerationPayload,
+                false,
+                false,
+                { includeResolution: includeResolutionInBody },
+              ),
+            );
+          }
+          throw retryError;
+        }
+      }
+      if (shouldRetryWithoutResponseFormat(error)) {
+        sendProgress?.('Image endpoint retry: drop response_format after first failure');
+        return callWithRequestBody(
+          buildGenericImageRequestBody({ ...payload, model: activeModel }, usesArkImageGenerationPayload, false, true, {
+            includeResolution: includeResolutionInBody,
+          }),
+        );
+      }
+      throw error;
+    }
+  };
+
+  try {
+    return await executeForModel(payload.model);
+  } catch (error) {
+    const fallbackModel = '';
+    if (fallbackModel && fallbackModel !== payload.model && shouldRetryWithBaseImageModel(error)) {
+      sendProgress?.(`当前模型 ${payload.model} 不可用，已回退到基础模型 ${fallbackModel} 重试一次`);
+      return executeForModel(fallbackModel);
+    }
+    throw error;
+  }
+}

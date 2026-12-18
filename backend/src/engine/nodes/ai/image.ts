@@ -1,13 +1,13 @@
 import { runImageGeneration } from '../../../platform/ai/image-service.ts';
 import type { resolveRuntimeApiConfig } from '../../helpers/apiConfig.ts';
 import { normalizeImageResolution } from '../../helpers/imageGeneration.ts';
-import type { DynamicValue, ProgressCallback, RuntimeApiConfig } from '../types.ts';
+import type { ProgressCallback, RuntimeApiConfig } from '../types.ts';
 import { recordGenerationResult } from './generation-record.ts';
 import { dedupePreferUrl } from './helpers.ts';
 
 export async function executeImageMode(
   prompt: string,
-  images: DynamicValue[],
+  images: unknown[],
   nodeData: Record<string, unknown>,
   runtimeConfig: ReturnType<typeof resolveRuntimeApiConfig>,
   apiConfig: RuntimeApiConfig,
@@ -35,7 +35,7 @@ export async function executeImageMode(
     persistGeneratedOutputs: false,
   };
   const result = (await runImageGeneration(request, imgConfig, sendProgress)) as {
-    images: DynamicValue[];
+    images: string[];
     request?: Record<string, unknown>;
   };
 

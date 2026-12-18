@@ -1,5 +1,5 @@
 import { ConflictError, ValidationError } from '../../app/errors/index.ts';
-import type { DynamicValue, PlainObject } from '../types.ts';
+import type { PlainObject } from '../types.ts';
 import { migrateWorkflowDocument } from './workflow-migrations.ts';
 import { normalizePersistedWorkflow, validateWorkflowId } from './workflows.schema.ts';
 
@@ -11,18 +11,19 @@ type WorkflowImportOptions = {
   mode?: WorkflowImportMode | string;
 };
 
-function isPlainObject(value: DynamicValue): value is PlainObject {
+function isPlainObject(value: unknown): value is PlainObject {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
-export function exportWorkflowDocument(workflow: DynamicValue) {
+export function exportWorkflowDocument(workflow: unknown) {
+  const updatedAt = isPlainObject(workflow) ? Number(workflow.updatedAt) || undefined : undefined;
   return normalizePersistedWorkflow(workflow, {
     preserveCreatedAt: true,
-    updatedAt: workflow?.updatedAt,
+    updatedAt,
   });
 }
 
-export function importWorkflowDocument(payload: DynamicValue, options: WorkflowImportOptions = {}) {
+export function importWorkflowDocument(payload: unknown, options: WorkflowImportOptions = {}) {
   if (!isPlainObject(payload)) {
     throw new ValidationError('WORKFLOW_IMPORT_INVALID', '导入工作流必须为对象');
   }
