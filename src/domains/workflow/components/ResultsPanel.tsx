@@ -50,6 +50,7 @@ export default function ResultsPanel({ motionState = 'entering', onOpenSettings 
   const executionLogs = useWorkflowStore((s) => s.executionLogs);
   const readableExecutionLogCount = useMemo(() => buildReadableLogs(executionLogs).length, [executionLogs]);
   const lastExecutionStatus = useWorkflowStore((s) => s.lastExecutionStatus);
+  const lastExecutionRunId = useWorkflowStore((s) => s.lastExecutionRunId);
   const lastExecutionTime = useWorkflowStore((s) => s.lastExecutionTime);
   const isExecuting = useWorkflowStore((s) => s.isExecuting);
   const workflowWarningMessage = useWorkflowStore((s) => s.workflowWarningMessage);
@@ -73,11 +74,13 @@ export default function ResultsPanel({ motionState = 'entering', onOpenSettings 
   }, []);
 
   useEffect(() => {
+    if (isExecuting) return;
     void refreshGeneratedOutputs();
-  }, [refreshGeneratedOutputs, lastExecutionStatus]);
+  }, [isExecuting, lastExecutionStatus, lastExecutionRunId, lastExecutionTime, refreshGeneratedOutputs]);
 
   useEffect(() => {
     if (!isExecuting) return;
+    void refreshGeneratedOutputs();
     const timer = window.setInterval(() => {
       void refreshGeneratedOutputs();
     }, 2500);

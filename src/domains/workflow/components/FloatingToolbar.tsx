@@ -1,4 +1,4 @@
-import { Command, FolderOpen, Gear, GridNine, Monitor, Moon, Plus, Sun } from '@phosphor-icons/react';
+import { Command, FolderOpen, Gear, GridNine, Images, Monitor, Moon, Plus, Sun } from '@phosphor-icons/react';
 import { THEME_LABELS } from '@/app/theme/constants';
 import { ArcIcon } from '@/domains/agent/ArcIcon';
 import type { ThemeMode } from '@/shared/types';
@@ -11,6 +11,8 @@ const THEME_ICONS = { dark: Moon, light: Sun, system: Monitor };
 interface FloatingToolbarProps {
   onAddNode: () => void;
   onOpenAssetLibrary?: () => void;
+  assetDockOpen?: boolean;
+  onToggleAssetDock?: () => void;
   onOpenSettings?: () => void;
   onToggleTheme?: () => void;
   themeMode: ThemeMode;
@@ -26,6 +28,8 @@ interface FloatingToolbarProps {
 export default function FloatingToolbar({
   onAddNode,
   onOpenAssetLibrary,
+  assetDockOpen,
+  onToggleAssetDock,
   onOpenSettings,
   onToggleTheme,
   themeMode,
@@ -65,6 +69,14 @@ export default function FloatingToolbar({
           label="打开资产库"
           onClick={onOpenAssetLibrary}
           testId="workflow-open-assets"
+        />
+        <FloatingToolbarButton
+          icon={<Images size={16} />}
+          label={assetDockOpen ? '收起资产抽屉' : '资产拖拽抽屉'}
+          title="侧边资产抽屉（直接拖到画布）"
+          onClick={onToggleAssetDock}
+          pressed={assetDockOpen}
+          testId="workflow-toggle-asset-dock"
         />
         <FloatingToolbarButton
           icon={<ResultsSidebarIcon open={!rightPanelCollapsed} />}

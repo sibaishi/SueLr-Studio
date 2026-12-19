@@ -18,7 +18,89 @@
   min-height: 0;
   flex: 1;
   flex-direction: column;
-  padding: var(--ui-space-1);
+  gap: 6px;
+  padding: 8px 8px 8px;
+}
+
+.flow-node-v2__card-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 2px 4px 2px 3px;
+  flex-shrink: 0;
+}
+
+.flow-node-v2__card-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  flex-shrink: 0;
+  color: var(--node-color);
+  background: color-mix(in srgb, var(--node-color) 18%, transparent);
+  border: 1px solid color-mix(in srgb, var(--node-color) 34%, transparent);
+}
+
+.flow-node-v2__card-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--node-card-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.flow-node-v2__card-mode {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  flex-shrink: 0;
+  color: var(--node-color);
+  background: color-mix(in srgb, var(--node-color) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--node-color) 28%, transparent);
+}
+
+.flow-node-v2__card-meta {
+  margin-left: auto;
+  max-width: 118px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--node-card-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.flow-node-v2__card-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: color-mix(in srgb, var(--node-color) 42%, var(--node-card-line-strong));
+}
+
+.flow-node-v2__card-dot[data-status="running"] {
+  background: var(--node-state-running);
+  box-shadow: 0 0 8px var(--node-state-running);
+}
+
+.flow-node-v2__card-dot[data-status="success"] {
+  background: var(--node-state-success);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--node-state-success) 65%, transparent);
+}
+
+.flow-node-v2__card-dot[data-status="error"] {
+  background: var(--node-state-error);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--node-state-error) 65%, transparent);
 }
 
 .node-v2-secondary-button {

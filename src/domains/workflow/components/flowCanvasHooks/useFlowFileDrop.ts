@@ -88,11 +88,45 @@ function getTopNodeAtPosition(nodes: FlowNodeType[], position: { x: number; y: n
   return undefined;
 }
 
+function getAssetDropTarget(event: DragEvent, nodes: FlowNodeType[], position: { x: number; y: number }) {
+  if (event.target instanceof Element) {
+    const nodeElement = event.target.closest<HTMLElement>('.react-flow__node');
+    const domNodeId = nodeElement?.dataset.id;
+    if (domNodeId) {
+      const domNode = nodes.find((node) => node.id === domNodeId);
+      if (domNode && domNode.type !== 'group') return domNode;
+    }
+  }
+  return getTopNodeAtPosition(nodes, position);
+}
+
+function computeAiReferenceIoPosition(nodes: FlowNodeType[], targetNode: FlowNodeType) {
+  const nodeMap = new Map(nodes.map((node) => [node.id, node]));
+  const targetRect = getNodeRenderRect(targetNode, nodeMap);
+  const candidate = { x: targetRect.x - 340, y: targetRect.y };
+  const existingRects = nodes.map((node) => getNodeRenderRect(node, nodeMap));
+  while (existingRects.some((rect) => Math.abs(rect.x - candidate.x) < 24 && Math.abs(rect.y - candidate.y) < 24)) {
+    candidate.y += 180;
+  }
+  return candidate;
+}
+
+function selectSingleNode(state: ReturnType<typeof useWorkflowStore.getState>, nodeId: string) {
+  state.onNodesChange([
+    ...state.nodes
+      .filter((node) => node.selected && node.id !== nodeId)
+      .map(({ id }) => ({ type: 'select' as const, id, selected: false })),
+    { type: 'select', id: nodeId, selected: true },
+  ]);
+  state.selectNode(nodeId);
+}
+
 function uploadDroppedMediaFile(mediaFile: DroppedMediaFile) {
   uploadFile(mediaFile.file)
     .then((result) => {
       if (result.success && result.url) {
         saveUploadedIoFile(mediaFile.id, result.url, result.fileName || mediaFile.name);
+        window.dispatchEvent(new Event('workflow:assets-updated'));
       }
     })
     .catch(() => {
@@ -269,9 +303,55 @@ export function useFlowFileDrop({ store, reactFlow, closeContextMenu }: UseFlowF
           const asset = JSON.parse(assetRaw) as DraggedLibraryAsset;
           if (asset?.url) {
             const state = useWorkflowStore.getState();
-            const dropTarget = getTopNodeAtPosition(state.nodes as FlowNodeType[], position);
+            const dropTarget = getAssetDropTarget(event, state.nodes as FlowNodeType[], position);
             const editableIo =
               dropTarget?.type === 'io' ? findEditableIoNode(dropTarget.id, state.nodes, state.edges) : undefined;
+
+            if (asset.type === 'text' || asset.type === 'data') {
+              const documentId = state.activeDocumentId;
+              void fetch(asset.url)
+                .then((response) => (response.ok ? response.text() : ''))
+                .then((textContent) => {
+                  const latest = useWorkflowStore.getState();
+                  if (latest.activeDocumentId !== documentId) return;
+                  const latestTarget = dropTarget
+                    ? (latest.nodes.find((node) => node.id === dropTarget.id) as FlowNodeType | undefined)
+                    : undefined;
+                  const latestEditableIo =
+                    latestTarget?.type === 'io'
+                      ? findEditableIoNode(latestTarget.id, latest.nodes, latest.edges)
+                      : undefined;
+                  if (latestTarget?.type === 'ai') {
+                    const ioPosition = computeAiReferenceIoPosition(latest.nodes as FlowNodeType[], latestTarget);
+                    const createdId = latest.addNode('io', ioPosition, {
+                      ...buildDefaultData('io'),
+                      text: textContent,
+                    });
+                    if (createdId) {
+                      latest.addEdge(createdId, 'result', latestTarget.id, 'input');
+                      selectSingleNode(useWorkflowStore.getState(), createdId);
+                    }
+                  } else if (latestEditableIo) {
+                    const currentText =
+                      typeof latestEditableIo.data?.text === 'string' ? latestEditableIo.data.text : '';
+                    latest.updateNodeData(latestEditableIo.id, {
+                      text: [currentText, textContent].filter(Boolean).join('\n'),
+                    });
+                    selectSingleNode(useWorkflowStore.getState(), latestEditableIo.id);
+                  } else {
+                    const createdId = latest.addNode('io', getCenteredPosition('io', position), {
+                      ...buildDefaultData('io'),
+                      text: textContent,
+                    });
+                    if (createdId) selectSingleNode(useWorkflowStore.getState(), createdId);
+                  }
+                })
+                .catch(() => {
+                  // Ignore transient text asset read errors
+                });
+              return;
+            }
+
             const kind = asset.type === 'video' || asset.type === 'audio' ? asset.type : 'image';
             const newFile = {
               index: 0,
@@ -282,12 +362,19 @@ export function useFlowFileDrop({ store, reactFlow, closeContextMenu }: UseFlowF
               src: asset.url,
               thumbnail: asset.thumbnailUrl || undefined,
             };
-            if (editableIo) {
+            if (dropTarget?.type === 'ai') {
+              const ioPosition = computeAiReferenceIoPosition(state.nodes as FlowNodeType[], dropTarget);
+              const createdId = state.addNode('io', ioPosition, buildIoFilePatch([newFile]));
+              if (createdId) {
+                state.addEdge(createdId, 'result', dropTarget.id, 'input');
+                selectSingleNode(useWorkflowStore.getState(), createdId);
+              }
+            } else if (editableIo) {
               state.updateNodeData(editableIo.id, insertIoNodeFile(editableIo.data, newFile));
-              state.selectNode(editableIo.id);
+              selectSingleNode(useWorkflowStore.getState(), editableIo.id);
             } else {
               const createdId = state.addNode('io', getCenteredPosition('io', position), buildIoFilePatch([newFile]));
-              if (createdId) state.selectNode(createdId);
+              if (createdId) selectSingleNode(useWorkflowStore.getState(), createdId);
             }
           }
         } catch {

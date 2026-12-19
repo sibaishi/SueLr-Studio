@@ -909,3 +909,226 @@ test('executeWorkflow invalidates downstream cachedNodeOutputs when an upstream 
     NODE_EXECUTORS.io = originalIo;
   }
 });
+
+test('standalone ai image and chat nodes auto-persist outputs to disk when no enabled downstream io node exists', async () => {
+  const originalFetch = globalThis.fetch;
+  const previousConfigDir = process.env.APP_CONFIG_DIR;
+  const storageRoot = createStorageDir('standalone-ai-persist');
+  process.env.APP_CONFIG_DIR = storageRoot;
+  const scope = { userId: 'standalone-ai-user', workspaceId: 'default', runtimeMode: 'local-web' };
+  const scopedPaths = ensureScopedStorageDirectories(scope);
+
+  const imagePayload = Buffer.from('standalone-image-bytes').toString('base64');
+  globalThis.fetch = async (url) => {
+    const requestUrl = String(url);
+    if (requestUrl.includes('/v1/images/generations')) {
+      return new Response(JSON.stringify({ data: [{ b64_json: imagePayload }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify({ choices: [{ message: { content: 'standalone chat reply' } }] }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  };
+
+  try {
+    const imageEvents = [];
+    await executeWorkflow(
+      {
+        nodes: [
+          { id: 'prompt', type: 'io', data: { content: 'draw a glowing lantern' } },
+          { id: 'ai-image', type: 'ai', data: { model: 'demo-image-model', mode: 'image', n: 1 } },
+          { id: 'disabled-io', type: 'io', data: { disabled: true } },
+        ],
+        edges: [
+          { id: 'e1', source: 'prompt', sourceHandle: 'result', target: 'ai-image', targetHandle: 'input' },
+          { id: 'e2', source: 'ai-image', sourceHandle: 'result', target: 'disabled-io', targetHandle: 'input' },
+        ],
+      },
+      {
+        apiKey: 'demo-key',
+        baseUrl: 'https://example.com',
+        providerConfig: {
+          authType: 'bearer',
+          imageEndpoint: '/v1/images/generations',
+          imageEditEndpoint: '/v1/images/edits',
+        },
+        projectModels: [
+          {
+            id: 'demo-image-model',
+            modelId: 'demo-image-model',
+            type: 'image',
+            enabled: true,
+            endpointMode: 'category',
+            endpointCategory: 'image',
+          },
+        ],
+        generationRecords: new Map(),
+        scope,
+      },
+      (event, data) => imageEvents.push({ event, data }),
+    );
+
+    const imageEvent = imageEvents.find(
+      ({ event, data }) => event === WORKFLOW_SSE_EVENTS.NODE_COMPLETED && data.nodeId === 'ai-image',
+    );
+    assert.ok(imageEvent);
+    assert.equal(Array.isArray(imageEvent.data.outputs.result), true);
+    assert.equal(imageEvent.data.outputs.result.length, 1);
+    assert.match(imageEvent.data.outputs.result[0], /^\/api\/outputs\/images\/ai_.+\.png$/);
+    assert.equal(Array.isArray(imageEvent.data.outputs.savedFiles), true);
+    assert.equal(imageEvent.data.outputs.savedFiles.length, 1);
+    assert.equal(imageEvent.data.outputs.savedFiles[0].url, imageEvent.data.outputs.result[0]);
+    assert.equal(Array.isArray(imageEvent.data.outputs.savedPaths), true);
+    assert.equal(imageEvent.data.outputs.savedPaths.length, 1);
+    assert.equal(fs.existsSync(imageEvent.data.outputs.savedPaths[0]), true);
+    assert.equal(
+      fs.readFileSync(imageEvent.data.outputs.savedPaths[0]).toString('base64'),
+      imagePayload,
+    );
+
+    const chatEvents = [];
+    await executeWorkflow(
+      {
+        nodes: [
+          { id: 'ai-chat', type: 'ai', data: { model: 'demo-chat-model', mode: 'chat', systemPrompt: 'say hi' } },
+        ],
+        edges: [],
+      },
+      {
+        apiKey: 'demo-key',
+        baseUrl: 'https://example.com',
+        providerConfig: {
+          authType: 'bearer',
+          chatEndpoint: '/v1/chat/completions',
+        },
+        projectModels: [
+          {
+            id: 'demo-chat-model',
+            modelId: 'demo-chat-model',
+            type: 'chat',
+            enabled: true,
+            endpointMode: 'category',
+            endpointCategory: 'chat',
+          },
+        ],
+        generationRecords: new Map(),
+        scope,
+      },
+      (event, data) => chatEvents.push({ event, data }),
+    );
+
+    const chatEvent = chatEvents.find(
+      ({ event, data }) => event === WORKFLOW_SSE_EVENTS.NODE_COMPLETED && data.nodeId === 'ai-chat',
+    );
+    assert.ok(chatEvent);
+    assert.equal(chatEvent.data.outputs.result, 'standalone chat reply');
+    assert.equal(Array.isArray(chatEvent.data.outputs.savedFiles), true);
+    assert.equal(chatEvent.data.outputs.savedFiles.length, 1);
+    assert.match(chatEvent.data.outputs.savedFiles[0].url, /^\/api\/outputs\/text\/ai_.+\.txt$/);
+    assert.equal(Array.isArray(chatEvent.data.outputs.savedPaths), true);
+    assert.equal(chatEvent.data.outputs.savedPaths.length, 1);
+    assert.equal(fs.existsSync(chatEvent.data.outputs.savedPaths[0]), true);
+    assert.equal(fs.readFileSync(chatEvent.data.outputs.savedPaths[0], 'utf8'), 'standalone chat reply');
+
+    const savedImageFiles = fs
+      .readdirSync(path.join(scopedPaths.generatedDir, 'images'))
+      .filter((name) => name.endsWith('.png'));
+    const savedTextFiles = fs
+      .readdirSync(path.join(scopedPaths.generatedDir, 'text'))
+      .filter((name) => name.endsWith('.txt'));
+    assert.equal(savedImageFiles.length, 1);
+    assert.equal(savedTextFiles.length, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (previousConfigDir === undefined) {
+      delete process.env.APP_CONFIG_DIR;
+    } else {
+      process.env.APP_CONFIG_DIR = previousConfigDir;
+    }
+    fs.rmSync(storageRoot, { recursive: true, force: true });
+  }
+});
+
+test('ai -> io pipeline does not double-save generated outputs to disk', async () => {
+  const originalFetch = globalThis.fetch;
+  const previousConfigDir = process.env.APP_CONFIG_DIR;
+  const storageRoot = createStorageDir('ai-io-no-double-save');
+  process.env.APP_CONFIG_DIR = storageRoot;
+  const scope = { userId: 'no-double-save-user', workspaceId: 'default', runtimeMode: 'local-web' };
+  const scopedPaths = ensureScopedStorageDirectories(scope);
+
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ data: [{ b64_json: Buffer.from('single-save-image').toString('base64') }] }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+
+  try {
+    const events = [];
+    await executeWorkflow(
+      {
+        nodes: [
+          { id: 'prompt', type: 'io', data: { content: 'draw a lighthouse' } },
+          { id: 'ai-image', type: 'ai', data: { model: 'demo-image-model', mode: 'image', n: 1 } },
+          { id: 'output', type: 'io', data: {} },
+        ],
+        edges: [
+          { id: 'e1', source: 'prompt', sourceHandle: 'result', target: 'ai-image', targetHandle: 'input' },
+          { id: 'e2', source: 'ai-image', sourceHandle: 'result', target: 'output', targetHandle: 'input' },
+        ],
+      },
+      {
+        apiKey: 'demo-key',
+        baseUrl: 'https://example.com',
+        providerConfig: {
+          authType: 'bearer',
+          imageEndpoint: '/v1/images/generations',
+          imageEditEndpoint: '/v1/images/edits',
+        },
+        projectModels: [
+          {
+            id: 'demo-image-model',
+            modelId: 'demo-image-model',
+            type: 'image',
+            enabled: true,
+            endpointMode: 'category',
+            endpointCategory: 'image',
+          },
+        ],
+        generationRecords: new Map(),
+        scope,
+      },
+      (event, data) => events.push({ event, data }),
+    );
+
+    const aiEvent = events.find(
+      ({ event, data }) => event === WORKFLOW_SSE_EVENTS.NODE_COMPLETED && data.nodeId === 'ai-image',
+    );
+    const ioEvent = events.find(
+      ({ event, data }) => event === WORKFLOW_SSE_EVENTS.NODE_COMPLETED && data.nodeId === 'output',
+    );
+
+    assert.ok(aiEvent);
+    assert.equal(aiEvent.data.outputs.savedFiles, undefined);
+    assert.ok(ioEvent);
+    assert.match(ioEvent.data.outputs.result, /^\/api\/outputs\/images\/io_.+\.png$/);
+    assert.equal(ioEvent.data.outputs.savedFiles.length, 1);
+    assert.equal(ioEvent.data.outputs.savedPaths.length, 1);
+    assert.equal(fs.existsSync(ioEvent.data.outputs.savedPaths[0]), true);
+
+    const imagesDir = path.join(scopedPaths.generatedDir, 'images');
+    const savedImageFiles = fs.readdirSync(imagesDir).filter((name) => name.endsWith('.png'));
+    assert.equal(savedImageFiles.length, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (previousConfigDir === undefined) {
+      delete process.env.APP_CONFIG_DIR;
+    } else {
+      process.env.APP_CONFIG_DIR = previousConfigDir;
+    }
+    fs.rmSync(storageRoot, { recursive: true, force: true });
+  }
+});

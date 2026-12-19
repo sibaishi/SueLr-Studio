@@ -25,7 +25,7 @@ test('shared contours render in both themes while round controls and dialog focu
     const surface = dialog.locator('.modal-surface');
     const material = surface.locator(':scope > .ui-glass-backdrop');
     await expect(material).toHaveCSS('corner-shape', /squircle|superellipse\(2\)/);
-    await expect(material).toHaveCSS('backdrop-filter', 'none');
+    await expect(material).toHaveCSS('backdrop-filter', /blur\(22px\)/);
     const bounds = (await surface.boundingBox())!;
     expect(bounds.x).toBeGreaterThanOrEqual(0);
     expect(bounds.x + bounds.width).toBeLessThanOrEqual(1440);

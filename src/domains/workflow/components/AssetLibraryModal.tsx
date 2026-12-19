@@ -30,6 +30,7 @@ import './asset-library.css';
 
 type AssetLibraryProps = {
   onClose: () => void;
+  onDockToCanvas?: () => void;
   position: { x: number; y: number };
   onPick?: (assets: LibraryAsset[]) => Promise<void>;
   pickLimit?: number;
@@ -149,11 +150,13 @@ export default function AssetLibraryModal({ position, ...props }: AssetLibraryPr
 }
 
 type AssetLibraryModalViewProps = AssetLibraryViewProps & {
+  onDockToCanvas?: () => void;
   onBatchBackfillSelected?: (assets: LibraryAsset[], targetId: string) => Promise<void>;
 };
 
 export function AssetLibraryView(props: AssetLibraryModalViewProps) {
   const {
+    onDockToCanvas,
     onPick,
     pickLimit = 1,
     pickType,
@@ -194,6 +197,22 @@ export function AssetLibraryView(props: AssetLibraryModalViewProps) {
     } finally {
       setBatchBackfillBusy(false);
     }
+  }
+
+  async function handleDockToCanvas() {
+    if (!onDockToCanvas || ctrl.busy) return;
+    const unsavedCount = Object.values(ctrl.drafts).filter(Boolean).length;
+    if (unsavedCount > 0) {
+      const ok = await confirmDiscard({
+        title: '放弃未保存的整理信息？',
+        message: `有 ${unsavedCount} 个资产的名称、分类或标签尚未保存。切换为侧边抽屉会放弃这些修改。`,
+        confirmText: '放弃并切换',
+        cancelText: '继续编辑',
+        tone: 'danger',
+      });
+      if (!ok) return;
+    }
+    onDockToCanvas();
   }
 
   const library = (
@@ -266,6 +285,7 @@ export function AssetLibraryView(props: AssetLibraryModalViewProps) {
         details={ctrl.details}
         onChangeQuery={ctrl.changeQuery}
         onImportClick={() => ctrl.inputRef.current?.click()}
+        onDockToCanvas={!isPickMode && onDockToCanvas ? () => void handleDockToCanvas() : undefined}
         onRefresh={ctrl.refresh}
         onToggleDetails={() => ctrl.setDetails(!ctrl.details)}
         onClose={ctrl.requestClose}

@@ -8,6 +8,7 @@ import {
   topoSort,
   validateWorkflow,
 } from './executor-helpers.ts';
+import { materializeContentForOutput } from './helpers/saveHelper.ts';
 import { NODE_EXECUTORS } from './nodes/index.ts';
 import type { ProgressCallback, RuntimeApiConfig, WorkflowNode } from './nodes/types.ts';
 
@@ -48,6 +49,21 @@ type WorkflowError = Error & {
   nodeErrorAlreadySent?: boolean;
 };
 
+function hasNonEmptyOutputPayload(value: unknown): boolean {
+  if (value === undefined || value === null) return false;
+  if (typeof value === 'string') return value.trim().length > 0;
+  if (Array.isArray(value)) return value.length > 0 && value.some((item) => hasNonEmptyOutputPayload(item));
+  return true;
+}
+
+function extractAiRawPayload(rawResult: Record<string, unknown>): unknown {
+  if (hasNonEmptyOutputPayload(rawResult.result)) return rawResult.result;
+  if (hasNonEmptyOutputPayload(rawResult.images)) return rawResult.images;
+  if (hasNonEmptyOutputPayload(rawResult.video)) return rawResult.video;
+  if (hasNonEmptyOutputPayload(rawResult.response)) return rawResult.response;
+  return undefined;
+}
+
 export async function executeWorkflow(
   workflow: Workflow,
   apiConfig: RuntimeApiConfig,
@@ -82,6 +98,9 @@ export async function executeWorkflow(
 
   const executableNodes = nodes.filter((node) => isExecutableNodeType(String(node.type || '')) && !node.data?.disabled);
   const executableNodeIds = new Set(executableNodes.map((node) => String(node.id || '')));
+  const executableNodeTypeById = new Map(
+    executableNodes.map((node) => [String(node.id || ''), String(node.type || '')]),
+  );
   const executableEdges = edges.filter(
     (edge) => executableNodeIds.has(edge.source) && executableNodeIds.has(edge.target),
   );
@@ -195,7 +214,7 @@ export async function executeWorkflow(
         });
       }
 
-      const result = await executor(node, inputs, effectiveApiConfig, (message, data) => {
+      const rawResult = await executor(node, inputs, effectiveApiConfig, (message, data) => {
         sendSSE(WORKFLOW_SSE_EVENTS.NODE_PROGRESS, {
           nodeId: node.id,
           progress: -1,
@@ -203,6 +222,37 @@ export async function executeWorkflow(
           ...(data || {}),
         });
       });
+
+      let result = rawResult;
+      const hasEnabledDownstreamIo = executableEdges.some(
+        (edge) => edge.source === nodeId && executableNodeTypeById.get(edge.target) === 'io',
+      );
+      if (String(node.type || '') === 'ai' && !hasEnabledDownstreamIo) {
+        const rawPayload = extractAiRawPayload(rawResult);
+        if (rawPayload !== undefined) {
+          const saved = await materializeContentForOutput(rawPayload, {
+            prefix: 'ai',
+            scope: effectiveApiConfig.scope,
+            generationRecords: effectiveApiConfig.generationRecords,
+          });
+          const materializedContent = saved.content ?? rawPayload;
+          result = {
+            ...rawResult,
+            result: materializedContent,
+            ...(Array.isArray(rawResult.images) && Array.isArray(materializedContent)
+              ? { images: materializedContent }
+              : {}),
+            ...(typeof rawResult.video === 'string' && typeof materializedContent === 'string'
+              ? { video: materializedContent }
+              : {}),
+            ...(typeof rawResult.response === 'string' && typeof materializedContent === 'string'
+              ? { response: materializedContent }
+              : {}),
+            savedFiles: saved.savedFiles,
+            savedPaths: saved.savedPaths || [],
+          };
+        }
+      }
 
       const published = executionContext.publishNodeOutputs
         ? await executionContext.publishNodeOutputs(result)

@@ -1,4 +1,4 @@
-import { ArrowClockwise, Info, MagnifyingGlass, Sidebar, UploadSimple } from '@phosphor-icons/react';
+import { ArrowClockwise, Images, Info, MagnifyingGlass, Sidebar, UploadSimple } from '@phosphor-icons/react';
 import { IconButton } from '@/ui/CanvasPrimitives';
 import { DialogCloseButton } from '@/ui/DialogPrimitives';
 import { Button, Select } from '@/ui/FormPrimitives';
@@ -24,6 +24,7 @@ type AssetLibraryHeaderProps = {
   details: boolean;
   onChangeQuery: (patch: Partial<AssetSearchQuery>) => void;
   onImportClick: () => void;
+  onDockToCanvas?: () => void;
   onRefresh: () => void;
   onToggleDetails: () => void;
   onClose: () => void;
@@ -45,6 +46,7 @@ export function AssetLibraryHeader({
   details,
   onChangeQuery,
   onImportClick,
+  onDockToCanvas,
   onRefresh,
   onToggleDetails,
   onClose,
@@ -92,6 +94,19 @@ export function AssetLibraryHeader({
         <UploadSimple size={15} />
         {progress || '导入素材'}
       </Button>
+      {onDockToCanvas && (
+        <Button
+          small
+          variant="secondary"
+          disabled={busy}
+          onClick={onDockToCanvas}
+          title="切换为侧边抽屉，直接拖拽素材到画布"
+          data-testid="asset-library-dock-to-canvas"
+        >
+          <Images size={15} />
+          停靠侧边
+        </Button>
+      )}
       <IconButton
         compact
         label="刷新"

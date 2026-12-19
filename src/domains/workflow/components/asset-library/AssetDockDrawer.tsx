@@ -1,6 +1,20 @@
-import { ArrowsOutSimple, File, FilmSlate, Images, MagnifyingGlass, Plus, SpeakerHigh } from '@phosphor-icons/react';
-import { useCallback, useEffect, useState } from 'react';
+import {
+  ArrowClockwise,
+  ArrowsOutSimple,
+  DotsSixVertical,
+  File,
+  FilmSlate,
+  Images,
+  MagnifyingGlass,
+  Plus,
+  SpeakerHigh,
+  UploadSimple,
+} from '@phosphor-icons/react';
+import type { DragEvent } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchAssets, type LibraryAsset } from '@/domains/workflow/lib/api/assets';
+import { uploadFile } from '@/domains/workflow/lib/api/files';
+import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import { DialogCloseButton } from '@/ui/DialogPrimitives';
 import { GlassSurface } from '@/ui/GlassSurface';
 import { ASSET_DRAG_MIME, type DraggedLibraryAsset } from './assetDrag';
@@ -12,6 +26,9 @@ const FILTER_OPTIONS = [
   { id: 'video', label: '视频' },
   { id: 'audio', label: '音频' },
 ] as const;
+
+const DOCK_IMPORT_ACCEPT = 'image/*,video/*,audio/*,.txt,.md,.json';
+const ASSETS_UPDATED_EVENT = 'workflow:assets-updated';
 
 export function AssetDockDrawer({
   onClose,
@@ -26,37 +43,161 @@ export function AssetDockDrawer({
   const [typeFilter, setTypeFilter] = useState<(typeof FILTER_OPTIONS)[number]['id']>('all');
   const [assets, setAssets] = useState<LibraryAsset[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshToken, setRefreshToken] = useState(0);
+  const [uploading, setUploading] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState('');
+  const [uploadError, setUploadError] = useState('');
+  const [draggingFiles, setDraggingFiles] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const isExecuting = useWorkflowStore((state) => state.isExecuting);
+  const lastExecutionTime = useWorkflowStore((state) => state.lastExecutionTime);
+  const wasExecutingRef = useRef(isExecuting);
+  const prevExecutionTimeRef = useRef(lastExecutionTime);
+
+  const triggerRefresh = useCallback(() => {
+    setRefreshToken((token) => token + 1);
+  }, []);
 
   const loadAssets = useCallback(async (q: string, type: string, signal?: AbortSignal) => {
     setLoading(true);
     try {
-      const params = new URLSearchParams({ page: '1', pageSize: '48', sort: 'modifiedAt_desc' });
-      if (q.trim()) params.set('q', q.trim());
-      if (type !== 'all') params.set('type', type);
+      const params = new URLSearchParams({
+        page: '1',
+        sort: 'newest',
+        type,
+      });
+      if (q.trim()) params.set('search', q.trim());
       const response = await fetchAssets(params, signal);
+      if (signal?.aborted) return;
       if (response.success && response.data) {
         setAssets(response.data.items);
       }
     } catch {
       // Ignore abort or transient fetch errors inside quick dock
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     const controller = new AbortController();
+    const delay = search ? 140 : 0;
     const timer = window.setTimeout(() => {
       void loadAssets(search, typeFilter, controller.signal);
-    }, 120);
+    }, delay);
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [loadAssets, search, typeFilter]);
+  }, [loadAssets, search, typeFilter, refreshToken]);
+
+  useEffect(() => {
+    const finishedExecuting = wasExecutingRef.current && !isExecuting;
+    const executionTimeChanged = lastExecutionTime !== prevExecutionTimeRef.current && lastExecutionTime !== null;
+    wasExecutingRef.current = isExecuting;
+    prevExecutionTimeRef.current = lastExecutionTime;
+    if (finishedExecuting || executionTimeChanged) {
+      triggerRefresh();
+    }
+  }, [isExecuting, lastExecutionTime, triggerRefresh]);
+
+  useEffect(() => {
+    const handleAssetsUpdated = () => triggerRefresh();
+    window.addEventListener(ASSETS_UPDATED_EVENT, handleAssetsUpdated);
+    return () => window.removeEventListener(ASSETS_UPDATED_EVENT, handleAssetsUpdated);
+  }, [triggerRefresh]);
+
+  const handleImportFiles = useCallback(
+    async (files: File[]) => {
+      if (files.length === 0 || uploading) return;
+      setUploading(true);
+      setUploadError('');
+      let importedCount = 0;
+      const failedNames: string[] = [];
+      try {
+        for (let index = 0; index < files.length; index += 1) {
+          const file = files[index];
+          setUploadStatus(files.length > 1 ? `导入中 (${index + 1}/${files.length})…` : '导入中…');
+          const result = await uploadFile(file);
+          if (result.success) {
+            importedCount += 1;
+          } else {
+            failedNames.push(file.name || '未命名文件');
+          }
+        }
+        if (failedNames.length > 0) {
+          setUploadError(
+            `部分文件导入失败：${failedNames.slice(0, 2).join('、')}${failedNames.length > 2 ? ' 等' : ''}`,
+          );
+        }
+        if (importedCount > 0) {
+          triggerRefresh();
+          window.dispatchEvent(new Event(ASSETS_UPDATED_EVENT));
+        }
+      } finally {
+        setUploading(false);
+        setUploadStatus('');
+      }
+    },
+    [triggerRefresh, uploading],
+  );
+
+  const isExternalFileDrag = (event: DragEvent) =>
+    event.dataTransfer.types.includes('Files') && !event.dataTransfer.types.includes(ASSET_DRAG_MIME);
+
+  const handleDrawerDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (!isExternalFileDrag(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = uploading ? 'none' : 'copy';
+    setDraggingFiles(!uploading);
+  };
+
+  const handleDrawerDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) {
+      setDraggingFiles(false);
+    }
+  };
+
+  const handleDrawerDrop = (event: DragEvent<HTMLDivElement>) => {
+    if (!isExternalFileDrag(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setDraggingFiles(false);
+    void handleImportFiles(Array.from(event.dataTransfer.files));
+  };
 
   return (
-    <GlassSurface className="asset-dock-drawer" role="region" aria-label="停靠资产抽屉" data-testid="asset-dock-drawer">
+    <GlassSurface
+      className={`asset-dock-drawer${draggingFiles ? ' asset-dock-drawer--dragging' : ''}`}
+      role="region"
+      aria-label="停靠资产抽屉"
+      data-testid="asset-dock-drawer"
+      onDragOver={handleDrawerDragOver}
+      onDragLeave={handleDrawerDragLeave}
+      onDrop={handleDrawerDrop}
+    >
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        accept={DOCK_IMPORT_ACCEPT}
+        hidden
+        data-testid="asset-dock-import-input"
+        onChange={(event) => {
+          void handleImportFiles(Array.from(event.target.files ?? []));
+          event.target.value = '';
+        }}
+      />
+
+      {draggingFiles && (
+        <div className="asset-dock-drawer__drop-overlay" aria-hidden="true">
+          <UploadSimple size={26} weight="duotone" />
+          <span>松开以导入到资产库</span>
+        </div>
+      )}
+
       <div className="asset-dock-drawer__header">
         <div className="asset-dock-drawer__title">
           <Images size={15} />
@@ -65,11 +206,34 @@ export function AssetDockDrawer({
         <div className="asset-dock-drawer__actions">
           <button
             type="button"
+            className="asset-dock-drawer__action-btn asset-dock-drawer__action-btn--primary"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={uploading}
+            title="导入本地文件到资产库"
+            data-testid="asset-dock-import"
+          >
+            <UploadSimple size={13} />
+            {uploading ? '导入中' : '导入'}
+          </button>
+          <button
+            type="button"
+            className="asset-dock-drawer__icon-btn"
+            onClick={triggerRefresh}
+            disabled={loading || uploading}
+            aria-label="刷新素材"
+            title="刷新素材"
+            data-testid="asset-dock-refresh"
+          >
+            <ArrowClockwise size={14} className={loading ? 'asset-dock-drawer__spin' : undefined} />
+          </button>
+          <button
+            type="button"
             className="asset-dock-drawer__expand"
             onClick={onOpenFullLibrary}
             title="打开完整资产库"
+            data-testid="asset-dock-open-full"
           >
-            <ArrowsOutSimple size={14} />
+            <ArrowsOutSimple size={13} />
             完整库
           </button>
           <DialogCloseButton label="收起资产抽屉" onClick={onClose} />
@@ -100,11 +264,32 @@ export function AssetDockDrawer({
         ))}
       </div>
 
+      {(uploadStatus || uploadError) && (
+        <div
+          className={`asset-dock-drawer__status${uploadError ? ' asset-dock-drawer__status--error' : ''}`}
+          role={uploadError ? 'alert' : 'status'}
+        >
+          <span>{uploadError || uploadStatus}</span>
+          {uploadError && (
+            <button
+              type="button"
+              className="asset-dock-drawer__status-dismiss"
+              onClick={() => setUploadError('')}
+              aria-label="关闭提示"
+            >
+              ×
+            </button>
+          )}
+        </div>
+      )}
+
       <div className="asset-dock-drawer__grid">
         {loading && assets.length === 0 ? (
           <div className="asset-dock-drawer__empty">正在加载素材…</div>
         ) : assets.length === 0 ? (
-          <div className="asset-dock-drawer__empty">暂无匹配素材，可在完整资产库导入或运行工作流生成。</div>
+          <div className="asset-dock-drawer__empty">
+            暂无匹配素材，点击上方“导入”或直接拖入本地文件，也可运行工作流生成。
+          </div>
         ) : (
           assets.map((asset) => {
             const dragPayload: DraggedLibraryAsset = {
@@ -125,7 +310,7 @@ export function AssetDockDrawer({
                   event.dataTransfer.effectAllowed = 'copy';
                   event.dataTransfer.setData(ASSET_DRAG_MIME, JSON.stringify(dragPayload));
                 }}
-                title={`${asset.name}（拖到画布新建或追加到 IO 节点）`}
+                title={`${asset.name}（拖到空白处新建 IO，拖到 IO 追加，拖到 AI 自动连线）`}
               >
                 <div className="asset-dock-drawer__thumb">
                   {asset.type === 'image' ? (
@@ -137,16 +322,22 @@ export function AssetDockDrawer({
                       draggable={false}
                     />
                   ) : asset.type === 'video' ? (
-                    <FilmSlate size={22} />
+                    <FilmSlate size={24} weight="duotone" />
                   ) : asset.type === 'audio' ? (
-                    <SpeakerHigh size={22} />
+                    <SpeakerHigh size={24} weight="duotone" />
                   ) : (
-                    <File size={22} />
+                    <File size={24} weight="duotone" />
                   )}
+                  <span className="asset-dock-drawer__drag-badge" aria-hidden="true">
+                    <DotsSixVertical size={12} weight="bold" />
+                  </span>
                   <button
                     type="button"
                     className="asset-dock-drawer__insert"
-                    onClick={() => onQuickInsert(asset)}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onQuickInsert(asset);
+                    }}
                     aria-label={`将 ${asset.name} 添加到画布`}
                     title="直接添加到画布"
                   >
@@ -160,7 +351,7 @@ export function AssetDockDrawer({
         )}
       </div>
 
-      <div className="asset-dock-drawer__hint">拖到画布空白处新建 IO，或拖到已有 IO 节点追加</div>
+      <div className="asset-dock-drawer__hint">拖到空白处新建 IO · 拖到 IO 追加 · 拖到 AI 自动连线</div>
     </GlassSurface>
   );
 }

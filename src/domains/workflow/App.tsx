@@ -617,7 +617,12 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
         {!store.isHydratingWorkflow && store.nodes.length === 0 && <EmptyCanvasHint />}
         <FloatingToolbar
           onAddNode={handleOpenNodeCatalog}
-          onOpenAssetLibrary={() => setAssetLibraryOpen(true)}
+          onOpenAssetLibrary={() => {
+            setAssetDockOpen(false);
+            setAssetLibraryOpen(true);
+          }}
+          assetDockOpen={assetDockOpen}
+          onToggleAssetDock={() => setAssetDockOpen((open) => !open)}
           onOpenSettings={onOpenStudioSettings}
           onToggleTheme={onToggleTheme}
           themeMode={themeMode}
@@ -680,6 +685,24 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
                 setAssetLibraryOpen(true);
               }}
               onQuickInsert={(asset: LibraryAsset) => {
+                if (asset.type === 'text' || asset.type === 'data') {
+                  const documentId = useWorkflowStore.getState().activeDocumentId;
+                  void fetch(asset.url)
+                    .then((response) => (response.ok ? response.text() : ''))
+                    .then((textContent) => {
+                      const latest = useWorkflowStore.getState();
+                      if (latest.activeDocumentId !== documentId) return;
+                      const createdId = latest.addNode('io', getCenteredPosition('io', assetPositionRef.current), {
+                        ...buildDefaultData('io'),
+                        text: textContent,
+                      });
+                      if (createdId) latest.selectNode(createdId);
+                    })
+                    .catch(() => {
+                      // Ignore transient text asset read errors
+                    });
+                  return;
+                }
                 const kind = asset.type === 'video' || asset.type === 'audio' ? asset.type : 'image';
                 const newFile = {
                   index: 0,
@@ -850,7 +873,14 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
       {assetLibraryOpen && (
         <ErrorBoundary>
           <Suspense fallback={null}>
-            <AssetLibraryModal position={assetPositionRef.current} onClose={handleCloseAssets} />
+            <AssetLibraryModal
+              position={assetPositionRef.current}
+              onClose={handleCloseAssets}
+              onDockToCanvas={() => {
+                setAssetLibraryOpen(false);
+                setAssetDockOpen(true);
+              }}
+            />
           </Suspense>
         </ErrorBoundary>
       )}
