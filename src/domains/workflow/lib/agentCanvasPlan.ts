@@ -8,7 +8,7 @@ type Mode = 'chat' | 'image' | 'video';
 type NodeMode = Mode | 'audio' | 'midjourney';
 export type CanvasPlan = {
   operations: (
-    | { kind: 'add'; ref: string; type: 'io' | 'ai'; label: string; text: string; mode?: Mode }
+    | { kind: 'add'; ref: string; type: 'io' | 'ai'; label: string; text: string; mode?: NodeMode }
     | { kind: 'update'; nodeId: string; label?: string; text?: string }
     | { kind: 'connect' | 'disconnect'; source: string; target: string }
     | {
@@ -27,6 +27,10 @@ export type CanvasPlan = {
           imageResolution?: string;
           output_format?: string;
           duration?: number;
+          videoResolution?: string;
+          firstLastFrame?: boolean;
+          generateAudio?: boolean;
+          watermark?: boolean;
           voice?: string;
         };
       }
@@ -41,7 +45,7 @@ export type CanvasPlan = {
 export type CanvasPlanTarget = {
   documentId: string;
   workflowId: string;
-  models: Partial<Record<Mode, string>>;
+  models: Partial<Record<NodeMode, string>>;
 };
 
 export function applyAgentCanvasPlan(plan: CanvasPlan, target: CanvasPlanTarget) {
@@ -95,10 +99,10 @@ export function applyAgentCanvasPlan(plan: CanvasPlan, target: CanvasPlanTarget)
         }
         const type = normalizeWorkflowNodeType(operation.type);
         const mode = operation.mode ?? 'chat';
-        const model = target.models[mode];
+        const model = target.models[mode] || original.availableModels[mode]?.[0]?.value;
         if (type === 'ai' && (!model || !original.availableModels[mode].some(({ value }) => value === model))) {
           throw new Error(
-            `请先配置并选择${{ chat: '对话', image: '图像', video: '视频' }[mode]}模型，再让弧光重新提出方案。`,
+            `请先配置并选择${{ chat: '对话', image: '图像', video: '视频', audio: '音频', midjourney: 'Midjourney' }[mode]}模型，再让弧光重新提出方案。`,
           );
         }
         const data =

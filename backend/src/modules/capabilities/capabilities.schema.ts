@@ -165,8 +165,8 @@ function optionalArraySchema(fieldName: string) {
 
 const videoDurationSchema = boundedNumberSchema('duration', { integer: true }).superRefine((parsed, ctx) => {
   if (parsed === undefined) return;
-  if (parsed !== -1 && (parsed < 4 || parsed > 15)) {
-    ctx.addIssue({ code: 'custom', message: 'duration 必须为 -1 或 4 到 15 的整数' });
+  if (parsed !== -1 && (parsed < 4 || parsed > 30)) {
+    ctx.addIssue({ code: 'custom', message: 'duration 必须为 -1 或 4 到 30 的整数' });
   }
 });
 
@@ -217,6 +217,11 @@ const videoBodySchema = plainObjectSchema
       prompt: optionalTrimmedString(12000),
       duration: videoDurationSchema,
       aspect_ratio: optionalTrimmedString(40),
+      resolution: optionalEnumSchema('resolution', ['auto', '480p', '720p', '1080p', '4k'] as const, true),
+      watermark: z.boolean().optional(),
+      generate_audio: z.boolean().optional(),
+      first_frame: urlOrEmptySchema('first_frame', ['image/']),
+      last_frame: urlOrEmptySchema('last_frame', ['image/']),
       image_url: urlOrEmptySchema('image_url', ['image/']),
       image_urls: optionalUrlArraySchema('image_urls', ['image/']),
       video_url: urlOrEmptySchema('video_url', ['video/']),
@@ -230,6 +235,8 @@ const videoBodySchema = plainObjectSchema
     (normalized) =>
       Boolean(
         normalized.prompt ||
+          normalized.first_frame ||
+          normalized.last_frame ||
           normalized.image_url ||
           normalized.image_urls?.length ||
           normalized.video_url ||

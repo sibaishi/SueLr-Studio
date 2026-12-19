@@ -5,7 +5,38 @@ import { archiveLimit, downloadArchive, readArchiveAsset, safeArchiveName } from
 import { parseWorkflowImport } from './importExport';
 import type { PersistedWorkflow } from './persistenceTypes';
 
-const mediaExtensions = /\.(png|jpe?g|webp|gif|svg|mp4|webm|mov|m4v|mp3|m4a|ogg|wav)$/i;
+const mediaExtensions = /\.(png|jpe?g|webp|gif|svg|avif|bmp|mp4|webm|mov|m4v|mkv|mp3|m4a|ogg|wav|aac|flac)$/i;
+const MIME_BY_EXTENSION: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  svg: 'image/svg+xml',
+  avif: 'image/avif',
+  bmp: 'image/bmp',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  m4v: 'video/x-m4v',
+  mkv: 'video/x-matroska',
+  mp3: 'audio/mpeg',
+  m4a: 'audio/mp4',
+  ogg: 'audio/ogg',
+  wav: 'audio/wav',
+  aac: 'audio/aac',
+  flac: 'audio/flac',
+};
+
+function resolveArchiveAssetMime(fileName: string, rawType: string): string {
+  const normalized = String(rawType || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  if (/^(image|video|audio)\//.test(normalized)) return normalized;
+  const ext = fileName.split('.').pop()?.toLowerCase() || '';
+  return MIME_BY_EXTENSION[ext] || normalized;
+}
 function isLocalAsset(value: string) {
   if (!/^\/api\/(files|outputs|runtime\/workflows)\/[^?#\\]+$/.test(value)) return false;
   try {
@@ -50,23 +81,23 @@ export async function exportWorkflowArchive(workflow: PersistedWorkflow, name: s
     remaining -= blob.size;
     const entry = `assets/${assets.length + 1}-${fileName}`;
     entries[entry] = new Uint8Array(await blob.arrayBuffer());
-    assets.push({ url, entry, fileName, type: blob.type });
+    assets.push({ url, entry, fileName, type: resolveArchiveAssetMime(fileName, blob.type) });
   }
   entries['workflow.json'] = strToU8(JSON.stringify(workflow));
   entries['assets.json'] = strToU8(JSON.stringify(assets));
   if (entries['workflow.json'].length + entries['assets.json'].length > remaining) {
-    throw new Error('工作流包超过 100 MB。');
+    throw new Error('工作流包超过 500 MB。');
   }
   downloadArchive(entries, `${name}.zip`);
 }
 
 export async function readWorkflowArchive(file: File) {
-  if (file.size > archiveLimit + 1024 * 1024) throw new Error('工作流包超过 100 MB。');
+  if (file.size > archiveLimit + 1024 * 1024) throw new Error('工作流包超过 500 MB。');
   let unpacked = 0;
   const entries = unzipSync(new Uint8Array(await file.arrayBuffer()), {
     filter(entry) {
       unpacked += entry.originalSize;
-      if (unpacked > archiveLimit) throw new Error('工作流包解压后超过 100 MB。');
+      if (unpacked > archiveLimit) throw new Error('工作流包解压后超过 500 MB。');
       return entry.name === 'workflow.json' || entry.name === 'assets.json' || entry.name.startsWith('assets/');
     },
   });
@@ -76,6 +107,7 @@ export async function readWorkflowArchive(file: File) {
   const references = new Set(getWorkflowAssetReferences(workflow));
   if (!Array.isArray(manifest) || manifest.length !== references.size) throw new Error('工作流素材清单不完整。');
   const assets = manifest.map((asset) => {
+    const resolvedType = typeof asset?.fileName === 'string' ? resolveArchiveAssetMime(asset.fileName, asset.type) : '';
     if (
       !asset ||
       typeof asset.url !== 'string' ||
@@ -85,14 +117,14 @@ export async function readWorkflowArchive(file: File) {
       typeof asset.fileName !== 'string' ||
       safeArchiveName(asset.fileName) !== asset.fileName ||
       !mediaExtensions.test(asset.fileName) ||
-      typeof asset.type !== 'string' ||
-      !/^(image|video|audio)\//.test(asset.type) ||
+      !resolvedType ||
+      !/^(image|video|audio)\//.test(resolvedType) ||
       !Object.hasOwn(entries, asset.entry)
     )
       throw new Error('工作流包包含无效或重复的素材。');
     return {
       url: String(asset.url),
-      file: new File([new Uint8Array(entries[asset.entry])], asset.fileName, { type: asset.type }),
+      file: new File([new Uint8Array(entries[asset.entry])], asset.fileName, { type: resolvedType }),
     };
   });
 

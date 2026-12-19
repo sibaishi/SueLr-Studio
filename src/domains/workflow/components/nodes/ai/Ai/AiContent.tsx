@@ -1,4 +1,5 @@
 import {
+  ArrowsOutSimple,
   CaretLeft,
   CaretRight,
   DotsSixVertical,
@@ -116,6 +117,7 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [imageViewMode, setImageViewMode] = useState<'single' | 'grid'>('single');
   const [fullscreenText, setFullscreenText] = useState<string | null>(null);
+  const [fullscreenVideo, setFullscreenVideo] = useState<string | null>(null);
   const [draggingOutputKey, setDraggingOutputKey] = useState<string | null>(null);
 
   const startOutputDrag = (event: DragEvent<HTMLElement>, key: string, src: string, kind: IoDraggedMediaKind) => {
@@ -331,6 +333,21 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
                   <DotsSixVertical size={11} weight="bold" />
                 </span>
               )}
+              <button
+                type="button"
+                className="workflow-io-item-expand nodrag nopan"
+                aria-label="全屏播放视频"
+                title="全屏播放视频"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setFullscreenVideo(videoUrl);
+                }}
+              >
+                <ArrowsOutSimple size={12} weight="bold" aria-hidden="true" />
+              </button>
+              {isRunning && (
+                <div className="ai-video-running-overlay">{progress('正在重新生成视频，等待供应商返回进度...')}</div>
+              )}
             </div>
           ) : isRunning ? (
             progress('正在生成视频，等待供应商返回进度...')
@@ -339,6 +356,14 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
           )}
         </NodeContentFrame>
         {versionChips}
+        {fullscreenVideo && (
+          <ImagePreviewModal
+            src=""
+            videoSrc={fullscreenVideo}
+            title="视频预览"
+            onClose={() => setFullscreenVideo(null)}
+          />
+        )}
       </NodeContentSurface>
     );
   }

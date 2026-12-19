@@ -3,24 +3,20 @@ import { createRequire } from 'node:module';
 import { describe, expect, it, vi } from 'vitest';
 
 const require = createRequire(import.meta.url);
-const {
-  APP_HOST,
-  closeEmbeddedBackend,
-  findFreePort,
-  startEmbeddedBackend,
-  waitForServerReady,
-} = require('../../electron/embedded-backend.cjs') as {
-  APP_HOST: string;
-  closeEmbeddedBackend: (server: unknown, timeoutMs?: number) => Promise<void>;
-  findFreePort: (host?: string) => Promise<number>;
-  startEmbeddedBackend: (options: {
-    resolveAppPath: (...segments: string[]) => string;
-    relaunchApp: () => void;
-    host?: string;
-    importModule?: (specifier: string) => Promise<{ startServer: (port: number, host: string) => unknown }>;
-  }) => Promise<{ host: string; port: number; server: unknown; url: string }>;
-  waitForServerReady: (server: unknown) => Promise<unknown>;
-};
+const { APP_HOST, closeEmbeddedBackend, findFreePort, startEmbeddedBackend, waitForServerReady } =
+  require('../../electron/embedded-backend.cjs') as {
+    APP_HOST: string;
+    closeEmbeddedBackend: (server: unknown, timeoutMs?: number) => Promise<void>;
+    findFreePort: (host?: string) => Promise<number>;
+    startEmbeddedBackend: (options: {
+      resolveAppPath: (...segments: string[]) => string;
+      relaunchApp: () => void;
+      host?: string;
+      preferredPorts?: number[];
+      importModule?: (specifier: string) => Promise<{ startServer: (port: number, host: string) => unknown }>;
+    }) => Promise<{ host: string; port: number; server: unknown; url: string }>;
+    waitForServerReady: (server: unknown) => Promise<unknown>;
+  };
 
 describe('Electron embedded backend helpers', () => {
   it('uses the desktop loopback host constant', () => {
@@ -59,6 +55,29 @@ describe('Electron embedded backend helpers', () => {
 
     expect(attempts).toBe(2);
     expect(result.url).toBe(`http://${APP_HOST}:${result.port}`);
+  });
+
+  it('prefers deterministic fixed ports so localStorage and IndexedDB origin stay stable across restarts', async () => {
+    const triedPorts: number[] = [];
+    const result = await startEmbeddedBackend({
+      resolveAppPath: (...segments) => `/tmp/app/${segments.join('/')}`,
+      relaunchApp: vi.fn(),
+      preferredPorts: [31401, 31402],
+      importModule: async () => ({
+        startServer: (port: number) => {
+          triedPorts.push(port);
+          const server = new EventEmitter();
+          queueMicrotask(() => {
+            server.emit('listening');
+          });
+          return server;
+        },
+      }),
+    });
+
+    expect(triedPorts).toEqual([31401]);
+    expect(result.port).toBe(31401);
+    expect(result.url).toBe(`http://${APP_HOST}:31401`);
   });
 
   it('resolves immediately for an already listening server and drains connections on close', async () => {

@@ -8,7 +8,7 @@ import { isNodeLockedWithAncestors } from './store/editorShared';
 const mediaTypes = ['image', 'video', 'audio'];
 const extensions = {
   image: /\.(png|jpe?g|gif|webp|avif|bmp|svg|heic)$/i,
-  video: /\.(mp4|webm|mov|m4v)$/i,
+  video: /\.(mp4|webm|mov|m4v|mkv)$/i,
   audio: /\.(mp3|wav|ogg|flac|m4a|aac)$/i,
 };
 

@@ -13,17 +13,27 @@ import {
 } from './video/download.ts';
 import {
   buildVideoGenerationPayload,
+  normalizeMediaArray,
   normalizeTextInput,
   prepareVideoSubmitBody,
   summarizeMedia,
   summarizeMediaList,
 } from './video/payload.ts';
 import {
+  buildProtocolDownloadHeaders,
+  buildProtocolExtraHeaders,
+  isArkVideoTasksEndpoint,
+  resolveProtocolPollEndpoint,
+  resolveProtocolSubmitEndpoint,
+  resolveVideoProtocol,
+  type VideoProtocol,
+} from './video/protocols.ts';
+import {
+  extractVideoFileId,
   extractVideoTaskError,
   extractVideoTaskId,
   extractVideoTaskStatus,
   extractVideoUrl,
-  isArkVideoTasksEndpoint,
   normalizeVideoTaskStatus,
   resolveVideoResultUrl,
   resolveVideoTasksEndpoint,
@@ -34,6 +44,8 @@ import {
   getString,
   type PollVideoTaskRequest,
   type ProgressHandler,
+  REMOTE_VIDEO_POLL_TIMEOUT_MS,
+  REMOTE_VIDEO_SUBMIT_TIMEOUT_MS,
   type SubmitVideoGenerationRequest,
   type VideoGenerationRequest,
   type VideoPayload,
@@ -46,6 +58,37 @@ import {
 export type { VideoResultTask };
 
 const logger = createLogger({ module: 'video-service' });
+
+function combineTimeoutSignal(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+function isFatalPollHttpError(error: unknown): boolean {
+  if (!(error instanceof ProviderError)) return false;
+  if (error.code === 'VIDEO_RESULT_INVALID') return true;
+  if (error.code === 'VIDEO_STATUS_FAILED') {
+    const status = Number(asRecord(error.details).upstreamStatus);
+    if ([400, 401, 403, 404, 422].includes(status)) return true;
+  }
+  return false;
+}
+
+function buildSoraMultipartBody(body: Record<string, unknown>, referenceImage: string): FormData | null {
+  const match = referenceImage.match(/^data:(image\/[^;]+);base64,(.*)$/s);
+  if (!match) return null;
+  const form = new FormData();
+  for (const [key, value] of Object.entries(body)) {
+    if (value !== undefined && value !== null && value !== '') {
+      form.append(key, String(value));
+    }
+  }
+  const mimeType = match[1].toLowerCase();
+  const ext = mimeType.split('/')[1] || 'png';
+  const bytes = Buffer.from(match[2], 'base64');
+  form.append('input_reference', new Blob([bytes], { type: mimeType }), `reference.${ext}`);
+  return form;
+}
 
 export async function submitVideoGeneration(request: SubmitVideoGenerationRequest): Promise<VideoTask> {
   const {
@@ -96,13 +139,31 @@ export async function submitVideoGeneration(request: SubmitVideoGenerationReques
   const adapter = getProviderAdapter();
   const resolved = resolveModelRuntime(runtimeConfig, model, { expectedType: 'video', purpose: 'video' });
   const resolvedModelId = resolved.model?.modelId || model;
-  const endpoint = resolveVideoTasksEndpoint(baseUrl, providerConfig, resolved.endpoint);
+  const customEndpoint =
+    resolved.model && 'endpointMode' in resolved.model && resolved.model.endpointMode === 'custom'
+      ? resolved.endpoint
+      : undefined;
+  const imageInputs = normalizeMediaArray(image_urls?.length ? image_urls : image_url);
+  const hasFirstLastFrame = Boolean(first_frame || last_frame);
+  const protocol = resolveVideoProtocol(baseUrl, customEndpoint || providerConfig?.videoEndpoint, resolvedModelId);
+  const endpoint = resolveProtocolSubmitEndpoint({
+    protocol,
+    baseUrl,
+    providerConfig,
+    explicitEndpoint: customEndpoint,
+    modelId: resolvedModelId,
+    hasImages: imageInputs.length > 0,
+    hasFirstLastFrame,
+    hasReferenceImages: imageInputs.length > 1,
+  });
   const { body, mode, normalizedDuration, normalizedResolution, normalizedWatermark, normalizedGenerateAudio } =
-    prepareVideoSubmitBody(request, resolvedModelId, endpoint);
+    prepareVideoSubmitBody(request, resolvedModelId, endpoint, protocol);
+  const extraHeaders = buildProtocolExtraHeaders(protocol, apiKey);
 
   sendProgress?.(`调用视频生成接口: ${endpoint}; model=${resolvedModelId}`);
   logger.info('video generation request prepared', {
     endpoint,
+    protocol,
     model: resolvedModelId,
     mode,
     promptLength: normalizeTextInput(prompt).length,
@@ -122,16 +183,33 @@ export async function submitVideoGeneration(request: SubmitVideoGenerationReques
     messagesCount: Array.isArray(body.messages) ? body.messages.length : 0,
   });
 
-  const response = await adapter.jsonRequest({
-    apiKey,
-    providerConfig,
-    baseUrl,
-    endpoint,
-    method: 'POST',
-    signal,
-    errorCode: 'VIDEO_SUBMIT_FAILED',
-    body,
-  });
+  const submitSignal = combineTimeoutSignal(signal, REMOTE_VIDEO_SUBMIT_TIMEOUT_MS);
+  const primaryImage = first_frame ? String(first_frame) : imageInputs[0] ? String(imageInputs[0]) : '';
+  const multipartBody = protocol === 'openai-sora' && primaryImage ? buildSoraMultipartBody(body, primaryImage) : null;
+
+  const response = multipartBody
+    ? await adapter.rawRequest({
+        apiKey,
+        providerConfig,
+        baseUrl,
+        endpoint,
+        method: 'POST',
+        body: multipartBody,
+        headers: extraHeaders,
+        signal: submitSignal,
+        errorCode: 'VIDEO_SUBMIT_FAILED',
+      })
+    : await adapter.jsonRequest({
+        apiKey,
+        providerConfig,
+        baseUrl,
+        endpoint,
+        method: 'POST',
+        headers: extraHeaders,
+        signal: submitSignal,
+        errorCode: 'VIDEO_SUBMIT_FAILED',
+        body,
+      });
 
   const data = await response.json().catch(() => ({}));
   const dataRecord = asRecord(data);
@@ -146,12 +224,13 @@ export async function submitVideoGeneration(request: SubmitVideoGenerationReques
   const videoUrl = extractVideoUrl(data);
   const status = normalizeVideoTaskStatus(extractVideoTaskStatus(data));
   if (status === 'failed' || status === 'cancelled') {
-    throw new ProviderError('VIDEO_SUBMIT_FAILED', '供应商未能完成视频生成');
+    throw new ProviderError('VIDEO_SUBMIT_FAILED', extractVideoTaskError(data) || '供应商未能完成视频生成');
   }
   if (videoUrl && status !== 'queued' && status !== 'processing') {
     return {
       mode: 'sync',
       videoUrl: resolveVideoResultUrl(videoUrl, response.url || adapter.buildEndpoint(baseUrl, endpoint)),
+      protocol,
       raw: data,
     };
   }
@@ -159,10 +238,34 @@ export async function submitVideoGeneration(request: SubmitVideoGenerationReques
   const taskId = extractVideoTaskId(data);
   if (taskId) {
     sendProgress?.(`视频生成任务已提交: taskId=${taskId}; endpoint=${endpoint}`);
-    return { mode: 'poll', taskId, endpoint, raw: data };
+    return { mode: 'poll', taskId, endpoint, protocol, raw: data };
   }
 
   throw new ProviderError('VIDEO_RESULT_INVALID', '供应商响应缺少任务 ID 和可用的视频地址');
+}
+
+async function resolveMiniMaxDownloadUrl(request: PollVideoTaskRequest, fileId: string): Promise<string> {
+  const adapter = getProviderAdapter();
+  const response = await adapter.rawRequest({
+    apiKey: request.apiKey,
+    providerConfig: request.providerConfig,
+    baseUrl: request.baseUrl,
+    endpoint: `/v1/files/retrieve?file_id=${encodeURIComponent(fileId)}`,
+    signal: combineTimeoutSignal(request.signal, REMOTE_VIDEO_POLL_TIMEOUT_MS),
+    errorCode: 'VIDEO_STATUS_FAILED',
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new ProviderError('VIDEO_STATUS_FAILED', formatVideoProviderStatus(response.status, 'poll'), {
+      upstreamStatus: response.status,
+    });
+  }
+  const data = await response.json().catch(() => ({}));
+  const url = extractVideoUrl(data);
+  if (!url) {
+    throw new ProviderError('VIDEO_RESULT_INVALID', 'MiniMax 未返回可下载的视频地址');
+  }
+  return resolveVideoResultUrl(url, response.url || adapter.buildEndpoint(request.baseUrl, '/v1/files/retrieve'));
 }
 
 async function fetchVideoTask({
@@ -171,48 +274,86 @@ async function fetchVideoTask({
   providerConfig,
   taskId,
   endpoint: taskEndpoint,
+  model,
   signal,
-}: PollVideoTaskRequest): Promise<{ data: unknown; requestUrl: string }> {
+}: PollVideoTaskRequest): Promise<{ data: unknown; requestUrl: string; protocol: VideoProtocol }> {
   const endpoint = resolveVideoTasksEndpoint(baseUrl, providerConfig, taskEndpoint || providerConfig?.videoEndpoint);
+  const protocol = resolveVideoProtocol(baseUrl, endpoint, model);
   const adapter = getProviderAdapter();
-  const pollEndpoint = `${endpoint}/${encodeURIComponent(taskId)}`;
+  const pollEndpoint = resolveProtocolPollEndpoint(protocol, endpoint, taskId);
+  const extraHeaders = buildProtocolExtraHeaders(protocol, apiKey);
   const response = await adapter.rawRequest({
     apiKey,
     providerConfig,
     baseUrl,
     endpoint: pollEndpoint,
-    signal,
+    headers: extraHeaders,
+    signal: combineTimeoutSignal(signal, REMOTE_VIDEO_POLL_TIMEOUT_MS),
     errorCode: 'VIDEO_STATUS_FAILED',
   });
 
   if (!response.ok) {
     await response.body?.cancel();
-    throw new ProviderError('VIDEO_STATUS_FAILED', formatVideoProviderStatus(response.status, 'poll'));
+    throw new ProviderError('VIDEO_STATUS_FAILED', formatVideoProviderStatus(response.status, 'poll'), {
+      upstreamStatus: response.status,
+    });
   }
 
   return {
     data: await response.json().catch(() => ({})),
     requestUrl: response.url || adapter.buildEndpoint(baseUrl, pollEndpoint),
+    protocol,
   };
 }
 
-async function refreshVideoResultUrl(request: PollVideoTaskRequest) {
-  const { data, requestUrl } = await fetchVideoTask(request);
-  const url = extractVideoUrl(data);
-  if (!url || normalizeVideoTaskStatus(extractVideoTaskStatus(data), true) !== 'completed') {
+async function resolveCompletedVideoUrlFromPoll(
+  request: PollVideoTaskRequest,
+  data: unknown,
+  requestUrl: string,
+  protocol: VideoProtocol,
+): Promise<string> {
+  const directUrl = extractVideoUrl(data);
+  if (directUrl) {
+    return resolveVideoResultUrl(directUrl, requestUrl);
+  }
+  if (protocol === 'openai-sora') {
+    const adapter = getProviderAdapter();
+    const endpoint = resolveVideoTasksEndpoint(request.baseUrl, request.providerConfig, request.endpoint);
+    const clean = endpoint.replace(/\/+$/, '');
+    const contentEndpoint = `${clean}/${encodeURIComponent(request.taskId)}/content`;
+    return resolveVideoResultUrl(adapter.buildEndpoint(request.baseUrl, contentEndpoint), requestUrl);
+  }
+  if (protocol === 'minimax') {
+    const fileId = extractVideoFileId(data);
+    if (fileId) {
+      return resolveMiniMaxDownloadUrl(request, fileId);
+    }
+  }
+  return '';
+}
+
+async function refreshVideoResultUrl(request: PollVideoTaskRequest): Promise<{ url: string; protocol: VideoProtocol }> {
+  const { data, requestUrl, protocol } = await fetchVideoTask(request);
+  const status = normalizeVideoTaskStatus(extractVideoTaskStatus(data), Boolean(extractVideoUrl(data)));
+  if (status !== 'completed') {
     throw new ProviderError('VIDEO_RESULT_UNAVAILABLE', '供应商暂未返回可取回的视频。');
   }
-  return resolveVideoResultUrl(url, requestUrl);
+  const url = await resolveCompletedVideoUrlFromPoll(request, data, requestUrl, protocol);
+  if (!url) {
+    throw new ProviderError('VIDEO_RESULT_UNAVAILABLE', '供应商暂未返回可取回的视频。');
+  }
+  return { url, protocol };
 }
 
 export async function recoverVideoResult(request: PollVideoTaskRequest) {
-  const url = await refreshVideoResultUrl(request);
+  const { url, protocol } = await refreshVideoResultUrl(request);
   if (url.startsWith('data:')) {
     const output = await saveGeneratedVideoDataUrl(url, request.scope);
     if (!output) throw new ProviderError('VIDEO_RESULT_INVALID', '视频文件无法保存。');
     return output;
   }
-  const payload = await downloadRemoteVideo(url, request.signal);
+  const downloadHeaders = buildProtocolDownloadHeaders(protocol, request.apiKey, url, request.baseUrl);
+  const payload = await downloadRemoteVideo(url, request.signal, downloadHeaders);
   return writeGeneratedVideoFile(payload.buffer, payload.mimeType, request.scope);
 }
 
@@ -243,28 +384,36 @@ export async function waitForVideoTask({
   providerConfig,
   taskId,
   endpoint,
+  model,
   signal,
   sendProgress,
 }: WaitForVideoTaskRequest): Promise<string> {
   const maxAttempts = 240;
   const intervalMs = 5000;
   const timeoutMinutes = Math.round((maxAttempts * intervalMs) / 60_000);
-  return waitForAsyncTask({
-    poll: () => fetchVideoTask({ baseUrl, apiKey, providerConfig, taskId, endpoint, signal }),
-    inspect: ({ data, requestUrl }) => {
+  const pollReq: PollVideoTaskRequest = { baseUrl, apiKey, providerConfig, taskId, endpoint, model, signal };
+
+  const completedPayload = await waitForAsyncTask({
+    poll: () => fetchVideoTask(pollReq),
+    inspect: ({ data, requestUrl, protocol }) => {
       const videoUrl = extractVideoUrl(data);
+      const fileId = protocol === 'minimax' ? extractVideoFileId(data) : '';
       const rawStatus = extractVideoTaskStatus(data);
       const dataRecord = asRecord(data);
       const status = normalizeVideoTaskStatus(
         rawStatus,
-        Boolean(videoUrl),
+        Boolean(videoUrl || fileId),
         Boolean(dataRecord.error || getNestedRecord(data, 'data').error),
       );
 
       if (status === 'completed') {
-        return videoUrl
-          ? ({ state: 'completed', result: resolveVideoResultUrl(videoUrl, requestUrl) } as const)
-          : ({ state: 'failed', error: '视频生成完成，但供应商未返回可用的视频地址' } as const);
+        if (videoUrl) {
+          return { state: 'completed', result: { data, requestUrl, protocol, directUrl: videoUrl } } as const;
+        }
+        if (protocol === 'openai-sora' || (protocol === 'minimax' && fileId)) {
+          return { state: 'completed', result: { data, requestUrl, protocol, directUrl: '' } } as const;
+        }
+        return { state: 'failed', error: '视频生成完成，但供应商未返回可用的视频地址' } as const;
       }
 
       if (status === 'failed' || status === 'cancelled') {
@@ -286,8 +435,22 @@ export async function waitForVideoTask({
     onAttempt: (attempt) => sendProgress?.(`正在等待视频生成... (${Math.round((attempt * intervalMs) / 1000)}s)`),
     onProgress: (progress) =>
       sendProgress?.(`视频生成进度: ${Math.min(100, Math.round(progress <= 1 ? progress * 100 : progress))}%`),
-    shouldRetryError: (error) => !(error instanceof ProviderError && error.code === 'VIDEO_RESULT_INVALID'),
+    shouldRetryError: (error) => !isFatalPollHttpError(error),
   });
+
+  if (completedPayload.directUrl) {
+    return resolveVideoResultUrl(completedPayload.directUrl, completedPayload.requestUrl);
+  }
+  const resolvedUrl = await resolveCompletedVideoUrlFromPoll(
+    pollReq,
+    completedPayload.data,
+    completedPayload.requestUrl,
+    completedPayload.protocol,
+  );
+  if (!resolvedUrl) {
+    throw new ProviderError('VIDEO_RESULT_INVALID', '视频生成完成，但供应商未返回可用的视频地址');
+  }
+  return resolvedUrl;
 }
 
 export async function executeVideoGeneration(
@@ -298,7 +461,20 @@ export async function executeVideoGeneration(
   const { apiKey, baseUrl, providerConfig, projectModels, abortSignal } = runtimeConfig;
   const shouldPersistGeneratedOutputs = runtimeConfig.persistGeneratedOutputs !== false;
   const prompt = normalizeTextInput(request.prompt);
-  if (!prompt) {
+  const hasMediaInput = Boolean(
+    request.image_url ||
+      request.image_urls?.length ||
+      request.reference ||
+      request.video ||
+      request.video_url ||
+      request.video_urls?.length ||
+      request.audio ||
+      request.input_audio ||
+      request.input_audios?.length ||
+      request.first_frame ||
+      request.last_frame,
+  );
+  if (!prompt && !hasMediaInput) {
     throw new Error('Missing video prompt');
   }
 
@@ -312,7 +488,7 @@ export async function executeVideoGeneration(
     projectModels,
     model: request.model,
     prompt,
-    duration: request.duration || 5,
+    duration: request.duration ?? 5,
     aspect_ratio: request.aspect_ratio || 'auto',
     resolution: request.resolution,
     watermark: request.watermark,
@@ -339,10 +515,26 @@ export async function executeVideoGeneration(
     sendProgress,
   });
 
-  const pollRequest =
+  if (task.mode === 'poll') {
+    runtimeConfig.onTaskSubmitted?.({ taskId: task.taskId, endpoint: task.endpoint, baseUrl });
+  }
+
+  const protocol =
+    (task.protocol as VideoProtocol | undefined) ||
+    resolveVideoProtocol(baseUrl, task.mode === 'poll' ? task.endpoint : '', request.model);
+  const pollRequest: PollVideoTaskRequest | null =
     task.mode === 'poll'
-      ? { baseUrl, apiKey, providerConfig, taskId: task.taskId, endpoint: task.endpoint, signal: abortSignal }
+      ? {
+          baseUrl,
+          apiKey,
+          providerConfig,
+          taskId: task.taskId,
+          endpoint: task.endpoint,
+          model: request.model,
+          signal: abortSignal,
+        }
       : null;
+
   let videoUrl: string;
   try {
     videoUrl =
@@ -354,6 +546,7 @@ export async function executeVideoGeneration(
             providerConfig,
             taskId: task.taskId,
             endpoint: task.endpoint,
+            model: request.model,
             signal: abortSignal,
             sendProgress,
           });
@@ -365,8 +558,12 @@ export async function executeVideoGeneration(
     }
     throw error;
   }
-  const download = async (url: string): Promise<VideoPayload> =>
-    url.startsWith('data:') ? { dataUrl: url } : downloadRemoteVideo(url, abortSignal);
+
+  const download = async (url: string): Promise<VideoPayload> => {
+    if (url.startsWith('data:')) return { dataUrl: url };
+    const headers = buildProtocolDownloadHeaders(protocol, apiKey, url, baseUrl);
+    return downloadRemoteVideo(url, abortSignal, headers);
+  };
 
   sendProgress?.(shouldPersistGeneratedOutputs ? '正在下载并保存视频...' : '正在下载视频...');
   let videoPayload: VideoPayload;
@@ -375,22 +572,38 @@ export async function executeVideoGeneration(
   } catch (error) {
     abortSignal?.throwIfAborted();
     if (!(error instanceof ProviderError) || error.code !== 'VIDEO_DOWNLOAD_FAILED') throw error;
-    const status = Number(asRecord(error.details).upstreamStatus);
+    const details = asRecord(error.details);
+    const status = Number(details.upstreamStatus);
     const expired = [401, 403, 404, 410].includes(status);
-    // 网络类失败已由 downloadRemoteVideo 内部重试过；这里只处理 HTTP 状态类重试，
-    // 免得多层重试把一次失败放大成四次请求。
     const transientStatus = status === 408 || status === 429 || status >= 500;
-    if (!(transientStatus || (expired && pollRequest))) throw error;
+
+    // 网络/超时类下载失败已在 downloadRemoteVideo 内部重试过，直接登记断点恢复避免丢掉已扣费任务。
+    if (!(transientStatus || (expired && pollRequest))) {
+      if (pollRequest) {
+        runtimeConfig.onDownloadFailed?.({
+          taskId: pollRequest.taskId,
+          endpoint: pollRequest.endpoint,
+          baseUrl,
+        });
+      }
+      throw error;
+    }
+
     sendProgress?.('视频已生成，正在重试取回结果...');
     let retryUrl = videoUrl;
     try {
-      if (pollRequest && expired) retryUrl = await refreshVideoResultUrl(pollRequest);
+      if (pollRequest && expired) {
+        retryUrl = (await refreshVideoResultUrl(pollRequest)).url;
+      }
       videoPayload = await download(retryUrl);
     } catch (retryError) {
       abortSignal?.throwIfAborted();
       if (pollRequest) {
-        const { taskId, endpoint } = pollRequest;
-        runtimeConfig.onDownloadFailed?.({ taskId, endpoint, baseUrl });
+        runtimeConfig.onDownloadFailed?.({
+          taskId: pollRequest.taskId,
+          endpoint: pollRequest.endpoint,
+          baseUrl,
+        });
       }
       throw retryError;
     }

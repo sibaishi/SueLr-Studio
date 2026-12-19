@@ -921,9 +921,59 @@
   color: #ffffff;
 }
 
+.workflow-io-item-expand {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 28px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius-small);
+  background: rgba(0, 0, 0, 0.72);
+  color: #ffffff;
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity 120ms ease,
+    background-color 120ms ease;
+}
+
+.workflow-ai-output-item .workflow-io-item-expand {
+  inset-inline-end: 4px;
+}
+
+.workflow-io-item:hover .workflow-io-item-expand,
+.workflow-io-item:focus-within .workflow-io-item-expand,
+.workflow-ai-output-item:hover .workflow-io-item-expand,
+.workflow-ai-output-item:focus-within .workflow-io-item-expand {
+  opacity: 1;
+}
+
+.workflow-io-item-expand:hover {
+  background: rgba(0, 0, 0, 0.9);
+}
+
+.ai-video-running-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.56);
+  backdrop-filter: blur(4px);
+  padding: var(--ui-space-2);
+}
+
 @media (hover: none) {
   .workflow-io-item .workflow-io-thumbnail-remove,
-  .workflow-io-item-drag-handle {
+  .workflow-io-item-drag-handle,
+  .workflow-io-item-expand {
     opacity: 1;
   }
 }

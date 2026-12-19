@@ -1,4 +1,4 @@
-import { DotsSixVertical, PaintBrush, PencilSimple, Stack, X } from '@phosphor-icons/react';
+import { ArrowsOutSimple, DotsSixVertical, PaintBrush, PencilSimple, Stack, X } from '@phosphor-icons/react';
 import type { CSSProperties } from 'react';
 import { lazy, Suspense, useMemo, useRef, useState } from 'react';
 import FileSourceButton from '@/domains/workflow/components/FileSourceButton';
@@ -87,6 +87,7 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
   const [directEditSession, setDirectEditSession] = useState<{ initialSrc: string; label: string } | null>(null);
   const directEditFileRef = useRef<IoFileReference | undefined>(undefined);
   const [previewIdx, setPreviewIdx] = useState<number>(-1);
+  const [previewVideo, setPreviewVideo] = useState<string | null>(null);
   const [draggedImageKey, setDraggedImageKey] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<number | 'append' | null>(null);
   const [textModalIdx, setTextModalIdx] = useState<number | null>(null);
@@ -620,6 +621,18 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
                     <DotsSixVertical size={11} weight="bold" />
                   </span>
                 )}
+                <button
+                  type="button"
+                  className="workflow-io-item-expand nodrag nopan"
+                  aria-label={`全屏播放视频 ${idx + 1}`}
+                  title="全屏播放视频"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setPreviewVideo(item.value);
+                  }}
+                >
+                  <ArrowsOutSimple size={12} weight="bold" aria-hidden="true" />
+                </button>
                 {canMove && (
                   <button
                     type="button"
@@ -671,6 +684,18 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
                   if (!item) return;
                   await saveEditedIoImage(item, blob, url);
                 }}
+              />
+            </Suspense>
+          )}
+
+          {/* Video lightbox modal */}
+          {previewVideo && (
+            <Suspense fallback={null}>
+              <ImagePreviewModal
+                src=""
+                videoSrc={previewVideo}
+                title="视频预览"
+                onClose={() => setPreviewVideo(null)}
               />
             </Suspense>
           )}

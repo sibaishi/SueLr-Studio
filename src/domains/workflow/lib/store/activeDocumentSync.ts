@@ -33,6 +33,8 @@ export function syncActiveDocument(state: WorkflowState): WorkflowState {
           nodeErrors: state.nodeErrors,
           nodeWarnings: state.nodeWarnings,
           nodeOutputs: state.nodeOutputs,
+          nodeInputSignatures: state.nodeInputSignatures,
+          nodeOutputHistory: state.nodeOutputHistory,
           aiResultOutputs: state.aiResultOutputs,
           executionLogs: state.executionLogs,
           workflowWarningMessage: state.workflowWarningMessage,

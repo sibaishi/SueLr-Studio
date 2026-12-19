@@ -1,5 +1,6 @@
 import { ProviderError, ValidationError } from '../../app/errors/index.ts';
 import { runChatCompletion } from '../../platform/ai/chat-service.ts';
+import { buildVideoGenerationPayload } from '../../platform/ai/video/payload.ts';
 import type { VideoMessage, VideoProviderConfig } from '../../platform/ai/video/types.ts';
 import { executeVideoGeneration, pollVideoTask, submitVideoGeneration } from '../../platform/ai/video-service.ts';
 import { createLogger } from '../../platform/logging/logger.ts';
@@ -130,6 +131,25 @@ export class CapabilitiesService {
     try {
       const payload = asPlainObject(body);
       const runtimeConfig = this.buildRuntimeConfig(asPlainObject(payload.apiConfig), options.scope);
+      const imageUrls = getOptionalArray(payload.image_urls);
+      const videoUrls = getOptionalArray(payload.video_urls);
+      const inputAudios = getOptionalArray(payload.input_audios);
+      const prompt = getOptionalString(payload.prompt) || '';
+      const prepared = await buildVideoGenerationPayload(
+        prompt,
+        {
+          prompt,
+          first_frame: payload.first_frame,
+          last_frame: payload.last_frame,
+          image_url: payload.image_url,
+          image_urls: imageUrls,
+          video_url: payload.video_url,
+          video_urls: videoUrls,
+          input_audio: payload.input_audio,
+          input_audios: inputAudios,
+        },
+        options.scope,
+      );
       return await submitVideoGeneration({
         apiKey: runtimeConfig.apiKey,
         baseUrl: runtimeConfig.baseUrl,
@@ -137,15 +157,20 @@ export class CapabilitiesService {
         projectModels: runtimeConfig.projectModels,
         scope: options.scope,
         model: getOptionalString(payload.model),
-        prompt: payload.prompt,
+        prompt,
         duration: payload.duration,
         aspect_ratio: getOptionalString(payload.aspect_ratio),
-        image_url: payload.image_url,
-        image_urls: getOptionalArray(payload.image_urls),
-        video_url: payload.video_url,
-        video_urls: getOptionalArray(payload.video_urls),
-        input_audio: payload.input_audio,
-        input_audios: getOptionalArray(payload.input_audios),
+        resolution: getOptionalString(payload.resolution),
+        watermark: typeof payload.watermark === 'boolean' ? payload.watermark : undefined,
+        generate_audio: typeof payload.generate_audio === 'boolean' ? payload.generate_audio : undefined,
+        first_frame: prepared.firstFrame || null,
+        last_frame: prepared.lastFrame || null,
+        image_url: prepared.images[0] || null,
+        image_urls: prepared.images,
+        video_url: prepared.videos[0] || null,
+        video_urls: prepared.videos,
+        input_audio: prepared.audios[0] || null,
+        input_audios: prepared.audios,
         messages: getOptionalArray(payload.messages) as VideoMessage[] | undefined,
         signal: undefined,
       });
@@ -171,6 +196,11 @@ export class CapabilitiesService {
           prompt: payload.prompt,
           duration: payload.duration,
           aspect_ratio: getOptionalString(payload.aspect_ratio),
+          resolution: getOptionalString(payload.resolution),
+          watermark: typeof payload.watermark === 'boolean' ? payload.watermark : undefined,
+          generate_audio: typeof payload.generate_audio === 'boolean' ? payload.generate_audio : undefined,
+          first_frame: payload.first_frame,
+          last_frame: payload.last_frame,
           reference: imageUrls?.length ? imageUrls : payload.image_url,
           video: videoUrls?.length ? videoUrls : payload.video_url,
           audio: inputAudios?.length ? inputAudios : payload.input_audio,

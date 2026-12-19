@@ -28,6 +28,7 @@ const MIME_EXT = {
   'video/mp4': 'mp4',
   'video/webm': 'webm',
   'video/quicktime': 'mov',
+  'video/x-m4v': 'm4v',
   'audio/mpeg': 'mp3',
   'audio/mp3': 'mp3',
   'audio/wav': 'wav',
@@ -152,7 +153,7 @@ function buildSaveResult(
 
 function detectUrlType(value: string): ContentType {
   if (/^data:image\//i.test(value) || /\.(jpg|jpeg|png|gif|webp|svg)(\?.*)?$/i.test(value)) return 'image';
-  if (/^data:video\//i.test(value) || /\.(mp4|webm|ogg|mov|mkv)(\?.*)?$/i.test(value)) return 'video';
+  if (/^data:video\//i.test(value) || /\.(mp4|webm|ogg|mov|mkv|m4v)(\?.*)?$/i.test(value)) return 'video';
   if (/^data:audio\//i.test(value) || /\.(mp3|wav|ogg|m4a|aac)(\?.*)?$/i.test(value)) return 'audio';
   return 'text';
 }

@@ -24,7 +24,12 @@ import { resolveWorkflowConnections } from '@/domains/workflow/lib/executionGrap
 import { imageFileNameFromUrl, resolveWorkflowMediaUrl } from '@/domains/workflow/lib/ioImageFiles';
 import { buildIoFilePatch, findEditableIoNode } from '@/domains/workflow/lib/ioNodeFiles';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
-import { filterAiInputSlots, type InputOrderMap, readInputOrder } from '@/domains/workflow/lib/store/helpers';
+import {
+  expandAiInputSlots,
+  filterAiInputSlots,
+  type InputOrderMap,
+  readInputOrder,
+} from '@/domains/workflow/lib/store/helpers';
 import { loadJSON } from '@/shared/runtime';
 import type { ApiConfig } from '@/shared/types';
 import {
@@ -409,30 +414,48 @@ export default function AiStylePanel() {
   const videoGenerateAudio =
     nodeData.generateAudio === true ? 'on' : nodeData.generateAudio === false ? 'off' : 'default';
   const videoFirstLastFrame = nodeData.firstLastFrame === true;
-  const imageInputCount = (typeGroups.image || []).reduce((sum, group) => sum + group.items.length, 0);
+  const rawVideoInputCounts = useMemo(() => {
+    if (!v3Node || currentMode !== 'video') return { image: 0, video: 0, audio: 0 };
+    const expanded = expandAiInputSlots(v3Node.id, edges, nodes);
+    const counts = { image: 0, video: 0, audio: 0 };
+    for (const slot of expanded) {
+      const resolved = resolveStylePanelInput(slot, nodes, edges, nodeOutputs);
+      if (resolved.type === 'image') counts.image += 1;
+      else if (resolved.type === 'video') counts.video += 1;
+      else if (resolved.type === 'audio') counts.audio += 1;
+    }
+    return counts;
+  }, [currentMode, edges, nodeOutputs, nodes, v3Node]);
+  const imageInputCount = rawVideoInputCounts.image;
   const isSeedance25 = resolveSeedanceVersion(selectedModel) === '2.5';
-  const videoInputCount = (typeGroups.video || []).reduce((sum, group) => sum + group.items.length, 0);
-  const audioInputCount = (typeGroups.audio || []).reduce((sum, group) => sum + group.items.length, 0);
+  const videoInputCount = rawVideoInputCounts.video;
+  const audioInputCount = rawVideoInputCounts.audio;
   const hasAdvancedVideoParams =
     videoCapabilities.watermark || videoCapabilities.generateAudio || videoCapabilities.firstLastFrame;
   const videoParamWarnings = useMemo(() => {
     if (currentMode !== 'video') return [];
     const warnings: string[] = [];
     if (imageInputCount > videoCapabilities.maxReferenceImages) {
-      warnings.push(`当前模型最多接收 ${videoCapabilities.maxReferenceImages} 张图片，执行时会报错。`);
+      warnings.push(
+        `当前模型最多接收 ${videoCapabilities.maxReferenceImages} 张图片（当前已连 ${imageInputCount} 张），超出部分将被截断。`,
+      );
     }
     if (videoInputCount > videoCapabilities.maxReferenceVideos) {
-      warnings.push(`当前模型最多接收 ${videoCapabilities.maxReferenceVideos} 个参考视频，执行时会报错。`);
+      warnings.push(
+        `当前模型最多接收 ${videoCapabilities.maxReferenceVideos} 个参考视频（当前已连 ${videoInputCount} 个），超出部分将被截断。`,
+      );
     }
     if (videoCapabilities.referenceAudio) {
       if (audioInputCount > videoCapabilities.referenceAudio.maxCount) {
-        warnings.push(`当前模型最多接收 ${videoCapabilities.referenceAudio.maxCount} 段参考音频，执行时会报错。`);
+        warnings.push(
+          `当前模型最多接收 ${videoCapabilities.referenceAudio.maxCount} 段参考音频（当前已连 ${audioInputCount} 段），超出部分将被截断。`,
+        );
       }
     } else if (audioInputCount > 0) {
-      warnings.push('当前模型不支持参考音频，执行时会报错。');
+      warnings.push('当前模型不支持参考音频，连接音频不会被发送或可能报错。');
     }
     if (videoFirstLastFrame && imageInputCount < 2) {
-      warnings.push('首尾帧需要连接至少 2 张图片，当前仍按参考图处理。');
+      warnings.push('首尾帧模式需要至少 2 张图片（首帧和尾帧），不足 2 张时执行会报错。');
     }
     if (videoFirstLastFrame && imageInputCount > 2) {
       warnings.push('首尾帧只使用前两张图片；首帧、首尾帧与参考图/视频/音频互斥，请减少输入后执行。');
@@ -440,7 +463,9 @@ export default function AiStylePanel() {
     if (videoFirstLastFrame && (videoInputCount > 0 || audioInputCount > 0)) {
       warnings.push('首尾帧不能与参考视频或参考音频同时使用，执行时会报错。');
     }
-    if (isSeedance25 && (videoFirstLastFrame || imageInputCount === 1)) {
+    const isSingleFrameTask =
+      !videoFirstLastFrame && imageInputCount === 1 && videoInputCount === 0 && audioInputCount === 0;
+    if (isSeedance25 && (videoFirstLastFrame || isSingleFrameTask)) {
       warnings.push('Seedance 2.5 的首帧/首尾帧任务固定使用自适应比例，所选比例不会生效。');
     }
     if (videoCapabilities.referenceAudio && audioInputCount > 0) {
@@ -674,6 +699,15 @@ export default function AiStylePanel() {
             groups={typeGroups}
             onReorder={handleGroupReorder}
             resolveThumbnail={inferImageThumbnailUrl}
+            imageBadgeMode={
+              currentMode === 'video'
+                ? videoFirstLastFrame
+                  ? 'first-last'
+                  : imageInputCount === 1 && videoInputCount === 0 && audioInputCount === 0
+                    ? 'first-only'
+                    : 'index'
+                : 'index'
+            }
             onInsertImage={
               currentMode === 'image' || currentMode === 'video' ? (id) => imageEditor.current?.insert(id) : undefined
             }

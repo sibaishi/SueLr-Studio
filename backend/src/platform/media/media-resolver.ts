@@ -6,7 +6,10 @@ import { resolveWorkflowRuntimeUrl } from '../storage/workflow-runtime-assets.ts
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]', '0.0.0.0']);
 const DATA_URL_CACHE_LIMIT = 32;
+const DATA_URL_CACHE_MAX_ENTRY_BYTES = 8 * 1024 * 1024;
+const DATA_URL_CACHE_MAX_TOTAL_BYTES = 32 * 1024 * 1024;
 const dataUrlCache = new Map<string, string>();
+let dataUrlCacheBytes = 0;
 
 const MIME_BY_EXT: Record<string, string> = {
   '.jpg': 'image/jpeg',
@@ -62,7 +65,7 @@ export function getMimeType(filePath: string): string {
 export function getLocalApiPath(source: unknown): string {
   const value = String(source || '').trim();
   if (!value || value.startsWith('data:')) return '';
-  if (value.startsWith('/api/')) return value;
+  if (value.startsWith('/api/')) return value.split(/[?#]/, 1)[0];
 
   if (/^https?:\/\//i.test(value)) {
     try {
@@ -115,10 +118,16 @@ export function localUrlToDataUrl(source: unknown, options: MediaResolveOptions 
   }
 
   const dataUrl = `data:${getMimeType(filePath)};base64,${fs.readFileSync(filePath).toString('base64')}`;
-  dataUrlCache.set(cacheKey, dataUrl);
-  if (dataUrlCache.size > DATA_URL_CACHE_LIMIT) {
-    const oldestKey = dataUrlCache.keys().next().value;
-    if (oldestKey) dataUrlCache.delete(oldestKey);
+  if (stat.size <= DATA_URL_CACHE_MAX_ENTRY_BYTES) {
+    dataUrlCache.set(cacheKey, dataUrl);
+    dataUrlCacheBytes += dataUrl.length;
+    while (dataUrlCache.size > DATA_URL_CACHE_LIMIT || dataUrlCacheBytes > DATA_URL_CACHE_MAX_TOTAL_BYTES) {
+      const oldestKey = dataUrlCache.keys().next().value;
+      if (!oldestKey) break;
+      const oldestVal = dataUrlCache.get(oldestKey);
+      dataUrlCache.delete(oldestKey);
+      dataUrlCacheBytes = Math.max(0, dataUrlCacheBytes - (oldestVal?.length || 0));
+    }
   }
   return dataUrl;
 }

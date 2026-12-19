@@ -1,5 +1,6 @@
 import { type ComponentProps, type HTMLAttributes, type ReactNode, useState } from 'react';
 import { MediaPlayer } from '@/ui/MediaPlayer';
+import { VideoThumbnail } from '@/ui/VideoThumbnail';
 import './node-foundations.css';
 
 export function NodeContentSurface({ className = '', ...props }: HTMLAttributes<HTMLDivElement>) {
@@ -138,7 +139,9 @@ export function NodeAttachmentThumbnail({
       data-compact={compact || undefined}
       title={type === 'text' ? value : label}
     >
-      {(type === 'image' || type === 'video') && src && failedSrc !== src ? (
+      {type === 'video' && src ? (
+        <VideoThumbnail src={src} fallback={<span>{fallback}</span>} />
+      ) : type === 'image' && src && failedSrc !== src ? (
         <img src={src} alt="" decoding="async" loading="lazy" draggable={false} onError={() => setFailedSrc(src)} />
       ) : type === 'text' ? (
         <span className="workflow-attachment-excerpt">{value.slice(0, 30)}</span>
@@ -161,11 +164,13 @@ export function NodeInputAttachments({
   onReorder,
   resolveThumbnail,
   onInsertImage,
+  imageBadgeMode = 'index',
 }: {
   groups: Record<string, NodeAttachmentGroup[]>;
   onReorder: (type: string, from: number, to: number) => void;
   resolveThumbnail: (value: string) => string;
   onInsertImage?: (id: string) => void;
+  imageBadgeMode?: 'index' | 'first-only' | 'first-last';
 }) {
   const images = (groups.image || []).flatMap((group) => group.items);
   const [dragged, setDragged] = useState<{ type: string; index: number } | null>(null);
@@ -211,19 +216,37 @@ export function NodeInputAttachments({
             <div className="workflow-attachment-items">
               {group.items.map((item) => {
                 const thumbnail = (
-                  <NodeAttachmentThumbnail key={item.id} {...item} src={resolveThumbnail(item.value) || item.value} />
+                  <NodeAttachmentThumbnail
+                    key={item.id}
+                    {...item}
+                    src={type === 'image' ? resolveThumbnail(item.value) || item.value : item.value}
+                  />
                 );
                 if (!onInsertImage || type !== 'image') return thumbnail;
                 const number = images.indexOf(item) + 1;
+                const badgeText =
+                  imageBadgeMode === 'first-last'
+                    ? number === 1
+                      ? '首帧'
+                      : number === 2
+                        ? '尾帧'
+                        : String(number)
+                    : imageBadgeMode === 'first-only' && number === 1
+                      ? '首帧'
+                      : String(number);
                 return (
                   <button
                     key={item.id}
                     type="button"
                     draggable={false}
                     className="image-prompt-attachment"
-                    data-number={number}
+                    data-number={badgeText}
                     aria-label={`插入 @image${number}`}
-                    title={`插入 @image${number}`}
+                    title={
+                      badgeText === '首帧' || badgeText === '尾帧'
+                        ? `${badgeText} · 点击插入 @image${number}`
+                        : `插入 @image${number}`
+                    }
                     onClick={() => onInsertImage(item.id)}
                   >
                     {thumbnail}

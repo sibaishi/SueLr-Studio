@@ -36,8 +36,8 @@ export async function executeVideoMode(
     ? requestedDuration
     : (capabilities.durations?.[0] ?? Math.min(5, capabilities.durationMax));
   let aspectRatio = supportsVideoRatio(model, nodeData.ratio) ? String(nodeData.ratio) : 'auto';
-  // 官方文档：Seedance-2.5 的首帧/首尾帧任务仅支持 ratio=adaptive。
-  const isSingleFrameTask = !firstLastFrame && images.length === 1;
+  // 官方文档：Seedance-2.5 的单图首帧/首尾帧任务仅支持 ratio=adaptive（混入参考视频/音频时为多模态参考模式）。
+  const isSingleFrameTask = !firstLastFrame && images.length === 1 && videos.length === 0 && audios.length === 0;
   if (resolveSeedanceVersion(model) === '2.5' && (firstLastFrame || isSingleFrameTask)) {
     aspectRatio = 'adaptive';
   }
@@ -45,19 +45,22 @@ export async function executeVideoMode(
   const watermark = capabilities.watermark ? nodeData.watermark : undefined;
   const generateAudio = capabilities.generateAudio ? nodeData.generateAudio : undefined;
 
+  const recordRecovery = (task: VideoResultTask) =>
+    apiConfig.recordVideoRecovery?.({
+      ...task,
+      nodeId,
+      model: String(nodeData.model || ''),
+      configId: runtimeConfig.configId,
+    });
   const vConfig = {
     ...runtimeConfig,
     baseUrl: String(runtimeConfig.baseUrl || ''),
     abortSignal: apiConfig.abortSignal,
     scope: apiConfig.scope,
-    persistGeneratedOutputs: false,
-    onDownloadFailed: (task: VideoResultTask) =>
-      apiConfig.recordVideoRecovery?.({
-        ...task,
-        nodeId,
-        model: String(nodeData.model || ''),
-        configId: runtimeConfig.configId,
-      }),
+    // 直接落盘为 /api/outputs/videos/...，彻底避免 150MB 视频转 200MB Base64 字符串和三倍写盘。
+    persistGeneratedOutputs: true,
+    onTaskSubmitted: recordRecovery,
+    onDownloadFailed: recordRecovery,
   };
   if (!vConfig.apiKey) throw new Error('未配置 API Key，请在工作室设置的「连接」中填写。');
   const videoResult = await executeVideoGeneration(

@@ -681,7 +681,7 @@ function inferProviderModelType(model: unknown): string {
   }
 
   const lower = modelId.toLowerCase();
-  if (/embedding|rerank|seed3d|hyper3d|hitem3d|3d/i.test(lower)) return '';
+  if (/embedding|rerank|seed3d|hyper3d|hitem3d|tripo3d|meshy3d/i.test(lower)) return '';
   return categorizeLegacyModel(modelId);
 }
 
@@ -918,6 +918,7 @@ export class SettingsRepository {
       endpoint: providerConfig?.modelsEndpoint || '/models',
       signal: AbortSignal.timeout(15000),
     });
+    await assertSafeProviderBaseUrl(request.url, 'Models Endpoint URL');
     const { 'Content-Type': _ignoredContentType, ...headersWithoutContentType } = request.options.headers;
     const requestOptions: RequestInit = {
       ...request.options,

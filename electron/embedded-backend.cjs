@@ -2,6 +2,7 @@ const { pathToFileURL } = require('node:url');
 const net = require('node:net');
 
 const APP_HOST = '127.0.0.1';
+const PREFERRED_PORTS = [3001, 31301, 31302, 31303];
 const MAX_BIND_ATTEMPTS = 3;
 
 function findFreePort(host = APP_HOST) {
@@ -69,6 +70,7 @@ async function startEmbeddedBackend({
   resolveAppPath,
   relaunchApp,
   host = APP_HOST,
+  preferredPorts = PREFERRED_PORTS,
   importModule = (specifier) => import(specifier),
 }) {
   const frontendDist = resolveAppPath('dist');
@@ -83,9 +85,14 @@ async function startEmbeddedBackend({
 
   const { startServer } = await importModule(pathToFileURL(backendEntry).href);
 
+  const candidatePorts = [
+    ...(Array.isArray(preferredPorts) ? preferredPorts.filter((port) => Number.isInteger(port) && port > 0) : []),
+  ];
+  const totalAttempts = candidatePorts.length + MAX_BIND_ATTEMPTS;
+
   let lastError = null;
-  for (let attempt = 0; attempt < MAX_BIND_ATTEMPTS; attempt += 1) {
-    const port = await findFreePort(host);
+  for (let attempt = 0; attempt < totalAttempts; attempt += 1) {
+    const port = attempt < candidatePorts.length ? candidatePorts[attempt] : await findFreePort(host);
     process.env.APP_PORT = String(port);
     process.env.APP_ALLOWED_ORIGINS = `http://${host}:${port}`;
 
@@ -100,7 +107,7 @@ async function startEmbeddedBackend({
       };
     } catch (error) {
       lastError = error;
-      if (error?.code !== 'EADDRINUSE' || attempt === MAX_BIND_ATTEMPTS - 1) {
+      if (error?.code !== 'EADDRINUSE' || attempt === totalAttempts - 1) {
         throw error;
       }
     }
@@ -111,6 +118,7 @@ async function startEmbeddedBackend({
 
 module.exports = {
   APP_HOST,
+  PREFERRED_PORTS,
   closeEmbeddedBackend,
   findFreePort,
   startEmbeddedBackend,

@@ -19,16 +19,21 @@ export function inputImageIds(edge: string, source: WorkflowNode | undefined, va
   return ids.map((id: number) => `${edge}/f${id}`);
 }
 
-export function renderImageReferences(data: Record<string, unknown>, ids: string[]) {
+export function renderImageReferences(
+  data: Record<string, unknown>,
+  ids: string[],
+  options: { hasReferenceVideoOrAudio?: boolean } = {},
+) {
   const prompt = String(data.prompt ?? '');
   const mentions = imageMentions(prompt, data.promptImageRefs, ids);
   const video = data.mode === 'video';
   const framePair =
     video && data.firstLastFrame && ids.length >= 2 && resolveVideoModelCapabilities(data.model).firstLastFrame;
+  const singleFrame = video && ids.length === 1 && !options.hasReferenceVideoOrAudio;
   return {
     numbered: mentions.length > 0,
     prompt: formatImagePrompt(prompt, mentions, (number) => {
-      if (video && (ids.length === 1 || framePair)) {
+      if (singleFrame || framePair) {
         if (number === 1) return '首帧';
         if (number === 2) return '尾帧';
       }

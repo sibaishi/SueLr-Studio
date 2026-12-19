@@ -569,7 +569,12 @@ export function filterAiInputSlots(nodeId: string, mode: string, edges: Edge[], 
 
   const targetNode = nodes.find((n) => n.id === nodeId);
   if (mode === 'image' && isSeedream55(targetNode?.data.model)) limits.image = 10;
-  if (mode === 'video') limits.image = resolveVideoModelCapabilities(targetNode?.data.model).maxReferenceImages;
+  if (mode === 'video') {
+    const caps = resolveVideoModelCapabilities(targetNode?.data.model);
+    limits.image = caps.maxReferenceImages;
+    limits.video = caps.maxReferenceVideos;
+    limits.audio = caps.referenceAudio?.maxCount ?? 0;
+  }
   const inputOrder = readInputOrder(targetNode);
   const sorted = sortSlotsByInputOrder(slots, inputOrder);
 

@@ -1,4 +1,5 @@
 import {
+  ArrowsOutSimple,
   CaretDown,
   Clipboard,
   Clock,
@@ -6,6 +7,7 @@ import {
   FileText,
   Image,
   PlayCircle,
+  PlusSquare,
   TerminalWindow,
   VideoCamera,
   Warning,
@@ -113,6 +115,8 @@ export function ResultsList({
   isLoading,
   error,
   onPreviewImage,
+  onPreviewVideo,
+  onBackfillVideo,
   onBackfillText,
   onReuseParameters,
   onBackfillReferences,
@@ -121,6 +125,8 @@ export function ResultsList({
   isLoading: boolean;
   error: string | null;
   onPreviewImage: (src: string) => void;
+  onPreviewVideo?: (src: string) => void;
+  onBackfillVideo?: (src: string, name?: string) => void;
   onBackfillText?: (text: string) => void;
 }) {
   const resultItems = files.map((file) => ({
@@ -185,6 +191,8 @@ export function ResultsList({
                 outputs={item.outputs}
                 outputLabels={item.outputLabels}
                 onPreviewImage={onPreviewImage}
+                onPreviewVideo={onPreviewVideo}
+                onBackfillVideo={onBackfillVideo}
                 onBackfillText={onBackfillText}
                 generation={item.generation}
               />
@@ -202,6 +210,8 @@ export function ResultsList({
 }
 
 function NodeBadgeIcon({ nodeType }: { nodeType: string }) {
+  if (nodeType === 'videoGen') return <VideoCamera size={14} />;
+  if (nodeType === 'imageGen') return <Image size={14} />;
   const def = getNodeDef(nodeType);
   return <WorkflowNodeIcon name={nodeType === 'audio' ? 'audio' : def?.icon} size={14} />;
 }
@@ -210,12 +220,16 @@ export function AiOutputGroup({
   outputs,
   outputLabels,
   onPreviewImage,
+  onPreviewVideo,
+  onBackfillVideo,
   onBackfillText,
   generation,
 }: {
   outputs: Record<string, unknown>;
   outputLabels: Record<string, string>;
   onPreviewImage: (src: string) => void;
+  onPreviewVideo?: (src: string) => void;
+  onBackfillVideo?: (src: string, name?: string) => void;
   onBackfillText?: (text: string) => void;
   generation?: GenerationRecord | null;
 }) {
@@ -262,6 +276,8 @@ export function AiOutputGroup({
       <AiOutputValue
         value={entries[0][1]}
         onPreviewImage={onPreviewImage}
+        onPreviewVideo={onPreviewVideo}
+        onBackfillVideo={onBackfillVideo}
         onBackfillText={onBackfillText}
         generation={generation}
       />
@@ -276,6 +292,8 @@ export function AiOutputGroup({
           <AiOutputValue
             value={value}
             onPreviewImage={onPreviewImage}
+            onPreviewVideo={onPreviewVideo}
+            onBackfillVideo={onBackfillVideo}
             onBackfillText={onBackfillText}
             generation={generation}
           />
@@ -288,11 +306,15 @@ export function AiOutputGroup({
 function AiOutputValue({
   value,
   onPreviewImage,
+  onPreviewVideo,
+  onBackfillVideo,
   onBackfillText,
   generation,
 }: {
   value: unknown;
   onPreviewImage: (src: string) => void;
+  onPreviewVideo?: (src: string) => void;
+  onBackfillVideo?: (src: string, name?: string) => void;
   onBackfillText?: (text: string) => void;
   generation?: GenerationRecord | null;
 }) {
@@ -307,7 +329,17 @@ function AiOutputValue({
           onPreviewImage={onPreviewImage}
         />
       );
-    if (value.type === 'video') return <VideoResult src={value.url} record={generation} />;
+    if (value.type === 'video') {
+      return (
+        <VideoResult
+          src={value.url}
+          name={value.name}
+          record={generation}
+          onPreviewVideo={onPreviewVideo}
+          onBackfillVideo={onBackfillVideo}
+        />
+      );
+    }
     if (value.type === 'audio') return <MediaPlayer kind="audio" src={value.url} className="w-full" />;
     if (isPreviewableTextOutput(value)) {
       return <TextFileResult url={value.url} name={value.name || value.url} onBackfillText={onBackfillText} />;
@@ -325,7 +357,16 @@ function AiOutputValue({
 
   if (typeof value === 'string') {
     if (isRenderableOutputImageUrl(value)) return <ImageResult src={value} onPreviewImage={onPreviewImage} />;
-    if (isRenderableOutputVideoUrl(value)) return <VideoResult src={value} record={generation} />;
+    if (isRenderableOutputVideoUrl(value)) {
+      return (
+        <VideoResult
+          src={value}
+          record={generation}
+          onPreviewVideo={onPreviewVideo}
+          onBackfillVideo={onBackfillVideo}
+        />
+      );
+    }
     if (isRenderableOutputAudioUrl(value)) return <MediaPlayer kind="audio" src={value} className="w-full" />;
     return <TextResult text={value} />;
   }
@@ -346,7 +387,14 @@ function AiOutputValue({
       return (
         <div className="space-y-2">
           {values.map((src) => (
-            <VideoResult key={src} src={src} compact record={generation} />
+            <VideoResult
+              key={src}
+              src={src}
+              compact
+              record={generation}
+              onPreviewVideo={onPreviewVideo}
+              onBackfillVideo={onBackfillVideo}
+            />
           ))}
         </div>
       );
@@ -414,18 +462,26 @@ function isRenderableOutputImageUrl(value: string) {
 
 function VideoResult({
   src,
+  name,
   compact = false,
   record = null,
+  onPreviewVideo,
+  onBackfillVideo,
 }: {
   src: string;
+  name?: string;
   compact?: boolean;
   record?: GenerationRecord | null;
+  onPreviewVideo?: (src: string) => void;
+  onBackfillVideo?: (src: string, name?: string) => void;
 }) {
   const meta: string[] = [];
   const duration = record?.parameters.duration;
-  if (typeof duration === 'number' && Number.isFinite(duration) && duration > 0) meta.push(`${duration} 秒`);
+  if (typeof duration === 'number' && Number.isFinite(duration)) {
+    meta.push(duration === -1 ? '自动时长' : `${duration} 秒`);
+  }
   const ratio = record?.parameters.ratio;
-  if (typeof ratio === 'string' && ratio !== 'auto') meta.push(ratio);
+  if (typeof ratio === 'string' && ratio !== 'auto') meta.push(ratio === 'adaptive' ? '自适应' : ratio);
   const resolution = record?.parameters.videoResolution;
   if (typeof resolution === 'string' && resolution !== 'auto') meta.push(resolution.toUpperCase());
   return (
@@ -444,17 +500,47 @@ function VideoResult({
           ))}
         </div>
       )}
-      {toSafeHref(src) && (
-        <a
-          className="workflow-results__video-download"
-          href={toSafeHref(src)}
-          download
-          title="下载视频"
-          aria-label="下载视频"
-        >
-          <DownloadSimple size={14} />
-        </a>
-      )}
+      <div
+        className="workflow-results__video-actions"
+        style={{ position: 'absolute', top: 8, right: 8, zIndex: 2, display: 'flex', gap: 4 }}
+      >
+        {onPreviewVideo && (
+          <button
+            type="button"
+            className="workflow-results__video-download"
+            style={{ position: 'static' }}
+            title="全屏播放视频"
+            aria-label="全屏播放视频"
+            onClick={() => onPreviewVideo(src)}
+          >
+            <ArrowsOutSimple size={14} />
+          </button>
+        )}
+        {onBackfillVideo && (
+          <button
+            type="button"
+            className="workflow-results__video-download"
+            style={{ position: 'static' }}
+            title="回填视频到画布"
+            aria-label="回填视频到画布"
+            onClick={() => onBackfillVideo(src, name)}
+          >
+            <PlusSquare size={14} />
+          </button>
+        )}
+        {toSafeHref(src) && (
+          <a
+            className="workflow-results__video-download"
+            style={{ position: 'static' }}
+            href={toSafeHref(src)}
+            download
+            title="下载视频"
+            aria-label="下载视频"
+          >
+            <DownloadSimple size={14} />
+          </a>
+        )}
+      </div>
     </div>
   );
 }

@@ -70,25 +70,32 @@ function sanitizeDownloadHost(value: string): string {
   }
 }
 
-export async function downloadRemoteVideo(url: string, signal?: AbortSignal): Promise<VideoFilePayload> {
+export async function downloadRemoteVideo(
+  url: string,
+  signal?: AbortSignal,
+  extraHeaders?: Record<string, string>,
+): Promise<VideoFilePayload> {
   const host = sanitizeDownloadHost(url);
   let lastError: unknown;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     const timeout = AbortSignal.timeout(REMOTE_VIDEO_DOWNLOAD_TIMEOUT_MS);
     try {
       logger.info('video download started', { host, attempt });
-      const response = await fetchRemoteDownload(
-        url,
-        '视频下载地址',
-        signal ? AbortSignal.any([signal, timeout]) : timeout,
-        // 部分中转的 CDN/WAF 会重置没有浏览器标识的请求，第二次改用浏览器 UA 兜底。
+      const fallbackHeaders: Record<string, string> | undefined =
         attempt > 1
           ? {
               'User-Agent':
                 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
               Accept: 'video/*,*/*;q=0.8',
             }
-          : undefined,
+          : undefined;
+      const headers =
+        extraHeaders || fallbackHeaders ? { ...(extraHeaders || {}), ...(fallbackHeaders || {}) } : undefined;
+      const response = await fetchRemoteDownload(
+        url,
+        '视频下载地址',
+        signal ? AbortSignal.any([signal, timeout]) : timeout,
+        headers,
       );
       const contentType = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
       logger.info('video download response', {
@@ -128,7 +135,9 @@ export async function downloadRemoteVideo(url: string, signal?: AbortSignal): Pr
       break;
     }
   }
-  throw new ProviderError('VIDEO_DOWNLOAD_FAILED', describeVideoDownloadError(lastError));
+  throw new ProviderError('VIDEO_DOWNLOAD_FAILED', describeVideoDownloadError(lastError), {
+    retryableNetworkError: true,
+  });
 }
 
 export async function writeGeneratedVideoFile(buffer: Buffer, mimeType: string, scope?: RequestScope): Promise<string> {

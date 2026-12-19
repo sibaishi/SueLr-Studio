@@ -83,14 +83,18 @@ export class BaseProviderAdapter {
     baseUrl,
     endpoint,
     method = 'POST',
+    headers = {},
     body,
     signal,
-  }: ProviderRequestInput): ProviderRequestResult {
+  }: ProviderRawRequestInput): ProviderRequestResult {
     return {
       url: this.buildEndpoint(baseUrl, endpoint),
       options: {
         method,
-        headers: this.buildHeaders(apiKey, providerConfig),
+        headers: {
+          ...this.buildHeaders(apiKey, providerConfig),
+          ...headers,
+        },
         ...(signal ? { signal } : {}),
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       },
@@ -107,14 +111,18 @@ export class BaseProviderAdapter {
     body,
     signal,
   }: ProviderRawRequestInput): ProviderRequestResult {
+    const mergedHeaders: ProviderHeaders = {
+      ...this.buildHeaders(apiKey, providerConfig),
+      ...headers,
+    };
+    if (typeof FormData !== 'undefined' && body instanceof FormData) {
+      delete mergedHeaders['Content-Type'];
+    }
     return {
       url: this.buildEndpoint(baseUrl, endpoint),
       options: {
         method,
-        headers: {
-          ...this.buildHeaders(apiKey, providerConfig),
-          ...headers,
-        },
+        headers: mergedHeaders,
         ...(signal ? { signal } : {}),
         ...(body !== undefined ? { body: body as BodyInit } : {}),
       },

@@ -5,6 +5,10 @@ export function generationParameterPatch(record: GenerationRecord): Record<strin
   const patch: Record<string, unknown> = {};
   for (const key of ['model', ...GENERATION_PARAMETER_KEYS]) {
     const value = record.parameters[key];
+    if (key === 'ratio' && value === 'adaptive') {
+      patch[key] = 'auto';
+      continue;
+    }
     patch[key] =
       typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))
         ? value
@@ -52,5 +56,7 @@ export function generationParameterText(key: string, value: string | number | bo
         >
       )[String(value)] || String(value)
     );
+  if (key === 'ratio' && value === 'adaptive') return '自适应';
+  if (key === 'duration' && (value === -1 || value === '-1')) return '自动';
   return value === 'auto' ? '自动' : String(value);
 }

@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
-import path from 'node:path';
 import { ConflictError, NotFoundError } from '../../app/errors/index.ts';
 import { executeWorkflow } from '../../engine/executor.ts';
 import { resolveRuntimeApiConfig } from '../../engine/helpers/apiConfig.ts';
@@ -13,7 +12,7 @@ import { sanitizeNodeOutputsForLogs } from '../../platform/logging/workflow-log-
 import { createWorkflowRunLogger } from '../../platform/logging/workflow-run-logger.ts';
 import { decodeInlineWorkflowMedia } from '../../platform/media/workflow-media.ts';
 import type { RequestScope } from '../../platform/runtime/request-scope.ts';
-import { getScopedStoragePaths, isResourceVisibleForScope } from '../../platform/storage/index.ts';
+import { getScopedStoragePaths, isResourceVisibleForScope, safeResolveWithin } from '../../platform/storage/index.ts';
 import {
   activateWorkflowRuntime,
   retainWorkflowRuntime,
@@ -166,7 +165,11 @@ export class ExecutionService {
       throw new ConflictError('VIDEO_RECOVERY_BUSY', '当前运行或取回任务尚未结束。');
     }
     const apiConfig = settingsService.buildRuntimeConfig({}, scope);
-    const config = resolveRuntimeApiConfig({}, apiConfig, recovery.model);
+    const modelForLookup =
+      recovery.configId && recovery.model && !recovery.model.includes('::')
+        ? `${recovery.configId}::${recovery.model}`
+        : recovery.model;
+    const config = resolveRuntimeApiConfig({}, apiConfig, modelForLookup);
     if (config.baseUrl !== recovery.baseUrl || config.configId !== recovery.configId || !config.apiKey) {
       throw new ConflictError('VIDEO_RECOVERY_CONFIG_CHANGED', '请恢复该任务原来的模型连接后再取回视频。');
     }
@@ -178,8 +181,9 @@ export class ExecutionService {
         providerConfig: config.providerConfig,
         taskId: recovery.taskId,
         endpoint: recovery.endpoint,
+        model: recovery.model,
         scope,
-        signal: AbortSignal.timeout(45_000),
+        signal: AbortSignal.timeout(120_000),
       });
       try {
         saveExecutionHistory(
@@ -191,8 +195,11 @@ export class ExecutionService {
           scope,
         );
       } catch (error) {
-        const outputPath = path.join(getScopedStoragePaths(scope).generatedDir, output.slice('/api/outputs/'.length));
-        fs.rmSync(outputPath, { force: true });
+        const outputPath = safeResolveWithin(
+          getScopedStoragePaths(scope).generatedDir,
+          output.slice('/api/outputs/'.length),
+        );
+        if (outputPath) fs.rmSync(outputPath, { force: true });
         throw error;
       }
       return { output };
@@ -395,7 +402,17 @@ export class ExecutionService {
     const sendSSE = (event: string, rawData: PlainObject) => {
       let data = rawData;
       runLogger.log(event, buildRunLogData(event, data));
-      if (event === WORKFLOW_SSE_EVENTS.NODE_COMPLETED) collectExecutionOutputUrls(data.outputs, outputs);
+      if (event === WORKFLOW_SSE_EVENTS.NODE_COMPLETED) {
+        collectExecutionOutputUrls(data.outputs, outputs);
+        const completedNodeId = cleanString(data.nodeId, 120);
+        if (completedNodeId) {
+          for (let i = videoRecoveries.length - 1; i >= 0; i -= 1) {
+            if (videoRecoveries[i].nodeId === completedNodeId) {
+              videoRecoveries.splice(i, 1);
+            }
+          }
+        }
+      }
       if (event === WORKFLOW_SSE_EVENTS.NODE_FAILED && history.failures.length < 100) {
         history.failures.push({ nodeId: cleanString(data.nodeId, 120), error: cleanString(data.error, 500) });
       }
@@ -478,7 +495,11 @@ export class ExecutionService {
             scope,
             abortSignal: abortController.signal,
             recordVideoRecovery(task: Omit<VideoRecovery, 'id'>) {
-              if (videoRecoveries.length < 100) videoRecoveries.push({ ...task, id: randomUUID() });
+              const exists = videoRecoveries.some((item) => item.nodeId === task.nodeId && item.taskId === task.taskId);
+              if (exists || videoRecoveries.length >= 100) return;
+              videoRecoveries.push({ ...task, id: randomUUID() });
+              // 提交阶段即持久化 taskId，即使服务重启或超时也能从历史记录取回已扣费视频。
+              persistHistory({ ...history, outputs: [...outputs], videoRecoveries: [...videoRecoveries] });
             },
           },
           sendSSE,

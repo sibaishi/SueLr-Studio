@@ -110,6 +110,24 @@ export class AssistantController {
     try {
       const file = assistantService.openGeneratedFile(req.params?.filePath ?? '', { scope: req.scope });
       const isActiveMarkup = /svg|html|xml/i.test(file.contentType);
+      const expressRes = res as unknown as {
+        setHeader: (name: string, value: string) => void;
+        sendFile?: (filePath: string, cb: (error?: unknown) => void) => void;
+      };
+      if (typeof expressRes.sendFile === 'function') {
+        expressRes.setHeader('Content-Type', file.contentType);
+        expressRes.setHeader('X-Content-Type-Options', 'nosniff');
+        if (isActiveMarkup) {
+          expressRes.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+          expressRes.setHeader('Content-Disposition', 'attachment');
+        }
+        expressRes.sendFile(file.filePath, (sendError) => {
+          if (sendError && !res.writableEnded) {
+            next(sendError);
+          }
+        });
+        return;
+      }
       res.writeHead(200, {
         'Content-Type': file.contentType,
         'X-Content-Type-Options': 'nosniff',

@@ -5,6 +5,7 @@ import { IconButton } from '@/ui/CanvasPrimitives';
 import { DialogCloseButton, DialogHeader } from '@/ui/DialogPrimitives';
 import { MediaPlayer } from '@/ui/MediaPlayer';
 import { ModalSurface } from '@/ui/ModalSurface';
+import { VideoThumbnail } from '@/ui/VideoThumbnail';
 import type { LibraryAsset } from '../lib/api/assets';
 import { assetTypeLabels, fileSize, maxTextAssetSize } from './assetLibraryFields';
 
@@ -72,6 +73,16 @@ export function AssetThumbnail({ asset }: { asset: LibraryAsset }) {
     <div className="asset-library__thumbnail">
       {asset.type === 'image' ? (
         <AssetImage asset={asset} thumbnail />
+      ) : asset.type === 'video' ? (
+        <VideoThumbnail
+          src={asset.url}
+          fallback={
+            <span className="asset-library__kind">
+              <Icon size={30} weight="duotone" />
+              <span>{assetTypeLabels[asset.type]}</span>
+            </span>
+          }
+        />
       ) : (
         <span className="asset-library__kind">
           <Icon size={30} weight="duotone" />
@@ -122,6 +133,17 @@ export function AssetQuickLook({
           if (event.nativeEvent.isComposing || event.defaultPrevented || event.target instanceof HTMLMediaElement)
             return;
           if (event.key === ' ' && !(event.target instanceof HTMLButtonElement)) {
+            if (asset.type === 'video' || asset.type === 'audio') {
+              const media = event.currentTarget.querySelector<HTMLMediaElement>('video, audio');
+              if (media) {
+                event.preventDefault();
+                if (!event.repeat) {
+                  if (media.paused) void media.play();
+                  else media.pause();
+                }
+                return;
+              }
+            }
             event.preventDefault();
             if (!event.repeat) onClose();
           } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {

@@ -25,6 +25,15 @@ export async function captureAgentCanvasContext(signal: AbortSignal) {
     prompt: excerpt(data.prompt, 480),
     systemPrompt: excerpt(data.systemPrompt, 480),
     text: type === 'io' ? excerpt(data.text, 480) : undefined,
+    attachments:
+      type === 'io' && Array.isArray(data._fileKinds) && data._fileKinds.length > 0
+        ? {
+            total: data._fileKinds.length,
+            images: data._fileKinds.filter((kind) => kind === 'image').length,
+            videos: data._fileKinds.filter((kind) => kind === 'video').length,
+            audios: data._fileKinds.filter((kind) => kind === 'audio').length,
+          }
+        : undefined,
     settings:
       type === 'ai'
         ? {
@@ -35,6 +44,10 @@ export async function captureAgentCanvasContext(signal: AbortSignal) {
             height: typeof data.height === 'number' ? data.height : undefined,
             n: typeof data.n === 'number' ? data.n : undefined,
             duration: typeof data.duration === 'number' ? data.duration : undefined,
+            videoResolution: excerpt(data.videoResolution, 20),
+            firstLastFrame: data.firstLastFrame === true ? true : undefined,
+            generateAudio: typeof data.generateAudio === 'boolean' ? data.generateAudio : undefined,
+            watermark: typeof data.watermark === 'boolean' ? data.watermark : undefined,
             enableWebSearch: data.enableWebSearch === true,
           }
         : undefined,

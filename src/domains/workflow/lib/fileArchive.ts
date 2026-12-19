@@ -1,6 +1,6 @@
 import { zipSync } from 'fflate';
 
-export const archiveLimit = 100 * 1024 * 1024;
+export const archiveLimit = 500 * 1024 * 1024;
 
 export function downloadArchive(entries: Record<string, Uint8Array>, name: string) {
   const bytes = zipSync(entries, { level: 0 });
@@ -37,7 +37,7 @@ export async function readArchiveAsset(url: string, remainingBytes: number): Pro
       const { value, done } = await reader.read();
       if (done) break;
       total += value.byteLength;
-      if (total > remainingBytes) throw new Error('所选文件总大小超过 100 MB。');
+      if (total > remainingBytes) throw new Error('所选文件总大小超过 500 MB。');
       chunks.push(new Uint8Array(value));
     }
   } finally {

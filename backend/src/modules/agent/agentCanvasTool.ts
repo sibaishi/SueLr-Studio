@@ -15,7 +15,7 @@ const planSchema = z
               type: z.enum(['io', 'ai']),
               label,
               text,
-              mode: z.enum(['chat', 'image', 'video']).optional(),
+              mode: z.enum(['chat', 'image', 'video', 'audio', 'midjourney']).optional(),
             })
             .strict(),
           z.object({ kind: z.literal('update'), nodeId: ref, label: label.optional(), text: text.optional() }).strict(),
@@ -37,9 +37,17 @@ const planSchema = z
                   width: z.number().int().min(0).max(8192).optional(),
                   height: z.number().int().min(0).max(8192).optional(),
                   n: z.number().int().min(1).max(8).optional(),
-                  imageResolution: z.enum(['auto', '1k', '2k', '4k']).optional(),
+                  imageResolution: z.enum(['auto', '512px', '1k', '2k', '4k']).optional(),
                   output_format: z.enum(['png', 'jpeg', 'webp']).optional(),
-                  duration: z.number().int().min(1).max(60).optional(),
+                  duration: z
+                    .number()
+                    .int()
+                    .refine((value) => value === -1 || (value >= 1 && value <= 60))
+                    .optional(),
+                  videoResolution: z.enum(['auto', '480p', '720p', '1080p', '4k']).optional(),
+                  firstLastFrame: z.boolean().optional(),
+                  generateAudio: z.boolean().optional(),
+                  watermark: z.boolean().optional(),
                   voice: ref.optional(),
                 })
                 .strict(),

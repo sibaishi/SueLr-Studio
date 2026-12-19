@@ -1,13 +1,14 @@
 // @ts-nocheck
-import { APP_VERSION } from '../src/platform/runtime/version.ts';
-import test from 'node:test';
+
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
+import test from 'node:test';
 import fs from 'fs';
 import path from 'path';
 import sharp from 'sharp';
 import { ConflictError } from '../src/app/errors/app-error.ts';
+import { APP_VERSION } from '../src/platform/runtime/version.ts';
 import {
   assertEnvelopeShape,
   createTestServer as createRuntimeTestServer,
@@ -18,7 +19,9 @@ const createTestServer = (name, options = {}) =>
   createRuntimeTestServer(name, { prefix: 'http-contract', queryKey: 'httpContract', ...options });
 
 test('HTTP contract: Seedream has its own JSON and multipart requests', async (t) => {
-  const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: '#0066ff' } }).png().toBuffer();
+  const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: '#0066ff' } })
+    .png()
+    .toBuffer();
   const b64 = png.toString('base64');
   const requests = [];
   const upstream = createServer(async (req, res) => {
@@ -47,21 +50,29 @@ test('HTTP contract: Seedream has its own JSON and multipart requests', async (t
       runtime: {
         activeConfigId: 'relay',
         outboundProxy: { mode: 'direct' },
-        configs: [{
-          id: 'relay', name: 'Relay', base: `http://127.0.0.1:${upstream.address().port}`, apiKey: 'test-key',
-          providerConfig: { imageEndpoint: '/relay/generate', imageEditEndpoint: '/relay/edit' },
-          projectModels: [{ modelId: 'seedream-5.5', type: 'image', endpointMode: 'category', endpointCategory: 'image' }],
-        }],
+        configs: [
+          {
+            id: 'relay',
+            name: 'Relay',
+            base: `http://127.0.0.1:${upstream.address().port}`,
+            apiKey: 'test-key',
+            providerConfig: { imageEndpoint: '/relay/generate', imageEditEndpoint: '/relay/edit' },
+            projectModels: [
+              { modelId: 'seedream-5.5', type: 'image', endpointMode: 'category', endpointCategory: 'image' },
+            ],
+          },
+        ],
       },
     }),
   });
   assert.equal(settings.status, 200);
   const route = '/api/images/seedream-5.5';
   const common = { model: 'seedream-5.5', prompt: 'test image' };
-  const sendJson = (fields) => requestJson(baseUrl, route, {
-    method: 'POST',
-    body: JSON.stringify({ ...common, ...fields }),
-  });
+  const sendJson = (fields) =>
+    requestJson(baseUrl, route, {
+      method: 'POST',
+      body: JSON.stringify({ ...common, ...fields }),
+    });
 
   const sized = await sendJson({ size: '2048x1152', quality: 'standard' });
   assert.equal(sized.status, 200, JSON.stringify(sized.body));
@@ -94,7 +105,13 @@ test('HTTP contract: Seedream has its own JSON and multipart requests', async (t
   assert.equal(requests[2].body.get('size'), '4K');
   assert.equal(requests[2].body.getAll('image[]').length, 2);
 
-  for (const invalid of [{ size: '8K' }, { ratio: 'auto', size: '1024x1024' }, { size: '1792x1024' }, { n: 2 }, { mask: 'obsolete' }]) {
+  for (const invalid of [
+    { size: '8K' },
+    { ratio: 'auto', size: '1024x1024' },
+    { size: '1792x1024' },
+    { n: 2 },
+    { mask: 'obsolete' },
+  ]) {
     assert.equal((await sendJson(invalid)).status, 400);
   }
   form.delete('image[]');
@@ -119,7 +136,9 @@ test('HTTP contract: settings endpoints use unified envelope', async () => {
       body: JSON.stringify({
         runtime: {
           activeConfigId: 'default',
-          configs: [{ id: 'default', name: 'Primary', base: 'https://api.openai.com/v1', apiKey: 'sk-secret', models: [] }],
+          configs: [
+            { id: 'default', name: 'Primary', base: 'https://api.openai.com/v1', apiKey: 'sk-secret', models: [] },
+          ],
         },
       }),
     });
@@ -283,7 +302,10 @@ test('HTTP contract: generated outputs can be cleared from the server', async ()
     const listedBefore = await requestJson(baseUrl, '/api/files/generated');
     assert.equal(listedBefore.status, 200);
     assert.equal(Array.isArray(listedBefore.body.data), true);
-    assert.equal(listedBefore.body.data.some((item) => item.name === 'clear-me.txt'), true);
+    assert.equal(
+      listedBefore.body.data.some((item) => item.name === 'clear-me.txt'),
+      true,
+    );
 
     const cleared = await requestJson(baseUrl, '/api/files/generated', {
       method: 'DELETE',
@@ -295,7 +317,10 @@ test('HTTP contract: generated outputs can be cleared from the server', async ()
 
     const listedAfter = await requestJson(baseUrl, '/api/files/generated');
     assert.equal(listedAfter.status, 200);
-    assert.equal(listedAfter.body.data.some((item) => item.name === 'clear-me.txt'), false);
+    assert.equal(
+      listedAfter.body.data.some((item) => item.name === 'clear-me.txt'),
+      false,
+    );
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
@@ -344,7 +369,9 @@ test('HTTP contract: settings test-api can resolve stored secrets by configId wi
       body: JSON.stringify({
         runtime: {
           activeConfigId: 'default',
-          configs: [{ id: 'default', name: 'Stored', base: 'https://api.openai.com/v1', apiKey: 'sk-secret', models: [] }],
+          configs: [
+            { id: 'default', name: 'Stored', base: 'https://api.openai.com/v1', apiKey: 'sk-secret', models: [] },
+          ],
         },
       }),
     });
@@ -794,14 +821,15 @@ test('HTTP contract: capabilities chat stream route forwards SSE payloads', asyn
   try {
     const { capabilitiesService } = await import('../src/modules/capabilities/capabilities.service.ts');
     const originalChatStream = capabilitiesService.chatStream;
-    capabilitiesService.chatStream = async () => new Response(
-      'data: {"choices":[{"delta":{"content":"hel"}}]}\n\n'
-      + 'data: {"choices":[{"delta":{"content":"lo"},"finish_reason":"stop"}]}\n\n'
-      + 'data: [DONE]\n\n',
-      {
-        headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
-      },
-    );
+    capabilitiesService.chatStream = async () =>
+      new Response(
+        'data: {"choices":[{"delta":{"content":"hel"}}]}\n\n' +
+          'data: {"choices":[{"delta":{"content":"lo"},"finish_reason":"stop"}]}\n\n' +
+          'data: [DONE]\n\n',
+        {
+          headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+        },
+      );
 
     try {
       const response = await fetch(`${baseUrl}/api/capabilities/chat?stream=true`, {
@@ -832,15 +860,16 @@ test('HTTP contract: capabilities chat stream route wraps JSON upstream as SSE e
   try {
     const { capabilitiesService } = await import('../src/modules/capabilities/capabilities.service.ts');
     const originalChatStream = capabilitiesService.chatStream;
-    capabilitiesService.chatStream = async () => new Response(
-      JSON.stringify({
-        id: 'chatcmpl-json-fallback',
-        choices: [{ message: { role: 'assistant', content: 'json fallback' }, finish_reason: 'stop' }],
-      }),
-      {
-        headers: { 'Content-Type': 'application/json' },
-      },
-    );
+    capabilitiesService.chatStream = async () =>
+      new Response(
+        JSON.stringify({
+          id: 'chatcmpl-json-fallback',
+          choices: [{ message: { role: 'assistant', content: 'json fallback' }, finish_reason: 'stop' }],
+        }),
+        {
+          headers: { 'Content-Type': 'application/json' },
+        },
+      );
 
     try {
       const response = await fetch(`${baseUrl}/api/capabilities/chat?stream=true`, {
@@ -1095,7 +1124,7 @@ test('HTTP contract: capabilities video route rejects invalid request bodies', a
       {
         name: 'unsupported duration',
         body: { model: 'demo-video-model', prompt: 'phase 2 video', duration: 2 },
-        message: 'duration 必须为 -1 或 4 到 15 的整数',
+        message: 'duration 必须为 -1 或 4 到 30 的整数',
       },
     ];
 
@@ -1160,10 +1189,18 @@ test('HTTP contract: provider-backed routes keep upstream failures on the same s
       { upstream: 'sensitive detail' },
     );
 
-    capabilitiesService.chat = async () => { throw providerFailure; };
-    capabilitiesService.image = async () => { throw providerFailure; };
-    capabilitiesService.submitVideo = async () => { throw providerFailure; };
-    imagesService.generate = async () => { throw providerFailure; };
+    capabilitiesService.chat = async () => {
+      throw providerFailure;
+    };
+    capabilitiesService.image = async () => {
+      throw providerFailure;
+    };
+    capabilitiesService.submitVideo = async () => {
+      throw providerFailure;
+    };
+    imagesService.generate = async () => {
+      throw providerFailure;
+    };
 
     try {
       const [chatFailure, imageFailure, videoFailure, generateFailure] = await Promise.all([

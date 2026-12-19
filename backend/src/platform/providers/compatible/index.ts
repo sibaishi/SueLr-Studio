@@ -45,11 +45,12 @@ export class CompatibleHttpAdapter extends CompatibleProviderAdapter {
     baseUrl,
     endpoint,
     method = 'POST',
+    headers = {},
     body,
     signal,
     errorCode = 'PROVIDER_REQUEST_FAILED',
   }: CompatibleRequestInput): Promise<Response> {
-    const request = this.buildJsonRequest({ apiKey, providerConfig, baseUrl, endpoint, method, body, signal });
+    const request = this.buildJsonRequest({ apiKey, providerConfig, baseUrl, endpoint, method, headers, body, signal });
     await assertSafeProviderBaseUrl(request.url, 'Base URL');
 
     let response: Response;
@@ -60,10 +61,6 @@ export class CompatibleHttpAdapter extends CompatibleProviderAdapter {
     }
 
     if (!response.ok) {
-      if (errorCode === 'VIDEO_SUBMIT_FAILED') {
-        await response.body?.cancel();
-        throw new ProviderError(errorCode, formatVideoProviderStatus(response.status, 'submit'));
-      }
       logger.warn('upstream provider response not ok', {
         status: response.status,
         errorCode,
@@ -71,6 +68,10 @@ export class CompatibleHttpAdapter extends CompatibleProviderAdapter {
         url: summarizeUrl(request.url),
         upstreamBody: await readResponseSnippet(response),
       });
+      if (errorCode === 'VIDEO_SUBMIT_FAILED') {
+        await response.body?.cancel();
+        throw new ProviderError(errorCode, formatVideoProviderStatus(response.status, 'submit'));
+      }
       throw new ProviderError(errorCode, await parseProviderErrorResponse(response, '上游 API 调用失败'));
     }
 

@@ -67,8 +67,8 @@ function resolveStandardValue(
 
 export function inferStylePanelInputType(type: AiInputSlot['type'], value: string): AiInputSlot['type'] {
   if (type !== 'text' || !value) return type;
-  if (value.startsWith('data:video/') || /\.(mp4|webm|mov)(\?|$)/i.test(value)) return 'video';
-  if (value.startsWith('data:audio/') || /\.(mp3|wav|ogg)(\?|$)/i.test(value)) return 'audio';
+  if (value.startsWith('data:video/') || /\.(mp4|webm|mov|mkv|m4v)(\?|$)/i.test(value)) return 'video';
+  if (value.startsWith('data:audio/') || /\.(mp3|wav|ogg|aac|flac|m4a)(\?|$)/i.test(value)) return 'audio';
   if (
     value.startsWith('blob:') ||
     value.startsWith('data:image/') ||

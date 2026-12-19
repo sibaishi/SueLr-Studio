@@ -24,7 +24,13 @@ import {
   saveActiveRunSnapshot,
 } from '@/domains/workflow/lib/store/persistence';
 import { createExecutionStartPatch } from '@/domains/workflow/lib/store/runtimeState';
-import type { WorkflowState, WorkflowStoreGet, WorkflowStoreSet } from '@/domains/workflow/lib/store/types';
+import type {
+  ExecutionLogEntry,
+  WorkflowDocument,
+  WorkflowState,
+  WorkflowStoreGet,
+  WorkflowStoreSet,
+} from '@/domains/workflow/lib/store/types';
 import { notifyWorkflowComplete } from '@/shared/providers/notification';
 import { imageMentions } from '@/shared/workflow/prompt-images';
 
@@ -301,7 +307,11 @@ function formatHumanDuration(ms: number): string {
   return `${(safeMs / 1000).toFixed(1)} 秒`;
 }
 
-function shouldPersistIoOutput(state: WorkflowState, nodeId: string, outputs: Record<string, unknown>) {
+function shouldPersistIoOutput(
+  state: Pick<WorkflowState, 'nodes' | 'edges'>,
+  nodeId: string,
+  outputs: Record<string, unknown>,
+) {
   const node = state.nodes.find((item) => item.id === nodeId);
   if (node?.type !== 'io') return false;
   if (!Object.hasOwn(outputs, 'result')) return false;
@@ -445,7 +455,10 @@ function buildSyncedExecutionSummary(status: { totalDuration?: number; successCo
 }
 
 function settleLingeringNodeExecutions(
-  state: WorkflowState,
+  state: Pick<
+    WorkflowState,
+    'nodeExecStatus' | 'nodeExecutionTime' | 'nodeExecutionStartedAt' | 'nodeExecutionActiveCounts' | 'nodeErrors'
+  >,
   options: {
     status: 'success' | 'error';
     fallbackError?: string | null;
@@ -818,80 +831,159 @@ export function createWorkflowExecutionActions(
       }
     }
 
+    const runDocumentId = state.activeDocumentId;
     const runtimeApiConfig =
       state.workflowRuntimeConfigs.length > 0 ? { configs: state.workflowRuntimeConfigs } : undefined;
 
+    type RunDocumentSlice = Pick<
+      WorkflowDocument,
+      | 'nodes'
+      | 'edges'
+      | 'hasUnsavedChanges'
+      | 'isExecuting'
+      | 'executionProgress'
+      | 'executionMessage'
+      | 'currentRunId'
+      | 'lastExecutionRunId'
+      | 'executingNodeId'
+      | 'lastExecutionStatus'
+      | 'lastExecutionTime'
+      | 'lastExecutionError'
+      | 'lastExecutionSummary'
+      | 'nodeExecStatus'
+      | 'nodeExecutionTime'
+      | 'nodeExecutionStartedAt'
+      | 'nodeExecutionActiveCounts'
+      | 'nodeExecutionStartedCounts'
+      | 'nodeExecutionCompletedCounts'
+      | 'nodeExecutionExpectedCounts'
+      | 'nodeErrors'
+      | 'nodeOutputs'
+      | 'nodeInputSignatures'
+      | 'nodeOutputHistory'
+      | 'aiResultOutputs'
+      | 'executionLogs'
+    >;
+
+    const readRunDocument = (currentState: WorkflowState): RunDocumentSlice | null => {
+      if (currentState.activeDocumentId === runDocumentId) {
+        return currentState;
+      }
+      return currentState.documents.find((document) => document.documentId === runDocumentId) || null;
+    };
+
+    const patchRunDocument = (updater: (doc: RunDocumentSlice) => Partial<RunDocumentSlice> | null) => {
+      set((currentState) => {
+        if (currentState.activeDocumentId === runDocumentId) {
+          const patch = updater(currentState);
+          return patch ? patch : currentState;
+        }
+        let touched = false;
+        const documents = currentState.documents.map((document) => {
+          if (document.documentId !== runDocumentId) return document;
+          const patch = updater(document);
+          if (!patch) return document;
+          touched = true;
+          return { ...document, ...patch };
+        });
+        return touched ? { documents } : currentState;
+      });
+    };
+
+    const appendRunLog = (entry: Omit<ExecutionLogEntry, 'id' | 'timestamp'>) => {
+      if (get().activeDocumentId === runDocumentId) {
+        get().addExecutionLog(entry);
+        return;
+      }
+      patchRunDocument((doc) => ({
+        executionLogs: [
+          ...doc.executionLogs,
+          {
+            ...entry,
+            id: gid(),
+            timestamp: Date.now(),
+          },
+        ].slice(-300),
+      }));
+    };
+
     const callbacks: api.SSECallbacks = {
       onStreamDisconnect: (message) => {
-        if (get().currentRunId) {
-          set({ executionMessage: '连接已断开，正在查询运行状态…' });
-          void get().syncExecutionRunStatus();
+        const doc = readRunDocument(get());
+        if (doc?.currentRunId) {
+          patchRunDocument(() => ({ executionMessage: '连接已断开，正在查询运行状态…' }));
+          if (get().activeDocumentId === runDocumentId) {
+            void get().syncExecutionRunStatus();
+          }
           return;
         }
         callbacks.onWorkflowError?.({ error: message });
       },
       onNodeStart: (data) => {
-        const nodeLabel = getNodeDisplayNameById(data.nodeId, get().nodes);
-        get().addExecutionLog({
+        const doc = readRunDocument(get());
+        const nodeLabel = getNodeDisplayNameById(data.nodeId, doc?.nodes || []);
+        appendRunLog({
           level: 'info',
           message: `${nodeLabel} 开始执行（第 ${data.index + 1}/${data.total} 步）`,
           nodeId: data.nodeId,
           details: data,
         });
-        set((currentState) => {
-          const startedCount = (currentState.nodeExecutionStartedCounts[data.nodeId] || 0) + 1;
-          const activeCount = (currentState.nodeExecutionActiveCounts[data.nodeId] || 0) + 1;
-          const expectedCount = Math.max(currentState.nodeExecutionExpectedCounts[data.nodeId] || 0, startedCount);
+        patchRunDocument((currentDoc) => {
+          const startedCount = (currentDoc.nodeExecutionStartedCounts[data.nodeId] || 0) + 1;
+          const activeCount = (currentDoc.nodeExecutionActiveCounts[data.nodeId] || 0) + 1;
+          const expectedCount = Math.max(currentDoc.nodeExecutionExpectedCounts[data.nodeId] || 0, startedCount);
 
           return {
             executionProgress: { current: data.index + 1, total: data.total },
             executionMessage: `正在执行：${nodeLabel}`,
             executingNodeId: data.nodeId,
             nodeExecStatus: {
-              ...currentState.nodeExecStatus,
+              ...currentDoc.nodeExecStatus,
               [data.nodeId]: 'running',
             },
             nodeExecutionStartedAt: {
-              ...currentState.nodeExecutionStartedAt,
-              [data.nodeId]: currentState.nodeExecutionStartedAt[data.nodeId] || Date.now(),
+              ...currentDoc.nodeExecutionStartedAt,
+              [data.nodeId]: currentDoc.nodeExecutionStartedAt[data.nodeId] || Date.now(),
             },
             nodeExecutionTime: {
-              ...currentState.nodeExecutionTime,
+              ...currentDoc.nodeExecutionTime,
               [data.nodeId]: 0,
             },
             nodeExecutionActiveCounts: {
-              ...currentState.nodeExecutionActiveCounts,
+              ...currentDoc.nodeExecutionActiveCounts,
               [data.nodeId]: activeCount,
             },
             nodeExecutionStartedCounts: {
-              ...currentState.nodeExecutionStartedCounts,
+              ...currentDoc.nodeExecutionStartedCounts,
               [data.nodeId]: startedCount,
             },
             nodeExecutionExpectedCounts: {
-              ...currentState.nodeExecutionExpectedCounts,
+              ...currentDoc.nodeExecutionExpectedCounts,
               [data.nodeId]: expectedCount,
             },
           };
         });
       },
       onNodeProgress: (data) => {
-        const nodeLabel = getNodeDisplayNameById(data.nodeId, get().nodes);
-        get().addExecutionLog({
+        const doc = readRunDocument(get());
+        const nodeLabel = getNodeDisplayNameById(data.nodeId, doc?.nodes || []);
+        appendRunLog({
           level: 'info',
           message: data.message || `${nodeLabel} 处理中…`,
           nodeId: data.nodeId,
           details: formatLogDetails(data.message || data),
         });
-        set({
+        patchRunDocument(() => ({
           executionMessage: `正在执行：${nodeLabel}`,
           executingNodeId: data.nodeId,
-        });
+        }));
       },
       onNodeComplete: (data) => {
-        const nodeLabel = getNodeDisplayNameById(data.nodeId, get().nodes);
+        const doc = readRunDocument(get());
+        const nodeLabel = getNodeDisplayNameById(data.nodeId, doc?.nodes || []);
         const sanitizedOutputs = sanitizeNodeOutputs(data.outputs);
         const isCached = data.cached === true;
-        get().addExecutionLog({
+        appendRunLog({
           level: 'success',
           message: isCached
             ? `${nodeLabel} 命中缓存 · 0.0 秒`
@@ -899,26 +991,28 @@ export function createWorkflowExecutionActions(
           nodeId: data.nodeId,
           details: formatLogDetails(data.logOutputs ?? sanitizedOutputs),
         });
-        set((currentState) => {
-          const persistIoOutput = !isCached && shouldPersistIoOutput(currentState, data.nodeId, sanitizedOutputs);
-          const activeCount = Math.max(0, (currentState.nodeExecutionActiveCounts[data.nodeId] || 0) - 1);
-          const completedCount = (currentState.nodeExecutionCompletedCounts[data.nodeId] || 0) + 1;
-          const expectedCount = Math.max(currentState.nodeExecutionExpectedCounts[data.nodeId] || 0, completedCount);
+        patchRunDocument((currentDoc) => {
+          const persistIoOutput = !isCached && shouldPersistIoOutput(currentDoc, data.nodeId, sanitizedOutputs);
+          const activeCount = Math.max(0, (currentDoc.nodeExecutionActiveCounts[data.nodeId] || 0) - 1);
+          const completedCount = (currentDoc.nodeExecutionCompletedCounts[data.nodeId] || 0) + 1;
+          const expectedCount = Math.max(currentDoc.nodeExecutionExpectedCounts[data.nodeId] || 0, completedCount);
           const allKnownExecutionsCompleted = activeCount === 0 && completedCount >= expectedCount;
-          const startedAt = currentState.nodeExecutionStartedAt[data.nodeId];
+          const startedAt = currentDoc.nodeExecutionStartedAt[data.nodeId];
           const aggregateDuration = isCached ? 0 : startedAt ? Math.max(0, Date.now() - startedAt) : data.duration;
+          const currentSignatures = currentDoc.nodeInputSignatures || {};
           const nextNodeInputSignatures =
             computedSignatures[data.nodeId] !== undefined
               ? {
-                  ...currentState.nodeInputSignatures,
+                  ...currentSignatures,
                   [data.nodeId]: computedSignatures[data.nodeId],
                 }
-              : currentState.nodeInputSignatures;
-          const previousHistory = currentState.nodeOutputHistory[data.nodeId] || [];
+              : currentSignatures;
+          const currentHistory = currentDoc.nodeOutputHistory || {};
+          const previousHistory = currentHistory[data.nodeId] || [];
           const nextNodeOutputHistory = isCached
-            ? currentState.nodeOutputHistory
+            ? currentHistory
             : {
-                ...currentState.nodeOutputHistory,
+                ...currentHistory,
                 [data.nodeId]: [
                   ...previousHistory,
                   {
@@ -931,7 +1025,7 @@ export function createWorkflowExecutionActions(
           return {
             executionMessage: isCached ? `${nodeLabel} 命中缓存` : `${nodeLabel} 执行完成`,
             nodes: persistIoOutput
-              ? currentState.nodes.map((node) =>
+              ? currentDoc.nodes.map((node) =>
                   node.id === data.nodeId
                     ? {
                         ...node,
@@ -942,71 +1036,72 @@ export function createWorkflowExecutionActions(
                       }
                     : node,
                 )
-              : currentState.nodes,
-            hasUnsavedChanges: persistIoOutput ? true : currentState.hasUnsavedChanges,
+              : currentDoc.nodes,
+            hasUnsavedChanges: persistIoOutput ? true : currentDoc.hasUnsavedChanges,
             nodeExecStatus: {
-              ...currentState.nodeExecStatus,
+              ...currentDoc.nodeExecStatus,
               [data.nodeId]: allKnownExecutionsCompleted ? 'success' : 'running',
             },
             nodeExecutionTime: {
-              ...currentState.nodeExecutionTime,
+              ...currentDoc.nodeExecutionTime,
               [data.nodeId]: allKnownExecutionsCompleted ? aggregateDuration : 0,
             },
             nodeExecutionActiveCounts: {
-              ...currentState.nodeExecutionActiveCounts,
+              ...currentDoc.nodeExecutionActiveCounts,
               [data.nodeId]: activeCount,
             },
             nodeExecutionCompletedCounts: {
-              ...currentState.nodeExecutionCompletedCounts,
+              ...currentDoc.nodeExecutionCompletedCounts,
               [data.nodeId]: completedCount,
             },
             nodeExecutionExpectedCounts: {
-              ...currentState.nodeExecutionExpectedCounts,
+              ...currentDoc.nodeExecutionExpectedCounts,
               [data.nodeId]: expectedCount,
             },
             nodeOutputs: {
-              ...currentState.nodeOutputs,
+              ...currentDoc.nodeOutputs,
               [data.nodeId]: sanitizedOutputs,
             },
             nodeInputSignatures: nextNodeInputSignatures,
             nodeOutputHistory: nextNodeOutputHistory,
             aiResultOutputs: AI_RESULT_NODE_TYPES.has(
-              currentState.nodes.find((node) => node.id === data.nodeId)?.type || '',
+              currentDoc.nodes.find((node) => node.id === data.nodeId)?.type || '',
             )
               ? {
-                  ...currentState.aiResultOutputs,
+                  ...currentDoc.aiResultOutputs,
                   [data.nodeId]: sanitizedOutputs,
                 }
-              : currentState.aiResultOutputs,
+              : currentDoc.aiResultOutputs,
           };
         });
       },
       onNodeError: (data) => {
-        const nodeLabel = getNodeDisplayNameById(data.nodeId, get().nodes);
-        get().addExecutionLog({
+        const doc = readRunDocument(get());
+        const nodeLabel = getNodeDisplayNameById(data.nodeId, doc?.nodes || []);
+        appendRunLog({
           level: 'error',
           message: `${nodeLabel} 没跑通，点开看`,
           nodeId: data.nodeId,
           details: formatLogDetails(data.error),
         });
-        set((currentState) => ({
+        patchRunDocument((currentDoc) => ({
           executionMessage: `${nodeLabel} 执行失败`,
           nodeExecStatus: {
-            ...currentState.nodeExecStatus,
+            ...currentDoc.nodeExecStatus,
             [data.nodeId]: 'error',
           },
           nodeExecutionTime: {
-            ...currentState.nodeExecutionTime,
-            [data.nodeId]: currentState.nodeExecutionStartedAt[data.nodeId]
-              ? Math.max(0, Date.now() - currentState.nodeExecutionStartedAt[data.nodeId])
+            ...currentDoc.nodeExecutionTime,
+            [data.nodeId]: currentDoc.nodeExecutionStartedAt[data.nodeId]
+              ? Math.max(0, Date.now() - currentDoc.nodeExecutionStartedAt[data.nodeId])
               : 0,
           },
           nodeExecutionActiveCounts: {
-            ...currentState.nodeExecutionActiveCounts,
-            [data.nodeId]: Math.max(0, (currentState.nodeExecutionActiveCounts[data.nodeId] || 0) - 1),
+            ...currentDoc.nodeExecutionActiveCounts,
+            [data.nodeId]: Math.max(0, (currentDoc.nodeExecutionActiveCounts[data.nodeId] || 0) - 1),
           },
           nodeErrors: {
-            ...currentState.nodeErrors,
+            ...currentDoc.nodeErrors,
             [data.nodeId]: data.error,
           },
         }));
@@ -1024,38 +1119,39 @@ export function createWorkflowExecutionActions(
           source: data.source,
           snapshotVersion: data.snapshotVersion,
         });
-        set({ currentRunId: data.runId, lastExecutionRunId: data.runId });
+        patchRunDocument(() => ({ currentRunId: data.runId, lastExecutionRunId: data.runId }));
         // 落盘日志由 workflow-run-logger 处理，面板不展示
       },
       onWorkflowComplete: (data) => {
         clearActiveRunSnapshot();
-        const latestState = get();
-        const nextAiResultOutputs = Object.fromEntries(
-          latestState.nodes
-            .filter((node) => AI_RESULT_NODE_TYPES.has(node.type || '') && latestState.nodeOutputs[node.id])
-            .map((node) => [node.id, latestState.nodeOutputs[node.id]]),
-        );
-        get().addExecutionLog({
+        appendRunLog({
           level: data.failCount > 0 ? 'error' : 'success',
           message: `画布收工 · ${data.successCount} 步成 ${data.failCount} 步败 · ${formatHumanDuration(data.totalDuration)}`,
           details: formatLogDetails(data),
         });
         const isPartialFailure = data.failCount > 0;
-        set({
-          isExecuting: false,
-          executionProgress: null,
-          executionMessage: isPartialFailure ? '工作流执行完成，但有节点失败' : '工作流执行完成',
-          currentRunId: null,
-          lastExecutionRunId: get().lastExecutionRunId,
-          executingNodeId: null,
-          lastExecutionStatus: isPartialFailure ? 'error' : 'success',
-          lastExecutionTime: data.totalDuration,
-          lastExecutionSummary: {
-            successCount: data.successCount,
-            failCount: data.failCount,
-            totalDuration: data.totalDuration,
-          },
-          aiResultOutputs: nextAiResultOutputs,
+        patchRunDocument((currentDoc) => {
+          const nextAiResultOutputs = Object.fromEntries(
+            currentDoc.nodes
+              .filter((node) => AI_RESULT_NODE_TYPES.has(node.type || '') && currentDoc.nodeOutputs[node.id])
+              .map((node) => [node.id, currentDoc.nodeOutputs[node.id]]),
+          );
+          return {
+            isExecuting: false,
+            executionProgress: null,
+            executionMessage: isPartialFailure ? '工作流执行完成，但有节点失败' : '工作流执行完成',
+            currentRunId: null,
+            lastExecutionRunId: currentDoc.lastExecutionRunId,
+            executingNodeId: null,
+            lastExecutionStatus: isPartialFailure ? 'error' : 'success',
+            lastExecutionTime: data.totalDuration,
+            lastExecutionSummary: {
+              successCount: data.successCount,
+              failCount: data.failCount,
+              totalDuration: data.totalDuration,
+            },
+            aiResultOutputs: nextAiResultOutputs,
+          };
         });
         notifyWorkflowComplete(
           isPartialFailure ? '工作流执行完成（部分失败）' : '工作流执行完成',
@@ -1064,22 +1160,29 @@ export function createWorkflowExecutionActions(
       },
       onWorkflowError: (data) => {
         clearActiveRunSnapshot();
-        get().addExecutionLog({
+        appendRunLog({
           level: 'error',
           message: '画布停了，没跑完',
           details: formatLogDetails(data.error),
         });
-        set({
-          isExecuting: false,
-          executionProgress: null,
-          executionMessage: '工作流执行失败',
-          currentRunId: null,
-          lastExecutionRunId: get().lastExecutionRunId,
-          executingNodeId: null,
-          lastExecutionStatus: 'error',
-          lastExecutionError: data.error || '未知错误',
-          lastExecutionTime: data.totalDuration ?? Date.now() - requestedAt,
-          lastExecutionSummary: null,
+        patchRunDocument((currentDoc) => {
+          const settledNodes = settleLingeringNodeExecutions(currentDoc, {
+            status: 'error',
+            fallbackError: data.error || '未知错误',
+          });
+          return {
+            isExecuting: false,
+            executionProgress: null,
+            executionMessage: '工作流执行失败',
+            currentRunId: null,
+            lastExecutionRunId: currentDoc.lastExecutionRunId,
+            executingNodeId: null,
+            lastExecutionStatus: 'error',
+            lastExecutionError: data.error || '未知错误',
+            lastExecutionTime: data.totalDuration ?? Date.now() - requestedAt,
+            lastExecutionSummary: null,
+            ...settledNodes,
+          };
         });
         notifyWorkflowComplete('工作流执行失败', typeof data.error === 'string' ? data.error : '发生未知错误');
       },

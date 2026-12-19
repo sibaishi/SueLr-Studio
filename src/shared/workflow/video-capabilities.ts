@@ -4,16 +4,20 @@
  * 画布参数面板与后端执行器共用同一份能力描述，避免「界面能选、供应商不支持」
  * 或者「供应商支持、界面没有入口」的两头不一致。
  *
- * Seedance 数据来自火山方舟「创建视频生成任务」接口文档
- * （docs.volcengine.com/docs/ark/create-video-generation-task-api，2026-12 抓取）：
- * - 2.5 系列：时长 [4, 30] 秒或 -1；分辨率 480p/720p/1080p/4k（flash 仅 480p/720p）
- * - 2.0 系列：时长 [4, 15] 秒或 -1；分辨率 480p/720p/1080p/4k（fast/mini 仅 480p/720p）
- * - 参考图/视频/音频数量上限与音频时长限制按系列区分
- * - 该接口没有 seed / camera_fixed 参数，首帧、首尾帧与全模态参考三种场景互斥
- *
- * 1.0 系列为旧版模型，文档已不再收录，保留保守的兼容值。
- * 未知模型回退到通用能力，不发送供应商可能不识别的字段。
+ * 覆盖主流视频模型家族：
+ * - Seedance 1.0 / 2.0 / 2.5（火山方舟 Ark 与 New API 中转）
+ * - Kling 可灵（v1 / v1.5 / v1.6 / v2 / v2.1 / v2.6 / o1）
+ * - Wan / HappyWan（通义万相 2.1 / 2.2 / 2.5 / 2.6 与 HappyWan 中转）
+ * - Sora（OpenAI Sora 2 / Sora 2 Pro）
+ * - Veo（Google Veo 2 / 3 / 3.1）
+ * - Vidu（Vidu 2 / Q1 / Q2）
+ * - Runway（Gen-3 / Gen-4）
+ * - Hailuo / MiniMax（海螺 video-01 / hailuo-02 / hailuo-2.3）
+ * - Luma / Pika / PixVerse / Hunyuan / CogVideo / 通用模型
  */
+
+export type VideoModelFamily =
+  'seedance' | 'kling' | 'wan' | 'sora' | 'veo' | 'vidu' | 'runway' | 'hailuo' | 'luma' | 'generic';
 
 export interface VideoReferenceAudioLimits {
   /** 最多可传入的参考音频段数。 */
@@ -73,16 +77,22 @@ const SEEDANCE_20_AUDIO_LIMITS: VideoReferenceAudioLimits = {
   maxSeconds: 15,
   maxTotalSeconds: 15,
 };
+const WAN_AUDIO_LIMITS: VideoReferenceAudioLimits = {
+  maxCount: 1,
+  minSeconds: 2,
+  maxSeconds: 30,
+  maxTotalSeconds: 30,
+};
 
 const GENERIC_CAPABILITIES: VideoModelCapabilities = {
   durations: null,
   durationMax: 15,
-  allowAutoDuration: true,
+  allowAutoDuration: false,
   ratios: ['auto', ...GENERIC_RATIOS],
   resolutions: [],
   firstLastFrame: false,
   maxReferenceImages: 4,
-  maxReferenceVideos: 4,
+  maxReferenceVideos: 2,
   referenceAudio: null,
   watermark: false,
   generateAudio: false,
@@ -124,6 +134,26 @@ export function isSeedance2Model(modelId: unknown): boolean {
   return id.includes('seedance-2') || id.includes('seedance2');
 }
 
+/** 识别主流视频模型家族。 */
+export function resolveVideoModelFamily(modelId: unknown): VideoModelFamily {
+  const id = normalizeVideoModelId(modelId);
+  if (!id) return 'generic';
+  if (id.includes('seedance') || id.includes('doubao-video')) return 'seedance';
+  if (id.includes('kling')) return 'kling';
+  if (id.includes('happywan') || /(?:^|[-_/])wan(?:x)?[-._]?2/.test(id) || id.includes('wanx')) return 'wan';
+  if (id.includes('sora')) return 'sora';
+  if (/(?:^|[-_/])veo(?:[-._]?\d|$)/.test(id) || id.startsWith('veo')) return 'veo';
+  if (id.includes('vidu')) return 'vidu';
+  if (id.includes('runway') || /(?:^|[-_/])gen[-_]?[34]/.test(id)) return 'runway';
+  if (id.includes('hailuo') || id.includes('minimax') || /(?:^|[-_/])(?:video|t2v|i2v|s2v)-01/.test(id)) {
+    return 'hailuo';
+  }
+  if (id.includes('luma') || id.includes('dream-machine') || id.includes('ray-2') || id.includes('ray2')) {
+    return 'luma';
+  }
+  return 'generic';
+}
+
 /**
  * Seedance 版本号（2.5 / 2.0 / 1.0）；用于按版本选择能力。
  *
@@ -145,60 +175,195 @@ export function resolveSeedanceVersion(modelId: unknown): '1.0' | '2.0' | '2.5' 
  */
 export function resolveVideoModelCapabilities(modelId: unknown): VideoModelCapabilities {
   const id = normalizeVideoModelId(modelId);
+  const family = resolveVideoModelFamily(id);
 
-  if (!isSeedanceModel(id)) {
-    return { ...GENERIC_CAPABILITIES, ratios: [...GENERIC_CAPABILITIES.ratios] };
-  }
-
-  const version = resolveSeedanceVersion(id);
-
-  if (version === '2.5') {
-    if (id.includes('flash')) {
+  if (family === 'seedance') {
+    const version = resolveSeedanceVersion(id);
+    if (version === '2.5') {
+      if (id.includes('flash')) {
+        return seedanceCapabilities({
+          durationMax: 30,
+          resolutions: ['auto', '480p', '720p'],
+          maxReferenceImages: 10,
+          maxReferenceVideos: 5,
+          referenceAudio: SEEDANCE_25_FLASH_AUDIO_LIMITS,
+        });
+      }
       return seedanceCapabilities({
         durationMax: 30,
-        resolutions: ['auto', '480p', '720p'],
-        maxReferenceImages: 10,
-        maxReferenceVideos: 5,
-        referenceAudio: SEEDANCE_25_FLASH_AUDIO_LIMITS,
+        resolutions: ['auto', '480p', '720p', '1080p', '4k'],
+        maxReferenceImages: 30,
+        maxReferenceVideos: 10,
+        referenceAudio: SEEDANCE_25_AUDIO_LIMITS,
       });
     }
-    return seedanceCapabilities({
-      durationMax: 30,
-      resolutions: ['auto', '480p', '720p', '1080p', '4k'],
-      maxReferenceImages: 30,
-      maxReferenceVideos: 10,
-      referenceAudio: SEEDANCE_25_AUDIO_LIMITS,
-    });
-  }
 
-  if (version === '2.0') {
-    if (id.includes('fast') || id.includes('mini')) {
-      return seedanceCapabilities({
-        resolutions: ['auto', '480p', '720p'],
-      });
+    if (version === '2.0') {
+      if (id.includes('fast') || id.includes('mini')) {
+        return seedanceCapabilities({
+          resolutions: ['auto', '480p', '720p'],
+        });
+      }
+      return seedanceCapabilities();
     }
+
+    if (version === '1.0') {
+      const lite = id.includes('lite');
+      const proFast = id.includes('pro-fast') || id.includes('profast');
+      return {
+        durations: [5, 10],
+        durationMax: 10,
+        allowAutoDuration: false,
+        ratios: ['auto', ...ARK_RATIOS],
+        resolutions: lite ? ['auto', '480p', '720p'] : proFast ? ['auto', '720p'] : ['auto', '720p', '1080p'],
+        firstLastFrame: false,
+        maxReferenceImages: 1,
+        maxReferenceVideos: 0,
+        referenceAudio: null,
+        watermark: true,
+        generateAudio: false,
+      };
+    }
+
     return seedanceCapabilities();
   }
 
-  if (version === '1.0') {
-    const lite = id.includes('lite');
-    const proFast = id.includes('pro-fast') || id.includes('profast');
+  if (family === 'kling') {
+    const isNextGen = /kling[-._]?(?:v?2[-._]?6|v?3|o1|omni)/i.test(id);
+    return {
+      durations: isNextGen ? null : [5, 10],
+      durationMax: isNextGen ? 15 : 10,
+      allowAutoDuration: false,
+      ratios: ['auto', '16:9', '9:16', '1:1'],
+      resolutions: ['auto', '720p', '1080p'],
+      firstLastFrame: true,
+      maxReferenceImages: isNextGen ? 7 : 4,
+      maxReferenceVideos: isNextGen ? 1 : 0,
+      referenceAudio: null,
+      watermark: false,
+      generateAudio: isNextGen,
+    };
+  }
+
+  if (family === 'wan') {
+    const isNewWan = /happywan|wan(?:x)?[-._]?2[-._]?[56]/i.test(id);
+    return {
+      durations: isNewWan ? [5, 10, 15] : [5, 10],
+      durationMax: isNewWan ? 15 : 10,
+      allowAutoDuration: false,
+      ratios: ['auto', ...GENERIC_RATIOS],
+      resolutions: ['auto', '480p', '720p', '1080p'],
+      firstLastFrame: true,
+      maxReferenceImages: isNewWan ? 4 : 2,
+      maxReferenceVideos: isNewWan ? 2 : 0,
+      referenceAudio: isNewWan ? WAN_AUDIO_LIMITS : null,
+      watermark: true,
+      generateAudio: isNewWan,
+    };
+  }
+
+  if (family === 'sora') {
+    return {
+      durations: [4, 8, 12],
+      durationMax: 12,
+      allowAutoDuration: false,
+      ratios: ['auto', '16:9', '9:16', '1:1'],
+      resolutions: ['auto', '720p', '1080p'],
+      firstLastFrame: false,
+      maxReferenceImages: 1,
+      maxReferenceVideos: 0,
+      referenceAudio: null,
+      watermark: false,
+      generateAudio: false,
+    };
+  }
+
+  if (family === 'veo') {
+    const isVeo3 = /veo[-._]?3/i.test(id);
+    return {
+      durations: isVeo3 ? [4, 6, 8] : [5, 8],
+      durationMax: 8,
+      allowAutoDuration: false,
+      ratios: ['auto', '16:9', '9:16'],
+      resolutions: ['auto', '720p', '1080p'],
+      firstLastFrame: true,
+      maxReferenceImages: 3,
+      maxReferenceVideos: 0,
+      referenceAudio: null,
+      watermark: false,
+      generateAudio: isVeo3,
+    };
+  }
+
+  if (family === 'vidu') {
+    return {
+      durations: [4, 5, 8],
+      durationMax: 8,
+      allowAutoDuration: false,
+      ratios: ['auto', '16:9', '9:16', '1:1'],
+      resolutions: ['auto', '720p', '1080p'],
+      firstLastFrame: true,
+      maxReferenceImages: 7,
+      maxReferenceVideos: 0,
+      referenceAudio: null,
+      watermark: false,
+      generateAudio: true,
+    };
+  }
+
+  if (family === 'runway') {
     return {
       durations: [5, 10],
       durationMax: 10,
       allowAutoDuration: false,
       ratios: ['auto', ...ARK_RATIOS],
-      resolutions: lite ? ['auto', '480p', '720p'] : proFast ? ['auto', '720p'] : ['auto', '720p', '1080p'],
-      firstLastFrame: false,
-      maxReferenceImages: 1,
-      maxReferenceVideos: 0,
+      resolutions: ['auto', '720p', '1080p'],
+      firstLastFrame: true,
+      maxReferenceImages: 3,
+      maxReferenceVideos: 1,
       referenceAudio: null,
-      watermark: true,
+      watermark: false,
       generateAudio: false,
     };
   }
 
-  return seedanceCapabilities();
+  if (family === 'hailuo') {
+    return {
+      durations: [6, 10],
+      durationMax: 10,
+      allowAutoDuration: false,
+      ratios: ['auto', '16:9', '9:16', '1:1'],
+      resolutions: ['auto', '720p', '1080p'],
+      firstLastFrame: true,
+      maxReferenceImages: 2,
+      maxReferenceVideos: 0,
+      referenceAudio: null,
+      watermark: false,
+      generateAudio: false,
+    };
+  }
+
+  if (family === 'luma') {
+    return {
+      durations: [5, 9],
+      durationMax: 9,
+      allowAutoDuration: false,
+      ratios: ['auto', ...ARK_RATIOS],
+      resolutions: ['auto', '720p', '1080p'],
+      firstLastFrame: true,
+      maxReferenceImages: 2,
+      maxReferenceVideos: 0,
+      referenceAudio: null,
+      watermark: false,
+      generateAudio: false,
+    };
+  }
+
+  return {
+    ...GENERIC_CAPABILITIES,
+    ratios: [...GENERIC_CAPABILITIES.ratios],
+    resolutions: [...GENERIC_CAPABILITIES.resolutions],
+  };
 }
 
 /** 允许的视频时长列表（不含 -1 自动）。 */

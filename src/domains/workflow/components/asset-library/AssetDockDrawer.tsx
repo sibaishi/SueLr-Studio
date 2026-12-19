@@ -18,6 +18,7 @@ import { uploadFile } from '@/domains/workflow/lib/api/files';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import { IconButton } from '@/ui/CanvasPrimitives';
 import { PanelHeader, PanelSurface, PanelTabs } from '@/ui/PanelPrimitives';
+import { VideoThumbnail } from '@/ui/VideoThumbnail';
 import { ASSET_DRAG_MIME, type DraggedLibraryAsset } from './assetDrag';
 import './AssetDockDrawer.css';
 
@@ -354,10 +355,15 @@ export function AssetDockDrawer({
                         <p className="asset-dock-drawer__text-excerpt">{snippet || asset.name}</p>
                       </div>
                     ) : asset.type === 'video' ? (
-                      <div className="asset-dock-drawer__placeholder">
-                        <FilmSlate size={20} />
-                        <span>视频</span>
-                      </div>
+                      <VideoThumbnail
+                        src={asset.url}
+                        fallback={
+                          <div className="asset-dock-drawer__placeholder">
+                            <FilmSlate size={20} />
+                            <span>视频</span>
+                          </div>
+                        }
+                      />
                     ) : asset.type === 'audio' ? (
                       <div className="asset-dock-drawer__placeholder">
                         <SpeakerHigh size={20} />

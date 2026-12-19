@@ -110,7 +110,12 @@ export async function execute(
 
   const mode = String(nodeData.mode || 'chat');
 
-  const rendered = mode === 'image' || mode === 'video' ? renderImageReferences(nodeData, imageIds) : null;
+  const rendered =
+    mode === 'image' || mode === 'video'
+      ? renderImageReferences(nodeData, imageIds, {
+          hasReferenceVideoOrAudio: videos.length > 0 || audios.length > 0,
+        })
+      : null;
   if (nodeData.prompt && String(nodeData.prompt).trim() && ['image', 'video', 'audio'].includes(mode)) {
     const extra = (rendered?.prompt ?? String(nodeData.prompt)).trim();
     prompt = prompt ? `${prompt}\n${extra}` : extra;

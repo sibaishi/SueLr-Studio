@@ -1,13 +1,19 @@
 // @ts-nocheck
-import test from 'node:test';
+
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import test from 'node:test';
 
 import { collectInputs } from '../src/engine/executor-helpers.ts';
 import { execute as executeAi } from '../src/engine/nodes/ai/index.ts';
-import { executeVideoGeneration, pollVideoTask, submitVideoGeneration, waitForVideoTask } from '../src/platform/ai/video-service.ts';
+import {
+  executeVideoGeneration,
+  pollVideoTask,
+  submitVideoGeneration,
+  waitForVideoTask,
+} from '../src/platform/ai/video-service.ts';
 import { ensureStorageDirectories, STORAGE_PATHS } from '../src/platform/storage/index.ts';
 
 function withTempStorage() {
@@ -59,13 +65,16 @@ test('submitVideoGeneration uses Ark contents generation tasks endpoint and payl
     requestUrl = String(url);
     requestBody = JSON.parse(String(options.body));
 
-    return new Response(JSON.stringify({
-      id: 'cgt-test-123',
-      object: 'content_generation.task',
-    }), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    });
+    return new Response(
+      JSON.stringify({
+        id: 'cgt-test-123',
+        object: 'content_generation.task',
+      }),
+      {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      },
+    );
   };
 
   try {
@@ -108,32 +117,38 @@ test('video generation progress messages remain readable Chinese UTF-8', async (
 
   globalThis.fetch = async (url, options = {}) => {
     if ((options.method || 'GET') === 'POST') {
-      return new Response(JSON.stringify({
-        id: 'cgt-test-progress',
-        object: 'content_generation.task',
-      }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      });
+      return new Response(
+        JSON.stringify({
+          id: 'cgt-test-progress',
+          object: 'content_generation.task',
+        }),
+        {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        },
+      );
     }
 
     pollCount += 1;
-    return new Response(JSON.stringify(
-      pollCount === 1
-        ? {
-            status: 'processing',
-            progress: 0.25,
-          }
-        : {
-            status: 'succeeded',
-            content: {
-              video_url: 'https://example.com/result.mp4',
+    return new Response(
+      JSON.stringify(
+        pollCount === 1
+          ? {
+              status: 'processing',
+              progress: 0.25,
+            }
+          : {
+              status: 'succeeded',
+              content: {
+                video_url: 'https://example.com/result.mp4',
+              },
             },
-          },
-    ), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    });
+      ),
+      {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      },
+    );
   };
 
   try {
@@ -175,15 +190,18 @@ test('pollVideoTask uses Ark task status endpoint even when provider config has 
 
   globalThis.fetch = async (url) => {
     requestUrl = String(url);
-    return new Response(JSON.stringify({
-      status: 'succeeded',
-      content: {
-        video_url: 'https://example.com/result.mp4',
+    return new Response(
+      JSON.stringify({
+        status: 'succeeded',
+        content: {
+          video_url: 'https://example.com/result.mp4',
+        },
+      }),
+      {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
       },
-    }), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    });
+    );
   };
 
   try {
@@ -218,21 +236,24 @@ test('executeVideoGeneration prefers playable media url over provider result_url
         });
       }
 
-      return new Response(JSON.stringify({
-        data: {
-          status: 'SUCCESS',
-          result_url: 'https://example.com/task/result',
+      return new Response(
+        JSON.stringify({
           data: {
-            status: 'completed',
-            metadata: {
-              url: 'https://93.184.216.34/final.mp4',
+            status: 'SUCCESS',
+            result_url: 'https://example.com/task/result',
+            data: {
+              status: 'completed',
+              metadata: {
+                url: 'https://93.184.216.34/final.mp4',
+              },
             },
           },
+        }),
+        {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
         },
-      }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      });
+      );
     }
 
     if (String(url) === 'https://93.184.216.34/final.mp4') {
@@ -261,12 +282,15 @@ test('executeVideoGeneration prefers playable media url over provider result_url
       },
     });
 
-    const result = await executeVideoGeneration({
-      model: 'doubao-seedance-2-0-260128',
-      prompt: 'a cinematic sunrise',
-      duration: 5,
-      aspect_ratio: '16:9',
-    }, runtime);
+    const result = await executeVideoGeneration(
+      {
+        model: 'doubao-seedance-2-0-260128',
+        prompt: 'a cinematic sunrise',
+        duration: 5,
+        aspect_ratio: '16:9',
+      },
+      runtime,
+    );
 
     assert.match(result.video, /^\/api\/outputs\/videos\/.+\.mp4$/);
     assert.equal(requests.includes('https://93.184.216.34/final.mp4'), true);
@@ -354,13 +378,17 @@ test('executeVideoGeneration stores synchronous video results under generated vi
   const cleanupStorage = withTempStorage();
   const originalFetch = globalThis.fetch;
 
-  globalThis.fetch = async () => new Response(JSON.stringify({
-    id: 'synchronous-video-id',
-    video_url: 'data:video/mp4;base64,MDAwMGZ0eXBpc29t',
-  }), {
-    status: 200,
-    headers: { 'content-type': 'application/json' },
-  });
+  globalThis.fetch = async () =>
+    new Response(
+      JSON.stringify({
+        id: 'synchronous-video-id',
+        video_url: 'data:video/mp4;base64,MDAwMGZ0eXBpc29t',
+      }),
+      {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      },
+    );
 
   try {
     const runtime = createRuntime({
@@ -371,12 +399,15 @@ test('executeVideoGeneration stores synchronous video results under generated vi
       },
     });
 
-    const result = await executeVideoGeneration({
-      model: 'doubao-seedance-2-0-260128',
-      prompt: 'a cinematic sunrise',
-      duration: 5,
-      aspect_ratio: '16:9',
-    }, runtime);
+    const result = await executeVideoGeneration(
+      {
+        model: 'doubao-seedance-2-0-260128',
+        prompt: 'a cinematic sunrise',
+        duration: 5,
+        aspect_ratio: '16:9',
+      },
+      runtime,
+    );
 
     assert.match(result.video, /^\/api\/outputs\/videos\/.+\.mp4$/);
     const relativePath = result.video.replace('/api/outputs/', '');
@@ -410,12 +441,15 @@ test('executeVideoGeneration can leave generated video data unpersisted for work
       persistGeneratedOutputs: false,
     });
 
-    const result = await executeVideoGeneration({
-      model: 'doubao-seedance-2-0-260128',
-      prompt: 'a cinematic sunrise',
-      duration: 5,
-      aspect_ratio: '16:9',
-    }, runtime);
+    const result = await executeVideoGeneration(
+      {
+        model: 'doubao-seedance-2-0-260128',
+        prompt: 'a cinematic sunrise',
+        duration: 5,
+        aspect_ratio: '16:9',
+      },
+      runtime,
+    );
 
     assert.equal(requestBody.prompt, 'a cinematic sunrise');
     assert.equal(Object.hasOwn(requestBody, 'resolution'), false);
@@ -433,7 +467,10 @@ test('video submit and polling errors describe the failed phase without echoing 
   const runtime = createRuntime({ baseUrl: 'http://127.0.0.1:3000/v1' });
 
   for (const [call, phase] of [
-    [() => submitVideoGeneration({ ...runtime, model: 'doubao-seedance-2-0-260128', prompt: 'test' }), '提交视频生成任务'],
+    [
+      () => submitVideoGeneration({ ...runtime, model: 'doubao-seedance-2-0-260128', prompt: 'test' }),
+      '提交视频生成任务',
+    ],
     [() => pollVideoTask({ ...runtime, taskId: 'test-task' }), '查询视频生成状态'],
   ]) {
     await assert.rejects(call, (error) => {
@@ -480,7 +517,6 @@ test('video workflow downloads a signed relative provider file and rejects a non
   returnVideo = false;
   await assert.rejects(executeVideoGeneration(request, runtime), { code: 'VIDEO_RESULT_INVALID' });
 });
-
 
 test('video workflow refreshes an expired result link without submitting a second task', async (t) => {
   const baseUrl = 'https://93.184.216.34/v1';
@@ -555,7 +591,8 @@ test('workflow sends both local Seedance frames in order through the New API vid
     return `/api/files/${name}`;
   });
   const node = {
-    id: 'ai', type: 'ai',
+    id: 'ai',
+    type: 'ai',
     data: { mode: 'video', model, firstLastFrame: true, prompt: '镜头推进', duration: 8, videoResolution: '720p' },
   };
   const edge = { id: 'edge', source: 'io', sourceHandle: 'result', target: 'ai', targetHandle: 'input' };
@@ -570,7 +607,9 @@ test('workflow sends both local Seedance frames in order through the New API vid
   assert.equal(requests.length, 1);
   assert.equal(requests[0].url, 'https://example.com/v1/video/generations');
   const { body } = requests[0];
-  const images = ['last.jpg', 'first.jpg'].map((name) => `data:image/jpeg;base64,${Buffer.from(name).toString('base64')}`);
+  const images = ['last.jpg', 'first.jpg'].map(
+    (name) => `data:image/jpeg;base64,${Buffer.from(name).toString('base64')}`,
+  );
   assert.equal(body.prompt, node.data.prompt);
   assert.deepEqual(body.images, images);
   assert.deepEqual(body.metadata.content, [
@@ -582,7 +621,10 @@ test('workflow sends both local Seedance frames in order through the New API vid
   assert.equal(body.metadata.resolution, '720p');
   assert.equal(body.messages, undefined);
   assert.match(progress.join('\n'), /图片 2.*首帧.*尾帧/);
-  assert.deepEqual([...generationRecords.values()][0].references, urls.map((url) => ({ kind: 'image', url })));
+  assert.deepEqual(
+    [...generationRecords.values()][0].references,
+    urls.map((url) => ({ kind: 'image', url })),
+  );
 });
 
 test('Seedance relay distinguishes one image, multiple references and text-only requests', async (t) => {
@@ -598,16 +640,23 @@ test('Seedance relay distinguishes one image, multiple references and text-only 
   }
   assert.deepEqual(bodies[0].images, images.slice(0, 1));
   assert.deepEqual(bodies[1].images, images);
-  assert.deepEqual(bodies[1].metadata.content, images.map((url) => ({
-    type: 'image_url', image_url: { url }, role: 'reference_image',
-  })));
+  assert.deepEqual(
+    bodies[1].metadata.content,
+    images.map((url) => ({
+      type: 'image_url',
+      image_url: { url },
+      role: 'reference_image',
+    })),
+  );
   assert.equal(bodies[2].images, undefined);
   assert.equal(bodies[2].metadata, undefined);
 });
 
 test('a missing workflow image stops video submission even without an @image mention', async (t) => {
   t.after(withTempStorage());
-  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ video_url: 'data:video/mp4;base64,MDAwMGZ0eXBpc29t' }));
+  const fetch = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ video_url: 'data:video/mp4;base64,MDAwMGZ0eXBpc29t' }),
+  );
   const runtime = createRuntime({ persistGeneratedOutputs: false });
   const missing = '/api/files/missing.jpg';
   for (const media of [{ reference: [missing] }, { first_frame: 'data:image/png;base64,YWJj', last_frame: missing }]) {
@@ -616,9 +665,16 @@ test('a missing workflow image stops video submission even without an @image men
       /图片读取失败/,
     );
   }
-  const node = { id: 'video', type: 'ai', data: {
-    mode: 'video', model: runtime.projectModels[0].modelId, prompt: 'test', firstLastFrame: true,
-  } };
+  const node = {
+    id: 'video',
+    type: 'ai',
+    data: {
+      mode: 'video',
+      model: runtime.projectModels[0].modelId,
+      prompt: 'test',
+      firstLastFrame: true,
+    },
+  };
   await assert.rejects(executeAi(node, { input: 'data:image/png;base64,YWJj' }, runtime), /首尾帧模式需要两张图片/);
   assert.equal(fetch.mock.callCount(), 0);
 });
@@ -766,9 +822,12 @@ test('video parameter validation rejects values outside model capabilities', asy
   await assert.rejects(submitVideoGeneration({ ...runtime, model: lite, prompt: 'x', duration: 7 }), {
     code: 'VIDEO_PARAM_UNSUPPORTED',
   });
-  await assert.rejects(submitVideoGeneration({ ...runtime, model: lite, prompt: 'x', duration: 5, resolution: '1080p' }), {
-    code: 'VIDEO_PARAM_UNSUPPORTED',
-  });
+  await assert.rejects(
+    submitVideoGeneration({ ...runtime, model: lite, prompt: 'x', duration: 5, resolution: '1080p' }),
+    {
+      code: 'VIDEO_PARAM_UNSUPPORTED',
+    },
+  );
   await assert.rejects(
     submitVideoGeneration({
       ...runtime,
@@ -839,9 +898,7 @@ test('aborting a running Ark task asks the provider to cancel it', async (t) => 
 
   assert.ok(
     requests.some((request) =>
-      request.startsWith(
-        'DELETE https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks/task-abort',
-      ),
+      request.startsWith('DELETE https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks/task-abort'),
     ),
   );
 });
@@ -1057,4 +1114,275 @@ test('video download explains network causes and retries transient resets once',
     /UND_ERR_SOCKET/,
   );
   assert.equal(downloadAttempts, 2);
+});
+
+test('Kling direct protocol selects image2video, parses task_status=succeed and task_result.videos', async (t) => {
+  const requests: Array<{ url: string; method: string; body?: Record<string, unknown> }> = [];
+  const fakeMp4 = Buffer.concat([Buffer.from([0x00, 0x00, 0x00, 0x18]), Buffer.from('ftypmp42'), Buffer.alloc(16)]);
+  t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
+    const method = String(options.method || 'GET');
+    const urlText = String(url);
+    requests.push({
+      url: urlText,
+      method,
+      body: typeof options.body === 'string' ? JSON.parse(options.body) : undefined,
+    });
+    if (method === 'POST') {
+      return Response.json({ code: 0, data: { task_id: 'kling-task-1', task_status: 'submitted' } });
+    }
+    if (urlText.includes('/kling-task-1')) {
+      return Response.json({
+        code: 0,
+        data: {
+          task_id: 'kling-task-1',
+          task_status: 'succeed',
+          task_result: { videos: [{ url: 'https://93.184.216.34/kling-out.mp4' }] },
+        },
+      });
+    }
+    return new Response(fakeMp4, { status: 200, headers: { 'content-type': 'video/mp4' } });
+  });
+
+  const runtime = createRuntime({
+    baseUrl: 'https://93.184.216.34',
+    providerConfig: { videoEndpoint: '/v1/videos/image2video' },
+    projectModels: [
+      {
+        id: 'kling-v2-1-master',
+        modelId: 'kling-v2-1-master',
+        type: 'video',
+        endpointMode: 'category',
+        endpointCategory: 'video',
+        enabled: true,
+        configured: true,
+      },
+    ],
+    persistGeneratedOutputs: false,
+  });
+  const result = await executeVideoGeneration(
+    {
+      model: 'kling-v2-1-master',
+      prompt: 'kling sunset dolly',
+      duration: 5,
+      aspect_ratio: '16:9',
+      resolution: '1080p',
+      reference: ['data:image/png;base64,aGVsbG8='],
+    },
+    runtime,
+  );
+
+  assert.match(result.video, /^data:video\/mp4;base64,/);
+  assert.equal(requests[0].url, 'https://93.184.216.34/v1/videos/image2video');
+  assert.equal(requests[0].body?.model_name, 'kling-v2-1-master');
+  assert.equal(requests[0].body?.mode, 'pro');
+  assert.equal(requests[0].body?.image, 'aGVsbG8=');
+  assert.equal(requests[1].url, 'https://93.184.216.34/v1/videos/image2video/kling-task-1');
+});
+
+test('DashScope Wan / HappyWan protocol sends X-DashScope-Async and polls /api/v1/tasks/{id}', async (t) => {
+  const requests: Array<{
+    url: string;
+    method: string;
+    headers?: Record<string, string>;
+    body?: Record<string, unknown>;
+  }> = [];
+  const fakeMp4 = Buffer.concat([Buffer.from([0x00, 0x00, 0x00, 0x18]), Buffer.from('ftypmp42'), Buffer.alloc(16)]);
+  t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
+    const method = String(options.method || 'GET');
+    const urlText = String(url);
+    requests.push({
+      url: urlText,
+      method,
+      headers: options.headers as Record<string, string> | undefined,
+      body: typeof options.body === 'string' ? JSON.parse(options.body) : undefined,
+    });
+    if (method === 'POST') {
+      return Response.json({ output: { task_id: 'wan-task-9', task_status: 'PENDING' } });
+    }
+    if (urlText.includes('/api/v1/tasks/wan-task-9')) {
+      return Response.json({
+        output: { task_id: 'wan-task-9', task_status: 'SUCCEEDED', video_url: 'https://93.184.216.34/wan-out.mp4' },
+      });
+    }
+    return new Response(fakeMp4, { status: 200, headers: { 'content-type': 'video/mp4' } });
+  });
+
+  const runtime = createRuntime({
+    baseUrl: 'https://93.184.216.34',
+    providerConfig: { videoEndpoint: '/api/v1/services/aigc/video-generation/video-synthesis' },
+    projectModels: [
+      {
+        id: 'wan2.6-i2v-plus',
+        modelId: 'wan2.6-i2v-plus',
+        type: 'video',
+        endpointMode: 'category',
+        endpointCategory: 'video',
+        enabled: true,
+        configured: true,
+      },
+    ],
+    persistGeneratedOutputs: false,
+  });
+  const result = await executeVideoGeneration(
+    {
+      model: 'wan2.6-i2v-plus',
+      prompt: 'happywan ocean waves',
+      duration: 10,
+      aspect_ratio: '16:9',
+      resolution: '1080p',
+      generate_audio: true,
+    },
+    runtime,
+  );
+
+  assert.match(result.video, /^data:video\/mp4;base64,/);
+  assert.equal(requests[0].headers?.['X-DashScope-Async'], 'enable');
+  assert.equal(requests[0].url, 'https://93.184.216.34/api/v1/services/aigc/video-generation/video-synthesis');
+  assert.equal(requests[1].url, 'https://93.184.216.34/api/v1/tasks/wan-task-9');
+});
+
+test('OpenAI Sora protocol submits multipart input_reference and downloads /content with Bearer auth', async (t) => {
+  const requests: Array<{ url: string; method: string; isFormData: boolean; auth?: string }> = [];
+  const fakeMp4 = Buffer.concat([Buffer.from([0x00, 0x00, 0x00, 0x18]), Buffer.from('ftypmp42'), Buffer.alloc(16)]);
+  t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
+    const method = String(options.method || 'GET');
+    const urlText = String(url);
+    const headers = (options.headers || {}) as Record<string, string>;
+    requests.push({
+      url: urlText,
+      method,
+      isFormData: options.body instanceof FormData,
+      auth: headers.Authorization || headers.authorization,
+    });
+    if (method === 'POST') {
+      return Response.json({ id: 'video_sora_1', status: 'queued' });
+    }
+    if (urlText.endsWith('/v1/videos/video_sora_1')) {
+      return Response.json({ id: 'video_sora_1', status: 'completed', progress: 100 });
+    }
+    return new Response(fakeMp4, { status: 200, headers: { 'content-type': 'video/mp4' } });
+  });
+
+  const runtime = createRuntime({
+    baseUrl: 'https://93.184.216.34/v1',
+    providerConfig: { videoEndpoint: '/v1/videos' },
+    projectModels: [
+      {
+        id: 'sora-2',
+        modelId: 'sora-2',
+        type: 'video',
+        endpointMode: 'category',
+        endpointCategory: 'video',
+        enabled: true,
+        configured: true,
+      },
+    ],
+    persistGeneratedOutputs: false,
+  });
+  const result = await executeVideoGeneration(
+    {
+      model: 'sora-2',
+      prompt: 'cinematic rain street',
+      duration: 8,
+      aspect_ratio: '16:9',
+      resolution: '720p',
+      reference: ['data:image/png;base64,aGVsbG8='],
+    },
+    runtime,
+  );
+
+  assert.match(result.video, /^data:video\/mp4;base64,/);
+  assert.equal(requests[0].url, 'https://93.184.216.34/v1/videos');
+  assert.equal(requests[0].isFormData, true);
+  assert.equal(requests[2].url, 'https://93.184.216.34/v1/videos/video_sora_1/content');
+  assert.equal(requests[2].auth, 'Bearer demo-key');
+});
+
+test('external audio URL is preserved cleanly and missing local reference video is rejected before submit', async (t) => {
+  let submittedBody: Record<string, unknown> | undefined;
+  t.mock.method(globalThis, 'fetch', async (_url, options = {}) => {
+    submittedBody = typeof options.body === 'string' ? JSON.parse(options.body) : undefined;
+    return Response.json({ id: 'ark-audio-ok', status: 'queued' });
+  });
+
+  const runtime = createRuntime({ baseUrl: 'https://ark.cn-beijing.volces.com/api/v3' });
+  await assert.rejects(
+    executeVideoGeneration(
+      {
+        model: 'doubao-seedance-2-0-260128',
+        prompt: 'missing video check',
+        video: ['/api/files/does-not-exist.mp4'],
+      },
+      runtime,
+    ),
+    { code: 'VIDEO_INPUT_INVALID' },
+  );
+
+  // Verify external HTTPS audio URL does NOT get mangled into { data: undefined }
+  const submitted = await submitVideoGeneration({
+    ...runtime,
+    model: 'doubao-seedance-2-0-260128',
+    prompt: 'with external audio',
+    duration: 5,
+    image_urls: ['https://93.184.216.34/ref.png'],
+    input_audios: ['https://93.184.216.34/bgm.mp3'],
+  });
+  assert.equal(submitted.mode, 'poll');
+  const content = (submittedBody?.content || []) as Array<Record<string, unknown>>;
+  const imageItem = content.find((item) => item.type === 'image_url');
+  const audioItem = content.find((item) => item.type === 'audio_url');
+  // 1 image + audio must use role='reference_image' (not first_frame)
+  assert.equal(imageItem?.role, 'reference_image');
+  assert.deepEqual(audioItem, {
+    type: 'audio_url',
+    audio_url: { url: 'https://93.184.216.34/bgm.mp3' },
+    role: 'reference_audio',
+  });
+});
+
+test('waitForVideoTask fails fast on HTTP 404 and network download error still invokes onDownloadFailed + onTaskSubmitted', async (t) => {
+  let pollCalls = 0;
+  t.mock.method(globalThis, 'fetch', async (_url, options = {}) => {
+    if ((options.method || 'GET') === 'POST') {
+      return Response.json({ id: 'task-404', status: 'queued' });
+    }
+    pollCalls += 1;
+    return new Response('not found', { status: 404 });
+  });
+
+  const runtime = createRuntime({ baseUrl: 'https://93.184.216.34/v1', persistGeneratedOutputs: false });
+  await assert.rejects(
+    executeVideoGeneration({ model: 'doubao-seedance-2-0-260128', prompt: 'fail fast 404' }, runtime),
+    { code: 'VIDEO_STATUS_FAILED' },
+  );
+  assert.equal(pollCalls, 1);
+
+  const submittedTasks: unknown[] = [];
+  const failedTasks: unknown[] = [];
+  t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
+    const method = String(options.method || 'GET');
+    if (method === 'POST') {
+      return Response.json({ id: 'task-net-fail', status: 'queued' });
+    }
+    if (String(url).includes('/task-net-fail')) {
+      return Response.json({ id: 'task-net-fail', status: 'succeeded', video_url: 'https://93.184.216.34/fail.mp4' });
+    }
+    const err = new TypeError('fetch failed');
+    (err as { cause?: unknown }).cause = { code: 'ECONNRESET' };
+    throw err;
+  });
+
+  await assert.rejects(
+    executeVideoGeneration(
+      { model: 'doubao-seedance-2-0-260128', prompt: 'network recovery' },
+      {
+        ...runtime,
+        onTaskSubmitted: (task) => submittedTasks.push(task),
+        onDownloadFailed: (task) => failedTasks.push(task),
+      },
+    ),
+    { code: 'VIDEO_DOWNLOAD_FAILED' },
+  );
+  assert.equal(submittedTasks.length, 1);
+  assert.equal(failedTasks.length, 1);
 });

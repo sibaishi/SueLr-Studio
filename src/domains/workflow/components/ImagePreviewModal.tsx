@@ -17,6 +17,7 @@ import { loadWorkflowImage } from '@/domains/workflow/lib/browserImage';
 import { IconButton } from '@/ui/CanvasPrimitives';
 import { Button } from '@/ui/FormPrimitives';
 import { GlassHost } from '@/ui/GlassSurface';
+import { MediaPlayer } from '@/ui/MediaPlayer';
 import { ModalSurface } from '@/ui/ModalSurface';
 import { TextComposer } from '@/ui/TextComposer';
 import {
@@ -43,10 +44,12 @@ export interface PreviewImageItem {
 export function ImagePreviewModal({
   theme,
   src,
+  videoSrc,
   textContent,
   onTextChange,
   title,
   renderTextActions,
+  renderVideoActions,
   alt = '查看大图',
   closeLabel = '关闭',
   overlayClassName,
@@ -61,10 +64,12 @@ export function ImagePreviewModal({
 }: {
   theme?: 'dark' | 'light';
   src: string;
+  videoSrc?: string;
   textContent?: string;
   onTextChange?: (text: string) => void;
   title?: string;
   renderTextActions?: () => ReactNode;
+  renderVideoActions?: () => ReactNode;
   alt?: string;
   closeLabel?: string;
   overlayClassName?: string;
@@ -389,7 +394,33 @@ export function ImagePreviewModal({
         },
       }}
     >
-      {textContent != null ? (
+      {videoSrc ? (
+        <>
+          <div className="workflow-image-preview-modal__topbar">
+            <span className="workflow-image-preview-modal__size-badge">{title || '视频预览'}</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              {renderVideoActions?.()}
+              <IconButton
+                compact
+                icon={<X size={16} />}
+                label={closeLabel}
+                className="ui-foreground-surface workflow-image-preview-modal__icon-button"
+                onClick={onClose}
+              />
+            </div>
+          </div>
+          <div
+            className="workflow-image-preview-modal__stage"
+            style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}
+          >
+            <MediaPlayer
+              kind="video"
+              src={videoSrc}
+              style={{ maxWidth: '100%', maxHeight: '82vh', borderRadius: 12 }}
+            />
+          </div>
+        </>
+      ) : textContent != null ? (
         <div className="workflow-image-preview-modal__text-viewer">
           <GlassHost as="div" className="workflow-image-preview-modal__text-card">
             <div className="workflow-image-preview-modal__text-toolbar">

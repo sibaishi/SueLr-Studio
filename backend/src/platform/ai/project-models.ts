@@ -74,8 +74,17 @@ function cleanTimestamp(value: unknown): number {
 export function categorizeLegacyModel(modelId: unknown): ProjectModelType {
   const lower = cleanText(modelId).toLowerCase();
   if (/(?:^|[-_/])tts(?:$|[-_/])/.test(lower)) return 'audio';
-  if (/seedance|cogvideo|runway|sora|video|animate|kling/i.test(lower)) return 'video';
-  if (/seedream|dall|stable.?diffusion|midjourney|sdxl|flux|cogview|image|banana|wanx/i.test(lower)) return 'image';
+  if (
+    /seedance|doubao-video|cogvideo|runway|gen[-_]?[34](?:[-_]|$)|sora|video|animate|kling|happywan|(?:^|[-_/])wan(?:x)?[-._]?2(?:\.[0-9]+)?|wanx.*(?:t2v|i2v|kf2v|r2v)|(?:^|[-_/])veo(?:[-._]?\d)?|vidu|hailuo|(?:^|[-_/])[tis]2v[-_]|luma|dream[-_]?machine|pika|pixverse|jimeng.*video/i.test(
+      lower,
+    ) &&
+    !/(?:^|[-_/])t2i(?:$|[-_/])|text2img|image/i.test(lower)
+  ) {
+    return 'video';
+  }
+  if (/seedream|dall|stable.?diffusion|midjourney|sdxl|flux|cogview|image|banana|wanx|imagen|ideogram/i.test(lower)) {
+    return 'image';
+  }
   return 'chat';
 }
 

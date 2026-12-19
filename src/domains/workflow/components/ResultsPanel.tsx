@@ -41,6 +41,8 @@ export default function ResultsPanel({ motionState = 'entering', onOpenSettings 
   const confirm = useWorkflowConfirm();
   const [tab, setTab] = useState<PanelTab>('results');
   const [previewImage, setPreviewImage] = useState<string | null>(null);
+  const [previewVideo, setPreviewVideo] = useState<string | null>(null);
+  const [recoverySuccessNotice, setRecoverySuccessNotice] = useState<string | null>(null);
   const [generatedOutputs, setGeneratedOutputs] = useState<GeneratedOutputFile[]>([]);
   const [isLoadingOutputs, setIsLoadingOutputs] = useState(false);
   const [isClearingOutputs, setIsClearingOutputs] = useState(false);
@@ -132,6 +134,58 @@ export default function ResultsPanel({ motionState = 'entering', onOpenSettings 
       }));
   }, [generatedOutputs]);
   const previewImageIndex = previewImage ? imageGallery.findIndex((item) => item.src === previewImage) : -1;
+
+  const handleBackfillVideoToCanvas = useCallback((videoUrl: string, fileName?: string) => {
+    const state = useWorkflowStore.getState();
+    const nodeCount = state.nodes.length;
+    const position = {
+      x: 80 + (nodeCount % 6) * 34,
+      y: 80 + Math.floor(nodeCount / 6) * 34,
+    };
+    const fileId = fileRawStore.reserveId();
+    const resolvedName = fileName || imageFileNameFromUrl(videoUrl, 'video/mp4');
+    const nodeId = state.addNode('io', position, {
+      text: '',
+      content: [videoUrl],
+      _fileIds: [fileId],
+      _fileKinds: ['video'],
+      _fileNames: [resolvedName],
+      _fileOrder: [fileId],
+      _thumbnails: {},
+    });
+    state.onNodesChange([
+      ...state.nodes
+        .filter((node) => node.selected && node.id !== nodeId)
+        .map(({ id }) => ({ type: 'select' as const, id, selected: false })),
+      { type: 'select', id: nodeId, selected: true },
+    ]);
+    state.selectNode(nodeId);
+    setPreviewVideo(null);
+  }, []);
+
+  const handleVideoRecovered = useCallback(
+    (outputUrl: string, nodeId?: string) => {
+      void refreshGeneratedOutputs();
+      window.dispatchEvent(new Event('workflow:assets-updated'));
+      if (nodeId) {
+        const state = useWorkflowStore.getState();
+        if (state.nodes.some((node) => node.id === nodeId)) {
+          useWorkflowStore.setState({
+            nodeOutputs: {
+              ...state.nodeOutputs,
+              [nodeId]: { result: outputUrl },
+            },
+            nodeExecStatus: {
+              ...state.nodeExecStatus,
+              [nodeId]: 'success',
+            },
+          });
+        }
+      }
+      setRecoverySuccessNotice('视频已成功取回并保存到输出目录，可切换到「结果」标签查看或回填画布。');
+    },
+    [refreshGeneratedOutputs],
+  );
 
   const handleBackfillImageToCanvas = useCallback(
     async (image: PreviewImageItem) => {
@@ -266,12 +320,28 @@ export default function ResultsPanel({ motionState = 'entering', onOpenSettings 
           </div>
         )}
 
+        {recoverySuccessNotice && (
+          <StatusNotice tone="success" className="workflow-results__banner">
+            <span className="flex-1">{recoverySuccessNotice}</span>
+            <button
+              type="button"
+              className="underline"
+              onClick={() => {
+                setTab('results');
+                setRecoverySuccessNotice(null);
+              }}
+            >
+              查看结果
+            </button>
+          </StatusNotice>
+        )}
+
         {tab === 'history' ? (
           <RunHistory
             key={workflowId}
             workflowId={workflowId}
             isExecuting={isExecuting}
-            onRecovered={() => void refreshGeneratedOutputs()}
+            onRecovered={handleVideoRecovered}
           />
         ) : tab === 'results' ? (
           <ResultsList
@@ -279,6 +349,8 @@ export default function ResultsPanel({ motionState = 'entering', onOpenSettings 
             isLoading={isLoadingOutputs}
             error={outputsError}
             onPreviewImage={setPreviewImage}
+            onPreviewVideo={setPreviewVideo}
+            onBackfillVideo={handleBackfillVideoToCanvas}
             onReuseParameters={reuseGenerationParameters}
             onBackfillReferences={backfillGenerationReferences}
           />
@@ -286,6 +358,25 @@ export default function ResultsPanel({ motionState = 'entering', onOpenSettings 
           <LogsList logs={executionLogs} onClear={clearExecutionLogs} />
         )}
       </div>
+
+      {previewVideo && (
+        <ImagePreviewModal
+          src=""
+          videoSrc={previewVideo}
+          title="视频预览"
+          onClose={() => setPreviewVideo(null)}
+          renderVideoActions={() => (
+            <Button
+              small
+              variant="secondary"
+              className="ui-foreground-surface"
+              onClick={() => handleBackfillVideoToCanvas(previewVideo)}
+            >
+              回填到画布
+            </Button>
+          )}
+        />
+      )}
 
       {previewImage && (
         <ImagePreviewModal
@@ -330,7 +421,7 @@ function RunHistory({
 }: {
   workflowId: string;
   isExecuting: boolean;
-  onRecovered: () => void;
+  onRecovered: (outputUrl: string, nodeId?: string) => void;
 }) {
   const [entries, setEntries] = useState<ExecutionHistoryEntry[] | null>(null);
   const [error, setError] = useState('');
@@ -342,10 +433,12 @@ function RunHistory({
     setRecovering(recoveryId);
     setRecoveryError('');
     try {
+      const matchedEntry = entries?.find((item) => item.runId === runId);
+      const matchedTask = matchedEntry?.recoverableVideos?.find((item) => item.id === recoveryId);
       const result = await recoverExecutionVideo(runId, recoveryId);
       if (result.success) {
         setRefresh((value) => value + 1);
-        onRecovered();
+        if (result.data?.output) onRecovered(result.data.output, matchedTask?.nodeId);
       } else {
         setRecoveryError(result.error || '视频取回失败。');
       }

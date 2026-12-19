@@ -1,6 +1,8 @@
 import type { RequestScope } from '../../runtime/request-scope.ts';
 
 export const REMOTE_VIDEO_DOWNLOAD_TIMEOUT_MS = 60_000;
+export const REMOTE_VIDEO_SUBMIT_TIMEOUT_MS = 60_000;
+export const REMOTE_VIDEO_POLL_TIMEOUT_MS = 30_000;
 export const REMOTE_VIDEO_MAX_BYTES = 150 * 1024 * 1024;
 export const ARK_VIDEO_TASKS_ENDPOINT = '/contents/generations/tasks';
 
@@ -26,6 +28,7 @@ export interface VideoRuntimeConfig {
   projectModels?: unknown[];
   abortSignal?: AbortSignal;
   persistGeneratedOutputs?: boolean;
+  onTaskSubmitted?: (task: VideoResultTask) => void;
   onDownloadFailed?: (task: VideoResultTask) => void;
   scope?: RequestScope;
 }
@@ -34,6 +37,8 @@ export interface VideoMessage {
   content?: unknown;
   [key: string]: unknown;
 }
+
+export type VideoAudioInput = string | { data: string; format: string };
 
 export interface VideoGenerationRequest extends JsonRecord {
   model?: string;
@@ -62,6 +67,7 @@ export interface SubmitVideoGenerationRequest extends VideoRuntimeConfig, VideoG
 export interface PollVideoTaskRequest extends VideoRuntimeConfig {
   taskId: string;
   endpoint?: string;
+  model?: string;
   signal?: AbortSignal;
 }
 
@@ -75,13 +81,14 @@ export interface VideoGenerationPayload {
   parts: Array<Record<string, unknown>>;
   images: string[];
   videos: string[];
-  audios: Array<{ data: string; format: string }>;
+  audios: VideoAudioInput[];
   firstFrame?: string;
   lastFrame?: string;
 }
 
 export type VideoTask =
-  { mode: 'poll'; taskId: string; endpoint: string; raw: unknown } | { mode: 'sync'; videoUrl: string; raw: unknown };
+  | { mode: 'poll'; taskId: string; endpoint: string; protocol?: string; raw: unknown }
+  | { mode: 'sync'; videoUrl: string; protocol?: string; raw: unknown };
 
 export interface VideoFilePayload {
   buffer: Buffer;

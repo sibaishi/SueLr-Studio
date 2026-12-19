@@ -185,8 +185,8 @@ export default function IoStylePanel() {
       // we still produce the entry — rendering falls back to objectUrl for thumbnails.
       let kind: FileKind = (fileKinds[idx] as FileKind) || 'other';
       if (kind === 'other') {
-        if (entry.startsWith('data:video/') || /\.(mp4|webm|mov)(\?|$)/i.test(entry)) kind = 'video';
-        else if (entry.startsWith('data:audio/') || /\.(mp3|wav|ogg)(\?|$)/i.test(entry)) kind = 'audio';
+        if (entry.startsWith('data:video/') || /\.(mp4|webm|mov|mkv|m4v)(\?|$)/i.test(entry)) kind = 'video';
+        else if (entry.startsWith('data:audio/') || /\.(mp3|wav|ogg|aac|flac|m4a)(\?|$)/i.test(entry)) kind = 'audio';
         else kind = 'image';
       }
       return {
@@ -279,11 +279,15 @@ export default function IoStylePanel() {
       }
       const kind = classifyFile(file);
       const thumbnail = kind === 'image' ? await createThumbnailFromBlob(file).catch(() => '') : '';
-      const base64 = await new Promise<string>((r) => {
-        const reader = new FileReader();
-        reader.onload = () => r(String(reader.result));
-        reader.readAsDataURL(file);
-      });
+      // Avoid reading large video/audio files into renderer heap as base64; uploadFile persists them to disk.
+      const base64 =
+        kind === 'image'
+          ? await new Promise<string>((r) => {
+              const reader = new FileReader();
+              reader.onload = () => r(String(reader.result));
+              reader.readAsDataURL(file);
+            })
+          : '';
       const id = fileRawStore.add(file, file.name, base64);
       const entry: FileThumb = {
         _id: id,

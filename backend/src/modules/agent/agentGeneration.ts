@@ -15,7 +15,14 @@ const planSchema = z
       .regex(/^(auto|[1-9][0-9]?:[1-9][0-9]?)$/)
       .optional(),
     count: z.number().int().min(1).max(4).optional(),
-    duration: z.number().int().min(1).max(60).optional(),
+    duration: z
+      .number()
+      .int()
+      .refine((value) => value === -1 || (value >= 1 && value <= 60))
+      .optional(),
+    videoResolution: z.enum(['auto', '480p', '720p', '1080p', '4k']).optional(),
+    generateAudio: z.boolean().optional(),
+    watermark: z.boolean().optional(),
   })
   .strict();
 
@@ -65,7 +72,7 @@ export async function generateAgentMedia(
   ) {
     throw new ValidationError('AGENT_GENERATION_MODEL_UNAVAILABLE', '请选择已启用连接中对应类型的生成模型。');
   }
-  const { kind, prompt, ratio, count, duration } = input.plan;
+  const { kind, prompt, ratio, count, duration, videoResolution, generateAudio, watermark } = input.plan;
   const config = { ...runtime, scope, abortSignal: signal };
   if (kind === 'image') {
     const result = (await runImageGeneration({ model: model.modelId, prompt, ratio, n: count ?? 1 }, config)) as {
@@ -73,6 +80,17 @@ export async function generateAgentMedia(
     };
     return { kind, urls: result.images };
   }
-  const result = await executeVideoGeneration({ model: model.modelId, prompt, aspect_ratio: ratio, duration }, config);
+  const result = await executeVideoGeneration(
+    {
+      model: model.modelId,
+      prompt,
+      aspect_ratio: ratio,
+      duration,
+      resolution: videoResolution,
+      generate_audio: generateAudio,
+      watermark,
+    },
+    config,
+  );
   return { kind, urls: [result.video] };
 }
