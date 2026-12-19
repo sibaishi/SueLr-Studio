@@ -1,6 +1,6 @@
 import { type Request, type Response, Router } from 'express';
 import { z } from 'zod';
-import { ProviderError, ValidationError } from '../../app/errors/index.ts';
+import { AppError, ProviderError, ValidationError } from '../../app/errors/index.ts';
 import { successEnvelope } from '../../app/http/envelope.ts';
 import { createRequestAbortSignal } from '../../app/http/request-abort.ts';
 import { zodValidator } from '../../app/middleware/zod-validator.ts';
@@ -88,6 +88,15 @@ const validateGeneration = zodValidator(generationRequest);
 
 type ScopedRequest = Request & { scope?: RequestScope };
 
+function splitTextChunks(text: string, chunkSize = 32): string[] {
+  const chars = Array.from(text);
+  const chunks: string[] = [];
+  for (let index = 0; index < chars.length; index += chunkSize) {
+    chunks.push(chars.slice(index, index + chunkSize).join(''));
+  }
+  return chunks.length ? chunks : [text];
+}
+
 router.post('/generate', async (req: ScopedRequest, res: Response) => {
   const input = validateGeneration(req.body);
   const signal = createRequestAbortSignal(req, res);
@@ -114,6 +123,17 @@ router.post('/chat', async (req: ScopedRequest, res: Response) => {
   }
 
   const signal = createRequestAbortSignal(req, res);
+  const wantsSse = typeof req.headers.accept === 'string' && req.headers.accept.includes('text/event-stream');
+  const sendEvent = (event: string, data: Record<string, unknown>) => {
+    if (!wantsSse || signal.aborted || res.writableEnded) return;
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+  if (wantsSse) {
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+  }
   try {
     const skillRuntime = buildSkillTools(input.skillCatalog);
     const request: Parameters<typeof runChatCompletion>[0] = {
@@ -166,6 +186,9 @@ router.post('/chat', async (req: ScopedRequest, res: Response) => {
         ...input.messages,
       ],
     };
+    sendEvent('step', {
+      label: input.canvasEnabled ? '正在读取画布上下文并思考…' : '正在理解你的问题…',
+    });
     const response = await runChatCompletion(request);
     let message = (await response.json())?.choices?.[0]?.message;
     const skillMessages = [...(request.messages as unknown[])];
@@ -188,6 +211,16 @@ router.post('/chat', async (req: ScopedRequest, res: Response) => {
         } catch {
           args = null;
         }
+        const argRecord =
+          args && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : null;
+        const catalogSkill =
+          typeof argRecord?.id === 'string' ? input.skillCatalog.find((skill) => skill.id === argRecord.id) : undefined;
+        const skillName =
+          (typeof argRecord?.name === 'string' && argRecord.name.trim()) ||
+          catalogSkill?.name ||
+          (typeof call.function?.name === 'string' && call.function.name.trim()) ||
+          '技能';
+        sendEvent('step', { label: `正在加载技能「${skillName}」…` });
         skillMessages.push({
           role: 'tool',
           tool_call_id: call.id,
@@ -211,6 +244,7 @@ router.post('/chat', async (req: ScopedRequest, res: Response) => {
       !/直接生成|在对话.*生成|文生图|文生视频/.test(instruction) &&
       !message?.tool_calls?.length
     ) {
+      sendEvent('step', { label: '正在生成可应用的画布修改方案…' });
       const retry = await runChatCompletion({
         ...request,
         messages: skillMessages,
@@ -241,17 +275,33 @@ router.post('/chat', async (req: ScopedRequest, res: Response) => {
     if (typeof content !== 'string' || !content.trim()) {
       throw new ProviderError('AGENT_EMPTY_REPLY', '模型没有返回可用的回复。');
     }
-    if (!signal.aborted)
-      res.json(
-        successEnvelope({
-          answer: content,
-          ...(plan && { plan }),
-          ...(generation && { generation }),
-          ...(input.skillCatalog.length && { usedSkills: [...skillRuntime.loaded] }),
-        }),
-      );
+    if (!signal.aborted) {
+      const payload = {
+        answer: content,
+        ...(plan && { plan }),
+        ...(generation && { generation }),
+        ...(input.skillCatalog.length && { usedSkills: [...skillRuntime.loaded] }),
+      };
+      if (wantsSse) {
+        for (const chunk of splitTextChunks(content)) {
+          sendEvent('delta', { text: chunk });
+        }
+        sendEvent('done', payload);
+        if (!res.writableEnded) res.end();
+      } else {
+        res.json(successEnvelope(payload));
+      }
+    }
   } catch (error) {
-    if (!signal.aborted) throw error;
+    if (signal.aborted) return;
+    if (wantsSse && res.headersSent) {
+      const code = error instanceof AppError ? error.code : 'AGENT_CHAT_ERROR';
+      const message = error instanceof Error ? error.message : '无法获取弧光的回复。';
+      sendEvent('error', { message, code });
+      if (!res.writableEnded) res.end();
+      return;
+    }
+    throw error;
   }
 });
 

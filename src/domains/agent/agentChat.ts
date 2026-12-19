@@ -1,5 +1,5 @@
 import type { CanvasPlan } from '@/domains/workflow/lib/agentCanvasPlan';
-import { apiRequestOrThrow } from '@/shared/api';
+import { ApiError, apiRequestOrThrow, normalizeEnvelope, parseEnvelopeResponse } from '@/shared/api';
 import { getAttachmentKind } from './AgentAttachment';
 import type { buildSkillCatalog } from './skillPreview';
 
@@ -153,7 +153,40 @@ export function requestAgentGeneration(modelValue: string, plan: GenerationPlan,
   });
 }
 
-export function requestAgentChat(
+type AgentChatResult = {
+  answer: string;
+  plan?: CanvasPlan;
+  generation?: GenerationPlan;
+  usedSkills?: string[];
+};
+
+type AgentChatStreamCallbacks = {
+  onStep?: (label: string) => void;
+  onDelta?: (chunk: string) => void;
+};
+
+function parseSseFrame(rawFrame: string): { event: string; data: Record<string, unknown> } | null {
+  const trimmed = rawFrame.trim();
+  if (!trimmed) return null;
+  let event = 'message';
+  const dataLines: string[] = [];
+  for (const line of trimmed.split(/\r?\n/)) {
+    if (line.startsWith('event:')) event = line.slice(6).trim();
+    else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+  }
+  if (!dataLines.length) return null;
+  try {
+    const parsed = JSON.parse(dataLines.join('\n')) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return { event, data: parsed as Record<string, unknown> };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export async function requestAgentChat(
   modelValue: string,
   messages: ChatMessage[],
   skills: string[],
@@ -161,25 +194,114 @@ export function requestAgentChat(
   canvasEnabled = false,
   generationKinds: GenerationPlan['kind'][] = [],
   skillCatalog: ReturnType<typeof buildSkillCatalog> = [],
-) {
+  callbacks?: AgentChatStreamCallbacks,
+): Promise<AgentChatResult> {
   const split = modelValue.indexOf('::');
   if (split <= 0) throw new Error('请选择已配置连接中的对话模型。');
-  return apiRequestOrThrow<{ answer: string; plan?: CanvasPlan; generation?: GenerationPlan; usedSkills?: string[] }>(
-    '/api/agent/chat',
-    {
-      method: 'POST',
-      body: JSON.stringify({
-        configId: modelValue.slice(0, split),
-        model: modelValue.slice(split + 2),
-        messages,
-        skills,
-        canvasEnabled,
-        generationKinds,
-        skillCatalog,
-      }),
-      signal,
+
+  const response = await fetch('/api/agent/chat', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream, application/json',
     },
-  );
+    body: JSON.stringify({
+      configId: modelValue.slice(0, split),
+      model: modelValue.slice(split + 2),
+      messages,
+      skills,
+      canvasEnabled,
+      generationKinds,
+      skillCatalog,
+    }),
+    signal,
+  });
+
+  const contentType = response.headers.get('content-type') || '';
+  if (response.ok && contentType.includes('text/event-stream') && response.body) {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let streamedAnswer = '';
+    let donePayload: AgentChatResult | undefined;
+
+    const handleFrame = (rawFrame: string) => {
+      const frame = parseSseFrame(rawFrame);
+      if (!frame) return;
+      if (frame.event === 'step') {
+        if (typeof frame.data.label === 'string' && frame.data.label.trim()) {
+          callbacks?.onStep?.(frame.data.label.trim());
+        }
+        return;
+      }
+      if (frame.event === 'delta') {
+        if (typeof frame.data.text === 'string' && frame.data.text) {
+          streamedAnswer += frame.data.text;
+          callbacks?.onDelta?.(frame.data.text);
+        }
+        return;
+      }
+      if (frame.event === 'done') {
+        donePayload = frame.data as unknown as AgentChatResult;
+        return;
+      }
+      if (frame.event === 'error') {
+        const message =
+          typeof frame.data.message === 'string' && frame.data.message.trim()
+            ? frame.data.message.trim()
+            : '无法获取弧光的回复。';
+        const code = typeof frame.data.code === 'string' ? frame.data.code : undefined;
+        throw new ApiError(message, response.status, code);
+      }
+    };
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const frames = buffer.split(/\r?\n\r?\n/);
+        buffer = frames.pop() ?? '';
+        for (const frame of frames) {
+          handleFrame(frame);
+        }
+      }
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        for (const frame of buffer.split(/\r?\n\r?\n/)) {
+          handleFrame(frame);
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    if (donePayload) return donePayload;
+    if (streamedAnswer) return { answer: streamedAnswer };
+    throw new ApiError('流式响应提前中断，请重试。', response.status);
+  }
+
+  const envelope = await parseEnvelopeResponse<AgentChatResult>(response);
+  if (!response.ok) {
+    if (envelope) {
+      const normalized = normalizeEnvelope(envelope);
+      throw new ApiError(
+        normalized.error || `HTTP ${response.status}`,
+        response.status,
+        normalized.errorCode,
+        normalized.errorDetails,
+      );
+    }
+    throw new ApiError(`请求失败（HTTP ${response.status}）`, response.status);
+  }
+  if (!envelope) {
+    throw new ApiError('响应解析失败', response.status);
+  }
+  const normalized = normalizeEnvelope(envelope);
+  if (!normalized.success) {
+    throw new ApiError(normalized.error || '请求失败', response.status, normalized.errorCode, normalized.errorDetails);
+  }
+  return normalized.data as AgentChatResult;
 }
 
 export async function prepareCanvasOutputs(paths: string[], signal: AbortSignal) {

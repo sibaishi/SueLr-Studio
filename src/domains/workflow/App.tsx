@@ -3,11 +3,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ErrorBoundary } from '@/app/bootstrap/ErrorBoundary';
 import AgentPanel from '@/domains/agent/AgentPanel';
 import AiStylePanel from '@/domains/workflow/components/AiStylePanel';
+import { ArcInlineBar } from '@/domains/workflow/components/ArcInlineBar';
 import AssetLibraryModal from '@/domains/workflow/components/AssetLibraryModal';
 import { AssetDockDrawer } from '@/domains/workflow/components/asset-library/AssetDockDrawer';
 import { CommandPaletteModal } from '@/domains/workflow/components/CommandPaletteModal';
 import FloatingToolbar from '@/domains/workflow/components/FloatingToolbar';
 import FlowCanvas from '@/domains/workflow/components/FlowCanvas';
+import { GhostPlanOverlay, type PendingGhostPlan } from '@/domains/workflow/components/GhostPlanOverlay';
 import IoStylePanel from '@/domains/workflow/components/IoStylePanel';
 import { fileRawStore } from '@/domains/workflow/components/nodes/io/fileRawStore';
 import ResultsPanel from '@/domains/workflow/components/ResultsPanel';
@@ -127,6 +129,8 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
   const [assetDockOpen, setAssetDockOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
+  const [arcInlineOpen, setArcInlineOpen] = useState(false);
+  const [pendingGhostPlan, setPendingGhostPlan] = useState<PendingGhostPlan | null>(null);
   const handleCloseAssets = useCallback(() => setAssetLibraryOpen(false), []);
   const [workflowLibraryOpen, setWorkflowLibraryOpen] = useState(false);
   const [workflowLibraryBusy, setWorkflowLibraryBusy] = useState(false);
@@ -257,6 +261,13 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
         return;
       }
 
+      // Ctrl/Cmd+J: inline Arc co-creator command bar
+      if (hasPrimaryModifier && !event.shiftKey && !event.altKey && key === 'j') {
+        event.preventDefault();
+        setArcInlineOpen((open) => !open);
+        return;
+      }
+
       // ?: shortcut & gesture cheat sheet
       if (!hasPrimaryModifier && !event.altKey && event.key === '?') {
         event.preventDefault();
@@ -376,18 +387,48 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
     const handleToggleAssetDockEvent = () => setAssetDockOpen((open) => !open);
     const handleOpenCommandPaletteEvent = () => setCommandPaletteOpen(true);
     const handleOpenShortcutsEvent = () => setShortcutHelpOpen(true);
+    const handleArcPromptEvent = () => {
+      if (agentFloating) setFloatingAgentOpen(true);
+      else setRightPanel('agent');
+    };
+    const handleArcPendingPlanEvent = (event: Event) => {
+      const detail = (event as CustomEvent<PendingGhostPlan | null>).detail;
+      setPendingGhostPlan(detail?.plan ? detail : null);
+    };
+    const handleBackfillMediaEvent = (event: Event) => {
+      const detail = (event as CustomEvent<{ url?: string; kind?: 'image' | 'video'; name?: string }>).detail;
+      if (!detail?.url) return;
+      const newFile = {
+        index: 0,
+        id: fileRawStore.reserveId(),
+        kind: detail.kind === 'video' ? 'video' : 'image',
+        name: detail.name || (detail.kind === 'video' ? '弧光生成视频.mp4' : '弧光生成图片.png'),
+        content: detail.url,
+        src: detail.url,
+      };
+      const createdId = useWorkflowStore
+        .getState()
+        .addNode('io', getCenteredPosition('io', assetPositionRef.current), buildIoFilePatch([newFile]));
+      if (createdId) useWorkflowStore.getState().selectNode(createdId);
+    };
 
     window.addEventListener('workflow:open-settings', handleOpenSettingsEvent);
     window.addEventListener('workflow:toggle-asset-dock', handleToggleAssetDockEvent);
     window.addEventListener('workflow:open-command-palette', handleOpenCommandPaletteEvent);
     window.addEventListener('workflow:open-shortcuts', handleOpenShortcutsEvent);
+    window.addEventListener('workflow:arc-prompt', handleArcPromptEvent);
+    window.addEventListener('workflow:arc-pending-plan', handleArcPendingPlanEvent);
+    window.addEventListener('workflow:backfill-media', handleBackfillMediaEvent);
     return () => {
       window.removeEventListener('workflow:open-settings', handleOpenSettingsEvent);
       window.removeEventListener('workflow:toggle-asset-dock', handleToggleAssetDockEvent);
       window.removeEventListener('workflow:open-command-palette', handleOpenCommandPaletteEvent);
       window.removeEventListener('workflow:open-shortcuts', handleOpenShortcutsEvent);
+      window.removeEventListener('workflow:arc-prompt', handleArcPromptEvent);
+      window.removeEventListener('workflow:arc-pending-plan', handleArcPendingPlanEvent);
+      window.removeEventListener('workflow:backfill-media', handleBackfillMediaEvent);
     };
-  }, [onOpenStudioSettings]);
+  }, [agentFloating, onOpenStudioSettings]);
 
   const handleOpenNodeCatalog = useCallback(() => {
     window.dispatchEvent(new Event('workflow:open-node-catalog'));
@@ -540,6 +581,40 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
           snapToGridEnabled={store.snapToGridEnabled}
           onAutoArrange={store.autoArrangeWorkflow}
         />
+
+        {arcInlineOpen && (
+          <ArcInlineBar
+            selectedCount={store.nodes.filter((node) => node.selected).length}
+            onClose={() => setArcInlineOpen(false)}
+            onSubmit={(prompt) => {
+              const selectedLabels = store.nodes
+                .filter((node) => node.selected)
+                .map((node) => String(node.data?.label || node.id));
+              const scopedPrompt =
+                selectedLabels.length > 0 ? `针对当前选中的节点（${selectedLabels.join('、')}）：${prompt}` : prompt;
+              window.dispatchEvent(
+                new CustomEvent('workflow:arc-prompt', {
+                  detail: { prompt: scopedPrompt, autoSend: true },
+                }),
+              );
+            }}
+          />
+        )}
+
+        {!arcInlineOpen && pendingGhostPlan && (
+          <GhostPlanOverlay
+            pending={pendingGhostPlan}
+            onApply={(run) => {
+              window.dispatchEvent(
+                new CustomEvent('workflow:arc-apply-plan', {
+                  detail: { messageId: pendingGhostPlan.messageId, run },
+                }),
+              );
+              setPendingGhostPlan(null);
+            }}
+            onDismiss={() => setPendingGhostPlan(null)}
+          />
+        )}
 
         {assetDockOpen && (
           <AssetDockDrawer

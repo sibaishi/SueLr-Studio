@@ -194,7 +194,25 @@ export default function ResultsPanel({ motionState = 'entering', onOpenSettings 
         {lastExecutionError && !workflowWarningMessage && (
           <StatusNotice tone="warning" className="workflow-results__banner ui-status-notice--compact" role="alert">
             <Warning size={14} />
-            <span>{lastExecutionError}</span>
+            <div className="flex flex-1 flex-col gap-1">
+              <span>{lastExecutionError}</span>
+              <button
+                type="button"
+                className="self-start text-xs underline"
+                onClick={() => {
+                  window.dispatchEvent(
+                    new CustomEvent('workflow:arc-prompt', {
+                      detail: {
+                        prompt: `当前工作流执行报错：「${lastExecutionError}」。请结合当前画布配置帮我诊断原因，并给出可直接应用的修复方案。`,
+                        autoSend: true,
+                      },
+                    }),
+                  );
+                }}
+              >
+                让弧光诊断并修复
+              </button>
+            </div>
           </StatusNotice>
         )}
         {workflowWarningMessage && (

@@ -1,0 +1,151 @@
+.arc-inline-bar {
+  position: absolute;
+  top: calc(var(--canvas-inset) + 64px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(560px, calc(100% - 48px));
+  z-index: 68;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-3);
+  border-radius: var(--ui-radius-surface);
+  corner-shape: var(--ui-corner-shape);
+}
+
+.arc-inline-bar__form {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+}
+
+.arc-inline-bar__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+  color: var(--color-accent);
+  flex: 0 0 auto;
+}
+
+.arc-inline-bar__input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-primary);
+  font-size: 13px;
+  line-height: 1.4;
+  outline: none;
+}
+
+.arc-inline-bar__input::placeholder {
+  color: var(--color-text-tertiary);
+}
+
+.arc-inline-bar__send,
+.arc-inline-bar__close {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.arc-inline-bar__send {
+  background: var(--color-accent);
+  color: #fff;
+}
+
+.arc-inline-bar__send:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.arc-inline-bar__close {
+  background: var(--color-bg-secondary);
+  color: var(--color-text-secondary);
+}
+
+.arc-inline-bar__close:hover {
+  color: var(--color-text-primary);
+}
+
+.arc-inline-bar__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-left: 36px;
+}
+
+.arc-inline-bar__chip {
+  height: 24px;
+  padding: 0 var(--ui-space-2);
+  border-radius: var(--ui-radius-pill);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-secondary);
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.arc-inline-bar__chip:hover {
+  color: var(--color-text-primary);
+  border-color: color-mix(in srgb, var(--color-accent) 42%, var(--color-border));
+}
+
+.ghost-plan-overlay {
+  position: absolute;
+  top: calc(var(--canvas-inset) + 64px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(520px, calc(100% - 48px));
+  z-index: 65;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-3);
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border-radius: var(--ui-radius-control);
+  corner-shape: var(--ui-corner-shape);
+  border: 1px dashed color-mix(in srgb, var(--color-accent) 65%, transparent);
+}
+
+.ghost-plan-overlay__info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ghost-plan-overlay__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+}
+
+.ghost-plan-overlay__counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+}
+
+.ghost-plan-overlay__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}

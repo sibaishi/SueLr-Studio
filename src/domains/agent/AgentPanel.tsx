@@ -13,11 +13,13 @@ import {
   VideoCamera,
   X,
 } from '@phosphor-icons/react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import FileSourceButton from '@/domains/workflow/components/FileSourceButton';
 import { useWorkflowConfirm } from '@/domains/workflow/components/WorkflowConfirmDialog';
 import { readLibraryFile } from '@/domains/workflow/lib/addIoFiles';
 import type { CanvasPlan, CanvasPlanTarget } from '@/domains/workflow/lib/agentCanvasPlan';
+import { GENERATION_PARAMETER_LABELS, generationParameterText } from '@/domains/workflow/lib/generationReuse';
+import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import { loadJSON, saveJSON } from '@/shared/runtime';
 import { StatusNotice } from '@/ui/FeedbackPrimitives';
 import { Select, ToggleSwitch } from '@/ui/FormPrimitives';
@@ -56,10 +58,88 @@ type ModelOption = { value: string; label: string; configName?: string; group?: 
 const modelKinds = { chat: '对话模型', image: '图像模型', video: '视频模型' };
 type ModelKind = keyof typeof modelKinds;
 const modelOrder = ['chat', 'image', 'video'] as const;
+const ARC_MODEL_IDS_KEY = 'suelr_arc_model_ids';
+const ARC_SELECTED_SKILLS_KEY = 'suelr_arc_selected_skills';
+
+const PLAN_PARAMETER_LABELS: Record<string, string> = {
+  ...GENERATION_PARAMETER_LABELS,
+  prompt: '提示词',
+  model: '模型',
+  mode: '生成类型',
+  ratio: '画面比例',
+  aspectRatio: '画面比例',
+  imageResolution: '分辨率',
+  resolution: '分辨率',
+  duration: '时长（秒）',
+  firstLastFrame: '首尾帧',
+  generateAudio: '生成音频',
+  watermark: '水印',
+  n: '生成数量',
+  outputFormat: '输出格式',
+  output_format: '输出格式',
+  systemPrompt: '系统提示词',
+  text: '文本内容',
+  label: '节点名称',
+};
+
+function readPersistedModelIds(): Partial<Record<ModelKind, string>> {
+  const saved = loadJSON<unknown>(ARC_MODEL_IDS_KEY, {});
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {};
+  const record = saved as Record<string, unknown>;
+  const result: Partial<Record<ModelKind, string>> = {};
+  for (const kind of modelOrder) {
+    if (typeof record[kind] === 'string' && record[kind]) result[kind] = record[kind];
+  }
+  return result;
+}
+
+function readPersistedSelectedSkills(availableSkills: PreviewSkill[]): string[] {
+  const saved = loadJSON<unknown>(ARC_SELECTED_SKILLS_KEY, []);
+  if (!Array.isArray(saved)) return [];
+  const validIds = new Set(availableSkills.map(({ id }) => id));
+  return [...new Set(saved.filter((item): item is string => typeof item === 'string' && validIds.has(item)))].slice(
+    0,
+    12,
+  );
+}
+
+function extractSnapshotNodeLabels(summary: unknown): Record<string, string> {
+  if (!summary || typeof summary !== 'object' || Array.isArray(summary)) return {};
+  const canvas = (summary as Record<string, unknown>).canvas;
+  if (!canvas || typeof canvas !== 'object' || Array.isArray(canvas)) return {};
+  const nodes = (canvas as Record<string, unknown>).nodes;
+  if (!Array.isArray(nodes)) return {};
+  const labels: Record<string, string> = {};
+  for (const node of nodes) {
+    if (!node || typeof node !== 'object' || Array.isArray(node)) continue;
+    const record = node as Record<string, unknown>;
+    if (typeof record.id === 'string' && typeof record.name === 'string' && record.name.trim()) {
+      labels[record.id] = record.name.trim();
+    }
+  }
+  return labels;
+}
+
+function formatPlanSetting(key: string, value: unknown): string {
+  const label = PLAN_PARAMETER_LABELS[key] ?? key;
+  const formatted =
+    typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+      ? generationParameterText(key, value)
+      : String(value ?? '');
+  return `${label}：${formatted}`;
+}
+
 type DraftMessage = {
   generation?: { plan: GenerationPlan; model: ModelOption; result?: GeneratedMedia };
   plan?: { changes: CanvasPlan; target: CanvasPlanTarget; applied?: boolean; textWriteFixed?: boolean };
-  canvas?: { label: string; runId?: string; contentStart?: number; documentId?: string; workflowId?: string };
+  canvas?: {
+    label: string;
+    runId?: string;
+    contentStart?: number;
+    documentId?: string;
+    workflowId?: string;
+    nodeLabels?: Record<string, string>;
+  };
   id: string;
   status: 'pending' | 'complete' | 'stopped' | 'failed';
   error?: string;
@@ -115,13 +195,24 @@ export default function AgentPanel({
   const agentWindow = useAgentWindow();
   const confirm = useWorkflowConfirm();
   const bounds = floating ? agentWindow.bounds : undefined;
-  const [modelIds, setModelIds] = useState<Partial<Record<ModelKind, string>>>({});
+  const canvasNodes = useWorkflowStore((state) => state.nodes);
+  const liveNodeLabels = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const node of canvasNodes) {
+      const raw = node.type === 'group' ? node.data?.title : node.data?.label;
+      if (typeof raw === 'string' && raw.trim()) map.set(node.id, raw.trim());
+    }
+    return map;
+  }, [canvasNodes]);
+  const [modelIds, setModelIds] = useState<Partial<Record<ModelKind, string>>>(() => readPersistedModelIds());
   const [skills, setSkills] = useState<PreviewSkill[]>(() => [
     ...builtinSkills,
     ...loadJSON<PreviewSkill[]>('agent_skills', []),
   ]);
   const [autoSkills, setAutoSkills] = useState(() => loadJSON('agent_auto_skills', true));
-  const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
+  const [selectedSkills, setSelectedSkills] = useState<string[]>(() =>
+    readPersistedSelectedSkills([...builtinSkills, ...loadJSON<PreviewSkill[]>('agent_skills', [])]),
+  );
   const [openMenu, setOpenMenu] = useState<'models' | 'skills' | null>(null);
   const [skillError, setSkillError] = useState('');
   const menuRoot = useRef<HTMLDivElement>(null);
@@ -131,6 +222,30 @@ export default function AgentPanel({
   function selectedModel(kind: ModelKind) {
     return models[kind].find((option) => option.value === modelIds[kind]) ?? models[kind][0];
   }
+  const activeChatModel = selectedModel('chat');
+
+  useEffect(() => {
+    setModelIds((current) => {
+      let changed = false;
+      const next: Partial<Record<ModelKind, string>> = { ...current };
+      for (const kind of modelOrder) {
+        const storedId = current[kind];
+        if (storedId && models[kind].length > 0 && !models[kind].some((option) => option.value === storedId)) {
+          delete next[kind];
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+  }, [models]);
+
+  useEffect(() => {
+    saveJSON(ARC_MODEL_IDS_KEY, modelIds);
+  }, [modelIds]);
+
+  useEffect(() => {
+    saveJSON(ARC_SELECTED_SKILLS_KEY, selectedSkills);
+  }, [selectedSkills]);
 
   const [draft, setDraft] = useState('');
   const [attachments, setAttachments] = useState<File[]>([]);
@@ -233,10 +348,44 @@ export default function AgentPanel({
   const pending = useRef<AbortController>(null);
   const [mediaPreview, setMediaPreview] = useState<AgentPreview>();
   const [generatingId, setGeneratingId] = useState<string>();
+  const [streamState, setStreamState] = useState<{ messageId: string; steps: string[]; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [savedReplies, setSavedReplies] = useState<string[]>([]);
-  const canSend = storageState !== 'loading' && Boolean(selectedModel('chat') && (draft.trim() || attachments.length));
+  const canSend = storageState !== 'loading' && Boolean(activeChatModel && (draft.trim() || attachments.length));
+
+  const latestPendingPlanMessage = useMemo(() => {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const candidate = messages[index];
+      if (candidate.plan && !candidate.plan.applied) return candidate;
+    }
+    return undefined;
+  }, [messages]);
+
+  useEffect(() => {
+    if (latestPendingPlanMessage?.plan) {
+      const plan = latestPendingPlanMessage.plan.changes;
+      const summary = latestPendingPlanMessage.canvas?.label || `${plan.operations.length} 项画布变更`;
+      window.dispatchEvent(
+        new CustomEvent('workflow:arc-pending-plan', {
+          detail: {
+            plan,
+            messageId: latestPendingPlanMessage.id,
+            summary,
+          },
+        }),
+      );
+    } else {
+      window.dispatchEvent(new CustomEvent('workflow:arc-pending-plan', { detail: null }));
+    }
+  }, [session.id, latestPendingPlanMessage]);
+
+  useEffect(
+    () => () => {
+      window.dispatchEvent(new CustomEvent('workflow:arc-pending-plan', { detail: null }));
+    },
+    [],
+  );
 
   useEffect(() => () => pending.current?.abort(), []);
   useEffect(() => {
@@ -252,6 +401,7 @@ export default function AgentPanel({
     setMessages((current) =>
       current.map((message) => (message.status === 'pending' ? { ...message, status: 'stopped' } : message)),
     );
+    setStreamState(null);
     setBusy(false);
     setGeneratingId(undefined);
   }
@@ -300,7 +450,7 @@ export default function AgentPanel({
 
   useEffect(() => {
     if (!hidden && timeline.current) timeline.current.scrollTop = timeline.current.scrollHeight;
-  }, [hidden, messages, busy, error]);
+  }, [hidden, messages, busy, error, streamState]);
 
   useEffect(() => {
     if (!openMenu || hidden) return;
@@ -336,9 +486,49 @@ export default function AgentPanel({
     }
   }
 
-  async function send() {
+  function applyPlanById(messageId: string, forceRun = false) {
+    const targetMessage = messages.find((item) => item.id === messageId);
+    const plan = targetMessage?.plan;
+    if (
+      !plan ||
+      (plan.applied && (plan.textWriteFixed || !plan.changes.operations.every(({ kind }) => kind === 'update')))
+    )
+      return;
+    try {
+      const shouldRun = applyCanvasPlan(plan.changes, plan.target);
+      setError('');
+      setMessages((current) =>
+        current.map((turn) =>
+          turn.id === messageId ? { ...turn, plan: { ...plan, applied: true, textWriteFixed: true } } : turn,
+        ),
+      );
+      if (shouldRun || forceRun)
+        void runCanvas().catch((failure) => {
+          setError(failure instanceof Error ? failure.message : '无法运行画布。');
+        });
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : '无法应用画布方案。');
+    }
+  }
+
+  const applyPlanRef = useRef(applyPlanById);
+  applyPlanRef.current = applyPlanById;
+
+  useEffect(() => {
+    const handleApplyPlan = (event: Event) => {
+      const detail = (event as CustomEvent<{ messageId?: string; run?: boolean }>).detail;
+      if (detail?.messageId) applyPlanRef.current(detail.messageId, Boolean(detail.run));
+    };
+    window.addEventListener('workflow:arc-apply-plan', handleApplyPlan);
+    return () => window.removeEventListener('workflow:arc-apply-plan', handleApplyPlan);
+  }, []);
+
+  async function send(overrideText?: string) {
     const model = selectedModel('chat');
-    if (!canSend || !model || pending.current) return;
+    const isExternal = overrideText !== undefined;
+    const text = (isExternal ? overrideText : draft).trim();
+    const sendAttachments = isExternal ? [] : attachments;
+    if (storageState === 'loading' || !model || (!text && !sendAttachments.length) || pending.current) return;
 
     const image = selectedModel('image');
     const video = selectedModel('video');
@@ -347,13 +537,12 @@ export default function AgentPanel({
     const controller = new AbortController();
     pending.current = controller;
     const { signal } = controller;
-    const text = draft.trim();
     const enabledSkills = skills.filter(({ id }) => selectedSkills.includes(id));
     const message: DraftMessage = {
       id: crypto.randomUUID(),
       status: 'pending',
       text,
-      attachments,
+      attachments: sendAttachments,
       models: [model.label],
       skills: enabledSkills.map(({ name }) => name),
       content: [],
@@ -362,15 +551,19 @@ export default function AgentPanel({
     setBusy(true);
     setError('');
     setOpenMenu(null);
+    setStreamState({ messageId: message.id, steps: [], text: '' });
     setMessages((current) => [...current, message]);
-    setDraft('');
-    setAttachments([]);
+    if (!isExternal) {
+      setDraft('');
+      setAttachments([]);
+    }
     try {
       let planTarget: CanvasPlanTarget | undefined;
       const snapshot = includeCanvas ? await captureCanvas(signal) : undefined;
-      const content = await prepareAgentMessage(text, attachments, signal);
+      const content = await prepareAgentMessage(text, sendAttachments, signal);
       if (snapshot) {
         const contentStart = content.length;
+        const nodeLabels = extractSnapshotNodeLabels(snapshot.summary);
         planTarget = {
           documentId: snapshot.documentId,
           workflowId: snapshot.workflowId,
@@ -397,6 +590,7 @@ export default function AgentPanel({
                     contentStart,
                     documentId: snapshot.documentId,
                     workflowId: snapshot.workflowId,
+                    nodeLabels,
                   },
                 }
               : turn,
@@ -429,6 +623,22 @@ export default function AgentPanel({
         Boolean(planTarget),
         generationKinds,
         skillCatalog,
+        {
+          onStep: (label) => {
+            if (signal.aborted) return;
+            setStreamState((current) => {
+              if (!current || current.messageId !== message.id) return current;
+              const steps = current.steps.at(-1) === label ? current.steps : [...current.steps, label];
+              return { ...current, steps };
+            });
+          },
+          onDelta: (chunk) => {
+            if (signal.aborted) return;
+            setStreamState((current) =>
+              current && current.messageId === message.id ? { ...current, text: current.text + chunk } : current,
+            );
+          },
+        },
       );
       if (signal.aborted) return;
       const generationModel = result.generation && generationModels[result.generation.kind];
@@ -462,10 +672,46 @@ export default function AgentPanel({
     } finally {
       if (pending.current === controller) {
         pending.current = null;
+        setStreamState(null);
         setBusy(false);
       }
     }
   }
+
+  const queuedPromptRef = useRef<{ prompt: string; autoSend: boolean } | null>(null);
+  const handleExternalPromptRef = useRef<(detail: { prompt: string; autoSend?: boolean }) => void>(() => {});
+  handleExternalPromptRef.current = (detail) => {
+    const promptText = detail.prompt.trim();
+    if (!promptText) return;
+    if (storageState === 'loading') {
+      queuedPromptRef.current = { prompt: promptText, autoSend: Boolean(detail.autoSend) };
+      return;
+    }
+    if (detail.autoSend && !busy && !pending.current && selectedModel('chat')) {
+      void send(promptText);
+      return;
+    }
+    setDraft(promptText);
+    window.requestAnimationFrame(() => composer.current?.focus());
+  };
+
+  useEffect(() => {
+    const handleArcPrompt = (event: Event) => {
+      const detail = (event as CustomEvent<{ prompt?: string; autoSend?: boolean }>).detail;
+      if (typeof detail?.prompt === 'string' && detail.prompt.trim()) {
+        handleExternalPromptRef.current({ prompt: detail.prompt, autoSend: detail.autoSend });
+      }
+    };
+    window.addEventListener('workflow:arc-prompt', handleArcPrompt);
+    return () => window.removeEventListener('workflow:arc-prompt', handleArcPrompt);
+  }, []);
+
+  useEffect(() => {
+    if (storageState === 'loading' || !queuedPromptRef.current) return;
+    const queued = queuedPromptRef.current;
+    queuedPromptRef.current = null;
+    handleExternalPromptRef.current(queued);
+  }, [storageState]);
 
   return (
     <PanelSurface
@@ -608,15 +854,33 @@ export default function AgentPanel({
                             // biome-ignore lint/a11y/noStaticElementInteractions: Double-click is a pointer shortcut; the card also has a keyboard-accessible preview button.
                             <div className="agent-panel__generation-item" key={index} onDoubleClick={open}>
                               {kind === 'image' ? <img src={url} alt={name} /> : <MediaPlayer kind="video" src={url} />}
-                              <button
-                                type="button"
-                                className="agent-preview-trigger"
-                                title={`查看 ${name}`}
-                                aria-label={`查看 ${name}`}
-                                onClick={open}
-                              >
-                                <MagnifyingGlassPlus size={16} aria-hidden="true" />
-                              </button>
+                              <div className="agent-panel__generation-item-actions">
+                                <button
+                                  type="button"
+                                  className="agent-backfill-trigger"
+                                  title={`将 ${name} 回填到画布`}
+                                  aria-label={`回填到画布：${name}`}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    window.dispatchEvent(
+                                      new CustomEvent('workflow:backfill-media', {
+                                        detail: { url, kind, name },
+                                      }),
+                                    );
+                                  }}
+                                >
+                                  回填到画布
+                                </button>
+                                <button
+                                  type="button"
+                                  className="agent-preview-trigger"
+                                  title={`查看 ${name}`}
+                                  aria-label={`查看 ${name}`}
+                                  onClick={open}
+                                >
+                                  <MagnifyingGlassPlus size={16} aria-hidden="true" />
+                                </button>
+                              </div>
                             </div>
                           );
                         });
@@ -629,118 +893,126 @@ export default function AgentPanel({
                   )}
                 </AgentPlanCard>
               )}
-              {message.plan && (
-                <AgentPlanCard aria-label="画布修改方案">
-                  <strong>画布修改方案</strong>
-                  <ol>
-                    {message.plan.changes.operations.map((operation, index) => (
-                      <li key={index}>
-                        {operation.kind === 'add' && (
-                          <>
-                            添加 {operation.label}（{operation.type === 'io' ? 'IO' : 'AI'}）
-                          </>
-                        )}
-                        {operation.kind === 'update' && (
-                          <>
-                            修改 {operation.nodeId}
-                            {operation.label && ` · ${operation.label}`}
-                          </>
-                        )}
-                        {operation.kind === 'connect' && (
-                          <>
-                            连接 {operation.source} → {operation.target}
-                          </>
-                        )}
-                        {operation.kind === 'disconnect' && (
-                          <>
-                            断开 {operation.source} → {operation.target}
-                          </>
-                        )}
-                        {operation.kind === 'clear' && '清空当前画布的全部节点和连线'}
-                        {operation.kind === 'remove' && <>删除节点 {operation.nodeId}</>}
-                        {operation.kind === 'disable' && (
-                          <>
-                            {operation.disabled ? '禁用' : '启用'} {operation.nodeId}
-                          </>
-                        )}
-                        {operation.kind === 'move' && (
-                          <>
-                            移动 {operation.nodeId} 到 ({operation.x}, {operation.y})
-                          </>
-                        )}
-                        {operation.kind === 'run' && '运行当前工作流'}
-                        {operation.kind === 'configure' && (
-                          <>
-                            设置节点 {operation.nodeId}
-                            <details>
-                              <summary>查看参数</summary>
-                              <div>
-                                {Object.entries(operation.settings)
-                                  .map(([key, value]) => `${key}：${value}`)
-                                  .join('\n')}
-                              </div>
-                            </details>
-                          </>
-                        )}
-                        {'text' in operation && operation.text && (
-                          <details>
-                            <summary>查看内容</summary>
-                            <div>{operation.text}</div>
-                          </details>
-                        )}
-                      </li>
-                    ))}
-                  </ol>
-                  <PanelButton
-                    disabled={
-                      busy ||
-                      (message.plan.applied &&
-                        (message.plan.textWriteFixed ||
-                          !message.plan.changes.operations.every(({ kind }) => kind === 'update')))
-                    }
-                    onClick={() => {
-                      const plan = message.plan;
-                      if (
-                        !plan ||
-                        (plan.applied &&
-                          (plan.textWriteFixed || !plan.changes.operations.every(({ kind }) => kind === 'update')))
-                      )
-                        return;
-                      try {
-                        const shouldRun = applyCanvasPlan(plan.changes, plan.target);
-                        setError('');
-                        setMessages((current) =>
-                          current.map((turn) =>
-                            turn.id === message.id
-                              ? { ...turn, plan: { ...plan, applied: true, textWriteFixed: true } }
-                              : turn,
-                          ),
-                        );
-                        if (shouldRun)
-                          void runCanvas().catch((failure) => {
-                            setError(failure instanceof Error ? failure.message : '无法运行画布。');
-                          });
-                      } catch (failure) {
-                        setError(failure instanceof Error ? failure.message : '无法应用画布方案。');
-                      }
-                    }}
-                  >
-                    {message.plan.applied
-                      ? !message.plan.textWriteFixed &&
-                        message.plan.changes.operations.every(({ kind }) => kind === 'update')
-                        ? '重新应用'
-                        : '已应用'
-                      : message.plan.changes.operations.some(({ kind }) => kind === 'run')
-                        ? '确认并运行'
-                        : '应用到画布'}
-                  </PanelButton>
-                </AgentPlanCard>
-              )}
-              {message.status === 'pending' && (
-                <StatusNotice className="ui-status-notice--compact" role="status">
-                  弧光正在处理消息…
-                </StatusNotice>
-              )}
+              {message.plan &&
+                (() => {
+                  const planData = message.plan;
+                  const refLabels = new Map<string, string>();
+                  for (const op of planData.changes.operations) {
+                    if (op.kind === 'add' && op.ref && op.label) refLabels.set(op.ref, op.label);
+                  }
+                  const resolveNodeName = (nodeId: string) => {
+                    const label =
+                      refLabels.get(nodeId) || liveNodeLabels.get(nodeId) || message.canvas?.nodeLabels?.[nodeId];
+                    return label ? `「${label}」` : nodeId;
+                  };
+                  return (
+                    <AgentPlanCard aria-label="画布修改方案">
+                      <strong>画布修改方案</strong>
+                      <ol>
+                        {planData.changes.operations.map((operation, index) => (
+                          <li key={index}>
+                            {operation.kind === 'add' && (
+                              <>
+                                添加「{operation.label}」（{operation.type === 'io' ? 'IO' : 'AI'}）
+                              </>
+                            )}
+                            {operation.kind === 'update' && (
+                              <>
+                                修改{resolveNodeName(operation.nodeId)}
+                                {operation.label && ` · ${operation.label}`}
+                              </>
+                            )}
+                            {operation.kind === 'connect' && (
+                              <>
+                                连接{resolveNodeName(operation.source)} → {resolveNodeName(operation.target)}
+                              </>
+                            )}
+                            {operation.kind === 'disconnect' && (
+                              <>
+                                断开{resolveNodeName(operation.source)} → {resolveNodeName(operation.target)}
+                              </>
+                            )}
+                            {operation.kind === 'clear' && '清空当前画布的全部节点和连线'}
+                            {operation.kind === 'remove' && <>删除节点{resolveNodeName(operation.nodeId)}</>}
+                            {operation.kind === 'disable' && (
+                              <>
+                                {operation.disabled ? '禁用' : '启用'}
+                                {resolveNodeName(operation.nodeId)}
+                              </>
+                            )}
+                            {operation.kind === 'move' && (
+                              <>
+                                移动{resolveNodeName(operation.nodeId)}到 ({operation.x}, {operation.y})
+                              </>
+                            )}
+                            {operation.kind === 'run' && '运行当前工作流'}
+                            {operation.kind === 'configure' && (
+                              <>
+                                设置节点{resolveNodeName(operation.nodeId)}
+                                <details>
+                                  <summary>查看参数</summary>
+                                  <div>
+                                    {Object.entries(operation.settings)
+                                      .filter(([, value]) => value !== undefined)
+                                      .map(([key, value]) => formatPlanSetting(key, value))
+                                      .join('\n')}
+                                  </div>
+                                </details>
+                              </>
+                            )}
+                            {'text' in operation && operation.text && (
+                              <details>
+                                <summary>查看内容</summary>
+                                <div>{operation.text}</div>
+                              </details>
+                            )}
+                          </li>
+                        ))}
+                      </ol>
+                      <PanelButton
+                        disabled={
+                          busy ||
+                          (planData.applied &&
+                            (planData.textWriteFixed ||
+                              !planData.changes.operations.every(({ kind }) => kind === 'update')))
+                        }
+                        onClick={() => applyPlanById(message.id)}
+                      >
+                        {planData.applied
+                          ? !planData.textWriteFixed &&
+                            planData.changes.operations.every(({ kind }) => kind === 'update')
+                            ? '重新应用'
+                            : '已应用'
+                          : planData.changes.operations.some(({ kind }) => kind === 'run')
+                            ? '确认并运行'
+                            : '应用到画布'}
+                      </PanelButton>
+                    </AgentPlanCard>
+                  );
+                })()}
+              {message.status === 'pending' &&
+                (() => {
+                  const activeStream = streamState?.messageId === message.id ? streamState : null;
+                  return (
+                    <>
+                      {activeStream?.text && (
+                        <AgentReply>
+                          <AgentMarkdown source={activeStream.text} />
+                        </AgentReply>
+                      )}
+                      {activeStream && activeStream.steps.length > 0 ? (
+                        <div className="agent-panel__stream-status" role="status" aria-live="polite">
+                          <span className="agent-panel__stream-dot" aria-hidden="true" />
+                          <span className="agent-panel__stream-label">{activeStream.steps.at(-1)}</span>
+                        </div>
+                      ) : (
+                        <StatusNotice className="ui-status-notice--compact" role="status">
+                          弧光正在处理消息…
+                        </StatusNotice>
+                      )}
+                    </>
+                  );
+                })()}
               {message.status === 'stopped' && <p className="agent-panel__notice">已停止回复。</p>}
               {message.status === 'failed' && (
                 <StatusNotice tone="error" className="ui-status-notice--compact" role="alert">
@@ -768,7 +1040,20 @@ export default function AgentPanel({
             {error}
           </StatusNotice>
         )}
-        {!selectedModel('chat') && <p className="agent-panel__notice">请先在工作室设置中配置对话模型。</p>}
+        {!models.chat.length && (
+          <div className="agent-panel__notice-row">
+            <p className="agent-panel__notice">请先在工作室设置中配置对话模型。</p>
+            <button
+              type="button"
+              className="agent-panel__notice-link"
+              onClick={() =>
+                window.dispatchEvent(new CustomEvent('workflow:open-settings', { detail: { module: 'models' } }))
+              }
+            >
+              前往配置模型
+            </button>
+          </div>
+        )}
       </div>
       <AgentComposer
         onSubmit={(event) => {
@@ -896,6 +1181,17 @@ export default function AgentPanel({
           >
             <Crosshair size={18} />
           </button>
+          {activeChatModel && (
+            <button
+              type="button"
+              className="agent-panel__model-pill"
+              title={`当前对话模型：${activeChatModel.label}`}
+              aria-label={`当前对话模型：${activeChatModel.label}`}
+              onClick={() => setOpenMenu(openMenu === 'models' ? null : 'models')}
+            >
+              {activeChatModel.label}
+            </button>
+          )}
           <button
             ref={skillTrigger}
             type="button"

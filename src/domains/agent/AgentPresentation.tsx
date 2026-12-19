@@ -62,7 +62,7 @@ export function AgentEmptyState({ disabled, onStarter }: { disabled?: boolean; o
         title="你想做点什么？"
         action={
           <div className="agent-panel__starters">
-            {['一起构思几个方向', '打磨我的创意草稿'].map((text) => (
+            {['帮我搭建一个文生图工作流', '分析当前画布并优化提示词', '一起构思几个创意方向'].map((text) => (
               <PanelButton key={text} disabled={disabled} onClick={() => onStarter(text)}>
                 {text}
               </PanelButton>

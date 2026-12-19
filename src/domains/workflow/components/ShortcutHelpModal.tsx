@@ -15,6 +15,7 @@ const SHORTCUT_GROUPS = [
     title: '效率快捷键',
     items: [
       { label: '全局命令面板', keys: 'Ctrl/Cmd + K' },
+      { label: '弧光画布快捷指令', keys: 'Ctrl/Cmd + J' },
       { label: '运行当前工作流', keys: 'Ctrl + Shift + Enter' },
       { label: '将选中节点编组', keys: 'Alt + G' },
       { label: '禁用 / 启用选中节点', keys: 'Ctrl/Cmd + B' },
