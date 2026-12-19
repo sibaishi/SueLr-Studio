@@ -1,9 +1,10 @@
-import { Check } from '@phosphor-icons/react';
+import { Check, CircleHalf } from '@phosphor-icons/react';
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -15,14 +16,31 @@ import { ModalSurface } from '@/ui/ModalSurface';
 import {
   encodeCanvasPng,
   formatCanvasEditorError,
+  hasMaskPaintPixels,
   renderActiveLayerExport,
   renderDocument,
+  renderInpaintingMaskExport,
 } from './node-canvas/canvasDocument';
+import {
+  consumePendingFileProject,
+  normalizeCanvasProjectKey,
+  registerPendingFileProject,
+  saveCanvasProject,
+  serializeCanvasSnapshot,
+} from './node-canvas/canvasProjectStorage';
 import { NodeCanvasInspector } from './node-canvas/NodeCanvasInspector';
 import { NodeCanvasOptionsBar } from './node-canvas/NodeCanvasOptionsBar';
 import { NodeCanvasStage } from './node-canvas/NodeCanvasStage';
 import { NodeCanvasToolbar } from './node-canvas/NodeCanvasToolbar';
-import { DEFAULT_BRUSH_SIZE, type NodeCanvasEditorModalProps, type ToolMode, type ViewMode } from './node-canvas/types';
+import {
+  DEFAULT_BRUSH_OPACITY,
+  DEFAULT_BRUSH_SIZE,
+  MAX_BRUSH_SIZE,
+  MIN_BRUSH_SIZE,
+  type NodeCanvasEditorModalProps,
+  type ToolMode,
+  type ViewMode,
+} from './node-canvas/types';
 import { useCanvasDocumentState } from './node-canvas/useCanvasDocumentState';
 import { type TransformDragState, useCanvasPointerTools } from './node-canvas/useCanvasPointerTools';
 import { useCanvasViewport } from './node-canvas/useCanvasViewport';
@@ -36,6 +54,11 @@ import {
 } from './workflowModalIsolation';
 import './NodeCanvasEditorModal.css';
 
+function stepBrushSize(current: number, direction: -1 | 1): number {
+  const step = current <= 10 ? 1 : current <= 40 ? 2 : current <= 100 ? 5 : 10;
+  return Math.max(MIN_BRUSH_SIZE, Math.min(MAX_BRUSH_SIZE, current + direction * step));
+}
+
 export function NodeCanvasEditorModal({
   src,
   theme,
@@ -48,6 +71,7 @@ export function NodeCanvasEditorModal({
   const isSketch = src === undefined;
   const [tool, setTool] = useState<ToolMode>('brush');
   const [brushSize, setBrushSize] = useState(DEFAULT_BRUSH_SIZE);
+  const [brushOpacity, setBrushOpacity] = useState(DEFAULT_BRUSH_OPACITY);
   const [gradientEndColor, setGradientEndColor] = useState('#ffffff');
   const [stabilization, setStabilization] = useState(25);
   const [shapeKind, setShapeKind] = useState<ShapeKind>('rectangle');
@@ -57,6 +81,7 @@ export function NodeCanvasEditorModal({
   const isShapeTool = tool === 'shape' || tool === 'recognize';
   const isBrushTool = tool === 'brush' || tool === 'eraser';
   const [paintColor, setPaintColor] = useState(isSketch ? '#222222' : '#ff375f');
+  const [eyedropperHoverColor, setEyedropperHoverColor] = useState<string | null>(null);
   const [exportMessage, setExportMessage] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
@@ -80,6 +105,7 @@ export function NodeCanvasEditorModal({
   const paintCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const transformDragRef = useRef<TransformDragState | null>(null);
   const brushPreviewTimerRef = useRef<number | null>(null);
+  const previousDrawToolRef = useRef<ToolMode>('brush');
 
   const brushCursorColor = tool === 'eraser' ? '#ffffff' : paintColor;
 
@@ -89,6 +115,7 @@ export function NodeCanvasEditorModal({
     activeLayer,
     imageDimensions,
     isDirty,
+    restoredLayerCount,
     setSavedSnapshot,
     commit,
     stepHistory,
@@ -136,6 +163,14 @@ export function NodeCanvasEditorModal({
     isWheelZoomBlocked,
   });
 
+  const handlePickColor = useCallback((hex: string) => {
+    setPaintColor(hex);
+    setExportMessage(`已吸取颜色 ${hex.toUpperCase()}`);
+    const returnTool = previousDrawToolRef.current === 'eyedropper' ? 'brush' : previousDrawToolRef.current;
+    setTool(returnTool);
+    setEyedropperHoverColor(null);
+  }, []);
+
   const {
     gradientGuide,
     shapeDraft,
@@ -143,6 +178,10 @@ export function NodeCanvasEditorModal({
     recognitionTrail,
     transform,
     snapGuides,
+    textDraft,
+    setTextDraft,
+    commitTextDraft,
+    cancelTextDraft,
     editFrameBounds,
     hasShapeGesture,
     fillLayer,
@@ -171,8 +210,11 @@ export function NodeCanvasEditorModal({
     isShapeTool,
     isBrushTool,
     brushSize,
+    brushOpacity,
     stabilization,
     paintColor,
+    onPickColor: handlePickColor,
+    onHoverEyedropperColor: setEyedropperHoverColor,
     gradientEndColor,
     shapeKind,
     shapeStroke,
@@ -212,6 +254,10 @@ export function NodeCanvasEditorModal({
       selection.y + selection.height > 0,
   );
   const isBusy = isDrawing || isSaving || isImporting || Boolean(transform || shapeDraft);
+  const canExportMask = useMemo(
+    () => Boolean(snapshot && !isBusy && hasMaskPaintPixels(snapshot, isSketch)),
+    [isBusy, isSketch, snapshot],
+  );
 
   const handleClose = useCallback(async () => {
     if (isSaving || isImporting || confirmingClose.current) return;
@@ -273,16 +319,102 @@ export function NodeCanvasEditorModal({
 
   const handleBrushSizeChange = useCallback(
     (nextSize: number) => {
-      setBrushSize(nextSize);
+      setBrushSize(Math.max(MIN_BRUSH_SIZE, Math.min(MAX_BRUSH_SIZE, Math.round(nextSize))));
       showBrushPreviewTemporarily();
     },
     [showBrushPreviewTemporarily],
   );
 
   function selectTool(next: ToolMode, shape?: Exclude<Marquee['shape'], 'mask'>) {
+    if (textDraft && next !== 'text') {
+      if (textDraft.text.trim()) commitTextDraft(textDraft);
+      else cancelTextDraft();
+    }
+    if (next !== 'eyedropper') {
+      previousDrawToolRef.current = next;
+      setEyedropperHoverColor(null);
+    }
     setTool(next);
     setViewMode('draw');
     if (shape) setMarqueeShape(shape);
+  }
+
+  const exportCanvasToFile = useCallback(async () => {
+    const canvas = paintCanvasRef.current;
+    if (!canvas) throw new Error('无法导出当前绘制结果，请稍后重试。');
+    return encodeCanvasPng(canvas, isSketch ? 'sketch.png' : 'painted-image.png');
+  }, [isSketch]);
+
+  const save = useCallback(
+    async (closeAfterSave: boolean) => {
+      if (!snapshot) return;
+      try {
+        setIsSaving(true);
+        setError('');
+        const file = await exportCanvasToFile();
+        const shouldPersistProject = !isSketch || snapshot.layers.length >= 2;
+        if (shouldPersistProject) {
+          const serialized = serializeCanvasSnapshot(snapshot, {
+            key: src || 'pending-canvas-project',
+            backgroundMode: isSketch ? 'white' : 'transparent',
+          });
+          registerPendingFileProject(file, serialized);
+        }
+        await onSavePaint(file);
+        if (shouldPersistProject) {
+          const remaining = consumePendingFileProject(file);
+          const fallbackKey = normalizeCanvasProjectKey(src || '');
+          if (remaining && fallbackKey) {
+            void saveCanvasProject({ ...remaining, key: fallbackKey });
+          }
+        }
+        setSavedSnapshot(snapshot);
+        dirtyRef.current = false;
+        if (closeAfterSave) onClose();
+      } catch (nextError) {
+        setError(formatCanvasEditorError(nextError instanceof Error ? nextError.message : ''));
+      } finally {
+        setIsSaving(false);
+      }
+    },
+    [exportCanvasToFile, isSketch, onClose, onSavePaint, setSavedSnapshot, snapshot, src],
+  );
+
+  async function exportActiveLayer(trim = false) {
+    if (!snapshot || !activeLayer || !onExportLayer || isBusy) return;
+    setMenuOpen(false);
+    setIsSaving(true);
+    setExportMessage('');
+    setError('');
+    try {
+      await onExportLayer(await renderActiveLayerExport(snapshot, activeLayer, trim));
+      setExportMessage('图层已添加到当前 IO 节点');
+    } catch (nextError) {
+      setError(nextError instanceof Error ? nextError.message : '图层导出失败，请重试。');
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function exportMask() {
+    if (!snapshot || isBusy || !canExportMask) return;
+    setIsSaving(true);
+    setExportMessage('');
+    setError('');
+    try {
+      const maskFile = await renderInpaintingMaskExport(snapshot, isSketch);
+      if (onExportLayer) {
+        await onExportLayer(maskFile);
+        setExportMessage('蒙版已导出到 IO 节点');
+      } else {
+        await onSavePaint(maskFile);
+        setExportMessage('蒙版已导出');
+      }
+    } catch (nextError) {
+      setError(nextError instanceof Error ? nextError.message : '蒙版导出失败，请重试。');
+    } finally {
+      setIsSaving(false);
+    }
   }
 
   function handleCanvasKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
@@ -292,12 +424,24 @@ export function NodeCanvasEditorModal({
     if (target?.matches('input, textarea, select, [contenteditable="true"]')) return;
     const key = event.key.toLowerCase();
     const modifier = event.ctrlKey || event.metaKey;
+    if (modifier && key === 's') {
+      event.preventDefault();
+      if (isDirty && !isBusy && snapshot) {
+        void save(false);
+      }
+      return;
+    }
     if (event.code === 'Space' && !modifier && target?.tagName !== 'BUTTON' && !transform && !isBusy) {
       event.preventDefault();
       setHoldPan(true);
       return;
     }
     if (key === 'escape') {
+      if (textDraft) {
+        event.preventDefault();
+        cancelTextDraft();
+        return;
+      }
       if (shapeDraft || hasShapeGesture()) {
         event.preventDefault();
         endShape(false);
@@ -338,6 +482,16 @@ export function NodeCanvasEditorModal({
     } else if (!modifier && !event.altKey) {
       if (key === 'b') selectTool('brush');
       if (key === 'e') selectTool('eraser');
+      if (key === 'i') selectTool('eyedropper');
+      if (key === 't') selectTool('text');
+      if (key === '[') {
+        event.preventDefault();
+        handleBrushSizeChange(stepBrushSize(brushSize, -1));
+      }
+      if (key === ']') {
+        event.preventDefault();
+        handleBrushSizeChange(stepBrushSize(brushSize, 1));
+      }
       if (key === 'm') selectTool('selection', event.shiftKey ? 'ellipse' : 'rectangle');
       if (key === 'g') selectTool(event.shiftKey ? 'fill' : 'gradient');
       if (key === 'l') selectTool('selection', 'lasso');
@@ -348,47 +502,6 @@ export function NodeCanvasEditorModal({
       }
     }
   }
-
-  const exportCanvasToFile = useCallback(async () => {
-    const canvas = paintCanvasRef.current;
-    if (!canvas) throw new Error('无法导出当前绘制结果，请稍后重试。');
-    return encodeCanvasPng(canvas, isSketch ? 'sketch.png' : 'painted-image.png');
-  }, [isSketch]);
-
-  async function exportActiveLayer(trim = false) {
-    if (!snapshot || !activeLayer || !onExportLayer || isBusy) return;
-    setMenuOpen(false);
-    setIsSaving(true);
-    setExportMessage('');
-    setError('');
-    try {
-      await onExportLayer(await renderActiveLayerExport(snapshot, activeLayer, trim));
-      setExportMessage('图层已添加到当前 IO 节点');
-    } catch (nextError) {
-      setError(nextError instanceof Error ? nextError.message : '图层导出失败，请重试。');
-    } finally {
-      setIsSaving(false);
-    }
-  }
-
-  const save = useCallback(
-    async (closeAfterSave: boolean) => {
-      try {
-        setIsSaving(true);
-        setError('');
-        const file = await exportCanvasToFile();
-        await onSavePaint(file);
-        setSavedSnapshot(snapshot);
-        dirtyRef.current = false;
-        if (closeAfterSave) onClose();
-      } catch (nextError) {
-        setError(formatCanvasEditorError(nextError instanceof Error ? nextError.message : ''));
-      } finally {
-        setIsSaving(false);
-      }
-    },
-    [exportCanvasToFile, onClose, onSavePaint, setSavedSnapshot, snapshot],
-  );
 
   if (typeof document === 'undefined') return null;
 
@@ -463,10 +576,13 @@ export function NodeCanvasEditorModal({
         onEndTransform={endTransform}
         brushSize={brushSize}
         onChangeBrushSize={handleBrushSizeChange}
+        brushOpacity={brushOpacity}
+        onChangeBrushOpacity={setBrushOpacity}
         stabilization={stabilization}
         onChangeStabilization={setStabilization}
         paintColor={paintColor}
         onChangePaintColor={setPaintColor}
+        eyedropperHoverColor={eyedropperHoverColor}
         gradientEndColor={gradientEndColor}
         onChangeGradientEndColor={setGradientEndColor}
         onFillLayer={() => fillLayer()}
@@ -516,6 +632,7 @@ export function NodeCanvasEditorModal({
           viewportRef={viewportRef}
           paintCanvasRef={paintCanvasRef}
           canvasStyle={canvasStyle}
+          tool={tool}
           viewMode={viewMode}
           holdPan={holdPan}
           hasTransform={Boolean(transform)}
@@ -523,6 +640,7 @@ export function NodeCanvasEditorModal({
           cursorPoint={cursorPoint}
           showBrushSizePreview={showBrushSizePreview}
           brushSize={brushSize}
+          brushOpacity={brushOpacity}
           brushCursorColor={brushCursorColor}
           selection={selection}
           gradientGuide={gradientGuide}
@@ -534,11 +652,18 @@ export function NodeCanvasEditorModal({
           snapGuides={snapGuides}
           editFrameBounds={editFrameBounds}
           shapeDraft={shapeDraft}
+          textDraft={textDraft}
+          onChangeTextDraft={setTextDraft}
+          onCommitTextDraft={() => commitTextDraft()}
+          onCancelTextDraft={cancelTextDraft}
           onWheel={handleViewportWheel}
           onPointerDown={handleViewportPointerDown}
           onPointerMove={handleViewportPointerMove}
           onPointerUp={handleViewportPointerUp}
-          onPointerLeave={() => setCursorPoint(null)}
+          onPointerLeave={() => {
+            setCursorPoint(null);
+            setEyedropperHoverColor(null);
+          }}
           onPointerCancel={handleViewportPointerCancel}
           onLostPointerCapture={handleViewportLostPointerCapture}
           onTransformFramePointerDown={handleTransformFramePointerDown}
@@ -578,8 +703,13 @@ export function NodeCanvasEditorModal({
       </div>
 
       <DialogFooter className="node-canvas-editor-modal__footer modal-inset-panel">
-        <div className="node-canvas-editor-modal__status" role="status">
-          {error || exportMessage || (isDirty ? '有未保存修改' : '保存为合成 PNG · 图层保留在本次编辑中')}
+        <div className="node-canvas-editor-modal__status-bar">
+          {restoredLayerCount > 0 && (
+            <span className="node-canvas-editor-modal__restored-badge">已恢复 {restoredLayerCount} 个图层工程</span>
+          )}
+          <div className="node-canvas-editor-modal__status" role="status">
+            {error || exportMessage || (isDirty ? '有未保存修改' : '保存为合成 PNG · 多图层工程自动保留')}
+          </div>
         </div>
         <div className="node-canvas-editor-modal__actions">
           <Button
@@ -591,6 +721,17 @@ export function NodeCanvasEditorModal({
             disabled={isSaving || isImporting || isDrawing}
           >
             取消
+          </Button>
+          <Button
+            small
+            variant="secondary"
+            title="导出黑底白字蒙版 PNG 到 IO 节点"
+            onClick={() => {
+              void exportMask();
+            }}
+            disabled={!canExportMask}
+          >
+            <CircleHalf size={14} /> 导出蒙版
           </Button>
           {!isSketch && (
             <Button

@@ -4,7 +4,7 @@ import type { Marquee } from '../nodeCanvasSelection';
 import type { ShapeDraft } from '../nodeCanvasShapes';
 import type { CanvasPoint, CanvasTransform } from '../nodeCanvasTransform';
 import { NodeCanvasViewportOverlays } from './NodeCanvasViewportOverlays';
-import type { CanvasDimensions, GradientGuide, ViewMode } from './types';
+import type { CanvasDimensions, GradientGuide, TextDraft, ToolMode, ViewMode } from './types';
 
 interface NodeCanvasStageProps {
   src?: string;
@@ -21,6 +21,7 @@ interface NodeCanvasStageProps {
   viewportRef: RefObject<HTMLDivElement | null>;
   paintCanvasRef: RefObject<HTMLCanvasElement | null>;
   canvasStyle?: CSSProperties;
+  tool: ToolMode;
   viewMode: ViewMode;
   holdPan: boolean;
   hasTransform: boolean;
@@ -28,6 +29,7 @@ interface NodeCanvasStageProps {
   cursorPoint: { x: number; y: number } | null;
   showBrushSizePreview: boolean;
   brushSize: number;
+  brushOpacity: number;
   brushCursorColor: string;
   selection: Marquee | null;
   gradientGuide: GradientGuide | null;
@@ -39,6 +41,10 @@ interface NodeCanvasStageProps {
   snapGuides: Partial<CanvasPoint>;
   editFrameBounds?: CanvasTransform;
   shapeDraft: ShapeDraft | null;
+  textDraft: TextDraft | null;
+  onChangeTextDraft: (next: TextDraft) => void;
+  onCommitTextDraft: () => void;
+  onCancelTextDraft: () => void;
   onWheel: (event: ReactWheelEvent<HTMLDivElement>) => void;
   onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onPointerMove: (event: ReactPointerEvent<HTMLDivElement>) => void;
@@ -68,6 +74,7 @@ export function NodeCanvasStage({
   viewportRef,
   paintCanvasRef,
   canvasStyle,
+  tool,
   viewMode,
   holdPan,
   hasTransform,
@@ -75,6 +82,7 @@ export function NodeCanvasStage({
   cursorPoint,
   showBrushSizePreview,
   brushSize,
+  brushOpacity,
   brushCursorColor,
   selection,
   gradientGuide,
@@ -86,6 +94,10 @@ export function NodeCanvasStage({
   snapGuides,
   editFrameBounds,
   shapeDraft,
+  textDraft,
+  onChangeTextDraft,
+  onCommitTextDraft,
+  onCancelTextDraft,
   onWheel,
   onPointerDown,
   onPointerMove,
@@ -126,7 +138,7 @@ export function NodeCanvasStage({
       </div>
       <div
         ref={viewportRef}
-        className={`node-canvas-editor-modal__viewport${isCanvasEditorAvailable && (viewMode === 'pan' || holdPan) ? ' canvas-document--pan' : ''}${isCanvasEditorAvailable && !holdPan && !hasTransform && viewMode === 'draw' ? (isBrushTool ? ' canvas-viewport--brush' : ' canvas-document--selecting') : ''}`}
+        className={`node-canvas-editor-modal__viewport${isCanvasEditorAvailable && (viewMode === 'pan' || holdPan) ? ' canvas-document--pan' : ''}${isCanvasEditorAvailable && !holdPan && !hasTransform && viewMode === 'draw' ? (isBrushTool ? ' canvas-viewport--brush' : tool === 'text' ? ' canvas-document--text' : ' canvas-document--selecting') : ''}`}
         onWheel={onWheel}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -139,7 +151,7 @@ export function NodeCanvasStage({
           <div className="node-canvas-editor-modal__loading">当前没有可编辑的图片。</div>
         ) : isCanvasEditorAvailable ? (
           <div
-            className={`node-canvas-editor-modal__canvas-stack canvas-document${viewMode === 'pan' || holdPan ? ' canvas-document--pan' : ''}${hasTransform ? ' canvas-document--transform' : ''}${!isBrushTool && viewMode === 'draw' && !holdPan && !hasTransform ? ' canvas-document--selecting' : ''}`}
+            className={`node-canvas-editor-modal__canvas-stack canvas-document${viewMode === 'pan' || holdPan ? ' canvas-document--pan' : ''}${hasTransform ? ' canvas-document--transform' : ''}${!isBrushTool && viewMode === 'draw' && !holdPan && !hasTransform ? (tool === 'text' ? ' canvas-document--text' : ' canvas-document--selecting') : ''}`}
             style={canvasStyle}
           >
             <NodeCanvasViewportOverlays
@@ -150,6 +162,7 @@ export function NodeCanvasStage({
               hasTransform={hasTransform}
               isBrushTool={isBrushTool}
               brushSize={brushSize}
+              brushOpacity={brushOpacity}
               brushCursorColor={brushCursorColor}
               canvasDimensions={imageDimensions}
               selection={selection}
@@ -163,6 +176,10 @@ export function NodeCanvasStage({
               snapGuides={snapGuides}
               editFrameBounds={editFrameBounds}
               shapeDraft={shapeDraft}
+              textDraft={textDraft}
+              onChangeTextDraft={onChangeTextDraft}
+              onCommitTextDraft={onCommitTextDraft}
+              onCancelTextDraft={onCancelTextDraft}
               onTransformFramePointerDown={onTransformFramePointerDown}
               onTransformFramePointerMove={onTransformFramePointerMove}
               onTransformFramePointerUp={onTransformFramePointerUp}

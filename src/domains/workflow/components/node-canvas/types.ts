@@ -1,10 +1,17 @@
 import type { CanvasPoint, CanvasTransform } from '../nodeCanvasTransform';
 
-export type ToolMode = 'brush' | 'eraser' | 'selection' | 'fill' | 'gradient' | 'shape' | 'recognize';
+export type ToolMode =
+  'brush' | 'eraser' | 'eyedropper' | 'text' | 'selection' | 'fill' | 'gradient' | 'shape' | 'recognize';
 export type ViewMode = 'draw' | 'pan';
 export type SizeMode = 'canvas' | 'image' | 'layer';
 
 export type BrushPoint = { x: number; y: number; radius: number };
+
+export type TextDraft = {
+  x: number;
+  y: number;
+  text: string;
+};
 
 export interface NodeCanvasEditorModalProps {
   src?: string;
@@ -64,5 +71,19 @@ export const SKETCH_RATIOS = [
   [9, 16],
 ] as const;
 export const DEFAULT_BRUSH_SIZE = 26;
+export const MIN_BRUSH_SIZE = 1;
+export const MAX_BRUSH_SIZE = 300;
+export const DEFAULT_BRUSH_OPACITY = 100;
+export const MIN_BRUSH_OPACITY = 10;
+export const STUDIO_COLOR_SWATCHES = [
+  '#111111',
+  '#ffffff',
+  '#ef4444',
+  '#f59e0b',
+  '#22c55e',
+  '#3b82f6',
+  '#8b5cf6',
+  '#ec4899',
+] as const;
 export const MIN_ZOOM = 0.35;
 export const MAX_ZOOM = 4;

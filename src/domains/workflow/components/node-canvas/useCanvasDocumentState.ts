@@ -12,6 +12,7 @@ import {
   resizeCanvasLayers,
   resizeImageLayers,
 } from './canvasDocument';
+import { deserializeCanvasProject, loadCanvasProject, type SerializedCanvasLayer } from './canvasProjectStorage';
 import {
   type CanvasDimensions,
   type CanvasLayer,
@@ -42,6 +43,7 @@ export function useCanvasDocumentState({
   const [loadedImage, setLoadedImage] = useState<HTMLImageElement | null>(null);
   const [history, setHistory] = useState<SnapshotHistory>({ entries: [], index: -1 });
   const [savedSnapshot, setSavedSnapshot] = useState<CanvasSnapshot | null>(null);
+  const [restoredLayerCount, setRestoredLayerCount] = useState(0);
   const layerCount = useRef(0);
 
   const initialDimensions = useMemo(() => {
@@ -89,19 +91,90 @@ export function useCanvasDocumentState({
       setError('源图尺寸超出画板限制，请先缩小图片。');
       return;
     }
-    const drawing = createLayer('绘制层', createPixels(1, 1));
-    const layers = [drawing];
-    if (loadedImage) {
-      const original = createPixels(nextWidth, nextHeight);
-      original.getContext('2d')?.drawImage(loadedImage, 0, 0);
-      layers.unshift(createLayer('原图', original, true));
+
+    const initializeDefault = () => {
+      const drawing = createLayer('绘制层', createPixels(1, 1));
+      const layers = [drawing];
+      if (loadedImage) {
+        const original = createPixels(nextWidth, nextHeight);
+        original.getContext('2d')?.drawImage(loadedImage, 0, 0);
+        layers.unshift(createLayer('原图', original, true));
+      }
+      const initial = { width: nextWidth, height: nextHeight, layers, activeId: drawing.id };
+      layerCount.current = 0;
+      setHistory({ entries: [initial], index: 0 });
+      setSavedSnapshot(initial);
+      setSelection(null);
+      setRestoredLayerCount(0);
+    };
+
+    if (isSketch || !src || !loadedImage) {
+      initializeDefault();
+      return;
     }
-    const initial = { width: nextWidth, height: nextHeight, layers, activeId: drawing.id };
-    layerCount.current = 0;
-    setHistory({ entries: [initial], index: 0 });
-    setSavedSnapshot(initial);
-    setSelection(null);
-  }, [initialDimensions, loadedImage, setError, setSelection]);
+
+    let cancelled = false;
+
+    const decodeLayerPixels = async (layer: SerializedCanvasLayer): Promise<HTMLCanvasElement> => {
+      const image = await loadWorkflowImage(layer.dataUrl);
+      const pixels = createPixels(layer.width, layer.height);
+      pixels.getContext('2d')?.drawImage(image, 0, 0, layer.width, layer.height);
+      return pixels;
+    };
+
+    void loadCanvasProject(src)
+      .then(async (savedProject) => {
+        if (cancelled) return;
+        if (
+          !savedProject ||
+          Math.abs(savedProject.width - nextWidth) > 1 ||
+          Math.abs(savedProject.height - nextHeight) > 1
+        ) {
+          initializeDefault();
+          return;
+        }
+        const restored = await deserializeCanvasProject(savedProject, decodeLayerPixels);
+        if (cancelled) return;
+        if (!restored || restored.snapshot.layers.length === 0) {
+          initializeDefault();
+          return;
+        }
+
+        const layers = [...restored.snapshot.layers];
+        if (restored.backgroundMode === 'white') {
+          const bottom = layers[0];
+          const hasBase = Boolean(bottom?.locked && (bottom.name === '背景' || bottom.name === '原图'));
+          if (!hasBase) {
+            const bgCanvas = createPixels(restored.snapshot.width, restored.snapshot.height);
+            const bgCtx = bgCanvas.getContext('2d');
+            if (bgCtx) {
+              bgCtx.fillStyle = '#ffffff';
+              bgCtx.fillRect(0, 0, restored.snapshot.width, restored.snapshot.height);
+            }
+            layers.unshift(createLayer('背景', bgCanvas, true));
+          }
+        }
+
+        const initial: CanvasSnapshot = {
+          width: restored.snapshot.width,
+          height: restored.snapshot.height,
+          layers,
+          activeId: restored.snapshot.activeId,
+        };
+        layerCount.current = layers.length;
+        setHistory({ entries: [initial], index: 0 });
+        setSavedSnapshot(initial);
+        setSelection(null);
+        setRestoredLayerCount(layers.length);
+      })
+      .catch(() => {
+        if (!cancelled) initializeDefault();
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [initialDimensions, isSketch, loadedImage, setError, setSelection, src]);
 
   function commit(next: CanvasSnapshot) {
     setHistory((current) => pushSnapshotHistory(current, next));
@@ -265,6 +338,7 @@ export function useCanvasDocumentState({
     activeLayer,
     imageDimensions,
     isDirty,
+    restoredLayerCount,
     setSavedSnapshot,
     commit,
     stepHistory,

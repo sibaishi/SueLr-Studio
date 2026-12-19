@@ -1,9 +1,14 @@
-import { Stack, X } from '@phosphor-icons/react';
+import { PaintBrush, PencilSimple, Stack, X } from '@phosphor-icons/react';
 import type { CSSProperties } from 'react';
 import { useMemo, useRef, useState } from 'react';
 import FileSourceButton from '@/domains/workflow/components/FileSourceButton';
 import { ImagePreviewModal } from '@/domains/workflow/components/ImagePreviewModal';
 import { NodeCanvasEditorModal } from '@/domains/workflow/components/NodeCanvasEditorModal';
+import {
+  consumePendingFileProject,
+  normalizeCanvasProjectKey,
+  saveCanvasProject,
+} from '@/domains/workflow/components/node-canvas/canvasProjectStorage';
 import { addIoFiles } from '@/domains/workflow/lib/addIoFiles';
 import { uploadFile } from '@/domains/workflow/lib/api/files';
 import { resolveWorkflowConnections } from '@/domains/workflow/lib/executionGraph';
@@ -70,6 +75,8 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
   const filePicker = useRef<HTMLInputElement>(null);
   const [fileError, setFileError] = useState('');
   const [isSketchOpen, setIsSketchOpen] = useState(false);
+  const [directEditSession, setDirectEditSession] = useState<{ initialSrc: string; label: string } | null>(null);
+  const directEditFileRef = useRef<IoFileReference | undefined>(undefined);
   const [previewIdx, setPreviewIdx] = useState<number>(-1);
   const [draggedImageKey, setDraggedImageKey] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<number | 'append' | null>(null);
@@ -229,8 +236,9 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
     setDropTarget(null);
   };
 
-  const appendBoardImage = async (file: File) => {
+  const appendBoardImage = async (file: File): Promise<void> => {
     const { activeDocumentId } = useWorkflowStore.getState();
+    const pendingProject = consumePendingFileProject(file);
     const uploaded = await uploadFile(file);
     if (!uploaded.success || !uploaded.url) throw new Error(uploaded.error || '图片上传失败。');
 
@@ -260,6 +268,66 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
         },
       ]),
     );
+    if (pendingProject) {
+      const normalized = normalizeCanvasProjectKey(uploaded.url);
+      if (normalized) {
+        void saveCanvasProject({ ...pendingProject, key: normalized });
+      }
+    }
+  };
+
+  const saveEditedIoImage = async (
+    item: { value: string; file?: IoFileReference },
+    blob: File,
+    previewUrl?: string,
+  ): Promise<IoFileReference | undefined> => {
+    if (!nodeId) return undefined;
+    const pendingProject = consumePendingFileProject(blob);
+    const { activeDocumentId } = useWorkflowStore.getState();
+    const entry = await createIoImageFileEntry(blob, imageFileNameFromUrl(item.value, blob.type));
+    const store = useWorkflowStore.getState();
+    const node = store.nodes.find((n) => n.id === nodeId && n.type === 'io');
+    const files = readIoNodeFiles(node?.data ?? {});
+    const previous = item.file ? findIoFile(files, item.file) : undefined;
+    if (
+      !node ||
+      activeDocumentId !== store.activeDocumentId ||
+      (item.file && !previous) ||
+      isNodeLockedWithAncestors(nodeId, store.nodes) ||
+      resolveWorkflowConnections(store.nodes, store.edges).some((edge) => edge.target === nodeId)
+    ) {
+      fileRawStore.remove(entry.fileId);
+      throw new Error('当前 IO 节点已发生变化，请重新打开画板。');
+    }
+    const src = entry.objectUrl || previewUrl || '';
+    const savedImage = {
+      index: previous?.index ?? files.length,
+      id: entry.fileId,
+      kind: 'image' as const,
+      name: entry.fileName,
+      content: src,
+      src,
+    };
+    const nextFiles = previous ? files.map((file) => (file === previous ? savedImage : file)) : [...files, savedImage];
+    store.updateNodeData(nodeId, buildIoFilePatch(nextFiles));
+    if (pendingProject) {
+      for (const candidateKey of [src, previewUrl]) {
+        const normalized = candidateKey ? normalizeCanvasProjectKey(candidateKey) : '';
+        if (normalized) {
+          void saveCanvasProject({ ...pendingProject, key: normalized });
+        }
+      }
+    }
+    uploadIoImageFileEntry(entry, (uploadedUrl, resultFileName) => {
+      saveUploadedIoFile(entry.fileId, uploadedUrl, resultFileName || entry.fileName);
+      if (pendingProject) {
+        const normalized = normalizeCanvasProjectKey(uploadedUrl);
+        if (normalized) {
+          void saveCanvasProject({ ...pendingProject, key: normalized });
+        }
+      }
+    });
+    return savedImage;
   };
 
   return (
@@ -363,20 +431,39 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
                       onPreview={() => setPreviewIdx(idx)}
                     />
                     {canMove && (
-                      <button
-                        type="button"
-                        className="workflow-attachment-remove workflow-io-thumbnail-remove nodrag nopan"
-                        aria-label={`移除图片 ${idx + 1}`}
-                        title="移除图片"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          if (nodeId && image.file) {
-                            useWorkflowStore.getState().editIoImage(nodeId, image.file, { type: 'remove' });
-                          }
-                        }}
-                      >
-                        <X size={12} weight="bold" aria-hidden="true" />
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          className="workflow-io-thumbnail-board nodrag nopan"
+                          aria-label={`画板编辑图片 ${idx + 1}`}
+                          title="在画板中编辑"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            directEditFileRef.current = image.file;
+                            setDirectEditSession({
+                              initialSrc: image.value,
+                              label: imageFileNameFromUrl(image.value),
+                            });
+                          }}
+                        >
+                          <PaintBrush size={10} weight="bold" aria-hidden="true" />
+                          <span>画板</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="workflow-attachment-remove workflow-io-thumbnail-remove nodrag nopan"
+                          aria-label={`移除图片 ${idx + 1}`}
+                          title="移除图片"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            if (nodeId && image.file) {
+                              useWorkflowStore.getState().editIoImage(nodeId, image.file, { type: 'remove' });
+                            }
+                          }}
+                        >
+                          <X size={12} weight="bold" aria-hidden="true" />
+                        </button>
+                      </>
                     )}
                   </div>
                 );
@@ -404,6 +491,22 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
             <NodeMediaPreview key={key} kind="video" src={value} />
           ))}
 
+          {canEditSourceImages && nodeId && (
+            <div className="workflow-io-populated-actions">
+              <button
+                type="button"
+                className="node-v2-secondary-button workflow-io-sketch-button nodrag nopan"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setIsSketchOpen(true);
+                }}
+              >
+                <PencilSimple size={12} aria-hidden="true" />
+                绘制草图
+              </button>
+            </div>
+          )}
+
           {/* Modal viewer */}
           {previewImage && (
             <ImagePreviewModal
@@ -415,39 +518,8 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
               onExportLayer={nodeId && canEditSourceImages ? appendBoardImage : undefined}
               onSaveBoardImage={async (url, blob, _activeItem, activeIndex) => {
                 const item = images[activeIndex ?? previewIdx];
-                if (!nodeId || !item) return;
-                const { activeDocumentId } = useWorkflowStore.getState();
-                const entry = await createIoImageFileEntry(blob, imageFileNameFromUrl(item.value, blob.type));
-                const store = useWorkflowStore.getState();
-                const node = store.nodes.find((n) => n.id === nodeId && n.type === 'io');
-                const files = readIoNodeFiles(node?.data ?? {});
-                const previous = item.file ? findIoFile(files, item.file) : undefined;
-                if (
-                  !node ||
-                  activeDocumentId !== store.activeDocumentId ||
-                  (item.file && !previous) ||
-                  isNodeLockedWithAncestors(nodeId, store.nodes) ||
-                  resolveWorkflowConnections(store.nodes, store.edges).some((edge) => edge.target === nodeId)
-                ) {
-                  fileRawStore.remove(entry.fileId);
-                  throw new Error('当前 IO 节点已发生变化，请重新打开画板。');
-                }
-                const src = entry.objectUrl || url;
-                const savedImage = {
-                  index: previous?.index ?? files.length,
-                  id: entry.fileId,
-                  kind: 'image',
-                  name: entry.fileName,
-                  content: src,
-                  src,
-                };
-                const nextFiles = previous
-                  ? files.map((file) => (file === previous ? savedImage : file))
-                  : [...files, savedImage];
-                store.updateNodeData(nodeId, buildIoFilePatch(nextFiles));
-                uploadIoImageFileEntry(entry, (uploadedUrl, resultFileName) => {
-                  saveUploadedIoFile(entry.fileId, uploadedUrl, resultFileName || entry.fileName);
-                });
+                if (!item) return;
+                await saveEditedIoImage(item, blob, url);
               }}
             />
           )}
@@ -474,6 +546,24 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
           nodeLabel="绘制草图"
           onClose={() => setIsSketchOpen(false)}
           onSavePaint={appendBoardImage}
+          onExportLayer={appendBoardImage}
+        />
+      )}
+      {directEditSession && (
+        <NodeCanvasEditorModal
+          src={directEditSession.initialSrc}
+          nodeLabel={directEditSession.label}
+          onClose={() => {
+            directEditFileRef.current = undefined;
+            setDirectEditSession(null);
+          }}
+          onSavePaint={async (file) => {
+            const saved = await saveEditedIoImage(
+              { value: directEditSession.initialSrc, file: directEditFileRef.current },
+              file,
+            );
+            if (saved) directEditFileRef.current = saved;
+          }}
           onExportLayer={appendBoardImage}
         />
       )}

@@ -232,26 +232,93 @@ export function compositeMaskedStrokePixels({
   stroke,
   preview,
   tool,
+  brushOpacity = 100,
 }: {
   layer: CanvasLayer;
   activeLayer: CanvasLayer;
-  selection: Marquee;
+  selection: Marquee | null;
   stroke: HTMLCanvasElement;
   preview: HTMLCanvasElement;
   tool: ToolMode;
+  brushOpacity?: number;
 }): void {
   const overlay = preview.getContext('2d');
   const context = layer.pixels.getContext('2d');
   if (!overlay || !context) return;
   overlay.clearRect(0, 0, preview.width, preview.height);
   overlay.drawImage(stroke, 0, 0);
-  maskSelection(overlay, selection, layer.x, layer.y);
+  if (selection?.shape === 'mask') {
+    maskSelection(overlay, selection, layer.x, layer.y);
+  }
   context.clearRect(0, 0, layer.pixels.width, layer.pixels.height);
   context.drawImage(activeLayer.pixels, activeLayer.x - layer.x, activeLayer.y - layer.y);
   context.save();
   context.globalCompositeOperation = tool === 'eraser' ? 'destination-out' : 'source-over';
+  context.globalAlpha = Math.max(0.05, Math.min(1, brushOpacity / 100));
   context.drawImage(preview, 0, 0);
   context.restore();
+}
+
+export function sampleCanvasColorHex(canvas: HTMLCanvasElement, x: number, y: number): string | null {
+  const context = canvas.getContext('2d');
+  if (!context || canvas.width < 1 || canvas.height < 1) return null;
+  const px = Math.max(0, Math.min(canvas.width - 1, Math.floor(x)));
+  const py = Math.max(0, Math.min(canvas.height - 1, Math.floor(y)));
+  const [r, g, b, a] = context.getImageData(px, py, 1, 1).data;
+  if (a === 0) return null;
+  return `#${[r, g, b].map((channel) => channel.toString(16).padStart(2, '0')).join('')}`;
+}
+
+export function applyTextToLayer({
+  snapshot,
+  layer,
+  text,
+  x,
+  y,
+  fontSize,
+  paintColor,
+  brushOpacity = 100,
+  selection,
+}: {
+  snapshot: CanvasSnapshot;
+  layer: CanvasLayer;
+  text: string;
+  x: number;
+  y: number;
+  fontSize: number;
+  paintColor: string;
+  brushOpacity?: number;
+  selection: Marquee | null;
+}): boolean {
+  const trimmed = text.replace(/\r\n/g, '\n');
+  if (!trimmed.trim()) return false;
+  const lines = trimmed.split('\n');
+  const clampedFontSize = Math.max(12, Math.min(300, Math.round(fontSize)));
+  const lineHeight = Math.round(clampedFontSize * 1.25);
+  const overlay = selection?.shape === 'mask' ? createPixels(snapshot.width, snapshot.height) : null;
+  const context = (overlay ?? layer.pixels).getContext('2d');
+  if (!context) return false;
+
+  context.save();
+  if (!overlay) context.translate(-layer.x, -layer.y);
+  if (selection && selection.shape !== 'mask') {
+    traceMarquee(context, selection);
+    context.clip();
+  }
+  context.globalAlpha = Math.max(0.1, Math.min(1, brushOpacity / 100));
+  context.fillStyle = paintColor;
+  context.font = `600 ${clampedFontSize}px Inter, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif`;
+  context.textBaseline = 'top';
+  lines.forEach((line, index) => {
+    context.fillText(line, x, y + index * lineHeight);
+  });
+  context.restore();
+
+  if (overlay && selection) {
+    maskSelection(context, selection, 0, 0);
+    layer.pixels.getContext('2d')?.drawImage(overlay, -layer.x, -layer.y);
+  }
+  return true;
 }
 
 export function createStrokeSnapshot(
@@ -483,4 +550,60 @@ export async function renderActiveLayerExport(
   }
   const name = activeLayer.name.replace(/[\\/:*?"<>|]/g, '_').trim() || '图层';
   return encodeCanvasPng(output, `${name}.png`);
+}
+
+function getMaskSourceLayers(snapshot: CanvasSnapshot, isSketch: boolean): CanvasLayer[] {
+  const visibleLayers = snapshot.layers.filter((layer) => layer.visible && layer.opacity > 0);
+  if (isSketch || snapshot.layers.length <= 1) {
+    return visibleLayers;
+  }
+  const baseLayer = snapshot.layers[0];
+  const isBaseImageLayer = Boolean(baseLayer?.locked && (baseLayer.name === '原图' || baseLayer.name === '背景'));
+  const nonBase = isBaseImageLayer ? visibleLayers.filter((layer) => layer.id !== baseLayer.id) : visibleLayers;
+  return nonBase.length > 0 ? nonBase : visibleLayers;
+}
+
+export function hasMaskPaintPixels(snapshot: CanvasSnapshot | undefined, isSketch: boolean): boolean {
+  if (!snapshot) return false;
+  const sourceLayers = getMaskSourceLayers(snapshot, isSketch);
+  return sourceLayers.some((layer) => findInkBounds(layer.pixels) !== null);
+}
+
+export async function renderInpaintingMaskExport(snapshot: CanvasSnapshot, isSketch: boolean): Promise<File> {
+  const sourceLayers = getMaskSourceLayers(snapshot, isSketch);
+  const paintComposite = createPixels(snapshot.width, snapshot.height);
+  const paintContext = paintComposite.getContext('2d');
+  if (!paintContext) throw new Error('无法生成蒙版图像。');
+
+  for (const layer of sourceLayers) {
+    paintContext.globalAlpha = layer.opacity;
+    paintContext.drawImage(layer.pixels, layer.x, layer.y);
+  }
+  paintContext.globalAlpha = 1;
+
+  const maskCanvas = createPixels(snapshot.width, snapshot.height);
+  const maskContext = maskCanvas.getContext('2d');
+  if (!maskContext) throw new Error('无法生成蒙版图像。');
+
+  const sourceData = paintContext.getImageData(0, 0, snapshot.width, snapshot.height).data;
+  const maskImage = maskContext.createImageData(snapshot.width, snapshot.height);
+  const output = maskImage.data;
+  let hasForeground = false;
+
+  for (let i = 0; i < sourceData.length; i += 4) {
+    const isPainted = sourceData[i + 3] > 0;
+    const value = isPainted ? 255 : 0;
+    if (isPainted) hasForeground = true;
+    output[i] = value;
+    output[i + 1] = value;
+    output[i + 2] = value;
+    output[i + 3] = 255;
+  }
+
+  if (!hasForeground) {
+    throw new Error('当前没有可导出的绘制蒙版区域，请先在画布上涂抹。');
+  }
+
+  maskContext.putImageData(maskImage, 0, 0);
+  return encodeCanvasPng(maskCanvas, 'inpainting-mask.png');
 }

@@ -17,6 +17,7 @@ import {
 import {
   applyLayerFill,
   applyShapeDraftToLayer,
+  applyTextToLayer,
   brushMidpoint,
   collectSnapTargets,
   compositeMaskedStrokePixels,
@@ -28,12 +29,14 @@ import {
   lassoMarquee,
   paintBrushCurve,
   renderDocument,
+  sampleCanvasColorHex,
 } from './canvasDocument';
 import type {
   BrushPoint,
   CanvasLayer,
   CanvasSnapshot,
   GradientGuide,
+  TextDraft,
   ToolMode,
   TransformSession,
   ViewMode,
@@ -56,8 +59,11 @@ interface UseCanvasPointerToolsOptions {
   isShapeTool: boolean;
   isBrushTool: boolean;
   brushSize: number;
+  brushOpacity: number;
   stabilization: number;
   paintColor: string;
+  onPickColor: (hex: string) => void;
+  onHoverEyedropperColor: (hex: string | null) => void;
   gradientEndColor: string;
   shapeKind: ShapeKind;
   shapeStroke: number;
@@ -97,8 +103,11 @@ export function useCanvasPointerTools({
   isShapeTool,
   isBrushTool,
   brushSize,
+  brushOpacity,
   stabilization,
   paintColor,
+  onPickColor,
+  onHoverEyedropperColor,
   gradientEndColor,
   shapeKind,
   shapeStroke,
@@ -133,6 +142,7 @@ export function useCanvasPointerTools({
   const [recognitionTrail, setRecognitionTrail] = useState<CanvasPoint[]>([]);
   const [transform, setTransform] = useState<TransformSession | null>(null);
   const [snapGuides, setSnapGuides] = useState<Partial<CanvasPoint>>({});
+  const [textDraft, setTextDraft] = useState<TextDraft | null>(null);
 
   const gradientDrag = useRef<{ pointerId: number; start: CanvasPoint } | null>(null);
   const shapeGesture = useRef<{
@@ -213,8 +223,8 @@ export function useCanvasPointerTools({
     const layer = next?.layers.find((item) => item.id === next.activeId);
     const stroke = maskedStroke.current;
     const preview = maskedPreview.current;
-    if (!layer || !activeLayer || !selection || !stroke || !preview) return;
-    compositeMaskedStrokePixels({ layer, activeLayer, selection, stroke, preview, tool });
+    if (!layer || !activeLayer || !stroke || !preview) return;
+    compositeMaskedStrokePixels({ layer, activeLayer, selection, stroke, preview, tool, brushOpacity });
   }
 
   function renderStroke() {
@@ -271,6 +281,36 @@ export function useCanvasPointerTools({
     maskedStroke.current = null;
     maskedPreview.current = null;
     strokeDocument.current = null;
+  }
+
+  function commitTextDraft(draftOverride?: TextDraft | null) {
+    const draft = draftOverride ?? textDraft;
+    setTextDraft(null);
+    if (!draft?.text.trim() || !snapshot) return;
+    if (!startStroke()) return;
+    const next = strokeDocument.current;
+    strokeDocument.current = null;
+    const layer = next?.layers.find((item) => item.id === next.activeId);
+    if (!next || !layer) return;
+    if (
+      applyTextToLayer({
+        snapshot,
+        layer,
+        text: draft.text,
+        x: draft.x,
+        y: draft.y,
+        fontSize: Math.max(12, brushSize),
+        paintColor,
+        brushOpacity,
+        selection,
+      })
+    ) {
+      commit(next);
+    }
+  }
+
+  function cancelTextDraft() {
+    setTextDraft(null);
   }
 
   function fillLayer(start?: CanvasPoint, end?: CanvasPoint) {
@@ -592,6 +632,33 @@ export function useCanvasPointerTools({
     event.preventDefault();
     canvas.focus({ preventScroll: true });
     const point = getBrushPoint(event.nativeEvent, rect, canvas, brushSize);
+    if (tool === 'eyedropper') {
+      const hex = sampleCanvasColorHex(canvas, point.x, point.y);
+      if (hex) {
+        setError('');
+        onHoverEyedropperColor(hex);
+        onPickColor(hex);
+      } else {
+        setError('当前位置为透明像素，请点击有颜色的区域吸色。');
+      }
+      return;
+    }
+    if (tool === 'text') {
+      if (!activeLayer?.visible || activeLayer.locked) {
+        setError('请选择可见且未锁定的图层。');
+        return;
+      }
+      setError('');
+      if (textDraft?.text.trim()) {
+        commitTextDraft(textDraft);
+      }
+      setTextDraft({
+        x: Math.max(0, Math.min(canvas.width - 16, Math.round(point.x))),
+        y: Math.max(0, Math.min(canvas.height - 16, Math.round(point.y))),
+        text: '',
+      });
+      return;
+    }
     if (isShapeTool) {
       if (!activeLayer?.visible || activeLayer.locked) {
         setError('请选择可见且未锁定的图层。');
@@ -656,7 +723,7 @@ export function useCanvasPointerTools({
       return;
     }
     if (!startStroke()) return;
-    if (selection?.shape === 'mask') {
+    if (selection?.shape === 'mask' || brushOpacity < 100) {
       const document = strokeDocument.current;
       const layer = document?.layers.find((item) => item.id === document.activeId);
       if (layer) {
@@ -700,6 +767,11 @@ export function useCanvasPointerTools({
       }
       return;
     }
+    if (tool === 'eyedropper' && viewMode === 'draw' && !holdPan) {
+      const point = getBrushPoint(nativeEvent, rect, canvas, brushSize);
+      onHoverEyedropperColor(sampleCanvasColorHex(canvas, point.x, point.y));
+      return;
+    }
     if (!isBrushTool) return;
     setCursorPoint(getBrushPoint(nativeEvent, rect, canvas, brushSize));
     if (!stroke) return;
@@ -737,6 +809,10 @@ export function useCanvasPointerTools({
     recognitionTrail,
     transform,
     snapGuides,
+    textDraft,
+    setTextDraft,
+    commitTextDraft,
+    cancelTextDraft,
     editFrameBounds,
     hasShapeGesture: () => Boolean(shapeGesture.current),
     fillLayer,

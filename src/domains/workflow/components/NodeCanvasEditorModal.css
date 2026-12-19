@@ -219,20 +219,47 @@
 .canvas-tools__list {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-1);
+  gap: var(--ui-space-2);
   flex: 1;
   min-height: 0;
   overflow: auto;
 }
 
+.canvas-tools__group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+}
+
+.canvas-tools__group + .canvas-tools__group {
+  padding-top: var(--ui-space-2);
+  border-top: 1px solid var(--color-border);
+}
+
+.canvas-tools__group-label {
+  padding: 0 var(--ui-space-1);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--color-text-secondary);
+  opacity: 0.85;
+  user-select: none;
+}
+
+.canvas-tools__group-items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+}
+
 .canvas-tools__list .canvas-icon {
   width: 100%;
-  min-height: 36px;
+  min-height: 32px;
   height: auto;
   display: flex;
   justify-content: flex-start;
   gap: var(--ui-space-2);
-  padding: var(--ui-space-1) var(--ui-space-2);
+  padding: 3px var(--ui-space-2);
   background: var(--color-bg-secondary);
   border-color: var(--color-border);
   border-radius: var(--ui-radius-small);
@@ -241,13 +268,101 @@
   text-align: left;
   white-space: nowrap;
   font-size: 12px;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .canvas-tools__list .canvas-icon[aria-pressed="true"] {
   border-color: var(--canvas-selected-border);
   background: var(--canvas-selected);
   color: var(--color-text-primary);
+}
+
+.canvas-tools__toggles {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  padding-top: var(--ui-space-2);
+  border-top: 1px solid var(--color-border);
+}
+
+.canvas-toggle-pill {
+  width: 100%;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  padding: 4px var(--ui-space-2);
+  border: 1px dashed var(--color-border);
+  border-radius: var(--ui-radius-pill);
+  corner-shape: round;
+  --lg-corner-shape: round;
+  background: color-mix(in srgb, var(--color-bg-tertiary) 72%, transparent);
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.canvas-toggle-pill:hover:not(:disabled) {
+  background: var(--canvas-hover);
+  color: var(--color-text-primary);
+}
+
+.canvas-toggle-pill[aria-pressed="true"] {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--color-border-strong) 85%, transparent);
+  background: color-mix(in srgb, var(--color-bg-tertiary) 96%, transparent);
+  color: var(--color-text-primary);
+}
+
+.canvas-toggle-pill__icon {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  color: var(--color-text-secondary);
+}
+
+.canvas-toggle-pill[aria-pressed="true"] .canvas-toggle-pill__icon {
+  color: var(--color-text-primary);
+}
+
+.canvas-toggle-pill__track {
+  margin-left: auto;
+  width: 26px;
+  height: 14px;
+  flex: 0 0 26px;
+  padding: 2px;
+  border-radius: var(--ui-radius-pill);
+  corner-shape: round;
+  background: color-mix(in srgb, var(--color-text-secondary) 28%, transparent);
+  display: flex;
+  align-items: center;
+  transition: background-color 140ms ease;
+}
+
+.canvas-toggle-pill[aria-pressed="true"] .canvas-toggle-pill__track {
+  background: color-mix(in srgb, var(--color-accent) 78%, transparent);
+}
+
+.canvas-toggle-pill__thumb {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  transform: translateX(0);
+  transition: transform 140ms ease;
+}
+
+.canvas-toggle-pill[aria-pressed="true"] .canvas-toggle-pill__thumb {
+  transform: translateX(12px);
 }
 
 .canvas-tool-glyph {
@@ -303,16 +418,24 @@
   min-height: var(--ui-space-11);
   display: flex;
   flex: 0 0 auto;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: var(--ui-space-2) var(--ui-space-3);
-  padding: var(--ui-space-1) var(--ui-space-3);
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-1) var(--ui-space-2);
   border: 1px solid var(--color-border);
   border-radius: var(--ui-radius-small);
   corner-shape: var(--ui-corner-shape);
   background: var(--color-bg-secondary);
   font-size: 12px;
   color: var(--color-text-secondary);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.canvas-options::-webkit-scrollbar {
+  display: none;
+}
+.canvas-options > * {
+  flex: 0 0 auto;
 }
 .canvas-options strong {
   color: var(--color-text-primary);
@@ -321,12 +444,19 @@
   display: flex;
   align-items: center;
   gap: var(--ui-space-1);
+  white-space: nowrap;
 }
 .canvas-options .node-canvas-editor-modal__slider {
   margin: 0;
+  gap: var(--ui-space-2);
+}
+.canvas-options .node-canvas-editor-modal__slider span,
+.canvas-options .node-canvas-editor-modal__color-picker span:first-child {
+  min-width: 0;
+  padding: 4px 7px;
 }
 .canvas-options .node-canvas-editor-modal__slider input {
-  width: clamp(75px, 13vw, 155px);
+  width: clamp(54px, 6.5vw, 92px);
 }
 .canvas-options button,
 .canvas-stage__bar button {
@@ -728,10 +858,13 @@ input.canvas-layer-name {
     padding: var(--ui-space-2);
   }
   .canvas-tools__title,
+  .canvas-tools__group-label,
+  .canvas-toggle-pill__track,
   .canvas-tool-label {
     display: none;
   }
-  .canvas-tools__list .canvas-icon {
+  .canvas-tools__list .canvas-icon,
+  .canvas-toggle-pill {
     justify-content: center;
     padding: var(--ui-space-1);
   }
@@ -873,4 +1006,212 @@ input.canvas-layer-name {
   pointer-events: none;
   stroke: #f14ea2;
   stroke-width: 1;
+}
+
+.canvas-color-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px;
+  border-radius: var(--ui-radius-pill);
+  corner-shape: round;
+  background: color-mix(in srgb, var(--color-bg-tertiary) 72%, transparent);
+  border: 1px solid var(--color-border);
+}
+
+.canvas-options .canvas-color-swatch {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  corner-shape: round;
+  border: 1px solid rgba(255, 255, 255, 0.36);
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.32),
+    0 0 0 1px rgba(0, 0, 0, 0.25);
+  flex: 0 0 18px;
+  cursor: pointer;
+  transition:
+    transform 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.canvas-options .canvas-color-swatch:hover:not(:disabled) {
+  transform: scale(1.14);
+}
+
+.canvas-options .canvas-color-swatch.is-active {
+  box-shadow:
+    0 0 0 2px var(--color-bg-secondary),
+    0 0 0 3.5px var(--color-accent);
+}
+
+.canvas-eyedropper-readout {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.canvas-eyedropper-readout__chip {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+
+.node-canvas-editor-modal .canvas-document--text {
+  cursor: text;
+}
+
+.canvas-text-overlay {
+  position: absolute;
+  z-index: 8;
+  display: inline-flex;
+  align-items: flex-start;
+  gap: calc(6px * var(--inv-zoom, 1));
+  transform-origin: top left;
+}
+
+.canvas-text-overlay__input {
+  min-width: 120px;
+  padding: 2px 6px;
+  border: calc(1.5px * var(--inv-zoom, 1)) dashed var(--color-accent);
+  border-radius: calc(4px * var(--inv-zoom, 1));
+  background: rgba(17, 17, 22, 0.28);
+  font-family: Inter, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  font-weight: 600;
+  line-height: 1.25;
+  outline: none;
+  box-shadow: 0 0 0 calc(1px * var(--inv-zoom, 1)) rgba(255, 255, 255, 0.45);
+}
+
+.canvas-text-overlay__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transform: scale(var(--inv-zoom, 1));
+  transform-origin: top left;
+}
+
+.canvas-text-overlay__btn {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-bg-secondary);
+  color: var(--color-text-primary);
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+.canvas-text-overlay__btn--confirm {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: #ffffff;
+}
+
+.node-canvas-editor-modal__status-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.node-canvas-editor-modal__restored-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--ui-radius-pill);
+  corner-shape: round;
+  border: 1px solid var(--canvas-selected-border);
+  background: var(--canvas-selected);
+  color: var(--color-accent);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Direct IO node thumbnail "画板" edit button & populated sketch action */
+.workflow-io-thumbnail .workflow-io-thumbnail-board {
+  position: absolute;
+  inset-block-end: 2px;
+  inset-inline-start: 2px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: var(--ui-radius-detail);
+  background: rgba(15, 16, 20, 0.8);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 120ms ease,
+    background-color 120ms ease;
+}
+
+.workflow-io-thumbnail:hover .workflow-io-thumbnail-board,
+.workflow-io-thumbnail:focus-within .workflow-io-thumbnail-board {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.workflow-io-thumbnail .workflow-io-thumbnail-board:hover {
+  background: rgba(15, 16, 20, 0.96);
+}
+
+@media (hover: none) {
+  .workflow-io-thumbnail .workflow-io-thumbnail-board {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.workflow-io-populated-actions {
+  position: absolute;
+  right: var(--ui-space-2);
+  bottom: var(--ui-space-2);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--transition-fast);
+}
+
+.workflow-node-shell:hover .workflow-io-populated-actions,
+.workflow-node-shell:focus-within .workflow-io-populated-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .workflow-io-populated-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.workflow-io-populated-actions .workflow-io-sketch-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  font-size: 11px;
+  line-height: 1.35;
+  background: rgba(24, 24, 29, 0.84);
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.18);
 }

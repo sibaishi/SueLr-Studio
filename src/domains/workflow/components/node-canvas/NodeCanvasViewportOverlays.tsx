@@ -1,8 +1,9 @@
-import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
+import { Check, X } from '@phosphor-icons/react';
+import { type CSSProperties, type PointerEvent as ReactPointerEvent, useEffect, useRef } from 'react';
 import type { Marquee } from '../nodeCanvasSelection';
 import { type ShapeDraft, shapePath } from '../nodeCanvasShapes';
 import type { CanvasPoint, CanvasTransform } from '../nodeCanvasTransform';
-import type { CanvasDimensions, GradientGuide, ViewMode } from './types';
+import type { CanvasDimensions, GradientGuide, TextDraft, ViewMode } from './types';
 
 function MarqueeOutline({ selection, zoom }: { selection: Marquee; zoom: number }) {
   const { x, y, width, height, shape } = selection;
@@ -43,6 +44,7 @@ interface NodeCanvasViewportOverlaysProps {
   hasTransform: boolean;
   isBrushTool: boolean;
   brushSize: number;
+  brushOpacity: number;
   brushCursorColor: string;
   canvasDimensions: CanvasDimensions | null;
   selection: Marquee | null;
@@ -56,6 +58,10 @@ interface NodeCanvasViewportOverlaysProps {
   snapGuides: Partial<CanvasPoint>;
   editFrameBounds?: CanvasTransform;
   shapeDraft: ShapeDraft | null;
+  textDraft: TextDraft | null;
+  onChangeTextDraft: (next: TextDraft) => void;
+  onCommitTextDraft: () => void;
+  onCancelTextDraft: () => void;
   onTransformFramePointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onTransformFramePointerMove: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onTransformFramePointerUp: (event: ReactPointerEvent<HTMLDivElement>) => void;
@@ -71,6 +77,7 @@ export function NodeCanvasViewportOverlays({
   hasTransform,
   isBrushTool,
   brushSize,
+  brushOpacity,
   brushCursorColor,
   canvasDimensions,
   selection,
@@ -84,12 +91,27 @@ export function NodeCanvasViewportOverlays({
   snapGuides,
   editFrameBounds,
   shapeDraft,
+  textDraft,
+  onChangeTextDraft,
+  onCommitTextDraft,
+  onCancelTextDraft,
   onTransformFramePointerDown,
   onTransformFramePointerMove,
   onTransformFramePointerUp,
   onTransformFramePointerCancel,
   onTransformFrameLostPointerCapture,
 }: NodeCanvasViewportOverlaysProps) {
+  const textInputRef = useRef<HTMLInputElement | null>(null);
+  const textDraftAnchor = textDraft ? `${textDraft.x},${textDraft.y}` : '';
+
+  useEffect(() => {
+    if (!textDraftAnchor) return;
+    const timer = window.requestAnimationFrame(() => {
+      textInputRef.current?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(timer);
+  }, [textDraftAnchor]);
+
   return (
     <>
       {cursorPoint && viewMode === 'draw' && !holdPan && !hasTransform && isBrushTool && (
@@ -205,6 +227,67 @@ export function NodeCanvasViewportOverlays({
           {(['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w', 'rotate'] as const).map((handle) => (
             <span key={handle} data-handle={handle} aria-hidden="true" />
           ))}
+        </div>
+      )}
+      {textDraft && (
+        <div
+          className="canvas-text-overlay"
+          style={
+            {
+              left: textDraft.x,
+              top: textDraft.y,
+              '--inv-zoom': `${1 / Math.max(0.25, zoom)}`,
+            } as CSSProperties
+          }
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          <input
+            ref={textInputRef}
+            type="text"
+            className="canvas-text-overlay__input"
+            aria-label="画布文字输入"
+            placeholder="输入文字..."
+            value={textDraft.text}
+            size={Math.max(8, textDraft.text.length + 2)}
+            style={{
+              fontSize: `${Math.max(12, brushSize)}px`,
+              color: paintColor,
+              opacity: Math.max(0.1, Math.min(1, brushOpacity / 100)),
+            }}
+            onChange={(event) => onChangeTextDraft({ ...textDraft, text: event.target.value })}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                event.stopPropagation();
+                onCommitTextDraft();
+              } else if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                onCancelTextDraft();
+              }
+            }}
+          />
+          <div className="canvas-text-overlay__actions">
+            <button
+              type="button"
+              className="canvas-text-overlay__btn canvas-text-overlay__btn--confirm"
+              aria-label="应用文字"
+              title="应用文字 (Enter)"
+              onClick={onCommitTextDraft}
+            >
+              <Check size={12} weight="bold" />
+            </button>
+            <button
+              type="button"
+              className="canvas-text-overlay__btn"
+              aria-label="取消文字"
+              title="取消文字 (Esc)"
+              onClick={onCancelTextDraft}
+            >
+              <X size={12} weight="bold" />
+            </button>
+          </div>
         </div>
       )}
     </>

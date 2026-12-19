@@ -11,7 +11,7 @@ export default function CanvasNavigation({ nodeColor }: CanvasNavigationProps) {
   return (
     <Panel position="bottom-left" className="workflow-minimap-group ui-floating-surface ui-glass-host">
       <GlassBackdrop />
-      <Controls showInteractive={false} />
+      <Controls showInteractive={false} fitViewOptions={{ padding: 0.24, minZoom: 0.35, maxZoom: 1.15 }} />
       <MiniMap
         nodeColor={nodeColor}
         maskColor="var(--canvas-minimap-mask)"
