@@ -10,6 +10,23 @@ const runIdSchema = createSafeIdSchema('runId', 200, /^[a-zA-Z0-9._:-]+$/);
 const executionBodySchema = z
   .preprocess((value) => (value === undefined ? {} : value), createPlainObjectSchema('执行请求体必须为对象'))
   .superRefine((value, context) => {
+    if (value.cachedNodeOutputs !== undefined) {
+      if (!isPlainObject(value.cachedNodeOutputs)) {
+        context.addIssue({
+          code: 'custom',
+          message: 'cachedNodeOutputs 必须为对象',
+        });
+      } else {
+        for (const [nodeId, nodeOutput] of Object.entries(value.cachedNodeOutputs)) {
+          if (!isPlainObject(nodeOutput)) {
+            context.addIssue({
+              code: 'custom',
+              message: `cachedNodeOutputs.${nodeId} 必须为对象`,
+            });
+          }
+        }
+      }
+    }
     if (value.source !== 'draft') return;
     if (!Array.isArray(value.nodes)) {
       context.addIssue({
@@ -32,6 +49,7 @@ const executionBodySchema = z
       ...(Array.isArray(value.nodes) ? { nodes: value.nodes } : {}),
       ...(Array.isArray(value.edges) ? { edges: value.edges } : {}),
       ...(isPlainObject(value.apiConfig) ? { apiConfig: value.apiConfig } : {}),
+      ...(isPlainObject(value.cachedNodeOutputs) ? { cachedNodeOutputs: value.cachedNodeOutputs } : {}),
     } as PlainObject;
   });
 

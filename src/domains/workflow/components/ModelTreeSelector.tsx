@@ -10,6 +10,7 @@ import {
   VideoCamera,
 } from '@phosphor-icons/react';
 import { useState } from 'react';
+import { Button } from '@/ui/FormPrimitives';
 import { MenuGroup, MenuItem, SearchInput } from '@/ui/MenuPrimitives';
 
 const MODEL_CATEGORY_ICONS = {
@@ -20,22 +21,47 @@ const MODEL_CATEGORY_ICONS = {
   midjourney: Sparkle,
 };
 
+type ModelTreeChannel = {
+  configName: string;
+  configId: string;
+  cats: Array<{ cat: string; label: string; models: Array<{ label: string; value: string; modelId: string }> }>;
+};
+
+function findInitialSelection(
+  tree: ModelTreeChannel[],
+  selectedModel: string,
+): { channelId: string | null; categoryId: string | null } {
+  if (selectedModel) {
+    for (const channel of tree) {
+      for (const category of channel.cats) {
+        if (category.models.some((model) => model.value === selectedModel || model.modelId === selectedModel)) {
+          return { channelId: channel.configId, categoryId: category.cat };
+        }
+      }
+    }
+  }
+  if (tree.length === 1) {
+    const onlyChannel = tree[0];
+    return {
+      channelId: onlyChannel.configId,
+      categoryId: onlyChannel.cats.length === 1 ? onlyChannel.cats[0].cat : null,
+    };
+  }
+  return { channelId: null, categoryId: null };
+}
+
 export default function ModelTreeSelector({
   tree,
   selectedModel,
   onSelect,
 }: {
-  tree: Array<{
-    configName: string;
-    configId: string;
-    cats: Array<{ cat: string; label: string; models: Array<{ label: string; value: string; modelId: string }> }>;
-  }>;
+  tree: ModelTreeChannel[];
   selectedModel: string;
   onSelect: (value: string) => void;
 }) {
   const [query, setQuery] = useState('');
-  const [channelId, setChannelId] = useState<string | null>(null);
-  const [categoryId, setCategoryId] = useState<string | null>(null);
+  const [selection, setSelection] = useState(() => findInitialSelection(tree, selectedModel));
+  const { channelId, categoryId } = selection;
   const search = query.trim().toLowerCase();
   const models = tree.flatMap((channel) => channel.cats.flatMap((category) => category.models));
   const currentModel =
@@ -51,13 +77,31 @@ export default function ModelTreeSelector({
   });
 
   const activeChannel =
-    matchingChannels.find((channel) => channel.configId === channelId) ?? (search ? matchingChannels[0] : undefined);
+    matchingChannels.find((channel) => channel.configId === channelId) ??
+    (search ? matchingChannels[0] : matchingChannels.length === 1 ? matchingChannels[0] : undefined);
   const activeCategory =
     activeChannel?.cats.find((category) => category.cat === categoryId) ??
-    (search ? activeChannel?.cats[0] : undefined);
+    (search ? activeChannel?.cats[0] : activeChannel?.cats.length === 1 ? activeChannel.cats[0] : undefined);
 
   if (!tree.length) {
-    return <p className="ai-model-empty">暂无可用模型。请先在设置中启用模型。</p>;
+    return (
+      <div
+        className="ai-model-empty"
+        style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 'var(--ui-space-2)' }}
+      >
+        <p style={{ margin: 0 }}>暂无可用模型。请先在设置中启用模型。</p>
+        <Button
+          type="button"
+          small
+          variant="secondary"
+          onClick={() => {
+            window.dispatchEvent(new CustomEvent('workflow:open-settings', { detail: { module: 'models' } }));
+          }}
+        >
+          前往模型设置
+        </Button>
+      </div>
+    );
   }
 
   return (
@@ -81,8 +125,10 @@ export default function ModelTreeSelector({
                 title={channel.configName}
                 onClick={() => {
                   if (channel === activeChannel) return;
-                  setChannelId(channel.configId);
-                  setCategoryId(null);
+                  setSelection({
+                    channelId: channel.configId,
+                    categoryId: channel.cats.length === 1 ? channel.cats[0].cat : null,
+                  });
                 }}
               >
                 <span className="ai-model-module-icon">
@@ -108,7 +154,7 @@ export default function ModelTreeSelector({
                     type="button"
                     className="ai-model-branch"
                     aria-expanded={category === activeCategory}
-                    onClick={() => setCategoryId(category.cat)}
+                    onClick={() => setSelection({ channelId: activeChannel.configId, categoryId: category.cat })}
                   >
                     <span className="ai-model-module-icon">
                       <Icon size={14} aria-hidden="true" />

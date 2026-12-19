@@ -81,6 +81,17 @@ function asPlainObject(value: unknown): PlainObject {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as PlainObject) : {};
 }
 
+function extractCachedNodeOutputs(value: unknown): Record<string, Record<string, unknown>> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const result: Record<string, Record<string, unknown>> = {};
+  for (const [nodeId, nodeOutput] of Object.entries(value as PlainObject)) {
+    if (nodeOutput && typeof nodeOutput === 'object' && !Array.isArray(nodeOutput)) {
+      result[nodeId] = nodeOutput as Record<string, unknown>;
+    }
+  }
+  return Object.keys(result).length > 0 ? result : undefined;
+}
+
 function cleanString(value: unknown, maxLength = 5000): string {
   if (value === undefined || value === null) return '';
   return String(value).trim().slice(0, maxLength);
@@ -455,9 +466,10 @@ export class ExecutionService {
 
     try {
       const apiConfig = settingsService.buildRuntimeConfig(asPlainObject(body.apiConfig), scope);
+      const cachedNodeOutputs = extractCachedNodeOutputs(body.cachedNodeOutputs);
       await runWithRequestContext({ requestId, runId: runLogger.runId }, async () => {
         await executeWorkflow(
-          snapshot,
+          cachedNodeOutputs ? { ...snapshot, cachedNodeOutputs } : snapshot,
           {
             ...apiConfig,
             runId: snapshot.runId,

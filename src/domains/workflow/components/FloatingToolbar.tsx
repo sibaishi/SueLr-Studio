@@ -1,4 +1,4 @@
-import { FolderOpen, Gear, GridNine, Monitor, Moon, Plus, Sun } from '@phosphor-icons/react';
+import { Command, FolderOpen, Gear, GridNine, Monitor, Moon, Plus, Sun } from '@phosphor-icons/react';
 import { THEME_LABELS } from '@/app/theme/constants';
 import { ArcIcon } from '@/domains/agent/ArcIcon';
 import type { ThemeMode } from '@/shared/types';
@@ -56,6 +56,7 @@ export default function FloatingToolbar({
         <FloatingToolbarButton
           icon={<Plus size={16} />}
           label="添加节点"
+          title="添加节点（双击空白画布）"
           onClick={onAddNode}
           testId="workflow-add-node"
         />
@@ -68,6 +69,7 @@ export default function FloatingToolbar({
         <FloatingToolbarButton
           icon={<ResultsSidebarIcon open={!rightPanelCollapsed} />}
           label={rightPanelCollapsed ? '展开结果栏' : '收起结果栏'}
+          title={rightPanelCollapsed ? '结果面板（Ctrl+P）' : '收起结果面板（Ctrl+P）'}
           onClick={onToggleRightPanel}
           testId="workflow-toggle-right-panel"
           pressed={!rightPanelCollapsed}
@@ -84,6 +86,13 @@ export default function FloatingToolbar({
           label="自动整理"
           onClick={onAutoArrange}
           testId="workflow-auto-arrange"
+        />
+        <FloatingToolbarButton
+          icon={<Command size={16} />}
+          label="命令面板"
+          title="命令面板（Ctrl+K）"
+          onClick={() => window.dispatchEvent(new Event('workflow:open-command-palette'))}
+          testId="workflow-open-command-palette"
         />
         <FloatingToolbarButton
           icon={<Gear size={16} />}

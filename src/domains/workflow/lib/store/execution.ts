@@ -12,7 +12,6 @@ import {
   buildWorkflowPayload,
   filterAiInputSlots,
   formatLogDetails,
-  getAiNodesMissingValidOutputs,
   getNodeDisplayName,
   getNodeDisplayNameById,
   gid,
@@ -33,6 +32,7 @@ type WorkflowStoreExecutionActions = Pick<
   WorkflowState,
   | 'executeWorkflow'
   | 'executeWorkflowToNode'
+  | 'selectNodeOutputVersion'
   | 'cancelWorkflowExecution'
   | 'restoreExecutionRun'
   | 'syncExecutionRunStatus'
@@ -114,7 +114,147 @@ function sortEdgesByInputOrder(nodes: Node[], edges: Edge[]) {
 }
 
 const AI_RESULT_NODE_TYPES = new Set(['ai']);
-const RUN_TO_NODE_BLOCKED_TYPES = new Set(['ai']);
+const RUN_TO_NODE_BLOCKED_TYPES = new Set<string>();
+const MAX_NODE_OUTPUT_HISTORY = 8;
+const TRANSIENT_SIGNATURE_DATA_KEYS = new Set([
+  '_thumbnails',
+  'selected',
+  'measured',
+  'width',
+  'height',
+  'locked',
+  'collapsed',
+  'label',
+]);
+
+function stableStringify(value: unknown): string {
+  if (value === null) return 'null';
+  const valueType = typeof value;
+  if (valueType === 'boolean' || valueType === 'number') return JSON.stringify(value);
+  if (valueType === 'string') return JSON.stringify(value);
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => (item === undefined ? 'null' : stableStringify(item))).join(',')}]`;
+  }
+  if (valueType === 'object') {
+    const record = value as Record<string, unknown>;
+    const keys = Object.keys(record).sort();
+    const parts: string[] = [];
+    for (const key of keys) {
+      const entryValue = record[key];
+      if (entryValue === undefined || typeof entryValue === 'function' || typeof entryValue === 'symbol') continue;
+      parts.push(`${JSON.stringify(key)}:${stableStringify(entryValue)}`);
+    }
+    return `{${parts.join(',')}}`;
+  }
+  return 'null';
+}
+
+function hashSignaturePayload(input: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b1;
+  for (let i = 0; i < input.length; i += 1) {
+    const code = input.charCodeAt(i);
+    h1 ^= code;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= code + ((i + 1) & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `sig_${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}_${input.length}`;
+}
+
+function extractExecutionRelevantNodeData(data: unknown): Record<string, unknown> {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return {};
+  const result: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(data as Record<string, unknown>)) {
+    if (TRANSIENT_SIGNATURE_DATA_KEYS.has(key) || value === undefined) continue;
+    result[key] = value;
+  }
+  return result;
+}
+
+export function computeNodeExecutionSignatures(nodes: Node[], edges: Edge[]): Record<string, string> {
+  const nodeById = new Map<string, Node>(nodes.map((node) => [node.id, node]));
+  const inDegree = new Map<string, number>();
+  const outgoing = new Map<string, string[]>();
+  const incomingEdgesByTarget = new Map<string, Edge[]>();
+
+  for (const node of nodes) {
+    inDegree.set(node.id, 0);
+    outgoing.set(node.id, []);
+    incomingEdgesByTarget.set(node.id, []);
+  }
+
+  for (const edge of edges) {
+    const targetList = incomingEdgesByTarget.get(edge.target);
+    if (targetList) {
+      targetList.push(edge);
+    }
+    if (nodeById.has(edge.source) && nodeById.has(edge.target)) {
+      outgoing.get(edge.source)?.push(edge.target);
+      inDegree.set(edge.target, (inDegree.get(edge.target) || 0) + 1);
+    }
+  }
+
+  const queue = nodes
+    .filter((node) => (inDegree.get(node.id) || 0) === 0)
+    .map((node) => node.id)
+    .sort();
+  const topoOrder: string[] = [];
+  const visited = new Set<string>();
+
+  while (queue.length > 0) {
+    const currentId = queue.shift();
+    if (!currentId || visited.has(currentId)) continue;
+    visited.add(currentId);
+    topoOrder.push(currentId);
+    const nextReady: string[] = [];
+    for (const targetId of outgoing.get(currentId) || []) {
+      const nextDegree = (inDegree.get(targetId) || 0) - 1;
+      inDegree.set(targetId, nextDegree);
+      if (nextDegree === 0) nextReady.push(targetId);
+    }
+    if (nextReady.length > 0) {
+      queue.push(...nextReady);
+      queue.sort();
+    }
+  }
+
+  // Fallback for cyclic graphs so signature computation never drops nodes.
+  if (topoOrder.length < nodes.length) {
+    const remaining = nodes
+      .map((node) => node.id)
+      .filter((id) => !visited.has(id))
+      .sort();
+    topoOrder.push(...remaining);
+  }
+
+  const signatures: Record<string, string> = {};
+  for (const nodeId of topoOrder) {
+    const node = nodeById.get(nodeId);
+    if (!node) continue;
+    const incomingSpecs = (incomingEdgesByTarget.get(nodeId) || [])
+      .map((edge) => ({
+        source: edge.source,
+        sourceHandle: edge.sourceHandle ?? '',
+        targetHandle: edge.targetHandle ?? '',
+        upstreamSignature: signatures[edge.source] ?? '',
+      }))
+      .sort((a, b) => {
+        const keyA = `${a.source}|${a.sourceHandle}|${a.targetHandle}|${a.upstreamSignature}`;
+        const keyB = `${b.source}|${b.sourceHandle}|${b.targetHandle}|${b.upstreamSignature}`;
+        return keyA.localeCompare(keyB);
+      });
+
+    const payload = stableStringify({
+      type: node.type || '',
+      data: extractExecutionRelevantNodeData(node.data),
+      incoming: incomingSpecs,
+    });
+    signatures[nodeId] = hashSignaturePayload(payload);
+  }
+
+  return signatures;
+}
 
 function sanitizeSavedFile(file: unknown) {
   if (!file || typeof file !== 'object') return file;
@@ -346,7 +486,7 @@ export function createWorkflowExecutionActions(
   set: WorkflowStoreSet,
   get: WorkflowStoreGet,
 ): WorkflowStoreExecutionActions {
-  const runWorkflow = async (options: { targetNodeId?: string } = {}) => {
+  const runWorkflow = async (options: { targetNodeId?: string; force?: boolean } = {}) => {
     const state = get();
     if (state.isExecuting || state.nodes.length === 0) return;
 
@@ -370,24 +510,6 @@ export function createWorkflowExecutionActions(
         lastExecutionStatus: 'error',
         lastExecutionError: '目标节点不存在或不可执行',
         workflowWarningMessage: '无法运行到该节点：目标节点不存在或不可执行',
-      });
-      return;
-    }
-
-    const aiNodesMissingOutputs = options.targetNodeId
-      ? []
-      : getAiNodesMissingValidOutputs(executableGraph.nodes, executableGraph.edges);
-    if (aiNodesMissingOutputs.length > 0) {
-      const labels = aiNodesMissingOutputs.map((node) => getNodeDisplayName(node, executableGraph.nodes));
-      const nodeWarnings = Object.fromEntries(
-        aiNodesMissingOutputs.map((node) => [node.id, '后方未连接有效且未被禁用的输出节点']),
-      );
-
-      set({
-        lastExecutionStatus: 'error',
-        lastExecutionError: `以下 AI 节点后方未连接有效且未被禁用的输出节点：${labels.join('、')}`,
-        nodeWarnings,
-        workflowWarningMessage: `无法启动工作流：${labels.length} 个 AI 节点未连接有效输出`,
       });
       return;
     }
@@ -448,27 +570,51 @@ export function createWorkflowExecutionActions(
       return;
     }
 
-    const requestedAt = Date.now();
-    set(
-      createExecutionStartPatch(options.targetNodeId ? '正在准备运行到节点...' : '准备执行工作流...', [
-        {
-          id: `log_${gid()}`,
-          timestamp: Date.now(),
-          level: 'info',
-          message: options.targetNodeId
-            ? `运行到节点：${getNodeDisplayName(targetNode || undefined, state.nodes)}`
-            : `开始执行「${state.workflowName}」`,
-          details: {
-            nodeCount: executableGraph.nodes.length,
-            edgeCount: executableGraph.edges.length,
-            ...(options.targetNodeId ? { targetNodeId: options.targetNodeId } : {}),
-          },
-        },
-      ]),
-    );
-
     // Reorder edges for multi-input nodes (ai) based on inputOrder
     const sortedEdges = sortEdgesByInputOrder(executableGraph.nodes, executableGraph.edges);
+    const computedSignatures = computeNodeExecutionSignatures(executableGraph.nodes, sortedEdges);
+    const cachedNodeOutputs: Record<string, Record<string, unknown>> = {};
+    if (!options.force) {
+      for (const node of executableGraph.nodes) {
+        if (node.id === options.targetNodeId) continue;
+        const previousSignature = state.nodeInputSignatures[node.id];
+        const previousOutput = state.nodeOutputs[node.id];
+        if (previousSignature && previousSignature === computedSignatures[node.id] && previousOutput) {
+          cachedNodeOutputs[node.id] = previousOutput;
+        }
+      }
+    }
+
+    const executableNodeIds = new Set(executableGraph.nodes.map((node) => node.id));
+    const retainedNodeOutputs: Record<string, Record<string, unknown>> = { ...cachedNodeOutputs };
+    for (const [nodeId, output] of Object.entries(state.nodeOutputs)) {
+      if (!executableNodeIds.has(nodeId)) {
+        retainedNodeOutputs[nodeId] = output;
+      }
+    }
+
+    const requestedAt = Date.now();
+    set(
+      createExecutionStartPatch(
+        options.targetNodeId ? '正在准备运行到节点...' : '准备执行工作流...',
+        [
+          {
+            id: `log_${gid()}`,
+            timestamp: Date.now(),
+            level: 'info',
+            message: options.targetNodeId
+              ? `运行到节点：${getNodeDisplayName(targetNode || undefined, state.nodes)}`
+              : `开始执行「${state.workflowName}」`,
+            details: {
+              nodeCount: executableGraph.nodes.length,
+              edgeCount: executableGraph.edges.length,
+              ...(options.targetNodeId ? { targetNodeId: options.targetNodeId } : {}),
+            },
+          },
+        ],
+        retainedNodeOutputs,
+      ),
+    );
 
     // Collect per-edge accepted IO file indices for _rawContent trimming.
     // IMPORTANT: Do NOT drop any edges here — dropping an edge breaks the
@@ -744,22 +890,46 @@ export function createWorkflowExecutionActions(
       onNodeComplete: (data) => {
         const nodeLabel = getNodeDisplayNameById(data.nodeId, get().nodes);
         const sanitizedOutputs = sanitizeNodeOutputs(data.outputs);
+        const isCached = data.cached === true;
         get().addExecutionLog({
           level: 'success',
-          message: `${nodeLabel} 执行完成 · ${formatHumanDuration(data.duration)}`,
+          message: isCached
+            ? `${nodeLabel} 命中缓存 · 0.0 秒`
+            : `${nodeLabel} 执行完成 · ${formatHumanDuration(data.duration)}`,
           nodeId: data.nodeId,
           details: formatLogDetails(data.logOutputs ?? sanitizedOutputs),
         });
         set((currentState) => {
-          const persistIoOutput = shouldPersistIoOutput(currentState, data.nodeId, sanitizedOutputs);
+          const persistIoOutput = !isCached && shouldPersistIoOutput(currentState, data.nodeId, sanitizedOutputs);
           const activeCount = Math.max(0, (currentState.nodeExecutionActiveCounts[data.nodeId] || 0) - 1);
           const completedCount = (currentState.nodeExecutionCompletedCounts[data.nodeId] || 0) + 1;
           const expectedCount = Math.max(currentState.nodeExecutionExpectedCounts[data.nodeId] || 0, completedCount);
           const allKnownExecutionsCompleted = activeCount === 0 && completedCount >= expectedCount;
           const startedAt = currentState.nodeExecutionStartedAt[data.nodeId];
-          const aggregateDuration = startedAt ? Math.max(0, Date.now() - startedAt) : data.duration;
+          const aggregateDuration = isCached ? 0 : startedAt ? Math.max(0, Date.now() - startedAt) : data.duration;
+          const nextNodeInputSignatures =
+            computedSignatures[data.nodeId] !== undefined
+              ? {
+                  ...currentState.nodeInputSignatures,
+                  [data.nodeId]: computedSignatures[data.nodeId],
+                }
+              : currentState.nodeInputSignatures;
+          const previousHistory = currentState.nodeOutputHistory[data.nodeId] || [];
+          const nextNodeOutputHistory = isCached
+            ? currentState.nodeOutputHistory
+            : {
+                ...currentState.nodeOutputHistory,
+                [data.nodeId]: [
+                  ...previousHistory,
+                  {
+                    id: gid(),
+                    timestamp: Date.now(),
+                    outputs: sanitizedOutputs,
+                  },
+                ].slice(-MAX_NODE_OUTPUT_HISTORY),
+              };
           return {
-            executionMessage: `${nodeLabel} 执行完成`,
+            executionMessage: isCached ? `${nodeLabel} 命中缓存` : `${nodeLabel} 执行完成`,
             nodes: persistIoOutput
               ? currentState.nodes.map((node) =>
                   node.id === data.nodeId
@@ -798,6 +968,8 @@ export function createWorkflowExecutionActions(
               ...currentState.nodeOutputs,
               [data.nodeId]: sanitizedOutputs,
             },
+            nodeInputSignatures: nextNodeInputSignatures,
+            nodeOutputHistory: nextNodeOutputHistory,
             aiResultOutputs: AI_RESULT_NODE_TYPES.has(
               currentState.nodes.find((node) => node.id === data.nodeId)?.type || '',
             )
@@ -912,29 +1084,50 @@ export function createWorkflowExecutionActions(
         notifyWorkflowComplete('工作流执行失败', typeof data.error === 'string' ? data.error : '发生未知错误');
       },
     };
+    const draftPayload = {
+      name: state.workflowName,
+      nodes: payload.nodes,
+      edges: payload.edges,
+      ...(Object.keys(cachedNodeOutputs).length > 0 ? { cachedNodeOutputs } : {}),
+    };
     if (runtimeApiConfig) {
-      await api.executeWorkflow(
-        state.workflowId,
-        { name: state.workflowName, nodes: payload.nodes, edges: payload.edges },
-        callbacks,
-        runtimeApiConfig,
-      );
+      await api.executeWorkflow(state.workflowId, draftPayload, callbacks, runtimeApiConfig);
     } else {
-      await api.executeWorkflow(
-        state.workflowId,
-        { name: state.workflowName, nodes: payload.nodes, edges: payload.edges },
-        callbacks,
-      );
+      await api.executeWorkflow(state.workflowId, draftPayload, callbacks);
     }
   };
 
   return {
-    executeWorkflow: async () => {
-      await runWorkflow();
+    executeWorkflow: async (options?: { force?: boolean }) => {
+      await runWorkflow(options);
     },
 
-    executeWorkflowToNode: async (nodeId: string) => {
-      await runWorkflow({ targetNodeId: nodeId });
+    executeWorkflowToNode: async (nodeId: string, options?: { force?: boolean }) => {
+      await runWorkflow({ targetNodeId: nodeId, force: options?.force });
+    },
+
+    selectNodeOutputVersion: (nodeId: string, versionId: string) => {
+      set((currentState) => {
+        const versions = currentState.nodeOutputHistory[nodeId];
+        if (!versions?.length) return {};
+        const selected = versions.find((entry) => entry.id === versionId);
+        if (!selected) return {};
+        const isAiNode = AI_RESULT_NODE_TYPES.has(currentState.nodes.find((node) => node.id === nodeId)?.type || '');
+        return {
+          nodeOutputs: {
+            ...currentState.nodeOutputs,
+            [nodeId]: selected.outputs,
+          },
+          ...(isAiNode
+            ? {
+                aiResultOutputs: {
+                  ...currentState.aiResultOutputs,
+                  [nodeId]: selected.outputs,
+                },
+              }
+            : {}),
+        };
+      });
     },
 
     cancelWorkflowExecution: async () => {

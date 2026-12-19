@@ -1,0 +1,196 @@
+.asset-dock-drawer {
+  position: absolute;
+  left: calc(var(--canvas-inset) + 64px);
+  top: calc(var(--canvas-inset) + 64px);
+  bottom: var(--canvas-bottom-clearance);
+  width: 280px;
+  z-index: 32;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-3);
+  border-radius: var(--ui-surface-radius);
+  corner-shape: var(--ui-corner-shape);
+  overflow: hidden;
+}
+
+.asset-dock-drawer__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+}
+
+.asset-dock-drawer__title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+}
+
+.asset-dock-drawer__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+}
+
+.asset-dock-drawer__expand {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 var(--ui-space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--ui-radius-pill);
+  background: var(--color-bg-secondary);
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.asset-dock-drawer__expand:hover {
+  color: var(--color-text-primary);
+  border-color: var(--color-border-strong);
+}
+
+.asset-dock-drawer__search {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  padding: 0 var(--ui-space-2);
+  height: 32px;
+  border-radius: var(--ui-radius-control);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-secondary);
+}
+
+.asset-dock-drawer__search-icon {
+  color: var(--color-text-tertiary);
+  flex: 0 0 auto;
+}
+
+.asset-dock-drawer__search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-primary);
+  font-size: 12px;
+  outline: none;
+}
+
+.asset-dock-drawer__filters {
+  display: flex;
+  gap: 4px;
+}
+
+.asset-dock-drawer__filter {
+  flex: 1;
+  height: 26px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--ui-radius-pill);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.asset-dock-drawer__filter--active {
+  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--color-accent) 45%, var(--color-border));
+  color: var(--color-accent);
+}
+
+.asset-dock-drawer__grid {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  gap: var(--ui-space-2);
+  padding-right: 2px;
+}
+
+.asset-dock-drawer__empty {
+  grid-column: 1 / -1;
+  padding: var(--ui-space-6) var(--ui-space-3);
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--color-text-secondary);
+}
+
+.asset-dock-drawer__item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: grab;
+}
+
+.asset-dock-drawer__item:active {
+  cursor: grabbing;
+}
+
+.asset-dock-drawer__thumb {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: var(--ui-radius-control);
+  corner-shape: var(--ui-corner-shape);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-secondary);
+}
+
+.asset-dock-drawer__thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.asset-dock-drawer__insert {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(20, 20, 24, 0.78);
+  color: #fff;
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity var(--transition-fast);
+}
+
+.asset-dock-drawer__item:hover .asset-dock-drawer__insert,
+.asset-dock-drawer__insert:focus-visible {
+  opacity: 1;
+}
+
+.asset-dock-drawer__name {
+  font-size: 11px;
+  color: var(--color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.asset-dock-drawer__hint {
+  padding-top: var(--ui-space-2);
+  border-top: 1px solid var(--color-border);
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--color-text-tertiary);
+}

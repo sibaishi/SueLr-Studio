@@ -31,6 +31,7 @@ type AssetLibraryDetailsPaneProps = {
   onApplyBatch: (change: AssetBatchChange) => void;
   onDownloadSelection: () => void;
   onBatchBackfill: () => void;
+  onBatchBackfillSelected?: () => void;
   onPickSubmit: (assets: LibraryAsset[]) => void;
   onOpenPreview: () => void;
   onPreviewReference: (src: string) => void;
@@ -63,6 +64,7 @@ export function AssetLibraryDetailsPane({
   onApplyBatch,
   onDownloadSelection,
   onBatchBackfill,
+  onBatchBackfillSelected,
   onPickSubmit,
   onOpenPreview,
   onPreviewReference,
@@ -87,6 +89,7 @@ export function AssetLibraryDetailsPane({
           onApply={onApplyBatch}
           onDownload={onDownloadSelection}
           onBackfill={hasBatchBackfill ? onBatchBackfill : undefined}
+          onBackfillSelected={onBatchBackfillSelected}
           supported={batchAssets.every(canBackfill)}
         />
       )}

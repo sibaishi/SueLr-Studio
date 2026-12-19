@@ -66,6 +66,8 @@ export type WorkflowDocument = {
   nodeErrors: Record<string, string>;
   nodeWarnings: Record<string, string>;
   nodeOutputs: Record<string, Record<string, unknown>>;
+  nodeInputSignatures?: Record<string, string>;
+  nodeOutputHistory?: Record<string, NodeOutputVersion[]>;
   aiResultOutputs: Record<string, Record<string, unknown>>;
   executionLogs: ExecutionLogEntry[];
   workflowWarningMessage: string | null;
@@ -91,6 +93,12 @@ export type WorkflowOperationResult<T = undefined> =
   | { success: false; code: WorkflowOperationCode; message: string; status?: number; details?: unknown };
 
 export type NodeExecStatus = 'idle' | 'running' | 'success' | 'error';
+
+export interface NodeOutputVersion {
+  id: string;
+  timestamp: number;
+  outputs: Record<string, unknown>;
+}
 
 export interface ExecutionLogEntry {
   id: string;
@@ -134,6 +142,8 @@ export interface WorkflowState {
   nodeErrors: Record<string, string>;
   nodeWarnings: Record<string, string>;
   nodeOutputs: Record<string, Record<string, unknown>>;
+  nodeInputSignatures: Record<string, string>;
+  nodeOutputHistory: Record<string, NodeOutputVersion[]>;
   aiResultOutputs: Record<string, Record<string, unknown>>;
   executionLogs: ExecutionLogEntry[];
   workflowWarningMessage: string | null;
@@ -196,8 +206,9 @@ export interface WorkflowState {
   closeWorkflowDocument: (documentId: string, options?: { discardUnsaved?: boolean }) => Promise<boolean>;
   createWorkflowDocument: (options?: { origin?: WorkflowDocumentOrigin; name?: string }) => void;
 
-  executeWorkflow: () => Promise<void>;
-  executeWorkflowToNode: (nodeId: string) => Promise<void>;
+  executeWorkflow: (options?: { force?: boolean }) => Promise<void>;
+  executeWorkflowToNode: (nodeId: string, options?: { force?: boolean }) => Promise<void>;
+  selectNodeOutputVersion: (nodeId: string, versionId: string) => void;
   cancelWorkflowExecution: () => Promise<void>;
   saveWorkflow: () => Promise<boolean>;
   loadWorkflow: (id: string) => Promise<boolean>;

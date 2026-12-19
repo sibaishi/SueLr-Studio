@@ -12,6 +12,7 @@ import type React from 'react';
 import { useMemo, useState } from 'react';
 import { inferEndpointCategory } from '@/domains/workflow/lib/projectModels';
 import type { ModelInfo, ProjectModel } from '@/shared/types';
+import { StatusNotice } from '@/ui/FeedbackPrimitives';
 import { Button, Checkbox, FieldLabel, SegmentedControl, Select, TextInput } from '@/ui/FormPrimitives';
 import { MenuItem, SearchInput } from '@/ui/MenuPrimitives';
 import { Badge, EmptyStateCard, SectionCard } from '@/ui/PanelPrimitives';
@@ -95,6 +96,7 @@ export function ModelsSection({ T, actions, view }: Props) {
   const [newModelId, setNewModelId] = useState('');
   const [newModelType, setNewModelType] = useState<ProjectModel['type']>('image');
   const [editingModelId, setEditingModelId] = useState<string | null>(null);
+  const [manualAddNotice, setManualAddNotice] = useState<string | null>(null);
   const [pendingRemove, setPendingRemove] = useState<PendingRemove | null>(null);
 
   const toggleBatch = () => {
@@ -174,6 +176,7 @@ export function ModelsSection({ T, actions, view }: Props) {
     setShowBatchConfig(false);
     setBatchSelected(new Set());
     setEditingModelId(null);
+    setManualAddNotice(null);
     setShowAddForm(false);
   };
 
@@ -206,6 +209,7 @@ export function ModelsSection({ T, actions, view }: Props) {
     }
     if (editingModelId && pendingRemove.ids.includes(editingModelId)) {
       setEditingModelId(null);
+      setManualAddNotice(null);
     }
     setPendingRemove(null);
   };
@@ -224,6 +228,7 @@ export function ModelsSection({ T, actions, view }: Props) {
               onClick={() => {
                 setLibraryView('project');
                 setShowAddForm(!showAddForm);
+                setManualAddNotice(null);
                 setNewModelId('');
                 setNewModelType('image');
               }}
@@ -265,6 +270,7 @@ export function ModelsSection({ T, actions, view }: Props) {
               setLibraryView(value);
               if (value === 'import') {
                 setShowAddForm(false);
+                setManualAddNotice(null);
                 setBatchMode(false);
                 setShowBatchConfig(false);
                 setBatchSelected(new Set());
@@ -315,8 +321,24 @@ export function ModelsSection({ T, actions, view }: Props) {
                       small
                       label="添加"
                       accent={T.green}
+                      disabled={!newModelId.trim() || !newModelType}
                       onClick={() => {
-                        actions.addManualProjectModel(newModelId, newModelType);
+                        const trimmedId = newModelId.trim();
+                        if (!trimmedId || !newModelType) return;
+                        const existing = view.projectModels.find((model) => model.modelId === trimmedId);
+                        actions.addManualProjectModel(trimmedId, newModelType);
+                        if (view.projectModelSearch && !fuzzyMatch(trimmedId, view.projectModelSearch)) {
+                          actions.setProjectModelSearch('');
+                        }
+                        setBatchMode(false);
+                        setShowBatchConfig(false);
+                        setActiveType(existing?.type || newModelType || 'other');
+                        setEditingModelId(trimmedId);
+                        setManualAddNotice(
+                          existing
+                            ? null
+                            : `已添加并启用模型「${trimmedId}」，当前使用按类别接口，可在此调整自定义路径。`,
+                        );
                         setShowAddForm(false);
                       }}
                     />
@@ -477,7 +499,10 @@ export function ModelsSection({ T, actions, view }: Props) {
                           className="model-library-option"
                           onClick={() => {
                             if (batchMode) toggleBatchSelect(model.modelId);
-                            else setEditingModelId(selected ? null : model.modelId);
+                            else {
+                              setManualAddNotice(null);
+                              setEditingModelId(selected ? null : model.modelId);
+                            }
                           }}
                         >
                           {batchMode &&
@@ -544,6 +569,11 @@ export function ModelsSection({ T, actions, view }: Props) {
             )}
             {!isImportView && !batchMode && editingModel && (
               <section className="model-library-details" aria-label="模型配置">
+                {manualAddNotice && (
+                  <StatusNotice tone="success" role="status" style={{ width: '100%' }}>
+                    {manualAddNotice}
+                  </StatusNotice>
+                )}
                 <header>
                   <strong>{editingModel.modelId}</strong>
                   <label>

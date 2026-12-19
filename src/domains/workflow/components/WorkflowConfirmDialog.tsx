@@ -17,6 +17,9 @@ export type WorkflowConfirmRequest = {
   message?: ReactNode;
   confirmText?: string;
   cancelText?: string;
+  secondaryText?: string;
+  secondaryTone?: WorkflowConfirmTone;
+  onSecondary?: () => void;
   tone?: WorkflowConfirmTone;
 };
 
@@ -126,6 +129,18 @@ function WorkflowConfirmDialog({
         <Button small variant="secondary" onClick={() => onClose(false)}>
           {request.cancelText || '取消'}
         </Button>
+        {request.secondaryText && (
+          <Button
+            small
+            variant={request.secondaryTone === 'danger' ? 'danger' : 'secondary'}
+            onClick={() => {
+              request.onSecondary?.();
+              onClose(false);
+            }}
+          >
+            {request.secondaryText}
+          </Button>
+        )}
         <Button small variant={tone === 'danger' ? 'danger' : 'primary'} onClick={() => onClose(true)}>
           {request.confirmText || '确认'}
         </Button>

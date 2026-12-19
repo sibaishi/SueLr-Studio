@@ -311,7 +311,7 @@ Workflow groups:
 Canvas interaction notes:
 
 - double-click blank canvas space to open the centered `New Node` panel
-- right-click blank canvas space to open the lightweight action menu, including `Paste Node`
+- right-click blank canvas space to open the lightweight action menu, including `新建 IO 节点`, `新建 AI 节点`, `粘贴节点`, `自动整理布局`, and `适应视图`
 - right-click selected nodes to open node or multi-node actions
 - use `Alt+G` to create a group from the current node selection
 - use `Ctrl+Shift+Enter` to start workflow execution from the keyboard
@@ -321,8 +321,10 @@ Canvas interaction notes:
 - use `Ctrl+W` to close the active workflow tab
 - use `Ctrl+Shift+T` to reopen the most recently closed tab
 - use `Ctrl+Tab` / `Ctrl+Shift+Tab` to cycle workflow tabs
-- use `Ctrl+B` to toggle the results panel
-- use `Ctrl+P` to toggle the node panel
+- use `Ctrl+B` / `Cmd+B` to disable or enable selected nodes（禁用/启用选中节点）
+- use `Ctrl+P` / `Cmd+P` to toggle the results panel（打开/收起结果面板）
+- use `Ctrl+K` / `Cmd+K` to open the command palette（命令面板）
+- press `?` to open the keyboard shortcut cheat sheet（快捷键速查）
 
 Connection appearance can be switched between Bézier and smooth-step styles in `Settings -> Defaults`; the preference is persisted locally.
 
@@ -472,7 +474,7 @@ AI 能力节点的文本、图像、视频和 Midjourney 模式使用统一的�
 - 在素材上按方向键移动。多选时方向键只移动焦点。按空格快速查看，左右键比较本页素材，选中多项时可从已选项按选择顺序比较。再按空格或 Esc 返回。音视频控件获得焦点后使用播放器自身按键。文本和 JSON 超过 2 MB 时请下载查看。
 - 管理资产时双击图片或点击详情中的图片打开大图。右键或点击「更多操作」可以快速查看、新建 IO、显示详情或下载。右键已选项保留整组，右键其他项改为只选该项。点击「删除资产」并确认只从库中移除条目，保留原文件和已有画布引用。
 
-卡片上的数字表示选取顺序。点击「回填到同一个新 IO」可将所选素材一次加入一个新节点，媒体按选取顺序排列，文本按选取顺序分行合并。管理资产时，把本页选中的卡片拖到侧栏已有分类，可将这批资产归入该分类，同时保留原文件、名称和标签。
+卡片上的数字表示选取顺序。点击「回填到同一个新 IO」可将所选素材一次加入一个新节点，媒体按选取顺序排列，文本按选取顺序分行合并；画布当前已选中可编辑 IO 节点时，还可点击「回填到当前 IO」将所选素材一次性追加到该节点。管理资产时，把本页选中的卡片拖到侧栏已有分类，可将这批资产归入该分类，同时保留原文件、名称和标签。
 
 - 单击选中素材后，按 Return／Enter 可直接编辑显示名称。也可在素材卡片或列表行上按 F2，或右键选择「重命名」。按 Return／Enter 或点击勾号保存，按 Esc 取消。
 - 多选后在右侧勾选「修改标签」，可选择「追加标签」或「替换标签」。追加会保留已有标签并去重。任意一项追加后超过 20 个标签时，整批修改保持原样，可调整后重试。替换时留空会清除标签。

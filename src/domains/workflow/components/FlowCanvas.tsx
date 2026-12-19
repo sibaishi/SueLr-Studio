@@ -676,6 +676,16 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
     ctxMenu.closeContextMenu();
   }, [ctxMenu.closeContextMenu, ctxMenu.contextMenu?.nodeId, store]);
 
+  const autoArrangeFromContext = useCallback(() => {
+    store.autoArrangeWorkflow();
+    ctxMenu.closeContextMenu();
+  }, [ctxMenu.closeContextMenu, store]);
+
+  const fitViewFromContext = useCallback(() => {
+    void reactFlow.fitView(FLOW_FIT_VIEW_OPTIONS);
+    ctxMenu.closeContextMenu();
+  }, [ctxMenu.closeContextMenu, reactFlow]);
+
   const resolveTargetHandle = useCallback((nodeType: string, sourceType?: string) => {
     const def = getNodeDef(nodeType);
     if (!def) return null;
@@ -919,17 +929,34 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
           <CanvasContextMenu
             key={`${ctxMenu.contextMenu.kind}-${ctxMenu.contextMenu.nodeId ?? ''}`}
             x={ctxMenu.contextMenu.x}
-            y={ctxMenu.contextMenu.y}
+            y={
+              ctxMenu.contextMenu.kind === 'paneActions' && containerSize.height > 0
+                ? Math.min(ctxMenu.contextMenu.y, Math.max(8, containerSize.height - 230))
+                : ctxMenu.contextMenu.y
+            }
             label={ctxMenu.contextMenu.kind === 'paneActions' ? '画布右键菜单' : '节点右键菜单'}
             onDismiss={ctxMenu.closeContextMenu}
           >
             {ctxMenu.contextMenu.kind === 'paneActions' ? (
-              <ContextMenuButton
-                label="粘贴节点"
-                onClick={clipboard.pasteNodeAtContext}
-                disabled={!clipboard.clipboardNode}
-                title={!clipboard.clipboardNode ? '剪贴板里还没有可粘贴的节点' : undefined}
-              />
+              <>
+                <ContextMenuButton label="新建 IO 节点" onClick={() => addNodeFromMenu('io')} />
+                <ContextMenuButton label="新建 AI 节点" onClick={() => addNodeFromMenu('ai')} />
+                <div role="separator" style={{ height: 1, background: 'var(--color-border)', margin: '2px 4px' }} />
+                <ContextMenuButton
+                  label="粘贴节点"
+                  onClick={clipboard.pasteNodeAtContext}
+                  disabled={!clipboard.clipboardNode}
+                  title={!clipboard.clipboardNode ? '剪贴板里还没有可粘贴的节点' : undefined}
+                />
+                <div role="separator" style={{ height: 1, background: 'var(--color-border)', margin: '2px 4px' }} />
+                <ContextMenuButton
+                  label="自动整理布局"
+                  onClick={autoArrangeFromContext}
+                  disabled={store.nodes.length === 0}
+                  title={store.nodes.length === 0 ? '当前画布暂无节点' : undefined}
+                />
+                <ContextMenuButton label="适应视图" onClick={fitViewFromContext} />
+              </>
             ) : hasMultipleContextNodes ? (
               <>
                 {canCreateGroup && <ContextMenuButton label="创建节点组" onClick={createGroupFromContextNodes} />}

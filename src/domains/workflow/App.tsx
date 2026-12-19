@@ -4,10 +4,14 @@ import { ErrorBoundary } from '@/app/bootstrap/ErrorBoundary';
 import AgentPanel from '@/domains/agent/AgentPanel';
 import AiStylePanel from '@/domains/workflow/components/AiStylePanel';
 import AssetLibraryModal from '@/domains/workflow/components/AssetLibraryModal';
+import { AssetDockDrawer } from '@/domains/workflow/components/asset-library/AssetDockDrawer';
+import { CommandPaletteModal } from '@/domains/workflow/components/CommandPaletteModal';
 import FloatingToolbar from '@/domains/workflow/components/FloatingToolbar';
 import FlowCanvas from '@/domains/workflow/components/FlowCanvas';
 import IoStylePanel from '@/domains/workflow/components/IoStylePanel';
+import { fileRawStore } from '@/domains/workflow/components/nodes/io/fileRawStore';
 import ResultsPanel from '@/domains/workflow/components/ResultsPanel';
+import { ShortcutHelpModal } from '@/domains/workflow/components/ShortcutHelpModal';
 import StatusBar from '@/domains/workflow/components/StatusBar';
 import Toolbar from '@/domains/workflow/components/Toolbar';
 import { useWorkflowConfirm, WorkflowConfirmProvider } from '@/domains/workflow/components/WorkflowConfirmDialog';
@@ -23,11 +27,14 @@ import { useWorkflowPageCommands } from '@/domains/workflow/hooks/useWorkflowPag
 import { captureAgentCanvasContext } from '@/domains/workflow/lib/agentCanvasContext';
 import { applyAgentCanvasPlan } from '@/domains/workflow/lib/agentCanvasPlan';
 import { deleteWorkflow, duplicateWorkflow, fetchWorkflow, updateWorkflow } from '@/domains/workflow/lib/api';
+import type { LibraryAsset } from '@/domains/workflow/lib/api/assets';
 import { resolveWorkflowShortcutAction } from '@/domains/workflow/lib/hotkeys';
+import { buildIoFilePatch } from '@/domains/workflow/lib/ioNodeFiles';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import { useWorkflowPageStore } from '@/domains/workflow/lib/store/selectors';
 import type { ThemeMode } from '@/shared/types';
 import { useFloatingWindow } from '@/ui/useFloatingWindow';
+import { buildDefaultData, getCenteredPosition } from './components/flowCanvasHelpers';
 import { isWorkflowModalOpen } from './components/workflowModalIsolation';
 
 const NODE_PANEL_FLOAT_MIN_WIDTH = 420;
@@ -117,6 +124,9 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
   const panelMotion = rightPanel ? 'entering' : 'leaving';
   const assetPositionRef = useRef({ x: 300, y: 200 });
   const [assetLibraryOpen, setAssetLibraryOpen] = useState(false);
+  const [assetDockOpen, setAssetDockOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
   const handleCloseAssets = useCallback(() => setAssetLibraryOpen(false), []);
   const [workflowLibraryOpen, setWorkflowLibraryOpen] = useState(false);
   const [workflowLibraryBusy, setWorkflowLibraryBusy] = useState(false);
@@ -240,6 +250,20 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
       const hasPrimaryModifier = event.ctrlKey || event.metaKey;
       const key = event.key.toLowerCase();
 
+      // Ctrl/Cmd+K: global Spotlight command palette
+      if (hasPrimaryModifier && !event.shiftKey && !event.altKey && key === 'k') {
+        event.preventDefault();
+        setCommandPaletteOpen((open) => !open);
+        return;
+      }
+
+      // ?: shortcut & gesture cheat sheet
+      if (!hasPrimaryModifier && !event.altKey && event.key === '?') {
+        event.preventDefault();
+        setShortcutHelpOpen((open) => !open);
+        return;
+      }
+
       // Ctrl/Cmd+B: toggle disable for selected nodes
       if (hasPrimaryModifier && !event.shiftKey && !event.altKey && key === 'b') {
         event.preventDefault();
@@ -249,10 +273,10 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
         return;
       }
 
-      // Ctrl/Cmd+P: toggle right panel
+      // Ctrl/Cmd+P: toggle results panel (also switches cleanly from docked Arc)
       if (hasPrimaryModifier && !event.shiftKey && !event.altKey && key === 'p') {
         event.preventDefault();
-        setRightPanel((panel) => (panel === 'results' ? null : panel === null ? 'results' : panel));
+        setRightPanel((panel) => (panel === 'results' ? null : 'results'));
         return;
       }
 
@@ -344,6 +368,27 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleCreateSelectedNodeGroup, handleExecute, handleRedo, handleSave, handleUndo]);
 
+  useEffect(() => {
+    const handleOpenSettingsEvent = (event: Event) => {
+      const module = (event as CustomEvent<{ module?: 'connection' | 'models' }>).detail?.module;
+      onOpenStudioSettings?.(module);
+    };
+    const handleToggleAssetDockEvent = () => setAssetDockOpen((open) => !open);
+    const handleOpenCommandPaletteEvent = () => setCommandPaletteOpen(true);
+    const handleOpenShortcutsEvent = () => setShortcutHelpOpen(true);
+
+    window.addEventListener('workflow:open-settings', handleOpenSettingsEvent);
+    window.addEventListener('workflow:toggle-asset-dock', handleToggleAssetDockEvent);
+    window.addEventListener('workflow:open-command-palette', handleOpenCommandPaletteEvent);
+    window.addEventListener('workflow:open-shortcuts', handleOpenShortcutsEvent);
+    return () => {
+      window.removeEventListener('workflow:open-settings', handleOpenSettingsEvent);
+      window.removeEventListener('workflow:toggle-asset-dock', handleToggleAssetDockEvent);
+      window.removeEventListener('workflow:open-command-palette', handleOpenCommandPaletteEvent);
+      window.removeEventListener('workflow:open-shortcuts', handleOpenShortcutsEvent);
+    };
+  }, [onOpenStudioSettings]);
+
   const handleOpenNodeCatalog = useCallback(() => {
     window.dispatchEvent(new Event('workflow:open-node-catalog'));
   }, []);
@@ -353,11 +398,17 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
       void (async () => {
         const target = useWorkflowStore.getState().documents.find((document) => document.documentId === documentId);
         if (target?.hasUnsavedChanges) {
+          let discardRequested = false;
           const shouldSave = await confirm({
             title: '关闭前保存修改？',
-            message: '这个标签页有未保存修改。可以先保存再关闭，或继续选择是否放弃修改。',
-            confirmText: '先保存',
-            cancelText: '继续关闭',
+            message: '当前标签页包含未保存修改。你可以先保存再关闭，或直接放弃修改。',
+            confirmText: '保存并关闭',
+            secondaryText: '放弃并关闭',
+            secondaryTone: 'danger',
+            cancelText: '取消',
+            onSecondary: () => {
+              discardRequested = true;
+            },
           });
           if (shouldSave) {
             if (target.documentId !== useWorkflowStore.getState().activeDocumentId) {
@@ -368,15 +419,9 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
             await useWorkflowStore.getState().closeWorkflowDocument(target.documentId, { discardUnsaved: true });
             return;
           }
-          const discard = await confirm({
-            title: '放弃未保存修改？',
-            message: '关闭后，这个标签页里的未保存修改会被丢弃。',
-            confirmText: '放弃并关闭',
-            cancelText: '返回编辑',
-            tone: 'danger',
-          });
-          if (!discard) return;
-          await useWorkflowStore.getState().closeWorkflowDocument(documentId, { discardUnsaved: true });
+          if (discardRequested) {
+            await useWorkflowStore.getState().closeWorkflowDocument(documentId, { discardUnsaved: true });
+          }
           return;
         }
         await useWorkflowStore.getState().closeWorkflowDocument(documentId);
@@ -496,6 +541,32 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
           onAutoArrange={store.autoArrangeWorkflow}
         />
 
+        {assetDockOpen && (
+          <AssetDockDrawer
+            onClose={() => setAssetDockOpen(false)}
+            onOpenFullLibrary={() => {
+              setAssetDockOpen(false);
+              setAssetLibraryOpen(true);
+            }}
+            onQuickInsert={(asset: LibraryAsset) => {
+              const kind = asset.type === 'video' || asset.type === 'audio' ? asset.type : 'image';
+              const newFile = {
+                index: 0,
+                id: fileRawStore.reserveId(),
+                kind,
+                name: asset.name,
+                content: asset.url,
+                src: asset.url,
+                thumbnail: asset.thumbnailUrl || undefined,
+              };
+              const createdId = useWorkflowStore
+                .getState()
+                .addNode('io', getCenteredPosition('io', assetPositionRef.current), buildIoFilePatch([newFile]));
+              if (createdId) useWorkflowStore.getState().selectNode(createdId);
+            }}
+          />
+        )}
+
         {visiblePanel === 'results' && (
           <ErrorBoundary>
             <ResultsPanel motionState={panelMotion} onOpenSettings={onOpenStudioSettings} />
@@ -588,6 +659,40 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
           onClose={() => setImportReport(null)}
         />
       )}
+
+      {commandPaletteOpen && (
+        <CommandPaletteModal
+          workflows={store.workflowList}
+          onClose={() => setCommandPaletteOpen(false)}
+          onAddNode={(type) => {
+            const createdId = useWorkflowStore
+              .getState()
+              .addNode(type, getCenteredPosition(type, assetPositionRef.current), buildDefaultData(type));
+            if (createdId) useWorkflowStore.getState().selectNode(createdId);
+          }}
+          onExecute={() => void handleExecute()}
+          onNewWorkflow={handleNewWorkflow}
+          onSaveWorkflow={() => void handleSave()}
+          onOpenWorkflow={(workflowId) => void handleSelectWorkflow(workflowId)}
+          onOpenWorkflowLibrary={() => setWorkflowLibraryOpen(true)}
+          onAutoArrange={store.autoArrangeWorkflow}
+          onFitView={() => {
+            document.querySelector<HTMLButtonElement>('.react-flow__controls-fitview')?.click();
+          }}
+          onToggleResults={() => setRightPanel((panel) => (panel === 'results' ? null : 'results'))}
+          onToggleAgent={() => {
+            if (agentFloating) setFloatingAgentOpen((open) => !open);
+            else setRightPanel((panel) => (panel === 'agent' ? null : 'agent'));
+          }}
+          onOpenAssetLibrary={() => setAssetLibraryOpen(true)}
+          onToggleAssetDock={() => setAssetDockOpen((open) => !open)}
+          onOpenSettings={(module) => onOpenStudioSettings?.(module === 'overview' ? undefined : module)}
+          onToggleTheme={() => onToggleTheme?.()}
+          onOpenShortcuts={() => setShortcutHelpOpen(true)}
+        />
+      )}
+
+      {shortcutHelpOpen && <ShortcutHelpModal onClose={() => setShortcutHelpOpen(false)} />}
 
       {assetLibraryOpen && (
         <ErrorBoundary>

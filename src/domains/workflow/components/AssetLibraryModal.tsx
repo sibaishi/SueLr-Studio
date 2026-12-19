@@ -1,10 +1,11 @@
 import { UploadSimple } from '@phosphor-icons/react';
+import { useState } from 'react';
 import { StatusNotice } from '@/ui/FeedbackPrimitives';
 import { GlassHost } from '@/ui/GlassSurface';
 import { ModalSurface } from '@/ui/ModalSurface';
 import type { LibraryAsset } from '../lib/api/assets';
 import { backfillGenerationReferences, reuseGenerationParameters } from '../lib/generationActions';
-import { buildIoFilePatch, findEditableIoNode } from '../lib/ioNodeFiles';
+import { buildIoFilePatch, findEditableIoNode, readIoNodeFiles } from '../lib/ioNodeFiles';
 import { useWorkflowStore } from '../lib/store';
 import { AssetSelectionTray, AssetSidebar } from './AssetLibraryBrowser';
 import { AssetQuickLook } from './AssetLibraryPreview';
@@ -24,6 +25,7 @@ import {
 } from './asset-library/useAssetLibraryController';
 import { canBackfill } from './assetLibraryFields';
 import { ImagePreviewModal } from './ImagePreviewModal';
+import { useWorkflowConfirm } from './WorkflowConfirmDialog';
 import './asset-library.css';
 
 type AssetLibraryProps = {
@@ -83,6 +85,43 @@ async function backfillProjectAssets(
   store.selectNode(nodeId);
 }
 
+async function appendProjectAssetsToIo(assets: LibraryAsset[], targetId: string) {
+  const documentId = useWorkflowStore.getState().activeDocumentId;
+  const texts: string[] = [];
+  const media: LibraryAsset[] = [];
+  for (const asset of assets) {
+    if (!canBackfill(asset)) throw new Error(`「${asset.name}」无法回填，请下载查看。`);
+    if (asset.type === 'text' || asset.type === 'data') {
+      const response = await fetch(asset.url);
+      if (!response.ok) throw new Error('资产文件无法读取，请刷新后重试');
+      texts.push(await response.text());
+    } else media.push(asset);
+  }
+  const store = useWorkflowStore.getState();
+  if (store.activeDocumentId !== documentId) throw new Error('工作流已切换，请重新回填。');
+  const targetNode = findEditableIoNode(targetId, store.nodes, store.edges);
+  if (!targetNode) throw new Error('选中的 IO 已不可回填。');
+  const currentData = (targetNode.data || {}) as Record<string, unknown>;
+  const existingText = typeof currentData.text === 'string' ? currentData.text : '';
+  const mergedText = [existingText, ...texts].filter(Boolean).join('\n');
+  const existingFiles = readIoNodeFiles(currentData);
+  const appendedFiles = [
+    ...existingFiles,
+    ...media.map((item, offset) => ({
+      index: existingFiles.length + offset,
+      name: item.name,
+      content: item.url,
+      src: item.url,
+      kind: item.type,
+    })),
+  ];
+  store.updateNodeData(targetId, {
+    ...(texts.length > 0 ? { text: mergedText } : {}),
+    ...(media.length > 0 ? { fileUrl: '', ...buildIoFilePatch(appendedFiles) } : {}),
+  });
+  store.selectNode(targetId);
+}
+
 export default function AssetLibraryModal({ position, ...props }: AssetLibraryProps) {
   const lastExecutionTime = useWorkflowStore((state) => state.lastExecutionTime);
   const selectedIoId = useWorkflowStore((state) => {
@@ -104,15 +143,58 @@ export default function AssetLibraryModal({ position, ...props }: AssetLibraryPr
       selectedIoId={selectedIoId}
       onBackfill={(asset, id) => backfillProjectAssets([asset], position, id)}
       onBatchBackfill={(assets) => backfillProjectAssets(assets, position)}
+      onBatchBackfillSelected={(assets, id) => appendProjectAssetsToIo(assets, id)}
     />
   );
 }
 
-export function AssetLibraryView(props: AssetLibraryViewProps) {
-  const { onPick, pickLimit = 1, pickType, selectedIoId, onBatchBackfill, theme, generationActions } = props;
+type AssetLibraryModalViewProps = AssetLibraryViewProps & {
+  onBatchBackfillSelected?: (assets: LibraryAsset[], targetId: string) => Promise<void>;
+};
+
+export function AssetLibraryView(props: AssetLibraryModalViewProps) {
+  const {
+    onPick,
+    pickLimit = 1,
+    pickType,
+    selectedIoId,
+    onBatchBackfill,
+    onBatchBackfillSelected,
+    theme,
+    generationActions,
+  } = props;
   const ctrl = useAssetLibraryController(props);
+  const confirmDiscard = useWorkflowConfirm();
+  const [batchBackfillBusy, setBatchBackfillBusy] = useState(false);
   const { query } = ctrl;
   const isPickMode = Boolean(onPick);
+
+  async function handleBatchBackfillSelected() {
+    if (!selectedIoId || !onBatchBackfillSelected || ctrl.blocked || batchBackfillBusy || !ctrl.batchAssets.length) {
+      return;
+    }
+    const unsavedCount = Object.values(ctrl.drafts).filter(Boolean).length;
+    if (unsavedCount > 0) {
+      const ok = await confirmDiscard({
+        title: '放弃未保存的整理信息？',
+        message: `有 ${unsavedCount} 个资产的名称、分类或标签尚未保存。继续操作会放弃这些修改。`,
+        confirmText: '放弃修改',
+        cancelText: '继续编辑',
+        tone: 'danger',
+      });
+      if (!ok) return;
+    }
+    setBatchBackfillBusy(true);
+    ctrl.setError('');
+    try {
+      await onBatchBackfillSelected(ctrl.batchAssets, selectedIoId);
+      props.onClose();
+    } catch (err) {
+      ctrl.setError(err instanceof Error ? err.message : '无法回填到当前 IO');
+    } finally {
+      setBatchBackfillBusy(false);
+    }
+  }
 
   const library = (
     <ModalSurface
@@ -330,8 +412,8 @@ export function AssetLibraryView(props: AssetLibraryViewProps) {
             destination={ctrl.destination}
             batchIds={ctrl.batchIds}
             batchAssets={ctrl.batchAssets}
-            busy={ctrl.busy}
-            blocked={ctrl.blocked}
+            busy={ctrl.busy || batchBackfillBusy}
+            blocked={ctrl.blocked || batchBackfillBusy}
             categories={ctrl.data.categories}
             drafts={ctrl.drafts}
             previewTrigger={ctrl.previewTrigger}
@@ -342,6 +424,9 @@ export function AssetLibraryView(props: AssetLibraryViewProps) {
             onApplyBatch={(change) => void ctrl.applyBatch(change)}
             onDownloadSelection={() => void ctrl.downloadSelection()}
             onBatchBackfill={() => void ctrl.addAssets(ctrl.batchAssets)}
+            onBatchBackfillSelected={
+              selectedIoId && onBatchBackfillSelected ? () => void handleBatchBackfillSelected() : undefined
+            }
             onPickSubmit={(assets) => void ctrl.addAssets(assets)}
             onOpenPreview={() => ctrl.setPreviewOpen(true)}
             onPreviewReference={ctrl.setReferencePreview}

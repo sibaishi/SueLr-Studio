@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Edge, Node } from '@xyflow/react';
 import { uploadUrlStore } from '@/domains/workflow/components/nodes/io/fileRawStore';
-import { createWorkflowExecutionActions } from '@/domains/workflow/lib/store/execution';
+import {
+  computeNodeExecutionSignatures,
+  createWorkflowExecutionActions,
+} from '@/domains/workflow/lib/store/execution';
 import { createWorkflowStoreHarness } from './testHarness';
 
 vi.mock('@/domains/workflow/lib/api/execution', () => ({
@@ -238,31 +241,48 @@ describe('workflow store execution actions', () => {
     expect(payloadEdges.some((edge) => edge.source === 'group' || edge.target === 'group')).toBe(false);
   });
 
-  it('blocks execution when an active AI node has no valid output chain', async () => {
-    const harness = createWorkflowStoreHarness({
+  it('executes standalone AI nodes and IO -> AI graphs without requiring a trailing IO node', async () => {
+    const standaloneHarness = createWorkflowStoreHarness({
       nodes: [
         {
           id: 'ai_node',
           type: 'ai',
           position: { x: 0, y: 0 },
-          data: { disabled: false },
+          data: { disabled: false, mode: 'chat', prompt: 'hello' },
         },
       ],
       edges: [],
     });
 
-    const actions = createWorkflowExecutionActions(harness.set, harness.get);
-    harness.attachActions(actions);
+    const standaloneActions = createWorkflowExecutionActions(standaloneHarness.set, standaloneHarness.get);
+    standaloneHarness.attachActions(standaloneActions);
+    await standaloneActions.executeWorkflow();
 
-    await actions.executeWorkflow();
+    expect(api.executeWorkflow).toHaveBeenCalledTimes(1);
+    expect(standaloneHarness.getState().workflowWarningMessage).toBeNull();
+    expect(standaloneHarness.getState().nodeWarnings.ai_node).toBeUndefined();
 
-    const state = harness.getState();
-    expect(api.executeWorkflow).not.toHaveBeenCalled();
-    expect(state.isExecuting).toBe(false);
-    expect(state.lastExecutionStatus).toBe('error');
-    expect(state.lastExecutionError).toBeTruthy();
-    expect(state.nodeWarnings.ai_node).toBeTruthy();
-    expect(state.workflowWarningMessage).toBeTruthy();
+    vi.clearAllMocks();
+
+    const ioToAiHarness = createWorkflowStoreHarness({
+      nodes: [
+        { id: 'prompt', type: 'io', position: { x: 0, y: 0 }, data: { text: 'draw a cat' } },
+        { id: 'ai_node', type: 'ai', position: { x: 200, y: 0 }, data: { disabled: false, mode: 'image' } },
+      ],
+      edges: [
+        { id: 'prompt-ai', source: 'prompt', sourceHandle: 'result', target: 'ai_node', targetHandle: 'input' },
+      ],
+    });
+
+    const ioToAiActions = createWorkflowExecutionActions(ioToAiHarness.set, ioToAiHarness.get);
+    ioToAiHarness.attachActions(ioToAiActions);
+    await ioToAiActions.executeWorkflow();
+
+    expect(api.executeWorkflow).toHaveBeenCalledTimes(1);
+    const [, payload] = vi.mocked(api.executeWorkflow).mock.calls[0] || [];
+    const payloadNodes = (payload?.nodes || []) as Node[];
+    expect(payloadNodes.map((node) => node.id)).toEqual(['prompt', 'ai_node']);
+    expect(ioToAiHarness.getState().workflowWarningMessage).toBeNull();
   });
 
   it('accepts textInput as a valid terminal node for AI output validation', async () => {
@@ -360,14 +380,16 @@ describe('workflow store execution actions', () => {
     expect(harness.getState().workflowWarningMessage).toBeNull();
   });
 
-  it('does not run to an AI capability node', async () => {
+  it('runs directly to an AI capability node including its upstream graph', async () => {
     const harness = createWorkflowStoreHarness({
       nodes: [
         { id: 'prompt', type: 'io', position: { x: 0, y: 0 }, data: { text: 'hello' } },
         { id: 'ai_node', type: 'ai', position: { x: 200, y: 0 }, data: { disabled: false } },
+        { id: 'downstream_io', type: 'io', position: { x: 400, y: 0 }, data: {} },
       ],
       edges: [
         { id: 'prompt-ai', source: 'prompt', sourceHandle: 'result', target: 'ai_node', targetHandle: 'input' },
+        { id: 'ai-out', source: 'ai_node', sourceHandle: 'result', target: 'downstream_io', targetHandle: 'input' },
       ],
     });
 
@@ -376,8 +398,13 @@ describe('workflow store execution actions', () => {
 
     await actions.executeWorkflowToNode('ai_node');
 
-    expect(api.executeWorkflow).not.toHaveBeenCalled();
-    expect(harness.getState().workflowWarningMessage).toBe('无法运行到该节点：目标节点不存在或不可执行');
+    expect(api.executeWorkflow).toHaveBeenCalledTimes(1);
+    const [, payload] = vi.mocked(api.executeWorkflow).mock.calls[0] || [];
+    const payloadNodes = (payload?.nodes || []) as Node[];
+    const payloadEdges = (payload?.edges || []) as Edge[];
+    expect(payloadNodes.map((node) => node.id)).toEqual(['prompt', 'ai_node']);
+    expect(payloadEdges.map((edge) => edge.id)).toEqual(['prompt-ai']);
+    expect(harness.getState().workflowWarningMessage).toBeNull();
   });
 
   it('runs to a standalone io node because io is executable in the current catalog', async () => {
@@ -823,6 +850,158 @@ describe('workflow store execution actions', () => {
       level: 'error',
       message: '工作流执行已停止',
     }));
+  });
+
+  it('sends cachedNodeOutputs for unchanged upstream nodes on executeWorkflowToNode and records cache hits cleanly', async () => {
+    const addExecutionLog = vi.fn();
+    const nodes: Node[] = [
+      { id: 'prompt', type: 'io', position: { x: 0, y: 0 }, data: { text: 'sunny mountain' } },
+      { id: 'ai_node', type: 'ai', position: { x: 240, y: 0 }, data: { mode: 'image' } },
+    ];
+    const edges: Edge[] = [
+      { id: 'e1', source: 'prompt', sourceHandle: 'result', target: 'ai_node', targetHandle: 'input' },
+    ];
+
+    let runNumber = 0;
+    vi.mocked(api.executeWorkflow).mockImplementation(async (_workflowId, _draft, callbacks) => {
+      runNumber += 1;
+      if (runNumber === 1) {
+        callbacks.onNodeComplete?.({
+          nodeId: 'prompt',
+          outputs: { result: 'sunny mountain' },
+          duration: 10,
+        });
+        callbacks.onNodeComplete?.({
+          nodeId: 'ai_node',
+          outputs: { result: ['/api/outputs/images/v1.png'] },
+          duration: 420,
+        });
+      } else {
+        callbacks.onNodeComplete?.({
+          nodeId: 'prompt',
+          outputs: { result: 'sunny mountain' },
+          duration: 0,
+          cached: true,
+        });
+        callbacks.onNodeComplete?.({
+          nodeId: 'ai_node',
+          outputs: { result: ['/api/outputs/images/v2.png'] },
+          duration: 380,
+        });
+      }
+      callbacks.onWorkflowComplete?.({
+        totalDuration: 400,
+        successCount: 2,
+        failCount: 0,
+      });
+    });
+
+    const harness = createWorkflowStoreHarness({
+      nodes,
+      edges,
+      addExecutionLog,
+    });
+    const actions = createWorkflowExecutionActions(harness.set, harness.get);
+    harness.attachActions(actions);
+
+    await actions.executeWorkflowToNode('ai_node');
+    const [, firstPayload] = vi.mocked(api.executeWorkflow).mock.calls[0] || [];
+    expect(firstPayload?.cachedNodeOutputs).toBeUndefined();
+    expect(harness.getState().nodeOutputHistory.prompt).toHaveLength(1);
+    expect(harness.getState().nodeOutputHistory.ai_node).toHaveLength(1);
+
+    await actions.executeWorkflowToNode('ai_node');
+    const [, secondPayload] = vi.mocked(api.executeWorkflow).mock.calls[1] || [];
+    expect(secondPayload?.cachedNodeOutputs).toEqual({
+      prompt: { result: 'sunny mountain' },
+    });
+    // Cached hit should not duplicate history for prompt, while ai_node gets v2
+    expect(harness.getState().nodeOutputHistory.prompt).toHaveLength(1);
+    expect(harness.getState().nodeOutputHistory.ai_node).toHaveLength(2);
+    expect(addExecutionLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: 'success',
+        nodeId: 'prompt',
+        message: expect.stringContaining('命中缓存 · 0.0 秒'),
+      }),
+    );
+  });
+
+  it('invalidates upstream and downstream signatures when upstream node text changes so cache is bypassed', async () => {
+    const initialNodes: Node[] = [
+      { id: 'prompt', type: 'io', position: { x: 0, y: 0 }, data: { text: 'version A', _thumbnails: ['ignore-me'] } },
+      { id: 'ai_node', type: 'ai', position: { x: 240, y: 0 }, data: { mode: 'chat', width: 280 } },
+    ];
+    const edges: Edge[] = [
+      { id: 'e1', source: 'prompt', sourceHandle: 'result', target: 'ai_node', targetHandle: 'input' },
+    ];
+
+    const sigInitial = computeNodeExecutionSignatures(initialNodes, edges);
+    const sigTransientOnly = computeNodeExecutionSignatures(
+      [
+        {
+          ...initialNodes[0],
+          position: { x: 999, y: 500 },
+          data: { text: 'version A', _thumbnails: ['changed-thumb'], selected: true },
+        },
+        { ...initialNodes[1], data: { mode: 'chat', width: 420, height: 300 } },
+      ],
+      edges,
+    );
+    expect(sigTransientOnly).toEqual(sigInitial);
+
+    const modifiedNodes: Node[] = [
+      { ...initialNodes[0], data: { text: 'version B' } },
+      initialNodes[1],
+    ];
+    const sigModified = computeNodeExecutionSignatures(modifiedNodes, edges);
+    expect(sigModified.prompt).not.toBe(sigInitial.prompt);
+    expect(sigModified.ai_node).not.toBe(sigInitial.ai_node);
+
+    const harness = createWorkflowStoreHarness({
+      nodes: modifiedNodes,
+      edges,
+      nodeInputSignatures: sigInitial,
+      nodeOutputs: {
+        prompt: { result: 'version A' },
+        ai_node: { result: 'stale answer' },
+      },
+      addExecutionLog: vi.fn(),
+    });
+    const actions = createWorkflowExecutionActions(harness.set, harness.get);
+    harness.attachActions(actions);
+
+    await actions.executeWorkflow();
+
+    const [, payload] = vi.mocked(api.executeWorkflow).mock.calls[0] || [];
+    expect(payload?.cachedNodeOutputs).toBeUndefined();
+  });
+
+  it('switches active nodeOutputs and aiResultOutputs via selectNodeOutputVersion', () => {
+    const harness = createWorkflowStoreHarness({
+      nodes: [
+        { id: 'ai_node', type: 'ai', position: { x: 0, y: 0 }, data: { mode: 'image' } },
+      ],
+      nodeOutputs: {
+        ai_node: { result: ['/api/outputs/images/v2.png'] },
+      },
+      aiResultOutputs: {
+        ai_node: { result: ['/api/outputs/images/v2.png'] },
+      },
+      nodeOutputHistory: {
+        ai_node: [
+          { id: 'ver_1', timestamp: 1000, outputs: { result: ['/api/outputs/images/v1.png'] } },
+          { id: 'ver_2', timestamp: 2000, outputs: { result: ['/api/outputs/images/v2.png'] } },
+        ],
+      },
+    });
+    const actions = createWorkflowExecutionActions(harness.set, harness.get);
+    harness.attachActions(actions);
+
+    actions.selectNodeOutputVersion('ai_node', 'ver_1');
+
+    expect(harness.getState().nodeOutputs.ai_node).toEqual({ result: ['/api/outputs/images/v1.png'] });
+    expect(harness.getState().aiResultOutputs.ai_node).toEqual({ result: ['/api/outputs/images/v1.png'] });
   });
 
 });

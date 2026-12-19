@@ -12,6 +12,7 @@ import {
 } from '@/domains/workflow/lib/ioNodeFiles';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import { isNodeLockedWithAncestors } from '@/domains/workflow/lib/store/editorShared';
+import { ASSET_DRAG_MIME, type DraggedLibraryAsset } from '../asset-library/AssetDockDrawer';
 import { getNodeRenderRect } from '../flowCanvasClipboard';
 import { FLOW_DISABLED_NEW_NODE_TYPES } from '../flowCanvasConfig';
 import {
@@ -191,6 +192,11 @@ export function useFlowFileDrop({ store, reactFlow, closeContextMenu }: UseFlowF
       event.dataTransfer.dropEffect = target && sameDocument ? (image.type === 'own' ? 'move' : 'copy') : 'none';
       return;
     }
+    if (event.dataTransfer.types.includes(ASSET_DRAG_MIME)) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'copy';
+      return;
+    }
     event.preventDefault();
     event.dataTransfer.dropEffect = event.dataTransfer.types.includes('Files') ? 'copy' : 'move';
   }, []);
@@ -254,6 +260,39 @@ export function useFlowFileDrop({ store, reactFlow, closeContextMenu }: UseFlowF
         void resolveWorkflowMediaUrl(image.src)
           .then((url) => placeImage(fileRawStore.reserveId(), url, imageFileNameFromUrl(url)))
           .catch(console.warn);
+        return;
+      }
+
+      const assetRaw = event.dataTransfer.getData(ASSET_DRAG_MIME);
+      if (assetRaw) {
+        try {
+          const asset = JSON.parse(assetRaw) as DraggedLibraryAsset;
+          if (asset?.url) {
+            const state = useWorkflowStore.getState();
+            const dropTarget = getTopNodeAtPosition(state.nodes as FlowNodeType[], position);
+            const editableIo =
+              dropTarget?.type === 'io' ? findEditableIoNode(dropTarget.id, state.nodes, state.edges) : undefined;
+            const kind = asset.type === 'video' || asset.type === 'audio' ? asset.type : 'image';
+            const newFile = {
+              index: 0,
+              id: fileRawStore.reserveId(),
+              kind,
+              name: asset.name || imageFileNameFromUrl(asset.url),
+              content: asset.url,
+              src: asset.url,
+              thumbnail: asset.thumbnailUrl || undefined,
+            };
+            if (editableIo) {
+              state.updateNodeData(editableIo.id, insertIoNodeFile(editableIo.data, newFile));
+              state.selectNode(editableIo.id);
+            } else {
+              const createdId = state.addNode('io', getCenteredPosition('io', position), buildIoFilePatch([newFile]));
+              if (createdId) state.selectNode(createdId);
+            }
+          }
+        } catch {
+          // Ignore malformed asset drag payloads
+        }
         return;
       }
 

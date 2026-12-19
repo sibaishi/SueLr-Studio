@@ -197,6 +197,8 @@ export function createWorkflowDocumentActions(
       set({
         documents: [...patchActiveWorkflowDocument(get()), document],
         ...getDocumentViewPatch(document),
+        nodeInputSignatures: {},
+        nodeOutputHistory: {},
       });
       get().persistLocalDraft();
       return { success: true, data: { workflowId: id } };
@@ -348,6 +350,8 @@ export function createWorkflowDocumentActions(
       set({
         documents: [...patchActiveWorkflowDocument(get()), document],
         ...getDocumentViewPatch(document),
+        nodeInputSignatures: {},
+        nodeOutputHistory: {},
       });
 
       get().persistLocalDraft();

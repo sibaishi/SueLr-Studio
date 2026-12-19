@@ -158,20 +158,21 @@ export function createManualProjectModel(
   type: ProjectModelType,
   existing: ProjectModel[],
 ): ProjectModel[] {
-  if (!modelId || !type) return [...existing];
+  const trimmedId = cleanText(modelId);
+  if (!trimmedId || !type) return [...existing];
   const now = Date.now();
   const byId = new Map(existing.map((model) => [model.modelId, model]));
-  const id = modelId;
-  byId.set(id, {
-    id,
-    modelId,
-    enabled: false,
+  const endpointCategory = inferEndpointCategory(type);
+  byId.set(trimmedId, {
+    id: trimmedId,
+    modelId: trimmedId,
+    enabled: true,
     type,
-    endpointMode: 'custom',
-    endpointCategory: '',
+    endpointMode: 'category',
+    endpointCategory,
     customEndpoint: '',
     source: 'manual',
-    configured: false,
+    configured: Boolean(endpointCategory),
     createdAt: now,
     updatedAt: now,
   });

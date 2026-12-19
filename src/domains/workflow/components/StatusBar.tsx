@@ -4,6 +4,7 @@ import {
   Copy,
   Download,
   FloppyDisk,
+  Keyboard,
   Plus,
   Trash,
   Upload,
@@ -70,10 +71,17 @@ export default function StatusBar({
           <StatusbarIconButton
             icon={<ArrowCounterClockwise size={15} />}
             label="撤销"
+            title="撤销（Ctrl+Z）"
             onClick={onUndo}
             disabled={!canUndo}
           />
-          <StatusbarIconButton icon={<ArrowClockwise size={15} />} label="重做" onClick={onRedo} disabled={!canRedo} />
+          <StatusbarIconButton
+            icon={<ArrowClockwise size={15} />}
+            label="重做"
+            title="重做（Ctrl+Shift+Z）"
+            onClick={onRedo}
+            disabled={!canRedo}
+          />
           <span className="workflow-statusbar__sep" />
           <StatusbarIconButton
             icon={<Upload size={15} />}
@@ -104,10 +112,19 @@ export default function StatusBar({
           <StatusbarIconButton
             icon={<FloppyDisk size={15} />}
             label="保存"
+            title="保存（Ctrl+S）"
             onClick={onSave}
             disabled={isSavingWorkflow}
             active={hasUnsavedChanges}
             testId="workflow-save"
+          />
+          <span className="workflow-statusbar__sep" />
+          <StatusbarIconButton
+            icon={<Keyboard size={15} />}
+            label="快捷键速查"
+            title="快捷键速查（?）"
+            onClick={() => window.dispatchEvent(new Event('workflow:open-shortcuts'))}
+            testId="workflow-open-shortcuts"
           />
         </div>
 

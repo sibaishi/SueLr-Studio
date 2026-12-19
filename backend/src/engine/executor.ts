@@ -22,6 +22,7 @@ type WorkflowEdge = {
 type Workflow = {
   nodes?: WorkflowNode[];
   edges?: WorkflowEdge[];
+  cachedNodeOutputs?: Record<string, Record<string, unknown>>;
   [key: string]: unknown;
 };
 
@@ -107,6 +108,7 @@ export async function executeWorkflow(
 
   const outputs: WorkflowOutputs = {};
   const failedNodeErrors: Record<string, string> = {};
+  const reexecutedNodeIds = new Set<string>();
   const startTime = Date.now();
   let successCount = 0;
   let failCount = 0;
@@ -116,6 +118,37 @@ export async function executeWorkflow(
     if (abortSignal?.aborted) {
       throw new Error('工作流已手动停止');
     }
+
+    const nodeId = String(node.id || '');
+    const cachedOutput = workflow.cachedNodeOutputs?.[nodeId];
+    const hasReexecutedUpstream = executableEdges.some(
+      (edge) => edge.target === nodeId && reexecutedNodeIds.has(edge.source),
+    );
+    if (cachedOutput && typeof cachedOutput === 'object' && !Array.isArray(cachedOutput) && !hasReexecutedUpstream) {
+      outputs[nodeId] = cachedOutput;
+      successCount += 1;
+      sendSSE(WORKFLOW_SSE_EVENTS.NODE_COMPLETED, {
+        nodeId: node.id,
+        nodeType: node.type,
+        index,
+        total,
+        outputs: cachedOutput,
+        ...(executionContext.getNodeLogOutputs
+          ? {
+              logOutputs: executionContext.getNodeLogOutputs(cachedOutput, {
+                node,
+                nodes: executableNodes,
+                workflow,
+              }),
+            }
+          : {}),
+        duration: 0,
+        cached: true,
+      });
+      return cachedOutput;
+    }
+
+    reexecutedNodeIds.add(nodeId);
 
     const executor = (NODE_EXECUTORS as Record<string, NodeExecutor | undefined>)[String(node.type || '')];
     const nodeLabel = getNodeDisplayName(node, executableNodes);

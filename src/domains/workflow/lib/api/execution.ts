@@ -9,6 +9,7 @@ export interface SSECallbacks {
     outputs: Record<string, unknown>;
     logOutputs?: Record<string, unknown>;
     duration: number;
+    cached?: boolean;
   }) => void;
   onNodeError?: (data: { nodeId: string; error: string }) => void;
   onWorkflowLog?: (data: Record<string, unknown>) => void;
@@ -55,19 +56,32 @@ function getUnknownErrorMessage(error: unknown, fallback: string) {
 
 export async function executeWorkflow(
   workflowId: string,
-  draft: { name?: string; nodes: unknown[]; edges: unknown[] },
+  draft: {
+    name?: string;
+    nodes: unknown[];
+    edges: unknown[];
+    cachedNodeOutputs?: Record<string, Record<string, unknown>>;
+  },
   callbacks: SSECallbacks,
   apiConfig?: Record<string, unknown>,
   signal?: AbortSignal,
 ): Promise<void> {
   const url = `${API_BASE}/execute/${workflowId}`;
+  const hasCachedNodeOutputs = Boolean(draft.cachedNodeOutputs && Object.keys(draft.cachedNodeOutputs).length > 0);
 
   let response: Response;
   try {
     response = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ source: 'draft', name: draft.name, nodes: draft.nodes, edges: draft.edges, apiConfig }),
+      body: JSON.stringify({
+        source: 'draft',
+        name: draft.name,
+        nodes: draft.nodes,
+        edges: draft.edges,
+        ...(hasCachedNodeOutputs ? { cachedNodeOutputs: draft.cachedNodeOutputs } : {}),
+        apiConfig,
+      }),
       signal,
     });
   } catch (error) {

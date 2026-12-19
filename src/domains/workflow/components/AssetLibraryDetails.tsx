@@ -17,6 +17,7 @@ export function AssetBatchDetails({
   onApply,
   onDownload,
   onBackfill,
+  onBackfillSelected,
 }: {
   selection: string;
   supported: boolean;
@@ -25,6 +26,7 @@ export function AssetBatchDetails({
   onApply: (change: AssetBatchChange) => void;
   onDownload: () => void;
   onBackfill?: () => void;
+  onBackfillSelected?: () => void;
 }) {
   const [editCategory, setEditCategory] = useState(false);
   const [editTags, setEditTags] = useState(false);
@@ -52,11 +54,30 @@ export function AssetBatchDetails({
       {!count && <p className="asset-library__meta">单击勾选素材，按住 Shift 连选。切换筛选或翻页会清空选择。</p>}
       {count > 0 && (
         <div className="asset-library__batch-usage">
-          {onBackfill &&
+          {(onBackfill || onBackfillSelected) &&
             (supported ? (
-              <Button small disabled={disabled} onClick={onBackfill}>
-                回填到同一个新 IO
-              </Button>
+              <>
+                {onBackfillSelected && (
+                  <Button
+                    small
+                    disabled={disabled}
+                    onClick={onBackfillSelected}
+                    title="追加所选素材到当前选中的 IO 节点"
+                  >
+                    回填到当前 IO
+                  </Button>
+                )}
+                {onBackfill && (
+                  <Button
+                    small
+                    variant={onBackfillSelected ? 'secondary' : undefined}
+                    disabled={disabled}
+                    onClick={onBackfill}
+                  >
+                    回填到同一个新 IO
+                  </Button>
+                )}
+              </>
             ) : (
               <p className="asset-library__meta">所选内容含不支持回填的文件或超过 2 MB 的文本。</p>
             ))}

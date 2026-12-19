@@ -804,3 +804,108 @@ test('updateJsonFileLocked serializes concurrent mutations and safeResolveWithin
     // Symlink creation may require privileges on some Windows setups.
   }
 });
+
+test('executeWorkflow reuses cachedNodeOutputs for unchanged upstream nodes and feeds downstream execution', async () => {
+  const originalIo = NODE_EXECUTORS.io;
+  const executedNodeIds = [];
+  const events = [];
+
+  NODE_EXECUTORS.io = async (node, inputs, apiConfig, progress) => {
+    executedNodeIds.push(node.id);
+    return originalIo(node, inputs, apiConfig, progress);
+  };
+
+  try {
+    await executeWorkflow(
+      {
+        nodes: [
+          { id: 'upstream-text', type: 'io', data: { content: 'fresh upstream text' } },
+          { id: 'downstream-io', type: 'io', data: { content: 'local fallback' } },
+        ],
+        edges: [
+          {
+            id: 'e1',
+            source: 'upstream-text',
+            sourceHandle: 'result',
+            target: 'downstream-io',
+            targetHandle: 'input',
+          },
+        ],
+        cachedNodeOutputs: {
+          'upstream-text': { result: 'cached upstream payload' },
+        },
+      },
+      {},
+      (event, data) => events.push({ event, data }),
+    );
+
+    assert.deepEqual(executedNodeIds, ['downstream-io']);
+
+    const cachedEvent = events.find(
+      ({ event, data }) => event === WORKFLOW_SSE_EVENTS.NODE_COMPLETED && data.nodeId === 'upstream-text',
+    );
+    assert.ok(cachedEvent);
+    assert.equal(cachedEvent.data.duration, 0);
+    assert.equal(cachedEvent.data.cached, true);
+    assert.deepEqual(cachedEvent.data.outputs, { result: 'cached upstream payload' });
+
+    const startedUpstream = events.find(
+      ({ event, data }) => event === WORKFLOW_SSE_EVENTS.NODE_STARTED && data.nodeId === 'upstream-text',
+    );
+    assert.equal(startedUpstream, undefined);
+
+    const downstreamEvent = events.find(
+      ({ event, data }) => event === WORKFLOW_SSE_EVENTS.NODE_COMPLETED && data.nodeId === 'downstream-io',
+    );
+    assert.ok(downstreamEvent);
+    assert.equal(downstreamEvent.data.cached, undefined);
+    assert.equal(downstreamEvent.data.outputs.result, 'cached upstream payload');
+
+    const runCompleted = events.at(-1);
+    assert.equal(runCompleted?.event, WORKFLOW_SSE_EVENTS.RUN_COMPLETED);
+    assert.equal(runCompleted?.data.successCount, 2);
+    assert.equal(runCompleted?.data.failCount, 0);
+  } finally {
+    NODE_EXECUTORS.io = originalIo;
+  }
+});
+
+test('executeWorkflow invalidates downstream cachedNodeOutputs when an upstream node re-executes', async () => {
+  const originalIo = NODE_EXECUTORS.io;
+  const executedNodeIds = [];
+  const events = [];
+
+  NODE_EXECUTORS.io = async (node, inputs, apiConfig, progress) => {
+    executedNodeIds.push(node.id);
+    return originalIo(node, inputs, apiConfig, progress);
+  };
+
+  try {
+    await executeWorkflow(
+      {
+        nodes: [
+          { id: 'upstream', type: 'io', data: { content: 'updated input' } },
+          { id: 'downstream', type: 'io', data: {} },
+        ],
+        edges: [
+          { id: 'e1', source: 'upstream', sourceHandle: 'result', target: 'downstream', targetHandle: 'input' },
+        ],
+        cachedNodeOutputs: {
+          downstream: { result: 'stale cached downstream' },
+        },
+      },
+      {},
+      (event, data) => events.push({ event, data }),
+    );
+
+    assert.deepEqual(executedNodeIds, ['upstream', 'downstream']);
+    const downstreamEvent = events.find(
+      ({ event, data }) => event === WORKFLOW_SSE_EVENTS.NODE_COMPLETED && data.nodeId === 'downstream',
+    );
+    assert.ok(downstreamEvent);
+    assert.equal(downstreamEvent.data.cached, undefined);
+    assert.equal(downstreamEvent.data.outputs.result, 'updated input');
+  } finally {
+    NODE_EXECUTORS.io = originalIo;
+  }
+});

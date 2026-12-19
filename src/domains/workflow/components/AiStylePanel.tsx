@@ -8,6 +8,7 @@ import {
   Ruler,
   SlidersHorizontal,
   SpeakerHigh,
+  Stack,
 } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { inferImageThumbnailUrl } from '@/domains/workflow/components/nodes/NodeMedia';
@@ -58,6 +59,11 @@ const FORMAT_OPTIONS = [
   { label: 'JPEG', value: 'jpeg' },
   { label: 'WEBP', value: 'webp' },
 ];
+
+const IMAGE_BATCH_OPTIONS = Array.from({ length: 8 }, (_, index) => ({
+  label: String(index + 1),
+  value: String(index + 1),
+}));
 
 const MIDJOURNEY_MODE_OPTIONS = [
   { label: 'Fast', value: 'fast' },
@@ -354,6 +360,7 @@ export default function AiStylePanel() {
   const resolutionOption = imageResolutionOptions.find(({ value }) => value === (storedImageResolution || 'auto'));
   const imageResolution = resolutionOption?.value || (seedream ? '' : 'auto');
   const imageFormat = String(nodeData.output_format || 'png');
+  const imageBatchCount = Math.max(1, Math.min(8, Number(nodeData.n ?? 1) || 1));
   const sizeHint =
     nodeData.width || nodeData.height ? `${nodeData.width || '自动'} × ${nodeData.height || '自动'}` : '自动';
   const formatHint = seedream
@@ -397,6 +404,49 @@ export default function AiStylePanel() {
   const audioInputCount = (typeGroups.audio || []).reduce((sum, group) => sum + group.items.length, 0);
   const hasAdvancedVideoParams =
     videoCapabilities.watermark || videoCapabilities.generateAudio || videoCapabilities.firstLastFrame;
+  const videoParamWarnings = useMemo(() => {
+    if (currentMode !== 'video') return [];
+    const warnings: string[] = [];
+    if (imageInputCount > videoCapabilities.maxReferenceImages) {
+      warnings.push(`当前模型最多接收 ${videoCapabilities.maxReferenceImages} 张图片，执行时会报错。`);
+    }
+    if (videoInputCount > videoCapabilities.maxReferenceVideos) {
+      warnings.push(`当前模型最多接收 ${videoCapabilities.maxReferenceVideos} 个参考视频，执行时会报错。`);
+    }
+    if (videoCapabilities.referenceAudio) {
+      if (audioInputCount > videoCapabilities.referenceAudio.maxCount) {
+        warnings.push(`当前模型最多接收 ${videoCapabilities.referenceAudio.maxCount} 段参考音频，执行时会报错。`);
+      }
+    } else if (audioInputCount > 0) {
+      warnings.push('当前模型不支持参考音频，执行时会报错。');
+    }
+    if (videoFirstLastFrame && imageInputCount < 2) {
+      warnings.push('首尾帧需要连接至少 2 张图片，当前仍按参考图处理。');
+    }
+    if (videoFirstLastFrame && imageInputCount > 2) {
+      warnings.push('首尾帧只使用前两张图片；首帧、首尾帧与参考图/视频/音频互斥，请减少输入后执行。');
+    }
+    if (videoFirstLastFrame && (videoInputCount > 0 || audioInputCount > 0)) {
+      warnings.push('首尾帧不能与参考视频或参考音频同时使用，执行时会报错。');
+    }
+    if (isSeedance25 && (videoFirstLastFrame || imageInputCount === 1)) {
+      warnings.push('Seedance 2.5 的首帧/首尾帧任务固定使用自适应比例，所选比例不会生效。');
+    }
+    if (videoCapabilities.referenceAudio && audioInputCount > 0) {
+      warnings.push(
+        `参考音频最多 ${videoCapabilities.referenceAudio.maxCount} 段，单段 ${videoCapabilities.referenceAudio.minSeconds}–${videoCapabilities.referenceAudio.maxSeconds} 秒，合计不超过 ${videoCapabilities.referenceAudio.maxTotalSeconds} 秒。`,
+      );
+    }
+    return warnings;
+  }, [
+    audioInputCount,
+    currentMode,
+    imageInputCount,
+    isSeedance25,
+    videoCapabilities,
+    videoFirstLastFrame,
+    videoInputCount,
+  ]);
   const mjMode = String(nodeData.mjMode || 'fast');
   const mjModeHint = MIDJOURNEY_MODE_OPTIONS.find(({ value }) => value === mjMode)?.label || mjMode;
   const mjAr = String(nodeData.mjAr || '1:1');
@@ -501,12 +551,27 @@ export default function AiStylePanel() {
                 onChange={(ratio) => setData(seedream ? { ratio, width: 0, height: 0 } : { ratio })}
                 showRatio
               />
-              <MenuGroup label="生成数量">
+            </StylePanelPopoverButton>
+            <StylePanelPopoverButton
+              icon={<Stack size={15} />}
+              label="数量"
+              valueHint={`${imageBatchCount} 张`}
+              open={openPopover === 'count'}
+              onToggle={() => setOpenPopover(openPopover === 'count' ? null : 'count')}
+            >
+              <ChoiceGroup
+                label="生成数量"
+                options={IMAGE_BATCH_OPTIONS}
+                value={String(imageBatchCount)}
+                onChange={(value) => setData({ n: Math.max(1, Math.min(8, Number(value) || 1)) })}
+                columns={4}
+              />
+              <MenuGroup label="自定义数量">
                 <ControlField label="1–8 张" inline>
                   <input
                     aria-label="生成数量"
                     type="number"
-                    value={Number(nodeData.n ?? 1)}
+                    value={imageBatchCount}
                     min={1}
                     max={8}
                     onChange={(e) => setData({ n: Math.max(1, Math.min(8, Number(e.target.value) || 1)) })}
@@ -579,6 +644,28 @@ export default function AiStylePanel() {
       {currentMode === 'video' && (
         <div className="text-composer node-text-composer image-prompt">
           {imagePrompt('输入提示词（描述视频画面和运镜）...')}
+          {videoParamWarnings.length > 0 && (
+            <div
+              className="nodrag"
+              role="status"
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 2,
+                padding: '0 var(--ui-space-2) var(--ui-space-1)',
+              }}
+            >
+              {videoParamWarnings.map((warning) => (
+                <p
+                  key={warning}
+                  className="workflow-video-param-hint"
+                  style={{ margin: 0, color: 'var(--color-warning)' }}
+                >
+                  {warning}
+                </p>
+              ))}
+            </div>
+          )}
           <div className="nodrag ai-parameter-toolbar" aria-label="视频生成参数" role="group">
             <StylePanelPopoverButton
               icon={<Crosshair size={15} />}
@@ -651,48 +738,6 @@ export default function AiStylePanel() {
                     value={videoFirstLastFrame ? 'on' : 'off'}
                     onChange={(value) => setData({ firstLastFrame: value === 'on' })}
                   />
-                )}
-                {imageInputCount > videoCapabilities.maxReferenceImages && (
-                  <p className="workflow-video-param-hint">
-                    当前模型最多接收 {videoCapabilities.maxReferenceImages} 张图片，执行时会报错。
-                  </p>
-                )}
-                {videoInputCount > videoCapabilities.maxReferenceVideos && (
-                  <p className="workflow-video-param-hint">
-                    当前模型最多接收 {videoCapabilities.maxReferenceVideos} 个参考视频，执行时会报错。
-                  </p>
-                )}
-                {videoCapabilities.referenceAudio
-                  ? audioInputCount > videoCapabilities.referenceAudio.maxCount && (
-                      <p className="workflow-video-param-hint">
-                        当前模型最多接收 {videoCapabilities.referenceAudio.maxCount} 段参考音频，执行时会报错。
-                      </p>
-                    )
-                  : audioInputCount > 0 && (
-                      <p className="workflow-video-param-hint">当前模型不支持参考音频，执行时会报错。</p>
-                    )}
-                {videoFirstLastFrame && imageInputCount < 2 && (
-                  <p className="workflow-video-param-hint">首尾帧需要连接至少 2 张图片，当前仍按参考图处理。</p>
-                )}
-                {videoFirstLastFrame && imageInputCount > 2 && (
-                  <p className="workflow-video-param-hint">
-                    首尾帧只使用前两张图片；首帧、首尾帧与参考图/视频/音频互斥，请减少输入后执行。
-                  </p>
-                )}
-                {videoFirstLastFrame && (videoInputCount > 0 || audioInputCount > 0) && (
-                  <p className="workflow-video-param-hint">首尾帧不能与参考视频或参考音频同时使用，执行时会报错。</p>
-                )}
-                {isSeedance25 && (videoFirstLastFrame || imageInputCount === 1) && (
-                  <p className="workflow-video-param-hint">
-                    Seedance 2.5 的首帧/首尾帧任务固定使用自适应比例，所选比例不会生效。
-                  </p>
-                )}
-                {videoCapabilities.referenceAudio && audioInputCount > 0 && (
-                  <p className="workflow-video-param-hint">
-                    参考音频最多 {videoCapabilities.referenceAudio.maxCount} 段，单段{' '}
-                    {videoCapabilities.referenceAudio.minSeconds}–{videoCapabilities.referenceAudio.maxSeconds}{' '}
-                    秒，合计不超过 {videoCapabilities.referenceAudio.maxTotalSeconds} 秒。
-                  </p>
                 )}
                 {videoCapabilities.watermark && (
                   <ChoiceGroup

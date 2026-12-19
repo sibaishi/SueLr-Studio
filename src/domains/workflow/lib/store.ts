@@ -16,6 +16,7 @@ export type {
   ActiveRunSnapshot,
   ExecutionLogEntry,
   NodeExecStatus,
+  NodeOutputVersion,
   WorkflowDocument,
   WorkflowDraftSnapshot,
   WorkflowEditorSnapshot,
@@ -28,15 +29,50 @@ export const useWorkflowStore = create<WorkflowState>((baseSet, get) => {
     baseSet((state) => {
       const patch = typeof partial === 'function' ? partial(state) : partial;
       const nextState = { ...state, ...patch };
-      return 'documents' in patch ? nextState : syncActiveDocument(nextState);
+      if ('documents' in patch) {
+        if (
+          'activeDocumentId' in patch &&
+          patch.activeDocumentId !== state.activeDocumentId &&
+          !('nodeInputSignatures' in patch) &&
+          !('nodeOutputHistory' in patch)
+        ) {
+          const targetDoc = nextState.documents.find((doc) => doc.documentId === nextState.activeDocumentId);
+          return {
+            ...nextState,
+            nodeInputSignatures: targetDoc?.nodeInputSignatures ?? {},
+            nodeOutputHistory: targetDoc?.nodeOutputHistory ?? {},
+          };
+        }
+        return nextState;
+      }
+      const synced = syncActiveDocument(nextState);
+      if (!synced.activeDocumentId) return synced;
+      return {
+        ...synced,
+        documents: synced.documents.map((doc) =>
+          doc.documentId === synced.activeDocumentId
+            ? {
+                ...doc,
+                nodeInputSignatures: synced.nodeInputSignatures,
+                nodeOutputHistory: synced.nodeOutputHistory,
+              }
+            : doc,
+        ),
+      };
     });
   };
 
   return {
     ...createInitialWorkflowState(),
+    nodeInputSignatures: {},
+    nodeOutputHistory: {},
     resetUserWorkspace: () => {
       fileRawStore.clear();
-      set(createResetWorkflowState());
+      set({
+        ...createResetWorkflowState(),
+        nodeInputSignatures: {},
+        nodeOutputHistory: {},
+      });
     },
 
     patchNodeOutput: (nodeId, patch) =>

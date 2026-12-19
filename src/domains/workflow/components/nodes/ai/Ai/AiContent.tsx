@@ -1,8 +1,18 @@
-import { FilmSlate, Image, Palette, Robot, SpeakerHigh } from '@phosphor-icons/react';
+import {
+  CaretLeft,
+  CaretRight,
+  FilmSlate,
+  Image,
+  Palette,
+  Robot,
+  SpeakerHigh,
+  Square,
+  SquaresFour,
+} from '@phosphor-icons/react';
 import type { CSSProperties } from 'react';
 import { useState } from 'react';
 import { ImagePreviewModal } from '@/domains/workflow/components/ImagePreviewModal';
-import { useWorkflowStore } from '@/domains/workflow/lib/store';
+import { type NodeOutputVersion, useWorkflowStore } from '@/domains/workflow/lib/store';
 import type { ParamDef } from '@/domains/workflow/lib/types';
 import {
   NodeContentFrame,
@@ -21,6 +31,8 @@ interface AiContentProps {
   outerStyle: CSSProperties;
   onChange: (paramId: string, value: unknown) => void;
 }
+
+const EMPTY_VERSIONS: NodeOutputVersion[] = [];
 
 function parseProgressPercent(message: string): number | null {
   const match = message.match(/(\d{1,3})%/);
@@ -45,8 +57,50 @@ function NodeRunProgress({ message }: { message: string }) {
   );
 }
 
+function AiVersionChips({
+  nodeId,
+  versions,
+  activeOutputs,
+  onSelect,
+}: {
+  nodeId?: string;
+  versions: NodeOutputVersion[];
+  activeOutputs?: Record<string, unknown>;
+  onSelect: (nodeId: string, versionId: string) => void;
+}) {
+  if (!nodeId || versions.length <= 1) return null;
+  const activeVersionId =
+    versions.find((entry) => entry.outputs === activeOutputs)?.id ?? versions[versions.length - 1]?.id ?? null;
+
+  return (
+    <div className="ai-version-chips nodrag nopan" role="group" aria-label="切换生成版本">
+      {versions.map((version, index) => {
+        const isActive = version.id === activeVersionId;
+        return (
+          <button
+            key={version.id}
+            type="button"
+            className="ai-version-chip"
+            data-active={isActive || undefined}
+            aria-pressed={isActive}
+            title={`切换到版本 v${index + 1}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              onSelect(nodeId, version.id);
+            }}
+          >
+            v{index + 1}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export function AiContent({ params: _params, nodeId, data, outerStyle, onChange: _onChange }: AiContentProps) {
-  const nodeOutputs = useWorkflowStore((s) => s.nodeOutputs);
+  const outputs = useWorkflowStore((s) => (nodeId ? s.nodeOutputs[nodeId] : undefined));
+  const versions = useWorkflowStore((s) => (nodeId ? s.nodeOutputHistory[nodeId] : undefined) ?? EMPTY_VERSIONS);
+  const selectNodeOutputVersion = useWorkflowStore((s) => s.selectNodeOutputVersion);
   const execStatus = useWorkflowStore((s) => (nodeId ? s.nodeExecStatus[nodeId] : undefined));
   const latestNodeLog = useWorkflowStore((s) => {
     if (!nodeId) return '';
@@ -56,13 +110,17 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
     }
     return '';
   });
-  const outputs = nodeId ? nodeOutputs[nodeId] : undefined;
-  const [previewImage, setPreviewImage] = useState<string | null>(null);
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null);
+  const [activeImageIndex, setActiveImageIndex] = useState(0);
+  const [imageViewMode, setImageViewMode] = useState<'single' | 'grid'>('single');
   const [fullscreenText, setFullscreenText] = useState<string | null>(null);
 
   const mode = (data.mode as string) || 'chat';
   const isRunning = execStatus === 'running';
   const progress = (fallback: string) => <NodeRunProgress message={latestNodeLog || fallback} />;
+  const versionChips = (
+    <AiVersionChips nodeId={nodeId} versions={versions} activeOutputs={outputs} onSelect={selectNodeOutputVersion} />
+  );
 
   if (mode === 'image' || mode === 'midjourney') {
     const outputImages: string[] = [];
@@ -72,24 +130,103 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
       else if (typeof v === 'string') outputImages.push(v);
     }
     const hasImage = outputImages.length > 0;
+    const hasMultipleImages = outputImages.length > 1;
+    const safeImageIndex = hasImage ? Math.min(activeImageIndex, outputImages.length - 1) : 0;
     const EmptyIcon = mode === 'midjourney' ? Palette : Image;
+    const activePreviewSrc = previewIndex !== null ? outputImages[previewIndex] : null;
     return (
-      <NodeContentSurface style={{ ...outerStyle, overflow: 'hidden' }}>
+      <NodeContentSurface className="ai-content-surface" style={{ ...outerStyle, overflow: 'hidden' }}>
         <NodeContentFrame>
           {hasImage ? (
-            <NodeImagePreview src={outputImages[0]} alt="生成图片" onPreview={() => setPreviewImage(outputImages[0])} />
+            hasMultipleImages && imageViewMode === 'grid' ? (
+              <div className="ai-image-grid nodrag nopan nowheel" role="list" aria-label="多图结果网格">
+                {outputImages.map((src, index) => (
+                  <button
+                    key={`${src}-${index}`}
+                    type="button"
+                    className="ai-image-grid__item"
+                    data-active={index === safeImageIndex || undefined}
+                    title={`点击全屏查看第 ${index + 1} 张图片`}
+                    aria-label={`全屏查看第 ${index + 1} 张生成图片`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setActiveImageIndex(index);
+                      setPreviewIndex(index);
+                    }}
+                  >
+                    <img src={src} alt={`生成图片 ${index + 1}`} draggable={false} />
+                    <span className="ai-image-grid__index">{index + 1}</span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <NodeImagePreview
+                src={outputImages[safeImageIndex]}
+                alt={hasMultipleImages ? `生成图片 ${safeImageIndex + 1}` : '生成图片'}
+                onPreview={() => setPreviewIndex(safeImageIndex)}
+              />
+            )
           ) : isRunning ? (
             progress('正在生成图片...')
           ) : (
             <NodeEmptyState icon={<EmptyIcon size={32} weight="light" />}>待生成</NodeEmptyState>
           )}
         </NodeContentFrame>
-        {previewImage && (
+        {versionChips}
+        {hasMultipleImages && (
+          <div className="ai-gallery-pill nodrag nopan" role="group" aria-label="切换多图结果">
+            <button
+              type="button"
+              className="ai-gallery-pill__btn"
+              title="上一张"
+              aria-label="上一张图片"
+              onClick={(event) => {
+                event.stopPropagation();
+                setImageViewMode('single');
+                setActiveImageIndex((safeImageIndex - 1 + outputImages.length) % outputImages.length);
+              }}
+            >
+              <CaretLeft size={12} weight="bold" />
+            </button>
+            <span className="ai-gallery-pill__count">
+              {safeImageIndex + 1} / {outputImages.length}
+            </span>
+            <button
+              type="button"
+              className="ai-gallery-pill__btn"
+              title="下一张"
+              aria-label="下一张图片"
+              onClick={(event) => {
+                event.stopPropagation();
+                setImageViewMode('single');
+                setActiveImageIndex((safeImageIndex + 1) % outputImages.length);
+              }}
+            >
+              <CaretRight size={12} weight="bold" />
+            </button>
+            <span className="ai-gallery-pill__divider" aria-hidden="true" />
+            <button
+              type="button"
+              className="ai-gallery-pill__btn"
+              data-active={imageViewMode === 'grid' || undefined}
+              aria-pressed={imageViewMode === 'grid'}
+              title={imageViewMode === 'grid' ? '切换为单图视图' : '切换为 2×2 网格视图'}
+              aria-label={imageViewMode === 'grid' ? '切换为单图视图' : '切换为 2×2 网格视图'}
+              onClick={(event) => {
+                event.stopPropagation();
+                setImageViewMode((current) => (current === 'grid' ? 'single' : 'grid'));
+              }}
+            >
+              {imageViewMode === 'grid' ? <Square size={12} weight="bold" /> : <SquaresFour size={13} weight="bold" />}
+            </button>
+          </div>
+        )}
+        {activePreviewSrc && previewIndex !== null && (
           <ImagePreviewModal
-            src={previewImage}
+            src={activePreviewSrc}
             images={outputImages.map((image) => ({ src: image }))}
-            initialIndex={Math.max(0, outputImages.indexOf(previewImage))}
-            onClose={() => setPreviewImage(null)}
+            initialIndex={previewIndex}
+            onClose={() => setPreviewIndex(null)}
           />
         )}
       </NodeContentSurface>
@@ -99,7 +236,7 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
   if (mode === 'audio') {
     const audioUrl = typeof outputs?.result === 'string' ? outputs.result : '';
     return (
-      <NodeContentSurface style={outerStyle}>
+      <NodeContentSurface className="ai-content-surface" style={outerStyle}>
         <NodeContentFrame>
           {audioUrl ? (
             <NodeMediaPreview kind="audio" src={audioUrl} />
@@ -109,6 +246,7 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
             <NodeEmptyState icon={<SpeakerHigh size={32} />}>待合成</NodeEmptyState>
           )}
         </NodeContentFrame>
+        {versionChips}
       </NodeContentSurface>
     );
   }
@@ -121,7 +259,7 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
           ? outputs.video
           : null;
     return (
-      <NodeContentSurface style={{ ...outerStyle, overflow: 'hidden' }}>
+      <NodeContentSurface className="ai-content-surface" style={{ ...outerStyle, overflow: 'hidden' }}>
         <NodeContentFrame>
           {videoUrl ? (
             <NodeMediaPreview kind="video" src={videoUrl} fill />
@@ -131,6 +269,7 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
             <NodeEmptyState icon={<FilmSlate size={32} weight="light" />}>待生成</NodeEmptyState>
           )}
         </NodeContentFrame>
+        {versionChips}
       </NodeContentSurface>
     );
   }
@@ -143,7 +282,7 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
         ? outputs.response
         : null;
   return (
-    <NodeContentSurface style={{ ...outerStyle, overflow: 'hidden' }}>
+    <NodeContentSurface className="ai-content-surface" style={{ ...outerStyle, overflow: 'hidden' }}>
       <NodeContentFrame layout="text">
         {response ? (
           <NodeTextPreview title="双击或按 Enter 全屏查看" onPreview={() => setFullscreenText(response)}>
@@ -155,6 +294,7 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
           <NodeEmptyState icon={<Robot size={32} weight="light" />}>待生成</NodeEmptyState>
         )}
       </NodeContentFrame>
+      {versionChips}
       {fullscreenText && (
         <ImagePreviewModal
           src=""

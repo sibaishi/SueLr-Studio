@@ -43,6 +43,8 @@ export function createClearedRuntimePatch() {
     lastExecutionSummary: null,
     ...createClearedNodeExecutionPatch(),
     nodeOutputs: {},
+    nodeInputSignatures: {},
+    nodeOutputHistory: {},
     aiResultOutputs: {},
     executionLogs: [],
   } satisfies Pick<
@@ -67,13 +69,19 @@ export function createClearedRuntimePatch() {
     | 'nodeErrors'
     | 'nodeWarnings'
     | 'nodeOutputs'
+    | 'nodeInputSignatures'
+    | 'nodeOutputHistory'
     | 'aiResultOutputs'
     | 'executionLogs'
     | 'workflowWarningMessage'
   >;
 }
 
-export function createExecutionStartPatch(executionMessage: string, executionLogs: ExecutionLogEntry[]) {
+export function createExecutionStartPatch(
+  executionMessage: string,
+  executionLogs: ExecutionLogEntry[],
+  retainedNodeOutputs: Record<string, Record<string, unknown>> = {},
+) {
   return {
     executionProgress: null,
     isExecuting: true,
@@ -82,7 +90,7 @@ export function createExecutionStartPatch(executionMessage: string, executionLog
     lastExecutionRunId: null,
     executingNodeId: null,
     ...createClearedNodeExecutionPatch(),
-    nodeOutputs: {},
+    nodeOutputs: retainedNodeOutputs,
     executionLogs,
     lastExecutionStatus: null,
     lastExecutionTime: null,
