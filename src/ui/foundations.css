@@ -7,8 +7,8 @@
   --ui-surface-bg: rgba(24, 26, 32, 0.8);
   --ui-surface-border: rgba(255, 255, 255, 0.12);
   --ui-surface-shadow: 0 12px 36px rgba(0, 0, 0, 0.24);
-  --ui-control-fg: rgba(255, 255, 255, 0.72);
-  --ui-control-muted: rgba(255, 255, 255, 0.55);
+  --ui-control-fg: rgba(255, 255, 255, 0.78);
+  --ui-control-muted: rgba(255, 255, 255, 0.62);
   --ui-control-hover: rgba(255, 255, 255, 0.09);
   --ui-control-down: rgba(255, 255, 255, 0.14);
   --ui-control-selected: rgba(10, 132, 255, 0.16);
@@ -21,8 +21,8 @@
   --ui-surface-bg: rgba(255, 255, 255, 0.82);
   --ui-surface-border: rgba(15, 23, 42, 0.12);
   --ui-surface-shadow: 0 12px 36px rgba(15, 23, 42, 0.1);
-  --ui-control-fg: rgba(15, 23, 42, 0.72);
-  --ui-control-muted: rgba(15, 23, 42, 0.6);
+  --ui-control-fg: rgba(15, 23, 42, 0.76);
+  --ui-control-muted: rgba(15, 23, 42, 0.62);
   --ui-control-hover: rgba(15, 23, 42, 0.06);
   --ui-control-down: rgba(15, 23, 42, 0.1);
   --ui-control-selected: rgba(0, 122, 255, 0.1);
@@ -387,6 +387,7 @@
   background: color-mix(in srgb, var(--t-text) 3%, var(--t-bg));
   color: var(--t-text);
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 .ui-control-field input:disabled {
   opacity: var(--ui-control-disabled-opacity);
@@ -433,7 +434,7 @@
 
 .ui-menu-popover {
   position: absolute;
-  z-index: 32;
+  z-index: var(--z-popover);
   bottom: calc(100% + 8px);
   right: 0;
   width: min(340px, calc(100vw - 64px));
@@ -464,7 +465,8 @@
   --ui-panel-success: #42d77b;
   --ui-panel-warning: #ffb340;
   --ui-panel-danger: #ff6969;
-  --ui-panel-media-bg: rgba(0, 0, 0, 0.56);
+  --ui-panel-media-bg: rgba(0, 0, 0, 0.64);
+  --ui-panel-media-bg-hover: rgba(24, 24, 29, 0.92);
   --ui-panel-media-fg: #fff;
   --ui-panel-gap: var(--ui-space-3);
   --ui-panel-padding: var(--ui-space-3);
@@ -870,11 +872,11 @@
 .ui-workspace-dialog {
   position: fixed;
   inset: 0;
-  z-index: 80;
+  z-index: var(--z-modal);
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: var(--ui-space-13);
+  padding: var(--ui-space-7);
 }
 
 .ui-workspace-dialog__backdrop {
@@ -888,11 +890,9 @@
 .ui-workspace-dialog__panel {
   position: relative;
   z-index: 1;
-  width: calc(100vw - 100px);
-  height: calc(100vh - 100px);
-  max-width: 1500px;
-  max-height: 940px;
-  min-height: min(620px, calc(100vh - 100px));
+  width: min(1440px, calc(100vw - 56px));
+  height: min(920px, calc(100vh - 56px));
+  min-height: min(600px, calc(100vh - 56px));
   overflow: hidden;
 }
 
@@ -948,7 +948,7 @@
   position: fixed;
   top: max(env(safe-area-inset-top, 16px), 16px);
   right: 16px;
-  z-index: 100000;
+  z-index: var(--z-toast);
   display: grid;
   justify-items: end;
   gap: var(--ui-space-2);
@@ -1078,6 +1078,7 @@
   color: var(--ui-badge-accent, var(--color-text-secondary));
   font-size: 11px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .ui-badge[data-compact] {
@@ -1530,7 +1531,7 @@
 .studio-entry-preview {
   position: fixed;
   inset: 0;
-  z-index: 1600;
+  z-index: calc(var(--z-confirm) + 200);
   background: var(--color-bg-primary);
   color: var(--color-text-primary);
 }

@@ -95,6 +95,7 @@ export type SettingsViewModel = {
   canSelectDirectory: boolean;
   connectionStatus: 'idle' | 'testing' | 'success' | 'error';
   connectionResult: string;
+  connectionGuidance: string;
   themeMode: ThemeMode;
   themeOptions: Array<{ label: string; value: string }>;
   edgeStyle: 'bezier' | 'smoothstep';

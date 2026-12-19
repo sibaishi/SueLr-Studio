@@ -1,5 +1,5 @@
 .workflow-image-preview-modal {
-  z-index: 1000;
+  z-index: var(--z-modal);
 }
 
 .workflow-image-preview-modal__dialog {
@@ -42,6 +42,7 @@
   padding: 0 var(--ui-space-3);
   font-size: 12px;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   pointer-events: auto;
 }
 
@@ -84,12 +85,6 @@
 }
 
 .workflow-image-preview-modal__status {
-  color: var(--color-text-secondary);
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.workflow-image-preview-modal__status {
   display: inline-flex;
   align-items: center;
   min-height: var(--ui-space-9);
@@ -99,6 +94,10 @@
   --lg-corner-shape: round;
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .workflow-image-preview-modal__zoom {
@@ -302,17 +301,17 @@
 }
 
 .workflow-image-preview-modal__thumb.is-compare-a {
-  border-color: var(--color-accent, #0a84ff);
+  border-color: var(--color-accent);
   box-shadow:
-    0 0 0 1px var(--color-accent, #0a84ff),
-    0 0 8px color-mix(in srgb, var(--color-accent, #0a84ff) 36%, transparent);
+    0 0 0 1px var(--color-accent),
+    0 0 8px color-mix(in srgb, var(--color-accent) 36%, transparent);
 }
 
 .workflow-image-preview-modal__thumb.is-compare-b {
-  border-color: #ff9500;
+  border-color: var(--color-warning);
   box-shadow:
-    0 0 0 1px #ff9500,
-    0 0 8px color-mix(in srgb, #ff9500 36%, transparent);
+    0 0 0 1px var(--color-warning),
+    0 0 8px color-mix(in srgb, var(--color-warning) 36%, transparent);
 }
 
 .workflow-image-preview-modal__thumb-badge {
@@ -322,10 +321,11 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
-  font-size: 9px;
+  width: 18px;
+  height: 18px;
+  font-size: 10px;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   line-height: 1;
 }
 
@@ -373,6 +373,7 @@
 
 .workflow-image-preview-modal__text-stats {
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
   color: var(--node-card-muted);
   white-space: nowrap;
   flex-shrink: 0;
@@ -396,7 +397,7 @@
   border-radius: 50%;
   corner-shape: round;
   --lg-corner-shape: round;
-  background: var(--color-accent, #10b981);
+  background: var(--color-accent);
   flex-shrink: 0;
 }
 

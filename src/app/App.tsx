@@ -26,7 +26,7 @@ const FirstRunOnboarding = lazy(() =>
 
 function BootstrapBlocker({ message, onRetry }: { message: string | null; onRetry: () => void }) {
   return (
-    <ErrorPanel data-testid="bootstrap-blocker" title="无法确认登录状态" onRetry={onRetry}>
+    <ErrorPanel data-testid="bootstrap-blocker" title="无法连接到本地服务" onRetry={onRetry}>
       {message || '请刷新页面后重试。'}
     </ErrorPanel>
   );
@@ -136,7 +136,8 @@ export default function App() {
               fontFamily: 'var(--font-sans)',
               background: 'transparent',
               color: 'var(--color-text-primary)',
-              minWidth: 1280,
+              width: '100%',
+              minWidth: 0,
               position: 'relative',
             }}
           >
@@ -154,6 +155,7 @@ export default function App() {
                   <Suspense fallback={null}>
                     <SettingsPanel
                       initialModule={settingsModule}
+                      onClose={() => setSettingsModule(null)}
                       apiConfigs={settings.apiConfigs}
                       setApiConfigs={settings.setApiConfigs}
                       activeConfigId={settings.activeConfigId}

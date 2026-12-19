@@ -21,13 +21,9 @@
   corner-shape: var(--ui-corner-shape);
   padding: var(--ui-space-7) var(--ui-space-8);
   background: var(--glass-bg);
-  border: 1px solid rgba(255, 255, 255, 0.9);
+  border: 1px solid var(--overlay-border);
   box-shadow: var(--glass-shadow-lg);
   text-align: center;
-}
-
-[data-theme="dark"] .workflow-empty-state {
-  border-color: rgba(255, 255, 255, 0.08);
 }
 
 .workflow-empty-state__icon {
@@ -107,7 +103,7 @@
 }
 
 .workflow-results__summary-label {
-  font-size: 10px;
+  font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--color-text-tertiary);
@@ -117,6 +113,7 @@
   margin-top: var(--ui-space-1);
   font-size: 12px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   color: var(--color-text-primary);
   line-height: 1.45;
   overflow-wrap: anywhere;
@@ -185,6 +182,7 @@
   padding: 0 var(--ui-space-2);
   font-size: 10px;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .workflow-results__node-title {
@@ -241,7 +239,7 @@
 }
 
 .workflow-results__file-preview:hover {
-  border-color: rgba(10, 132, 255, 0.3);
+  border-color: color-mix(in srgb, var(--color-accent) 36%, transparent);
   background: color-mix(in srgb, var(--color-accent) 7%, var(--color-bg-tertiary));
 }
 
@@ -275,7 +273,8 @@
 
 .workflow-results__file-meta {
   color: var(--color-text-tertiary);
-  font-size: 10px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
 .workflow-results__media,
@@ -302,6 +301,7 @@
   padding: var(--ui-space-2) var(--ui-space-3);
   font-size: 11px;
   line-height: 1;
+  font-variant-numeric: tabular-nums;
 }
 
 .workflow-results__media--compact,
@@ -341,7 +341,7 @@
 }
 
 .workflow-results__video-download:hover {
-  background: var(--ui-panel-media-bg-hover, var(--glass-bg-hover));
+  background: var(--ui-panel-media-bg-hover, rgba(24, 24, 29, 0.92));
 }
 
 .workflow-results__video-meta {
@@ -362,6 +362,7 @@
   color: var(--ui-panel-media-fg);
   font-size: 11px;
   line-height: 1.6;
+  font-variant-numeric: tabular-nums;
 }
 
 .workflow-results__log-toolbar {
@@ -372,6 +373,7 @@
   min-height: 28px;
   color: var(--color-text-tertiary);
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
 .workflow-results__log-head {
@@ -382,6 +384,7 @@
   margin-bottom: var(--ui-space-2);
   font-size: 11px;
   color: var(--color-text-tertiary);
+  font-variant-numeric: tabular-nums;
 }
 
 .workflow-results__log-message {
@@ -397,6 +400,7 @@
   color: var(--color-text-tertiary);
   font-size: 11px;
   line-height: 1.5;
+  font-variant-numeric: tabular-nums;
 }
 
 .workflow-results__history-summary {

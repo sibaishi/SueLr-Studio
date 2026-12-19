@@ -455,7 +455,11 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
   }, []);
 
   return (
-    <div className="workflow-page flex h-full w-full min-w-0 flex-col overflow-hidden" data-testid="workflow-page">
+    <div
+      className="workflow-page flex h-full w-full min-w-0 flex-col overflow-hidden"
+      data-right-panel={rightPanelCollapsed ? 'closed' : 'open'}
+      data-testid="workflow-page"
+    >
       <div className="workflow-canvas-surface relative min-h-0 min-w-0 flex-1 overflow-hidden">
         <Toolbar
           workflowName={store.workflowName}
@@ -630,7 +634,7 @@ function EmptyCanvasHint() {
         </div>
         <div className="workflow-empty-state__title">从这里开始搭建你的工作流</div>
         <div className="workflow-empty-state__body">
-          点击左侧浮动工具条的添加按钮选择输入、AI 能力和输出节点，再用连线把逻辑串起来。
+          点击左侧“+”按钮或双击画布空白处添加 IO / AI 节点，再用连线把创作步骤串起来。
         </div>
       </div>
     </div>

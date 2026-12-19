@@ -197,7 +197,7 @@ export default function WorkflowLibraryModal({
                   key={workflow.id}
                   className={`workflow-library-modal__card${isActive ? ' workflow-library-modal__card--active' : ''}`}
                   data-testid={`workflow-library-row-${workflow.id}`}
-                  title={`${workflow.nodeCount ?? 0} 个节点 · ${formatUpdatedAt(workflow.updatedAt)} 创建`}
+                  title={`${workflow.nodeCount ?? 0} 个节点 · ${formatUpdatedAt(workflow.updatedAt)} 更新`}
                   style={{
                     ...(workflow.coverUrl
                       ? {

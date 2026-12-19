@@ -2,7 +2,6 @@ import { SectionCard } from '@/ui/PanelPrimitives';
 import { formatRuntimeModeLabel } from '../runtimePresentation';
 import { DiagnosticsLogPanel } from './DiagnosticsLogPanel';
 import type { SettingsActions, SettingsViewModel } from './shared';
-import { eyebrowStyle, mutedPanelStyle } from './styles';
 
 type Props = {
   T: Record<string, string>;
@@ -11,102 +10,44 @@ type Props = {
 };
 
 export function DiagnosticsSection({ actions, view }: Props) {
+  const capabilityCards = [
+    { key: 'chat', label: '对话', desc: '已启用的对话模型' },
+    { key: 'image', label: '图像', desc: '已启用的图像模型' },
+    { key: 'video', label: '视频', desc: '已启用的视频模型' },
+    { key: 'audio', label: '音频', desc: '已启用的音频模型' },
+    { key: 'midjourney', label: 'Midjourney', desc: '已启用的 Midjourney 模型' },
+  ] as const;
+
   return (
-    <div className="flex-col" style={{ gap: 'var(--ui-space-4)' }}>
+    <div className="settings-section-stack">
       <SectionCard
         title="诊断"
-        description="查看模型覆盖情况、当前运行模式和最近运行反馈，方便快速定位 工作流配置问题。"
+        description="查看模型覆盖情况、当前运行模式和最近运行反馈，方便快速定位工作流配置问题。"
       >
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 'var(--ui-space-3)' }}>
-          <div style={{ ...mutedPanelStyle(), padding: 'var(--ui-space-4)' }}>
-            <div style={eyebrowStyle()}>Chat</div>
-            <div
-              style={{
-                fontSize: 26,
-                fontWeight: 700,
-                color: 'var(--color-text-primary)',
-                marginTop: 'var(--ui-space-2)',
-              }}
-            >
-              {view.projectModels.filter((model) => model.type === 'chat' && model.enabled).length}
+        <div className="settings-diagnostics-capabilities">
+          {capabilityCards.map((item) => (
+            <div key={item.key} className="settings-muted-card settings-diagnostics-capability-card">
+              <div className="settings-capability-label">{item.label}</div>
+              <div className="settings-diagnostics-capability-value settings-tabular-nums">
+                {view.projectModels.filter((model) => model.type === item.key && model.enabled).length}
+              </div>
+              <div className="settings-diagnostics-capability-desc">{item.desc}</div>
             </div>
-            <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginTop: 'var(--ui-space-2)' }}>
-              已启用的对话模型
-            </div>
-          </div>
-
-          <div style={{ ...mutedPanelStyle(), padding: 'var(--ui-space-4)' }}>
-            <div style={eyebrowStyle()}>Image</div>
-            <div
-              style={{
-                fontSize: 26,
-                fontWeight: 700,
-                color: 'var(--color-text-primary)',
-                marginTop: 'var(--ui-space-2)',
-              }}
-            >
-              {view.projectModels.filter((model) => model.type === 'image' && model.enabled).length}
-            </div>
-            <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginTop: 'var(--ui-space-2)' }}>
-              已启用的图片模型
-            </div>
-          </div>
-
-          <div style={{ ...mutedPanelStyle(), padding: 'var(--ui-space-4)' }}>
-            <div style={eyebrowStyle()}>Video</div>
-            <div
-              style={{
-                fontSize: 26,
-                fontWeight: 700,
-                color: 'var(--color-text-primary)',
-                marginTop: 'var(--ui-space-2)',
-              }}
-            >
-              {view.projectModels.filter((model) => model.type === 'video' && model.enabled).length}
-            </div>
-            <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginTop: 'var(--ui-space-2)' }}>
-              已启用的视频模型
-            </div>
-          </div>
+          ))}
         </div>
 
-        <div
-          data-testid="settings-runtime-diagnostics"
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-            gap: 'var(--ui-space-3)',
-            marginTop: 'var(--ui-space-3)',
-          }}
-        >
-          <div style={{ ...mutedPanelStyle(), padding: 'var(--ui-space-4)' }}>
-            <div style={eyebrowStyle()}>运行模式</div>
-            <div
-              style={{
-                fontSize: 18,
-                fontWeight: 700,
-                color: 'var(--color-text-primary)',
-                marginTop: 'var(--ui-space-2)',
-              }}
-            >
+        <div data-testid="settings-runtime-diagnostics" className="settings-diagnostics-runtime-grid">
+          <div className="settings-muted-card settings-info-card">
+            <div className="settings-eyebrow">运行模式</div>
+            <div className="settings-diagnostics-runtime-value">
               {formatRuntimeModeLabel(view.runtimeCapabilities?.mode)}
             </div>
-            <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginTop: 'var(--ui-space-2)' }}>
-              原始标识：{view.runtimeCapabilities?.mode || 'unknown'}
-            </div>
+            <div className="settings-info-card__meta">原始标识：{view.runtimeCapabilities?.mode || 'unknown'}</div>
           </div>
 
-          <div style={{ ...mutedPanelStyle(), padding: 'var(--ui-space-4)' }}>
-            <div style={eyebrowStyle()}>运行时能力</div>
-            <div
-              className="flex-col"
-              style={{
-                gap: 'var(--ui-space-2)',
-                marginTop: 'var(--ui-space-2)',
-                fontSize: 12,
-                color: 'var(--color-text-secondary)',
-              }}
-            >
+          <div className="settings-muted-card settings-info-card">
+            <div className="settings-eyebrow">运行时能力</div>
+            <div className="settings-diagnostics-capabilities-list">
               <div data-testid="settings-capability-select-directory">
                 目录选择器：{view.canSelectDirectory ? '可用' : '禁用'}
               </div>

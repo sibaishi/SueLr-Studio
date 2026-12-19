@@ -3,7 +3,6 @@ import { Button, FieldLabel, SegmentedControl, TextInput } from '@/ui/FormPrimit
 import { SectionCard } from '@/ui/PanelPrimitives';
 import { formatRuntimeModeLabel, getRuntimeActionHint } from '../runtimePresentation';
 import type { SettingsActions, SettingsViewModel } from './shared';
-import { eyebrowStyle, mutedPanelStyle } from './styles';
 
 type Props = {
   actions: SettingsActions;
@@ -16,48 +15,34 @@ const concurrencyModeOptions = [
 ];
 
 export function DefaultsSection({ actions, view }: Props) {
-  const isServerRuntime = false;
   const storageSourceLabel = {
     env: '环境变量覆盖',
-    custom: isServerRuntime ? '浏览器下载偏好' : '用户自定义',
+    custom: '用户自定义',
     legacy: '旧版迁移路径',
-    default: isServerRuntime ? '浏览器默认下载行为' : '系统默认',
+    default: '系统默认',
   }[view.storageSettings?.source || 'default'];
 
   const selectDirectoryHint = getRuntimeActionHint(view.runtimeCapabilities, 'canSelectDirectory');
-  const canManageStoragePath = isServerRuntime
-    ? true
-    : (view.storageSettings?.canManagePath ?? view.canSelectDirectory);
+  const canManageStoragePath = view.storageSettings?.canManagePath ?? view.canSelectDirectory;
 
-  const effectiveRootLabel = isServerRuntime
-    ? view.clientDownloadDirectory?.label || '未设置浏览器自动下载目录，将回退到手动下载'
-    : view.storageSettings?.pathsRedacted
-      ? '服务器托管存储目录（路径已隐藏）'
-      : view.storageSettings?.effectiveRoot || '未获取到路径信息';
+  const effectiveRootLabel = view.storageSettings?.pathsRedacted
+    ? '服务器托管存储目录（路径已隐藏）'
+    : view.storageSettings?.effectiveRoot || '未获取到路径信息';
 
-  const defaultRootLabel = isServerRuntime
-    ? view.clientDownloadDirectory?.supported
-      ? '浏览器默认下载位置'
-      : '当前浏览器不支持自动下载目录授权'
-    : view.storageSettings?.pathsRedacted
-      ? '服务器托管存储目录（路径已隐藏）'
-      : view.storageSettings?.defaultRoot || '未获取';
+  const defaultRootLabel = view.storageSettings?.pathsRedacted
+    ? '服务器托管存储目录（路径已隐藏）'
+    : view.storageSettings?.defaultRoot || '未获取';
 
-  const pathTitle = isServerRuntime ? '浏览器自动下载目录' : '自定义绝对路径';
-  const pathPlaceholder = isServerRuntime
-    ? '选择后，?????? 输出会优先自动保存到该目录'
-    : view.storageSettings?.pathsRedacted
-      ? '服务器模式下不开放路径编辑'
-      : '例如：D:\\SueLr-Studio-Data';
-  const pathDescription = isServerRuntime
-    ? '该设置只影响当前浏览器用户接收 ?????? 输出时的本地自动下载位置，不会修改服务器宿主机存储路径。'
-    : `留空时可点击“恢复默认”。默认路径：${defaultRootLabel}`;
+  const pathPlaceholder = view.storageSettings?.pathsRedacted
+    ? '服务器模式下不开放路径编辑'
+    : '例如：D:\\SueLr-Studio-Data';
+  const pathDescription = `留空时可点击“恢复默认”。默认路径：${defaultRootLabel}`;
 
   return (
-    <div className="flex-col" style={{ gap: 'var(--ui-space-4)' }}>
+    <div className="settings-section-stack">
       <SectionCard title="主题与界面偏好" description="切换当前工作室的颜色主题和连线风格。">
-        <div style={{ display: 'flex', gap: 'var(--ui-space-4)', flexWrap: 'wrap' }}>
-          <div style={{ flex: '1 1 180px', minWidth: 160 }}>
+        <div className="settings-flex-fields">
+          <div className="settings-flex-field">
             <FieldLabel>颜色主题</FieldLabel>
             <SegmentedControl
               label="颜色主题"
@@ -66,7 +51,7 @@ export function DefaultsSection({ actions, view }: Props) {
               onChange={(value) => actions.setThemeMode(value as ThemeMode)}
             />
           </div>
-          <div style={{ flex: '1 1 160px', minWidth: 140 }}>
+          <div className="settings-flex-field settings-flex-field--compact">
             <FieldLabel>连线风格</FieldLabel>
             <SegmentedControl
               label="连线风格"
@@ -83,10 +68,10 @@ export function DefaultsSection({ actions, view }: Props) {
 
       <SectionCard
         title="工作流执行"
-        description="控制工作流节点、逐项执行和多图生成是否并发，以及同一时间最多启动多少个任务。"
+        description="控制工作流节点和多图生成是否并发执行，以及同一时间最多启动多少个任务。"
       >
-        <div style={{ display: 'flex', gap: 'var(--ui-space-4)', flexWrap: 'wrap', alignItems: 'flex-start' }}>
-          <div style={{ flex: '1 1 140px', minWidth: 120 }}>
+        <div className="settings-flex-fields">
+          <div className="settings-flex-field settings-flex-field--narrow">
             <FieldLabel>并发执行</FieldLabel>
             <SegmentedControl
               label="并发执行"
@@ -101,7 +86,7 @@ export function DefaultsSection({ actions, view }: Props) {
             />
           </div>
 
-          <div style={{ flex: '1 1 200px', minWidth: 160 }}>
+          <div className="settings-flex-field">
             <FieldLabel>最大并发数</FieldLabel>
             <TextInput
               value={String(view.workflowConcurrency.maxConcurrency)}
@@ -121,13 +106,13 @@ export function DefaultsSection({ actions, view }: Props) {
       </SectionCard>
 
       <SectionCard title="网络代理" description="出站请求代理配置。选择「跟随系统」将自动读取系统代理。">
-        <div className="flex-col" style={{ gap: 'var(--ui-space-3)' }}>
-          <div style={{ maxWidth: 360 }}>
+        <div className="settings-card-stack">
+          <div className="settings-field-limit-md">
             <FieldLabel>代理模式</FieldLabel>
             <SegmentedControl
               label="代理模式"
               options={[
-                { label: '系统', value: 'system' },
+                { label: '跟随系统', value: 'system' },
                 { label: '直连', value: 'direct' },
                 { label: '自定义', value: 'custom' },
               ]}
@@ -136,17 +121,17 @@ export function DefaultsSection({ actions, view }: Props) {
             />
           </div>
           {view.outboundProxySettings.outboundProxy?.mode === 'custom' && (
-            <div style={{ display: 'flex', gap: 'var(--ui-space-3)', flexWrap: 'wrap' }}>
-              <div style={{ flex: '1 1 180px', minWidth: 160 }}>
-                <FieldLabel>HTTP Proxy</FieldLabel>
+            <div className="settings-flex-fields settings-flex-fields--tight">
+              <div className="settings-flex-field">
+                <FieldLabel>HTTP 代理</FieldLabel>
                 <TextInput
                   value={view.outboundProxySettings.outboundProxy?.httpProxy || ''}
                   onChange={actions.setOutboundProxyHttpProxy}
                   placeholder="http://127.0.0.1:7890"
                 />
               </div>
-              <div style={{ flex: '1 1 180px', minWidth: 160 }}>
-                <FieldLabel>HTTPS Proxy</FieldLabel>
+              <div className="settings-flex-field">
+                <FieldLabel>HTTPS 代理</FieldLabel>
                 <TextInput
                   value={view.outboundProxySettings.outboundProxy?.httpsProxy || ''}
                   onChange={actions.setOutboundProxyHttpsProxy}
@@ -155,8 +140,8 @@ export function DefaultsSection({ actions, view }: Props) {
               </div>
             </div>
           )}
-          <div style={{ maxWidth: 400 }}>
-            <FieldLabel>No Proxy</FieldLabel>
+          <div className="settings-field-limit-lg">
+            <FieldLabel>不使用代理的地址</FieldLabel>
             <TextInput
               value={view.outboundProxySettings.outboundProxy?.noProxy || ''}
               onChange={actions.setOutboundProxyNoProxy}
@@ -168,109 +153,43 @@ export function DefaultsSection({ actions, view }: Props) {
 
       <SectionCard
         title="外部数据路径"
-        description={
-          isServerRuntime
-            ? '在 ?????? 中，这里表示当前浏览器用户接收输出时的本地自动下载目录，不代表服务器宿主机路径。'
-            : '配置工作流、日志、上传文件等数据的存放位置。保存后可能需要重启后端生效。'
-        }
+        description="配置工作流、日志、上传文件等数据的存放位置。保存后可能需要重启后端生效。"
       >
-        <div className="flex-col" style={{ gap: 'var(--ui-space-3)' }}>
-          <div
-            data-testid="settings-runtime-storage-mode"
-            style={{ ...mutedPanelStyle(), padding: 'var(--ui-space-4)' }}
-          >
-            <div style={eyebrowStyle()}>运行模式</div>
-            <div
-              style={{
-                fontSize: 13,
-                lineHeight: 1.6,
-                color: 'var(--color-text-primary)',
-                marginTop: 'var(--ui-space-2)',
-              }}
-            >
-              {formatRuntimeModeLabel(view.runtimeCapabilities?.mode)}
-            </div>
-            {isServerRuntime ? (
-              <div
-                style={{
-                  fontSize: 12,
-                  lineHeight: 1.6,
-                  color: 'var(--color-text-secondary)',
-                  marginTop: 'var(--ui-space-2)',
-                }}
-              >
-                服务器宿主机存储路径不会显示在这里。这里仅管理当前浏览器的自动下载偏好。
-              </div>
-            ) : !canManageStoragePath ? (
-              <div
-                style={{
-                  fontSize: 12,
-                  lineHeight: 1.6,
-                  color: 'var(--color-text-secondary)',
-                  marginTop: 'var(--ui-space-2)',
-                }}
-              >
-                {selectDirectoryHint}
-              </div>
-            ) : null}
+        <div className="settings-card-stack">
+          <div data-testid="settings-runtime-storage-mode" className="settings-muted-card settings-info-card">
+            <div className="settings-eyebrow">运行模式</div>
+            <div className="settings-info-card__value">{formatRuntimeModeLabel(view.runtimeCapabilities?.mode)}</div>
+            {!canManageStoragePath ? <div className="settings-info-card__meta">{selectDirectoryHint}</div> : null}
           </div>
 
-          <div style={{ ...mutedPanelStyle(), padding: 'var(--ui-space-4)' }}>
-            <div style={eyebrowStyle()}>{isServerRuntime ? '当前下载目录' : '当前生效路径'}</div>
+          <div className="settings-muted-card settings-info-card">
+            <div className="settings-eyebrow">当前生效路径</div>
             <div
               data-testid="settings-storage-effective-root"
-              style={{
-                fontSize: 13,
-                lineHeight: 1.6,
-                color: 'var(--color-text-primary)',
-                marginTop: 'var(--ui-space-2)',
-                overflowWrap: 'anywhere',
-              }}
+              className="settings-info-card__value settings-break-anywhere"
             >
               {view.storageSettingsLoading ? '正在读取...' : effectiveRootLabel}
             </div>
-            <div
-              style={{
-                fontSize: 12,
-                lineHeight: 1.6,
-                color: 'var(--color-text-secondary)',
-                marginTop: 'var(--ui-space-2)',
-              }}
-            >
-              来源：{storageSourceLabel}
-            </div>
-            {!isServerRuntime && view.storageSettings?.envOverride ? (
-              <div
-                style={{
-                  fontSize: 12,
-                  lineHeight: 1.6,
-                  color: 'var(--color-text-tertiary)',
-                  marginTop: 'var(--ui-space-2)',
-                }}
-              >
-                当前存在 `APP_CONFIG_DIR` 环境变量覆盖，界面保存后不会立刻接管，需要先移除该环境变量。
+            <div className="settings-info-card__meta">来源：{storageSourceLabel}</div>
+            {view.storageSettings?.envOverride ? (
+              <div className="settings-info-card__hint">
+                当前存在 <code>APP_CONFIG_DIR</code> 环境变量覆盖，界面保存后不会立刻接管，需要先移除该环境变量。
               </div>
             ) : null}
           </div>
 
           <div>
-            <FieldLabel>{pathTitle}</FieldLabel>
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'minmax(0, 1fr) auto',
-                gap: 'var(--ui-space-3)',
-                alignItems: 'center',
-              }}
-            >
+            <FieldLabel>自定义绝对路径</FieldLabel>
+            <div className="settings-input-action-row">
               <TextInput
                 value={view.storagePathDraft}
                 onChange={actions.setStoragePathDraft}
                 placeholder={pathPlaceholder}
-                disabled={isServerRuntime || !canManageStoragePath}
+                disabled={!canManageStoragePath}
               />
               <Button
-                label={view.storagePathPicking ? '选择中...' : isServerRuntime ? '授权目录' : '选择文件夹'}
+                label={view.storagePathPicking ? '选择中...' : '选择文件夹'}
+                variant="secondary"
                 onClick={() => {
                   void actions.pickStoragePath();
                 }}
@@ -278,93 +197,53 @@ export function DefaultsSection({ actions, view }: Props) {
                   view.storagePathPicking ||
                   view.storageSettingsSaving ||
                   view.storageSettingsLoading ||
-                  (!isServerRuntime && (!view.canSelectDirectory || !canManageStoragePath))
+                  !view.canSelectDirectory ||
+                  !canManageStoragePath
                 }
                 data-testid="settings-pick-storage-path"
                 small
-                style={{ width: 'auto', whiteSpace: 'nowrap' }}
+                className="settings-btn-auto"
               />
             </div>
-            <div
-              style={{
-                fontSize: 12,
-                lineHeight: 1.6,
-                color: 'var(--color-text-secondary)',
-                marginTop: 'var(--ui-space-2)',
-              }}
-            >
-              {pathDescription}
-            </div>
-            {!isServerRuntime && !canManageStoragePath ? (
-              <div
-                style={{
-                  fontSize: 12,
-                  lineHeight: 1.6,
-                  color: 'var(--color-text-secondary)',
-                  marginTop: 'var(--ui-space-2)',
-                }}
-              >
-                {selectDirectoryHint}
-              </div>
-            ) : null}
+            <div className="settings-info-card__meta">{pathDescription}</div>
+            {!canManageStoragePath ? <div className="settings-info-card__meta">{selectDirectoryHint}</div> : null}
           </div>
 
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'flex-end',
-              gap: 'var(--ui-space-3)',
-              flexWrap: 'wrap',
-            }}
-          >
-            <div style={{ display: 'flex', gap: 'var(--ui-space-3)', flexWrap: 'wrap' }}>
+          <div className="settings-storage-footer">
+            <div className="settings-inline-actions">
               <Button
-                label={view.storageSettingsSaving ? '保存中...' : isServerRuntime ? '应用目录' : '保存路径'}
+                label={view.storageSettingsSaving ? '保存中...' : '保存路径'}
                 onClick={() => {
                   void actions.saveStoragePath();
                 }}
-                disabled={
-                  view.storageSettingsSaving ||
-                  (!isServerRuntime && (!view.storagePathDraft.trim() || !canManageStoragePath))
-                }
+                disabled={view.storageSettingsSaving || !view.storagePathDraft.trim() || !canManageStoragePath}
                 data-testid="settings-save-storage-path"
                 small
-                style={{ width: 'auto' }}
+                className="settings-btn-auto"
               />
               <Button
-                label={view.storageSettingsSaving ? '处理中...' : isServerRuntime ? '清除授权' : '恢复默认'}
+                label={view.storageSettingsSaving ? '处理中...' : '恢复默认'}
+                variant="secondary"
                 onClick={() => {
                   void actions.resetStoragePath();
                 }}
-                disabled={view.storageSettingsSaving || (!isServerRuntime && !canManageStoragePath)}
+                disabled={view.storageSettingsSaving || !canManageStoragePath}
                 data-testid="settings-reset-storage-path"
                 small
-                style={{
-                  width: 'auto',
-                  background: 'var(--color-bg-secondary)',
-                  color: 'var(--color-text-primary)',
-                  border: '1px solid var(--color-border)',
-                }}
+                className="settings-btn-auto"
               />
             </div>
             {view.canRestartBackend ? (
               <Button
                 label={view.backendRestarting ? '重启中...' : '重启后端'}
+                variant="danger"
                 onClick={() => {
                   void actions.restartBackend();
                 }}
                 disabled={view.backendRestarting}
                 data-testid="settings-restart-backend"
                 small
-                style={{
-                  width: 'auto',
-                  whiteSpace: 'nowrap',
-                  background: '#D92D20',
-                  color: '#fff',
-                  border: '1px solid rgba(217, 45, 32, 0.55)',
-                  boxShadow: '0 10px 22px rgba(217, 45, 32, 0.18)',
-                }}
+                className="settings-btn-auto"
               />
             ) : null}
           </div>

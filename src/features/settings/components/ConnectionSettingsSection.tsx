@@ -1,9 +1,10 @@
 import { Gear } from '@phosphor-icons/react';
+import { useState } from 'react';
 import { Button, FieldLabel, Select, TextInput, ToggleSwitch } from '@/ui/FormPrimitives';
 import { EmptyStateCard, SectionCard } from '@/ui/PanelPrimitives';
 import { ConnectionTestStatus } from './ConnectionTestStatus';
+import { SettingsConfirmDialog } from './SettingsConfirmDialog';
 import type { SettingsActions, SettingsViewModel } from './shared';
-import { mutedPanelStyle } from './styles';
 
 type Props = {
   T: Record<string, string>;
@@ -12,16 +13,18 @@ type Props = {
 };
 
 export function ConnectionSettingsSection({ T, actions, view }: Props) {
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const hasApiKey = Boolean(view.apiKey || view.activeConfig?.apiKeySet);
+  const activeConfigName = view.activeConfig?.name || '未命名配置';
 
   return (
-    <div className="flex-col" style={{ gap: 'var(--ui-space-4)' }}>
+    <div className="settings-section-stack">
       <SectionCard
         title="配置身份"
         description="切换当前工作室使用的 API 配置，并管理配置生命周期。禁用的配置不会参与模型发现与工作流执行。"
       >
-        <div className="flex-col" style={{ gap: 'var(--ui-space-4)' }}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--ui-space-2)' }}>
+        <div className="settings-section-stack">
+          <div className="settings-config-choices">
             {view.apiConfigs.map((config) => {
               const isEnabled = config.enabled !== false;
               const isActive = config.id === view.activeConfigId;
@@ -45,31 +48,24 @@ export function ConnectionSettingsSection({ T, actions, view }: Props) {
               );
             })}
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 'var(--ui-space-3)' }}>
-            <div style={{ minWidth: 0 }} data-testid="settings-config-name-field">
+
+          <div className="settings-field-grid-2">
+            <div className="settings-field-cell" data-testid="settings-config-name-field">
               <FieldLabel>配置名称</FieldLabel>
               <TextInput value={view.activeConfig?.name || ''} onChange={actions.setActiveConfigName} />
             </div>
-            <div style={{ minWidth: 0 }}>
+            <div className="settings-field-cell">
               <FieldLabel>认证状态</FieldLabel>
               <div
+                className="settings-muted-card settings-auth-status-box"
                 title={hasApiKey ? '已设置 API Key，可以开始连接测试' : '还没有提供 API Key'}
-                style={{
-                  ...mutedPanelStyle(),
-                  minHeight: 44,
-                  padding: 'var(--ui-space-3) var(--ui-space-3)',
-                  color: 'var(--color-text-secondary)',
-                  fontSize: 13,
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                }}
               >
                 {hasApiKey ? '已设置 API Key，可以开始连接测试' : '还没有提供 API Key'}
               </div>
             </div>
           </div>
-          <div style={{ display: 'flex', gap: 'var(--ui-space-2)', flexWrap: 'wrap', alignItems: 'center' }}>
+
+          <div className="settings-action-row">
             <Button
               small
               label="测试连接"
@@ -79,14 +75,21 @@ export function ConnectionSettingsSection({ T, actions, view }: Props) {
             <ConnectionTestStatus status={view.connectionStatus} result={view.connectionResult} />
             <Button small label="添加配置" onClick={actions.addConfig} accent={T.green} />
             {view.apiConfigs.length > 1 && (
-              <Button small label="删除当前" accent={T.red} onClick={() => actions.deleteConfig(view.activeConfigId)} />
+              <Button small label="删除当前" variant="danger" onClick={() => setConfirmDeleteOpen(true)} />
             )}
           </div>
+
+          {view.connectionStatus === 'error' && view.connectionGuidance && (
+            <div className="settings-guidance-banner settings-guidance-banner--error" role="alert">
+              <div className="settings-guidance-banner__title">排查建议</div>
+              <div className="settings-guidance-banner__body">{view.connectionGuidance}</div>
+            </div>
+          )}
         </div>
       </SectionCard>
 
       <SectionCard title="连接参数" description="基础地址和密钥是大多数模型能力的入口。">
-        <div className="flex-col" style={{ gap: 'var(--ui-space-3)' }}>
+        <div className="settings-card-stack">
           <div data-testid="settings-base-url-field">
             <FieldLabel>接口地址</FieldLabel>
             <TextInput value={view.base} onChange={actions.setConnectionBase} placeholder="https://..." />
@@ -119,8 +122,8 @@ export function ConnectionSettingsSection({ T, actions, view }: Props) {
         description="对接非标准 OpenAI 兼容接口时，在这里微调请求协议。"
         action={<Gear size={14} color={T.text3} />}
       >
-        <div className="flex-col" style={{ gap: 'var(--ui-space-3)' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 'var(--ui-space-3)' }}>
+        <div className="settings-card-stack">
+          <div className="settings-field-grid-2">
             <div>
               <FieldLabel>认证方式</FieldLabel>
               <Select
@@ -142,10 +145,9 @@ export function ConnectionSettingsSection({ T, actions, view }: Props) {
               />
             </div>
           </div>
+
           {view.providerConfig.authType === 'custom' && (
-            <div
-              style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 'var(--ui-space-3)' }}
-            >
+            <div className="settings-field-grid-2">
               <div>
                 <FieldLabel>Header 名称</FieldLabel>
                 <TextInput
@@ -159,7 +161,8 @@ export function ConnectionSettingsSection({ T, actions, view }: Props) {
               </div>
             </div>
           )}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 'var(--ui-space-3)' }}>
+
+          <div className="settings-field-grid-2">
             <div>
               <FieldLabel>视频接口</FieldLabel>
               <TextInput
@@ -176,27 +179,20 @@ export function ConnectionSettingsSection({ T, actions, view }: Props) {
               />
             </div>
           </div>
-          <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)', lineHeight: 1.6 }}>
+
+          <div className="settings-helper-copy">
             单次生图最多等待 20 分钟。若上方设置更长，以设置为准。接收图片时，每次收到数据都会重新计时，最多允许连续等待
             5 分钟。若上方设置更短，以设置为准。
             <br />
             方舟兼容接口填 <code>/contents/generations/tasks</code>；其他供应商保持默认的{' '}
             <code>/v1/video/generations</code>，或填写其异步任务提交路径。
           </div>
+
           {view.activeConfig && (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 'var(--ui-space-3)',
-              }}
-            >
+            <div className="settings-toggle-row">
               <div>
                 <FieldLabel>参考图自动优化</FieldLabel>
-                <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)', lineHeight: 1.6 }}>
-                  图生图发送前缩小大图，长边最多 2048 像素。原始素材保留。
-                </div>
+                <div className="settings-helper-copy">图生图发送前缩小大图，长边最多 2048 像素。原始素材保留。</div>
               </div>
               <ToggleSwitch
                 aria-label="参考图自动优化"
@@ -207,6 +203,19 @@ export function ConnectionSettingsSection({ T, actions, view }: Props) {
           )}
         </div>
       </SectionCard>
+
+      <SettingsConfirmDialog
+        open={confirmDeleteOpen}
+        title="删除当前 API 配置"
+        message={`确定要删除配置“${activeConfigName}”吗？该配置下的连接参数与项目模型条目将一并移除，此操作无法撤销。`}
+        confirmLabel="确认删除"
+        tone="danger"
+        onCancel={() => setConfirmDeleteOpen(false)}
+        onConfirm={() => {
+          setConfirmDeleteOpen(false);
+          actions.deleteConfig(view.activeConfigId);
+        }}
+      />
     </div>
   );
 }

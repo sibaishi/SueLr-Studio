@@ -482,7 +482,9 @@ export function LogsList({ logs, onClear }: { logs: ExecutionLogEntry[]; onClear
       {orderedLogs.map((log) => (
         <div key={log.id} className="ui-panel-card workflow-results__log-item">
           <div className="workflow-results__log-head">
-            <StatusBadge tone={log.level}>{log.level}</StatusBadge>
+            <StatusBadge tone={log.level}>
+              {{ info: '信息', success: '成功', error: '错误', warning: '警告' }[log.level] ?? log.level}
+            </StatusBadge>
             <span>{formatReadableLogTime(log)}</span>
           </div>
           <div className="workflow-results__log-message">

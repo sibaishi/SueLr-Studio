@@ -173,7 +173,7 @@ export default function ResultsPanel({ motionState = 'entering', onOpenSettings 
       tab={tab}
       onTabChange={setTab}
       status={getExecutionStatusLabel(isExecuting, lastExecutionStatus)}
-      duration={formatDurationSeconds(lastExecutionTime) || '还没有运行记录'}
+      duration={formatDurationSeconds(lastExecutionTime) || '暂无记录'}
       tone={isExecuting ? 'accent' : lastExecutionStatus === 'error' ? 'danger' : 'neutral'}
       logsLabel={formatLogsTabLabel(readableExecutionLogCount, executionLogs.length)}
     >
@@ -224,6 +224,7 @@ export default function ResultsPanel({ motionState = 'entering', onOpenSettings 
                         })),
                       );
                       selectNode(item.id);
+                      window.dispatchEvent(new CustomEvent('workflow:focus-node', { detail: { nodeId: item.id } }));
                     }}
                   >
                     选择节点
@@ -291,7 +292,7 @@ export default function ResultsPanel({ motionState = 'entering', onOpenSettings 
                   void handleBackfillImageToCanvas(activeImage);
                 }}
               >
-                填回到画板
+                回填到画布
               </Button>
             </>
           )}

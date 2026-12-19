@@ -15,7 +15,7 @@ export function SettingsModal({
       ariaLabel="工作室设置"
       size="workspace"
       isolateKeyboard
-      backdropLabel="关闭设置"
+      backdropLabel="点击遮罩关闭设置"
       rootProps={theme ? { 'data-theme': theme } : undefined}
       onClose={onClose}
     >

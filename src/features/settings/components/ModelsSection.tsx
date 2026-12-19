@@ -15,9 +15,9 @@ import type { ModelInfo, ProjectModel } from '@/shared/types';
 import { Button, Checkbox, FieldLabel, SegmentedControl, Select, TextInput } from '@/ui/FormPrimitives';
 import { MenuItem, SearchInput } from '@/ui/MenuPrimitives';
 import { Badge, EmptyStateCard, SectionCard } from '@/ui/PanelPrimitives';
-import { themeTint } from '@/ui/theme';
+import { SettingsConfirmDialog } from './SettingsConfirmDialog';
 import type { SettingsActions, SettingsViewModel } from './shared';
-import { fuzzyMatch, mutedPanelStyle } from './styles';
+import { fuzzyMatch } from './styles';
 import './model-library.css';
 
 type Props = {
@@ -57,12 +57,12 @@ const ENDPOINT_MODES = [
 ] as const;
 const ENDPOINT_CATEGORIES = [
   ['', '按模型类型推断'],
-  ['chat', 'chat'],
-  ['image', 'image'],
-  ['image-edit', 'image-edit'],
-  ['gemini-generate-content', 'Gemini generateContent'],
-  ['video', 'video'],
-  ['audio', '语音合成'],
+  ['chat', '对话 (chat)'],
+  ['image', '图像生成 (image)'],
+  ['image-edit', '图像编辑 (image-edit)'],
+  ['gemini-generate-content', 'Gemini 原生接口'],
+  ['video', '视频 (video)'],
+  ['audio', '语音合成 (audio)'],
 ] as const;
 
 function ConfigOptions({ options }: { options: readonly (readonly [string, string])[] }) {
@@ -73,18 +73,14 @@ function ConfigOptions({ options }: { options: readonly (readonly [string, strin
   ));
 }
 
-function modelTypeColor(type: string | undefined, T: Record<string, string>) {
-  if (type === 'image' || type === 'image-edit') return T.purple;
-  if (type === 'video') return T.orange;
-  if (type === 'audio') return T.purple;
-  if (type === 'chat') return T.blue;
-  if (type === 'midjourney') return T.purple;
-  return undefined;
-}
-
 function isSelected(id: string, selected: string[]) {
   return selected.includes(id);
 }
+
+type PendingRemove = {
+  ids: string[];
+  mode: 'single' | 'batch';
+};
 
 export function ModelsSection({ T, actions, view }: Props) {
   const [libraryView, setLibraryView] = useState<'project' | 'import' | null>(null);
@@ -99,6 +95,7 @@ export function ModelsSection({ T, actions, view }: Props) {
   const [newModelId, setNewModelId] = useState('');
   const [newModelType, setNewModelType] = useState<ProjectModel['type']>('image');
   const [editingModelId, setEditingModelId] = useState<string | null>(null);
+  const [pendingRemove, setPendingRemove] = useState<PendingRemove | null>(null);
 
   const toggleBatch = () => {
     setBatchMode((prev) => !prev);
@@ -199,13 +196,27 @@ export function ModelsSection({ T, actions, view }: Props) {
     actions.setSelectedImports([...new Set([...view.selectedImports, ...visibleImports.map((model) => model.id)])]);
   };
 
+  const confirmRemove = () => {
+    if (!pendingRemove) return;
+    actions.removeProjectModels(pendingRemove.ids);
+    if (pendingRemove.mode === 'batch') {
+      setBatchSelected(new Set());
+      setBatchMode(false);
+      setShowBatchConfig(false);
+    }
+    if (editingModelId && pendingRemove.ids.includes(editingModelId)) {
+      setEditingModelId(null);
+    }
+    setPendingRemove(null);
+  };
+
   return (
-    <div className="flex-col" style={{ gap: 'var(--ui-space-4)' }}>
+    <div className="settings-section-stack">
       <SectionCard
         title="项目模型库"
         description="管理当前工作室在对话、图像、视频等场景下可用的模型资产。"
         action={
-          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--ui-space-2)' }}>
+          <div className="settings-inline-actions">
             <Button
               small
               variant="secondary"
@@ -228,7 +239,7 @@ export function ModelsSection({ T, actions, view }: Props) {
           </div>
         }
       >
-        <div className="flex-col model-library-content" style={{ gap: 'var(--ui-space-3)' }}>
+        <div className="settings-card-stack model-library-content">
           <SegmentedControl
             label="模型列表"
             value={isImportView ? 'import' : 'project'}
@@ -269,85 +280,22 @@ export function ModelsSection({ T, actions, view }: Props) {
           />
 
           {!isImportView && showAddForm && (
-            <div
-              style={{
-                ...mutedPanelStyle(),
-                overflow: 'hidden',
-                borderColor: themeTint(T.green, 21),
-                background: `linear-gradient(180deg, ${themeTint(T.green, 7)}, var(--color-bg-secondary) 42%)`,
-              }}
-            >
-              <div
-                style={{
-                  padding: 'var(--ui-space-4)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 'var(--ui-space-3)',
-                  borderBottom: '1px solid var(--color-border)',
-                }}
-              >
-                <div style={{ minWidth: 0 }}>
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 'var(--ui-space-2)',
-                      flexWrap: 'wrap',
-                    }}
-                  >
-                    <div
-                      style={{
-                        width: 'var(--ui-control-compact-size)',
-                        height: 'var(--ui-control-compact-size)',
-                        borderRadius: 'var(--ui-radius-control)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        background: themeTint(T.green, 13),
-                        color: T.green,
-                      }}
-                    >
-                      <Plus size={15} />
+            <div className="settings-muted-card settings-manual-model-card">
+              <div className="settings-manual-model-card__header">
+                <div className="settings-manual-model-card__heading">
+                  <div className="settings-manual-model-card__title-row">
+                    <div className="settings-manual-model-card__icon">
+                      <Plus size={15} aria-hidden="true" />
                     </div>
-                    <div
-                      style={{
-                        fontSize: 14,
-                        fontWeight: 700,
-                        color: 'var(--color-text-primary)',
-                      }}
-                    >
-                      手动添加模型
-                    </div>
+                    <div className="settings-manual-model-card__title">手动添加模型</div>
                   </div>
-                  <div
-                    style={{
-                      fontSize: 12,
-                      lineHeight: 1.5,
-                      color: 'var(--color-text-secondary)',
-                      marginTop: 'var(--ui-space-2)',
-                    }}
-                  >
+                  <div className="settings-manual-model-card__desc">
                     适用于不提供模型列表接口的渠道，直接录入模型标识与类型。
                   </div>
                 </div>
               </div>
-              <div
-                style={{
-                  padding: 'var(--ui-space-3)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 'var(--ui-space-3)',
-                }}
-              >
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'minmax(0, 1fr) 120px auto',
-                    gap: 'var(--ui-space-3)',
-                    alignItems: 'end',
-                  }}
-                >
+              <div className="settings-manual-model-card__body">
+                <div className="settings-manual-model-card__form">
                   <div>
                     <FieldLabel>模型标识</FieldLabel>
                     <TextInput value={newModelId} onChange={setNewModelId} placeholder="如 midjourney" />
@@ -362,7 +310,7 @@ export function ModelsSection({ T, actions, view }: Props) {
                       <option value="midjourney">Midjourney</option>
                     </Select>
                   </div>
-                  <div style={{ display: 'flex', gap: 'var(--ui-space-2)', paddingBottom: 'var(--ui-space-1)' }}>
+                  <div className="settings-manual-model-card__actions">
                     <Button
                       small
                       label="添加"
@@ -372,14 +320,14 @@ export function ModelsSection({ T, actions, view }: Props) {
                         setShowAddForm(false);
                       }}
                     />
-                    <Button small label="取消" onClick={() => setShowAddForm(false)} />
+                    <Button small variant="secondary" label="取消" onClick={() => setShowAddForm(false)} />
                   </div>
                 </div>
               </div>
             </div>
           )}
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--ui-space-3)' }}>
+          <div className="settings-card-stack">
             {!isImportView && batchMode && (
               <div className="model-library-batch" role="group" aria-label="批量操作">
                 <div>
@@ -448,12 +396,7 @@ export function ModelsSection({ T, actions, view }: Props) {
                     small
                     variant="danger"
                     disabled={selectedIds.length === 0}
-                    onClick={() => {
-                      actions.removeProjectModels(selectedIds);
-                      setBatchSelected(new Set());
-                      setBatchMode(false);
-                      setShowBatchConfig(false);
-                    }}
+                    onClick={() => setPendingRemove({ ids: selectedIds, mode: 'batch' })}
                   >
                     批量移除
                   </Button>
@@ -499,9 +442,9 @@ export function ModelsSection({ T, actions, view }: Props) {
                     className="model-library-option"
                     onClick={() => setActiveType(type)}
                   >
-                    <span className="model-library-dot" style={{ background: modelTypeColor(type, T) }} />
+                    <span className="model-library-dot" data-model-type={type} />
                     <span>{CATEGORY_LABELS[type] || '未分类'}</span>
-                    <small>
+                    <small className="settings-tabular-nums">
                       {!isImportView && batchMode
                         ? `${models.filter((model) => 'modelId' in model && typeof model.modelId === 'string' && batchSelected.has(model.modelId)).length} / ${models.length}`
                         : models.length}
@@ -580,7 +523,7 @@ export function ModelsSection({ T, actions, view }: Props) {
               </div>
             )}
             {isImportView && visibleImports.length === 0 && (
-              <div className="flex-col" style={{ gap: 'var(--ui-space-2)', alignItems: 'flex-start' }}>
+              <div className="settings-empty-action-stack">
                 <EmptyStateCard
                   title={view.importableModels.length > 0 ? '没有匹配的待导入模型' : '暂无待导入模型'}
                   body={
@@ -695,11 +638,8 @@ export function ModelsSection({ T, actions, view }: Props) {
                   small
                   type="button"
                   label="移除模型"
-                  accent={T.red}
-                  onClick={() => {
-                    actions.removeProjectModels([editingModel.modelId]);
-                    setEditingModelId(null);
-                  }}
+                  variant="danger"
+                  onClick={() => setPendingRemove({ ids: [editingModel.modelId], mode: 'single' })}
                 />
               </section>
             )}
@@ -717,6 +657,20 @@ export function ModelsSection({ T, actions, view }: Props) {
           </div>
         </div>
       </SectionCard>
+
+      <SettingsConfirmDialog
+        open={Boolean(pendingRemove && pendingRemove.ids.length > 0)}
+        title={pendingRemove?.mode === 'batch' ? '批量移除项目模型' : '移除项目模型'}
+        message={
+          pendingRemove?.mode === 'batch'
+            ? `确定要移除已选中的 ${pendingRemove.ids.length} 个项目模型吗？移除后可随时重新导入或手动添加。`
+            : `确定要将模型“${pendingRemove?.ids[0] ?? ''}”从项目模型库中移除吗？移除后可随时重新导入或手动添加。`
+        }
+        confirmLabel="确认移除"
+        tone="danger"
+        onCancel={() => setPendingRemove(null)}
+        onConfirm={confirmRemove}
+      />
     </div>
   );
 }

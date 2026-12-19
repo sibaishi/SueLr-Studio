@@ -54,7 +54,7 @@ export function GalleryResultsPanel({
       tab={tab}
       onTabChange={setTab}
       status={scenario === 'loading' ? '运行中' : error ? '执行失败' : empty ? '尚未运行' : '执行完成'}
-      duration={empty ? '还没有运行记录' : '1.2 秒'}
+      duration={empty ? '暂无记录' : '1.2 秒'}
       tone={error ? 'danger' : scenario === 'loading' ? 'accent' : 'neutral'}
       logsLabel="记录"
     >

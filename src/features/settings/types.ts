@@ -76,6 +76,7 @@ export type BackendRestartPayload = {
 
 export type SettingsPanelProps = {
   initialModule?: 'overview' | 'connection' | 'models';
+  onClose?: () => void;
   apiConfigs: ApiConfig[];
   setApiConfigs: Dispatch<SetStateAction<ApiConfig[]>>;
   activeConfigId: string;

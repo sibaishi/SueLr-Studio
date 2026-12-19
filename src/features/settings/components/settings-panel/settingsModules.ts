@@ -1,4 +1,5 @@
 import { Database, Gauge, Key, Stack, Target } from '@phosphor-icons/react';
+import { THEME_LABELS } from '@/app/theme/constants';
 import { normalizeProjectModels } from '@/domains/workflow/lib/projectModels';
 import type { ApiConfig, ThemeMode } from '@/shared/types';
 import { themeColors as T } from '@/ui/theme';
@@ -32,11 +33,13 @@ export function buildSettingsModules({
   themeMode: ThemeMode;
   logCount: number;
 }): SettingsModuleMeta[] {
+  const localizedTheme = themeMode === 'system' ? '跟随系统' : THEME_LABELS[themeMode];
+
   return [
     {
       id: 'overview',
       label: '总览',
-      desc: '设置健康度与常用入口',
+      desc: '配置健康度与常用入口',
       icon: Stack,
       accent: T.blue,
       stat: `${configCount} 项配置`,
@@ -44,7 +47,7 @@ export function buildSettingsModules({
     {
       id: 'connection',
       label: '连接',
-      desc: 'Provider、鉴权与接口地址',
+      desc: '渠道、鉴权与接口地址',
       icon: Key,
       accent: T.purple,
       stat: connectionLabel,
@@ -60,15 +63,15 @@ export function buildSettingsModules({
     {
       id: 'workspace',
       label: '工作室',
-      desc: '主题与工作室基础偏好',
+      desc: '主题、网络与存储偏好',
       icon: Target,
       accent: T.orange,
-      stat: themeMode,
+      stat: localizedTheme,
     },
     {
       id: 'diagnostics',
       label: '诊断',
-      desc: '运行态可见性与快速检查',
+      desc: '运行状态检查与日志',
       icon: Gauge,
       accent: T.red,
       stat: `${logCount} 条`,

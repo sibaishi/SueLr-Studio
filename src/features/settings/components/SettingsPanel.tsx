@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { THEME_LABELS } from '@/app/theme/constants';
 import {
   createImportedProjectModels,
@@ -8,26 +8,28 @@ import {
 import type { SettingsPanelProps } from '@/features/settings';
 import { useSettingsPanelController } from '@/features/settings';
 import type { ApiConfig, ModelInfo, ProjectModel, ProviderConfig } from '@/shared/types';
+import { DialogCloseButton } from '@/ui/DialogPrimitives';
 import { GlassHost } from '@/ui/GlassSurface';
 import { Badge } from '@/ui/PanelPrimitives';
 import { themeColors as T } from '@/ui/theme';
 import { ConnectionSettingsSection } from './ConnectionSettingsSection';
+import { getConnectionFailureGuidance } from './connectionGuidance';
 import { DefaultsSection } from './DefaultsSection';
 import { DiagnosticsSection } from './DiagnosticsSection';
 import { ModelsSection } from './ModelsSection';
 import { OverviewSection } from './settings-panel/OverviewSection';
 import { SettingsNavigationSidebar } from './settings-panel/SettingsNavigationSidebar';
-import { SettingsSystemOverviewAside } from './settings-panel/SettingsSystemOverviewAside';
 import { buildSettingsModules, computeConfigStats } from './settings-panel/settingsModules';
 import { useOutboundProxy } from './settings-panel/useOutboundProxy';
 import { useStorageAndBackend } from './settings-panel/useStorageAndBackend';
 import { projectSettingsServices, type SettingsPanelServices } from './settingsPanelServices';
 import type { SettingsActions, SettingsModuleMeta, SettingsViewModel } from './shared';
-import { eyebrowStyle, fuzzyMatch, sectionTitleStyle } from './styles';
+import { fuzzyMatch } from './styles';
 import './settings-panel.css';
 
 export function SettingsPanel({
   initialModule = 'overview',
+  onClose,
   apiConfigs,
   setApiConfigs,
   activeConfigId,
@@ -62,14 +64,43 @@ export function SettingsPanel({
   );
   const [connectionStatus, setConnectionStatus] = useState<'idle' | 'testing' | 'success' | 'error'>('idle');
   const [connectionResult, setConnectionResult] = useState('');
+  const [connectionGuidance, setConnectionGuidance] = useState('');
   const connectionDismissTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastConnectionErrorRef = useRef<string | null>(null);
+
+  const clearConnectionFeedback = useCallback(() => {
+    if (connectionDismissTimer.current) {
+      clearTimeout(connectionDismissTimer.current);
+      connectionDismissTimer.current = null;
+    }
+    setConnectionStatus('idle');
+    setConnectionResult('');
+    setConnectionGuidance('');
+  }, []);
+
+  const trackedTestConnectionRequest = useCallback(
+    async (...args: Parameters<SettingsPanelServices['testSettingsConnection']>) => {
+      lastConnectionErrorRef.current = null;
+      try {
+        const result = await services.testSettingsConnection(...args);
+        if (!result.success) {
+          lastConnectionErrorRef.current = result.error || '模型获取失败';
+        }
+        return result;
+      } catch (error) {
+        lastConnectionErrorRef.current = error instanceof Error ? error.message : String(error);
+        throw error;
+      }
+    },
+    [services],
+  );
 
   const {
     activeConfig,
     providerConfig,
     setActiveConfigName,
-    setConnectionApiKey,
-    setConnectionBase,
+    setConnectionApiKey: rawSetConnectionApiKey,
+    setConnectionBase: rawSetConnectionBase,
     setProjectModels,
     setProviderAuthType,
     setProviderCustomHeaderName,
@@ -89,8 +120,32 @@ export function SettingsPanel({
     setApiKey,
     setBase,
     setModels,
-    testConnectionRequest: services.testSettingsConnection,
+    testConnectionRequest: trackedTestConnectionRequest,
   });
+
+  const setConnectionBase = useCallback(
+    (value: string) => {
+      clearConnectionFeedback();
+      rawSetConnectionBase(value);
+    },
+    [clearConnectionFeedback, rawSetConnectionBase],
+  );
+
+  const setConnectionApiKey = useCallback(
+    (value: string) => {
+      clearConnectionFeedback();
+      rawSetConnectionApiKey(value);
+    },
+    [clearConnectionFeedback, rawSetConnectionApiKey],
+  );
+
+  const handleApplyConfig = useCallback(
+    (id: string) => {
+      clearConnectionFeedback();
+      applyConfig(id);
+    },
+    [applyConfig, clearConnectionFeedback],
+  );
 
   const {
     storageSettings,
@@ -154,30 +209,43 @@ export function SettingsPanel({
     }
     setConnectionStatus('testing');
     setConnectionResult('');
+    setConnectionGuidance('');
     try {
       const nextModels = await testConnectionAndSyncModels();
+      const failureMessage = lastConnectionErrorRef.current;
+      if (failureMessage) {
+        setConnectionStatus('error');
+        setConnectionResult(failureMessage);
+        setConnectionGuidance(getConnectionFailureGuidance(failureMessage));
+        return;
+      }
       if (nextModels.length > 0) {
         const byId = new Map(nextModels.map((model) => [model.id, model]));
         const discoveredModels = Array.from(byId.values()).sort((left, right) => left.id.localeCompare(right.id));
         setDiscoveries((previous) => ({ ...previous, [activeConfigId]: discoveredModels }));
         setConnectionStatus('success');
         setConnectionResult(`${nextModels.length} 个模型`);
+        setConnectionGuidance('');
+        connectionDismissTimer.current = setTimeout(() => {
+          setConnectionStatus('idle');
+          setConnectionResult('');
+          connectionDismissTimer.current = null;
+        }, 4000);
       } else {
         setConnectionStatus('error');
         setConnectionResult('未发现模型');
+        setConnectionGuidance(getConnectionFailureGuidance('未发现模型'));
       }
-    } catch {
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '连接失败';
       setConnectionStatus('error');
-      setConnectionResult('连接失败');
+      setConnectionResult(message);
+      setConnectionGuidance(getConnectionFailureGuidance(message));
     }
-    connectionDismissTimer.current = setTimeout(() => {
-      setConnectionStatus('idle');
-      setConnectionResult('');
-      connectionDismissTimer.current = null;
-    }, 3000);
   };
 
   const addConfig = () => {
+    clearConnectionFeedback();
     const id = addNewConfig();
     _setActiveConfigId(id);
     setBase('');
@@ -259,6 +327,7 @@ export function SettingsPanel({
     canSelectDirectory,
     connectionStatus,
     connectionResult,
+    connectionGuidance,
     themeMode,
     themeOptions,
     edgeStyle,
@@ -269,7 +338,7 @@ export function SettingsPanel({
     addConfig,
     addLog,
     addManualProjectModel,
-    applyConfig,
+    applyConfig: handleApplyConfig,
     deleteConfig,
     importSelectedModels,
     onClearLogs,
@@ -327,93 +396,44 @@ export function SettingsPanel({
   }[activeModule];
 
   return (
-    <div
-      className="workflow-page"
-      data-testid="settings-page"
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        height: '100%',
-        width: '100%',
-        minWidth: 0,
-        overflow: 'hidden',
-        gap: 'var(--ui-space-3)',
-        padding: 'var(--ui-space-3)',
-      }}
-    >
+    <div className="workflow-page settings-panel" data-testid="settings-page">
       <GlassHost as="div" className="settings-panel__header modal-inset-panel">
         <div className="settings-panel__identity">
-          <div style={eyebrowStyle()}>Studio Settings</div>
-          <h2 style={{ ...sectionTitleStyle(), marginTop: 'var(--ui-space-2)' }}>工作室设置</h2>
+          <div className="settings-eyebrow">Studio Settings</div>
+          <h2 className="settings-section-title">工作室设置</h2>
           <p className="settings-panel__description">集中管理连接、模型、工作室偏好与运行诊断。</p>
         </div>
 
-        <div className="settings-panel__status">
-          <div className="settings-panel__active-config">
-            <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)' }}>当前配置</div>
-            <div
-              style={{
-                fontSize: 13,
-                fontWeight: 700,
-                color: 'var(--color-text-primary)',
-                marginTop: 'var(--ui-space-1)',
-              }}
-            >
-              {activeConfig?.name || '未命名配置'}
+        <div className="settings-panel__header-right">
+          <div className="settings-panel__status">
+            <div className="settings-panel__active-config">
+              <div className="settings-panel__active-config-label">当前配置</div>
+              <div className="settings-panel__active-config-name">{activeConfig?.name || '未命名配置'}</div>
+            </div>
+            <div className="settings-panel__badges">
+              <Badge accent={hasConnectionDetails ? T.blue : T.orange}>{connectionLabel}</Badge>
+              <Badge accent={models.length > 0 ? T.blue : undefined}>{models.length} 个已发现</Badge>
             </div>
           </div>
-          <div className="settings-panel__badges">
-            <Badge accent={hasConnectionDetails ? T.blue : T.orange}>{connectionLabel}</Badge>
-            <Badge accent={models.length > 0 ? T.blue : undefined}>{models.length} 个已发现</Badge>
-          </div>
+          {onClose && <DialogCloseButton label="关闭设置" onClick={onClose} />}
         </div>
       </GlassHost>
 
-      <div
-        className="workflow-shell"
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'minmax(240px, 280px) minmax(0, 1fr) minmax(260px, 300px)',
-          gap: 'var(--ui-space-3)',
-          minHeight: 0,
-          flex: 1,
-          overflow: 'hidden',
-          padding: 0,
-        }}
-      >
-        <SettingsNavigationSidebar
-          modules={modules}
-          activeModule={activeModule}
-          activeModuleMeta={activeModuleMeta}
-          onSelectModule={setActiveModule}
-        />
+      <div className="workflow-shell settings-panel__shell">
+        <SettingsNavigationSidebar modules={modules} activeModule={activeModule} onSelectModule={setActiveModule} />
 
-        <GlassHost
-          as="main"
-          className="modal-inset-panel"
-          style={{ padding: 'var(--ui-space-3)', overflow: 'auto', minWidth: 0 }}
-        >
-          <div className="flex-col" style={{ gap: 'var(--ui-space-3)' }}>
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'flex-start',
-                gap: 'var(--ui-space-3)',
-                flexWrap: 'wrap',
-              }}
-            >
+        <GlassHost as="main" className="modal-inset-panel settings-panel__main">
+          <div className="settings-panel__main-inner">
+            <div className="settings-panel__module-header">
               <div>
-                <div style={eyebrowStyle()}>{activeModuleMeta.label}</div>
-                <h2 style={{ ...sectionTitleStyle(), marginTop: 'var(--ui-space-2)' }}>{activeModuleMeta.desc}</h2>
+                <div className="settings-eyebrow">{activeModuleMeta.label}</div>
+                <h2 className="settings-section-title">{activeModuleMeta.desc}</h2>
               </div>
               <Badge accent={activeModuleMeta.accent}>{activeModuleMeta.stat}</Badge>
             </div>
             {workspaceContent}
           </div>
         </GlassHost>
-
-        <SettingsSystemOverviewAside configStats={configStats} themeMode={themeMode} />
       </div>
     </div>
   );

@@ -1,7 +1,7 @@
 .workflow-import-modal {
   position: fixed;
   inset: 0;
-  z-index: 1200;
+  z-index: var(--z-modal-top);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -33,13 +33,13 @@
 }
 
 .workflow-import-modal__status--success {
-  background: color-mix(in srgb, var(--color-success) 12%, transparent);
-  color: var(--color-success);
+  background: color-mix(in srgb, var(--ui-panel-success) 14%, transparent);
+  color: var(--ui-panel-success);
 }
 
 .workflow-import-modal__status--warning {
-  background: rgba(255, 149, 0, 0.12);
-  color: #ff9500;
+  background: color-mix(in srgb, var(--ui-panel-warning) 14%, transparent);
+  color: var(--ui-panel-warning);
 }
 
 .workflow-import-modal__body {
@@ -76,7 +76,7 @@
 .workflow-confirm-modal {
   position: fixed;
   inset: 0;
-  z-index: 1400;
+  z-index: var(--z-confirm);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -119,7 +119,7 @@
 }
 
 .workflow-library-modal {
-  z-index: 1220;
+  z-index: calc(var(--z-modal-top) + 20);
 }
 
 .workflow-library-modal__panel {
@@ -144,6 +144,7 @@
   color: var(--color-text-tertiary);
   text-align: right;
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
 .workflow-library-modal__toolbar {

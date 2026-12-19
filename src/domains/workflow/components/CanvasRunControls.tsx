@@ -19,10 +19,7 @@ export default function CanvasRunControls({
     <GlassSurface role="group" aria-label="工作流执行" className={`canvas-run-controls ${className ?? ''}`}>
       <button
         type="button"
-        className="lg-glass lg-button"
-        data-variant="filled"
-        data-tint=""
-        data-icon=""
+        className="canvas-run-controls__btn canvas-run-controls__run"
         onClick={onExecute}
         disabled={isExecuting}
         data-testid="workflow-execute"
@@ -33,10 +30,7 @@ export default function CanvasRunControls({
       </button>
       <button
         type="button"
-        className="lg-glass lg-button canvas-run-controls__stop"
-        data-variant="filled"
-        data-tint=""
-        data-icon=""
+        className="canvas-run-controls__btn canvas-run-controls__stop"
         onClick={onCancelExecution}
         disabled={!isExecuting}
         data-testid="workflow-cancel-execution"

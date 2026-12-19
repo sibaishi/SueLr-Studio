@@ -156,9 +156,9 @@ function sanitizeNodeOutputs(outputs: Record<string, unknown>) {
 }
 
 function formatHumanDuration(ms: number): string {
-  const seconds = Math.ceil(ms / 1000);
-  if (seconds < 1) return '不到 1 秒';
-  return `不到 ${seconds} 秒`;
+  const safeMs = Math.max(0, ms);
+  if (safeMs < 1000) return `${Math.max(0.1, Number((safeMs / 1000).toFixed(1)))} 秒`;
+  return `${(safeMs / 1000).toFixed(1)} 秒`;
 }
 
 function shouldPersistIoOutput(state: WorkflowState, nodeId: string, outputs: Record<string, unknown>) {
@@ -456,8 +456,8 @@ export function createWorkflowExecutionActions(
           timestamp: Date.now(),
           level: 'info',
           message: options.targetNodeId
-            ? `从 ${getNodeDisplayName(targetNode || undefined, state.nodes)} 开始跑`
-            : `「${state.workflowName}」动了`,
+            ? `运行到节点：${getNodeDisplayName(targetNode || undefined, state.nodes)}`
+            : `开始执行「${state.workflowName}」`,
           details: {
             nodeCount: executableGraph.nodes.length,
             edgeCount: executableGraph.edges.length,
@@ -688,7 +688,7 @@ export function createWorkflowExecutionActions(
         const nodeLabel = getNodeDisplayNameById(data.nodeId, get().nodes);
         get().addExecutionLog({
           level: 'info',
-          message: `${nodeLabel} 上场，第 ${data.index + 1}/${data.total} 轮`,
+          message: `${nodeLabel} 开始执行（第 ${data.index + 1}/${data.total} 步）`,
           nodeId: data.nodeId,
           details: data,
         });
@@ -732,7 +732,7 @@ export function createWorkflowExecutionActions(
         const nodeLabel = getNodeDisplayNameById(data.nodeId, get().nodes);
         get().addExecutionLog({
           level: 'info',
-          message: data.message || `${nodeLabel} 跑着……`,
+          message: data.message || `${nodeLabel} 处理中…`,
           nodeId: data.nodeId,
           details: formatLogDetails(data.message || data),
         });
@@ -746,7 +746,7 @@ export function createWorkflowExecutionActions(
         const sanitizedOutputs = sanitizeNodeOutputs(data.outputs);
         get().addExecutionLog({
           level: 'success',
-          message: `${nodeLabel} 搞定 · ${formatHumanDuration(data.duration)}`,
+          message: `${nodeLabel} 执行完成 · ${formatHumanDuration(data.duration)}`,
           nodeId: data.nodeId,
           details: formatLogDetails(data.logOutputs ?? sanitizedOutputs),
         });

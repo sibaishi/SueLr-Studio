@@ -71,9 +71,9 @@ const FLOW_CONNECTION_LINE_STYLE = {
   strokeWidth: 2,
 };
 const FLOW_FIT_VIEW_OPTIONS = {
-  padding: 0.2,
+  padding: 0.26,
   minZoom: 0.35,
-  maxZoom: 1.15,
+  maxZoom: 1,
 };
 const FLOW_DEFAULT_VIEWPORT = { x: 0, y: 0, zoom: 0.96 };
 const FLOW_SNAP_GRID: [number, number] = [GRID_SIZE, GRID_SIZE];
@@ -193,10 +193,12 @@ interface FlowCanvasProps {
 
 function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
   const store = useWorkflowCanvasStore();
+  const activeDocumentId = useWorkflowStore((state) => state.activeDocumentId);
   const animatedEdgeType =
     store.edgeStyle === 'smoothstep' ? ('animatedSvgSmoothstep' as const) : ('animatedSvg' as const);
   const reactFlow = useReactFlow();
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const fittedDocumentIdRef = useRef<string | null>(null);
   const [spaceHeld, setSpaceHeld] = useState(false);
   const [edgeInsertionCandidate, setEdgeInsertionCandidate] = useState<EdgeInsertionCandidate | null>(null);
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
@@ -221,6 +223,16 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
     window.addEventListener('resize', reportViewportCenter);
     return () => window.removeEventListener('resize', reportViewportCenter);
   }, [reportViewportCenter]);
+
+  useEffect(() => {
+    if (!activeDocumentId || store.nodes.length === 0) return;
+    if (fittedDocumentIdRef.current === activeDocumentId) return;
+    fittedDocumentIdRef.current = activeDocumentId;
+    const frameId = window.requestAnimationFrame(() => {
+      void reactFlow.fitView(FLOW_FIT_VIEW_OPTIONS);
+    });
+    return () => window.cancelAnimationFrame(frameId);
+  }, [activeDocumentId, reactFlow, store.nodes.length]);
 
   useEffect(() => {
     const container = containerRef.current;

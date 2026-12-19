@@ -4,8 +4,7 @@
   bottom: 80px;
   left: 50%;
   transform: translateX(-50%);
-  max-width: 640px;
-  width: calc(100% - 48px);
+  width: min(640px, calc(100% - 48px));
   display: flex;
   flex-direction: column;
   padding: var(--ui-space-3) var(--ui-space-2) var(--ui-space-2);

@@ -466,6 +466,7 @@ test.describe('studio smoke', () => {
     await page.getByRole('button', { name: '批量管理', exact: true }).click();
     await batch.getByRole('button', { name: '全选匹配模型', exact: true }).click();
     await batch.getByRole('button', { name: '批量移除' }).click();
+    await page.getByRole('button', { name: '确认移除' }).click();
     await expect(page.locator('[data-testid^="settings-project-model-card-"]')).toHaveCount(0);
   });
 

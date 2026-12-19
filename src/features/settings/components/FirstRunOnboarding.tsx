@@ -2,11 +2,8 @@ import { ArrowRight, CheckCircle, Database, FolderOpen, Key } from '@phosphor-ic
 import { useEffect, useMemo, useState } from 'react';
 import type { StorageSettingsPayload } from '@/features/settings';
 import {
-  loadClientDownloadDirectoryState,
   loadStorageSettings,
-  pickClientDownloadDirectory,
   pickStorageDirectory,
-  resetClientDownloadDirectory,
   resetStorageSettings,
   restartBackendRequest,
   saveStorageSettings,
@@ -18,8 +15,10 @@ import type { ApiConfig, ModelInfo } from '@/shared/types';
 import { Button, FieldLabel, TextInput } from '@/ui/FormPrimitives';
 import { GlassHost } from '@/ui/GlassSurface';
 import { StudioWelcome } from '@/ui/StudioWelcome';
-import { themeColors as T, themeTint } from '@/ui/theme';
+import { themeColors as T } from '@/ui/theme';
 import { type ConnectionTestState, ConnectionTestStatus } from './ConnectionTestStatus';
+import { getConnectionFailureGuidance, PROVIDER_URL_PRESETS, type ProviderUrlPreset } from './connectionGuidance';
+import './FirstRunOnboarding.css';
 
 const projectOnboardingServices = {
   loadStorageSettings,
@@ -44,31 +43,6 @@ type Props = {
   setBase: (value: string) => void;
   setModels: (models: ModelInfo[]) => void;
 };
-
-function getConnectionFailureGuidance(message: string) {
-  const lower = message.toLowerCase();
-  if (lower.includes('remote_host_forbidden') || message.includes('本机') || message.includes('内网')) {
-    return '这个地址被安全策略拦截。面向普通使用时请填写公网 HTTPS 服务地址，不要填 localhost、127.0.0.1 或内网 IP。';
-  }
-  if (lower.includes('timeout') || message.includes('超时') || message.includes('网络')) {
-    return '连接超时。请检查网络、代理设置，以及接口地址是否可以在浏览器或命令行中访问。';
-  }
-  if (
-    message.includes('401') ||
-    message.includes('403') ||
-    lower.includes('unauthorized') ||
-    lower.includes('forbidden')
-  ) {
-    return '服务拒绝了请求。请确认 API Key 是否正确、是否有余额或权限，以及认证方式是否匹配。';
-  }
-  if (message.includes('404')) {
-    return '接口路径可能不对。通常需要填写服务根地址，例如 https://api.example.com/v1，而不是具体的 chat 或 models 路径。';
-  }
-  if (message.includes('模型') || lower.includes('model')) {
-    return '连接到了服务，但没有拿到可用模型。请确认服务支持 /models，或稍后在设置里手动维护项目模型。';
-  }
-  return '请检查接口地址、API Key、服务商兼容性和代理设置。修正后可以再次点击测试连接。';
-}
 
 export function FirstRunOnboarding({
   services = projectOnboardingServices,
@@ -138,16 +112,21 @@ export function FirstRunOnboarding({
     setApiConfigs((prev) => prev.map((config) => (config.id === id ? { ...config, ...patch } : config)));
   };
 
-  const isServerRuntime = false;
+  const applyPreset = (preset: ProviderUrlPreset) => {
+    if (testing) return;
+    setConnectionVerified(false);
+    setConnectionStatus('idle');
+    setMessage('');
+    setGuidance('');
+    setConfigName(preset.name);
+    setBaseUrl(preset.base);
+    setBase(preset.base);
+    updateActiveConfig({ name: preset.name, base: preset.base, models: [] });
+  };
 
   const chooseStorage = async () => {
     setStorageBusy(true);
     try {
-      if (isServerRuntime) {
-        const selected = await pickClientDownloadDirectory();
-        if (selected) setStorageDraft(selected.label);
-        return;
-      }
       const selected = await services.pickStorageDirectory();
       if (selected) setStorageDraft(selected);
     } catch (error) {
@@ -160,12 +139,6 @@ export function FirstRunOnboarding({
   const applyStorage = async () => {
     setStorageBusy(true);
     try {
-      if (isServerRuntime) {
-        const next = loadClientDownloadDirectoryState();
-        setStorageDraft(next?.label || '');
-        addLog('success', '浏览器自动下载目录已更新');
-        return;
-      }
       let next = storageDraft.trim()
         ? await services.saveStorageSettings(storageDraft.trim())
         : await services.resetStorageSettings();
@@ -242,16 +215,16 @@ export function FirstRunOnboarding({
   };
 
   const canComplete = connectionVerified && !testing;
-  const storageLabel = isServerRuntime
-    ? storageDraft || '未设置浏览器自动下载目录，将回退到手动下载'
-    : storage?.effectiveRoot || '正在读取默认位置...';
-  const chatCount = testedModels.filter((model) => model.cat === 'chat').length;
-  const imageCount = testedModels.filter((model) => model.cat === 'image').length;
-  const videoCount = testedModels.filter((model) => model.cat === 'video').length;
-  const audioCount = testedModels.filter((model) => model.cat === 'audio').length;
+  const storageLabel = storage?.effectiveRoot || '正在读取默认位置...';
+  const statItems = [
+    { tone: 'chat', label: '对话', count: testedModels.filter((model) => model.cat === 'chat').length },
+    { tone: 'image', label: '图像', count: testedModels.filter((model) => model.cat === 'image').length },
+    { tone: 'video', label: '视频', count: testedModels.filter((model) => model.cat === 'video').length },
+    { tone: 'audio', label: '音频', count: testedModels.filter((model) => model.cat === 'audio').length },
+  ];
 
   return (
-    <div className="studio-onboarding">
+    <div className="studio-onboarding onboarding-shell">
       <div className="studio-onboarding__layout">
         <aside className="studio-onboarding__intro">
           <StudioWelcome compact />
@@ -280,319 +253,197 @@ export function FirstRunOnboarding({
           </ol>
           <p className="studio-onboarding__privacy">由你选择服务与模型。发现的模型不会自动启用。</p>
         </aside>
+
         <div className="studio-onboarding__workspace">
-          <header className="studio-onboarding__heading">
-            <span>欢迎来到你的工作室</span>
-            <h2>先准备好，再自由创作</h2>
-            <p>完成以下两项设置，或稍后在工作室设置中继续。</p>
-          </header>
-          <main className="studio-onboarding__panels">
-            <GlassHost as="section" className="studio-onboarding__panel modal-inset-panel">
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 'var(--ui-space-3)',
-                  marginBottom: 'var(--ui-space-4)',
-                }}
-              >
-                <FolderOpen size={18} color={T.blue} />
-                <h2 style={{ margin: 0, fontSize: 18, letterSpacing: 0 }}>数据保存位置</h2>
-              </div>
+          <div className="onboarding-workspace__scroll">
+            <header className="studio-onboarding__heading">
+              <span>欢迎来到你的工作室</span>
+              <h2>先准备好，再自由创作</h2>
+              <p>完成以下两项设置，或稍后在工作室设置中继续。</p>
+            </header>
 
-              <div
-                style={{
-                  borderRadius: 'var(--ui-radius-small)',
-                  border: `1px solid ${T.border}`,
-                  background: T.card2,
-                  padding: 'var(--ui-space-3)',
-                  marginBottom: 'var(--ui-space-3)',
-                }}
-              >
-                <div style={{ fontSize: 12, color: T.text3, marginBottom: 'var(--ui-space-2)' }}>
-                  {isServerRuntime ? '当前浏览器下载目录' : '当前生效路径'}
+            <main className="studio-onboarding__panels">
+              <GlassHost as="section" className="studio-onboarding__panel modal-inset-panel">
+                <div className="onboarding-panel__header">
+                  <FolderOpen size={18} color={T.blue} aria-hidden="true" />
+                  <h2 className="onboarding-panel__title">数据保存位置</h2>
                 </div>
-                <div style={{ fontSize: 13, lineHeight: 1.6, color: T.text, overflowWrap: 'anywhere' }}>
-                  {storageLabel}
-                </div>
-              </div>
 
-              <FieldLabel htmlFor="onboarding-storage">
-                {isServerRuntime ? '浏览器自动下载目录' : '自定义绝对路径'}
-              </FieldLabel>
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'minmax(0, 1fr) auto',
-                  gap: 'var(--ui-space-3)',
-                  alignItems: 'center',
-                  marginBottom: 'var(--ui-space-3)',
-                }}
-              >
-                <TextInput
-                  id="onboarding-storage"
-                  value={storageDraft}
-                  onChange={setStorageDraft}
-                  placeholder={isServerRuntime ? '授权后用于接收生成结果的本地下载目录' : '留空则使用默认位置'}
-                  disabled={isServerRuntime}
-                />
-                <Button
-                  label={storageBusy ? '选择中...' : isServerRuntime ? '授权目录' : '选择'}
-                  onClick={() => {
-                    void chooseStorage();
-                  }}
-                  disabled={storageBusy}
-                  small
-                  style={{ width: 72 }}
-                />
-              </div>
-              {isServerRuntime ? (
-                <div style={{ fontSize: 12, color: T.text2, lineHeight: 1.6, marginBottom: 'var(--ui-space-3)' }}>
-                  这里只管理当前浏览器接收生成结果时的本地自动下载目录，不会修改服务器宿主机路径。
+                <div className="onboarding-panel__path-box">
+                  <div className="onboarding-panel__path-label">当前生效路径</div>
+                  <div className="onboarding-panel__path-value">{storageLabel}</div>
                 </div>
-              ) : null}
-              <div style={{ display: 'flex', gap: 'var(--ui-space-3)', flexWrap: 'wrap', alignItems: 'center' }}>
-                <Button
-                  label={
-                    storageBusy
-                      ? '处理中...'
-                      : isServerRuntime
-                        ? '应用目录'
-                        : storageDraft.trim()
-                          ? '保存并应用路径'
-                          : '使用默认位置'
-                  }
-                  onClick={() => {
-                    void applyStorage();
-                  }}
-                  disabled={storageBusy}
-                  small
-                  style={{ width: 'auto' }}
-                />
-                {isServerRuntime ? (
+
+                <FieldLabel htmlFor="onboarding-storage">自定义绝对路径</FieldLabel>
+                <div className="onboarding-panel__input-row">
+                  <TextInput
+                    id="onboarding-storage"
+                    value={storageDraft}
+                    onChange={setStorageDraft}
+                    placeholder="留空则使用默认位置"
+                  />
                   <Button
-                    label={storageBusy ? '处理中...' : '清除授权'}
+                    label={storageBusy ? '选择中...' : '选择'}
+                    variant="secondary"
                     onClick={() => {
-                      void (async () => {
-                        setStorageBusy(true);
-                        try {
-                          await resetClientDownloadDirectory();
-                          const next = loadClientDownloadDirectoryState();
-                          setStorageDraft(next?.label || '');
-                          addLog('success', '浏览器自动下载目录授权已清除');
-                        } catch (error) {
-                          addLog('error', error instanceof Error ? error.message : String(error));
-                        } finally {
-                          setStorageBusy(false);
-                        }
-                      })();
+                      void chooseStorage();
                     }}
                     disabled={storageBusy}
                     small
-                    style={{ width: 'auto' }}
-                  />
-                ) : null}
-                <span style={{ fontSize: 12, color: T.text3 }}>之后也可以在设置里修改。</span>
-              </div>
-            </GlassHost>
-
-            <GlassHost as="section" className="studio-onboarding__panel modal-inset-panel">
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 'var(--ui-space-3)',
-                  marginBottom: 'var(--ui-space-4)',
-                }}
-              >
-                <Key size={18} color={T.green} />
-                <h2 style={{ margin: 0, fontSize: 18, letterSpacing: 0 }}>模型服务配置</h2>
-              </div>
-
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.4fr)',
-                  gap: 'var(--ui-space-3)',
-                  marginBottom: 'var(--ui-space-3)',
-                }}
-              >
-                <div>
-                  <FieldLabel htmlFor="onboarding-name">配置名称</FieldLabel>
-                  <TextInput
-                    id="onboarding-name"
-                    value={configName}
-                    onChange={(value) => {
-                      setConfigName(value);
-                      updateActiveConfig({ name: value });
-                    }}
+                    className="onboarding-panel__pick-btn"
                   />
                 </div>
-                <div>
-                  <FieldLabel htmlFor="onboarding-base">接口地址</FieldLabel>
+
+                <div className="onboarding-panel__actions-row">
+                  <Button
+                    label={storageBusy ? '处理中...' : storageDraft.trim() ? '保存并应用路径' : '使用默认位置'}
+                    variant="secondary"
+                    onClick={() => {
+                      void applyStorage();
+                    }}
+                    disabled={storageBusy}
+                    small
+                    className="onboarding-btn-auto"
+                  />
+                  <span className="onboarding-panel__hint">之后也可以在设置里修改。</span>
+                </div>
+              </GlassHost>
+
+              <GlassHost as="section" className="studio-onboarding__panel modal-inset-panel">
+                <div className="onboarding-panel__header">
+                  <Key size={18} color={T.green} aria-hidden="true" />
+                  <h2 className="onboarding-panel__title">模型服务配置</h2>
+                </div>
+
+                <div className="onboarding-presets">
+                  <div className="onboarding-presets__label">快捷填充常用服务地址</div>
+                  <div className="onboarding-presets__chips" role="group" aria-label="常用服务商预设">
+                    {PROVIDER_URL_PRESETS.map((preset) => {
+                      const active = baseUrl.trim() === preset.base;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          disabled={testing}
+                          aria-pressed={active}
+                          className={`onboarding-preset-chip ${active ? 'onboarding-preset-chip--active' : ''}`}
+                          onClick={() => applyPreset(preset)}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="onboarding-service-grid">
+                  <div>
+                    <FieldLabel htmlFor="onboarding-name">配置名称</FieldLabel>
+                    <TextInput
+                      id="onboarding-name"
+                      value={configName}
+                      onChange={(value) => {
+                        setConfigName(value);
+                        updateActiveConfig({ name: value });
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <FieldLabel htmlFor="onboarding-base">接口地址</FieldLabel>
+                    <TextInput
+                      id="onboarding-base"
+                      value={baseUrl}
+                      disabled={testing}
+                      onChange={(value) => {
+                        setConnectionVerified(false);
+                        setBaseUrl(value);
+                        setBase(value);
+                        updateActiveConfig({ base: value, models: [] });
+                      }}
+                      placeholder="https://api.example.com/v1"
+                    />
+                  </div>
+                </div>
+
+                <div className="onboarding-field-block">
+                  <FieldLabel htmlFor="onboarding-key">API Key</FieldLabel>
                   <TextInput
-                    id="onboarding-base"
-                    value={baseUrl}
+                    id="onboarding-key"
+                    value={secret}
                     disabled={testing}
                     onChange={(value) => {
                       setConnectionVerified(false);
-                      setBaseUrl(value);
-                      setBase(value);
-                      updateActiveConfig({ base: value, models: [] });
+                      setSecret(value);
+                      setApiKey(value);
+                      updateActiveConfig({ apiKey: value, models: [] });
                     }}
-                    placeholder="https://api.example.com/v1"
+                    type="password"
+                    placeholder="sk-..."
                   />
                 </div>
-              </div>
 
-              <div style={{ marginBottom: 'var(--ui-space-3)' }}>
-                <FieldLabel htmlFor="onboarding-key">API Key</FieldLabel>
-                <TextInput
-                  id="onboarding-key"
-                  value={secret}
-                  disabled={testing}
-                  onChange={(value) => {
-                    setConnectionVerified(false);
-                    setSecret(value);
-                    setApiKey(value);
-                    updateActiveConfig({ apiKey: value, models: [] });
-                  }}
-                  type="password"
-                  placeholder="sk-..."
-                />
-              </div>
-
-              <div
-                style={{
-                  display: 'flex',
-                  gap: 'var(--ui-space-3)',
-                  flexWrap: 'wrap',
-                  alignItems: 'center',
-                  marginBottom: 'var(--ui-space-3)',
-                }}
-              >
-                <Button
-                  label={testing ? '测试中...' : '测试连接并发现模型'}
-                  onClick={() => {
-                    void testConnection();
-                  }}
-                  disabled={testing}
-                  small
-                  style={{ width: 'auto' }}
-                />
-                <ConnectionTestStatus status={connectionStatus} result={message} />
-              </div>
-
-              {guidance && (
-                <div
-                  style={{
-                    borderRadius: 'var(--ui-radius-small)',
-                    border: `1px solid ${canComplete ? themeTint(T.green, 27) : themeTint(T.orange, 27)}`,
-                    background: canComplete ? themeTint(T.green, 7) : themeTint(T.orange, 7),
-                    padding: 'var(--ui-space-3)',
-                    marginBottom: 'var(--ui-space-3)',
-                  }}
-                >
-                  <div
-                    style={{
-                      fontSize: 12,
-                      fontWeight: 700,
-                      color: canComplete ? T.green : T.orange,
-                      marginBottom: 'var(--ui-space-2)',
+                <div className="onboarding-test-row">
+                  <Button
+                    label={testing ? '测试中...' : '测试连接并发现模型'}
+                    variant={canComplete ? 'secondary' : 'primary'}
+                    onClick={() => {
+                      void testConnection();
                     }}
-                  >
-                    {canComplete ? '下一步' : '处理建议'}
-                  </div>
-                  <div style={{ fontSize: 13, lineHeight: 1.6, color: T.text2 }}>{guidance}</div>
+                    disabled={testing}
+                    small
+                    className="onboarding-btn-auto"
+                  />
+                  <ConnectionTestStatus status={connectionStatus} result={message} />
                 </div>
-              )}
 
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-                  gap: 'var(--ui-space-3)',
-                  marginBottom: 'var(--ui-space-4)',
-                }}
-              >
-                {[
-                  ['对话', chatCount, T.blue],
-                  ['图像', imageCount, T.green],
-                  ['视频', videoCount, T.purple],
-                  ['音频', audioCount, T.orange],
-                ].map(([label, count, color]) => (
+                {guidance && (
                   <div
-                    key={label}
-                    style={{
-                      borderRadius: 'var(--ui-radius-small)',
-                      border: `1px solid ${T.border}`,
-                      background: T.card2,
-                      padding: 'var(--ui-space-3)',
-                    }}
+                    className={`onboarding-guidance ${canComplete ? 'onboarding-guidance--success' : 'onboarding-guidance--warning'}`}
                   >
-                    <div style={{ fontSize: 12, color: T.text3 }}>{label}</div>
-                    <div
-                      style={{ marginTop: 'var(--ui-space-2)', fontSize: 24, fontWeight: 800, color: color as string }}
-                    >
-                      {count}
+                    <div className="onboarding-guidance__title">{canComplete ? '下一步' : '处理建议'}</div>
+                    <div className="onboarding-guidance__body">{guidance}</div>
+                  </div>
+                )}
+
+                <div className="onboarding-stats-grid">
+                  {statItems.map((item) => (
+                    <div key={item.label} className="onboarding-stat-card">
+                      <div className="onboarding-stat-card__label">{item.label}</div>
+                      <div className="onboarding-stat-card__value" data-tone={item.tone}>
+                        {item.count}
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
-
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: 'var(--ui-space-3)',
-                  flexWrap: 'wrap',
-                }}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 'var(--ui-space-2)',
-                    fontSize: 12,
-                    color: canComplete ? T.green : T.text3,
-                  }}
-                >
-                  {canComplete ? <CheckCircle size={16} /> : <Database size={16} />}
-                  {canComplete ? '连接信息已保存。' : '测试连接后可继续配置项目模型。'}
+                  ))}
                 </div>
-                <Button
-                  label="配置项目模型"
-                  onClick={() => onComplete(true)}
-                  disabled={!canComplete}
-                  small
-                  style={{ width: 'auto', padding: 'var(--ui-space-2) var(--ui-space-4)' }}
-                />
-              </div>
-            </GlassHost>
-          </main>
-
-          <div className="studio-onboarding__footer">
-            <button
-              type="button"
-              onClick={() => onComplete()}
-              data-testid="onboarding-skip"
-              style={{
-                border: 'none',
-                background: 'transparent',
-                color: T.text2,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 'var(--ui-space-2)',
-                fontSize: 12,
-                padding: 'var(--ui-space-2)',
-              }}
-            >
-              我稍后再配置
-              <ArrowRight size={14} />
-            </button>
+              </GlassHost>
+            </main>
           </div>
+
+          <footer className="studio-onboarding__footer">
+            <div className={`onboarding-footer__status ${canComplete ? 'onboarding-footer__status--ready' : ''}`}>
+              {canComplete ? <CheckCircle size={16} aria-hidden="true" /> : <Database size={16} aria-hidden="true" />}
+              <span>{canComplete ? '连接信息已保存，可前往导入项目模型。' : '测试连接后可继续配置项目模型。'}</span>
+            </div>
+            <div className="onboarding-footer__actions">
+              <button
+                type="button"
+                onClick={() => onComplete()}
+                data-testid="onboarding-skip"
+                className="onboarding-skip-btn"
+              >
+                我稍后再配置
+                <ArrowRight size={14} aria-hidden="true" />
+              </button>
+              <Button
+                label="配置项目模型"
+                variant={canComplete ? 'primary' : 'secondary'}
+                onClick={() => onComplete(true)}
+                disabled={!canComplete}
+                small
+                className="onboarding-btn-auto"
+              />
+            </div>
+          </footer>
         </div>
       </div>
     </div>

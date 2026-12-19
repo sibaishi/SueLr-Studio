@@ -4,10 +4,10 @@
   --t-bg: #000000;
   --t-card: rgba(255, 255, 255, 0.06);
   --t-card2: rgba(255, 255, 255, 0.1);
-  --t-border: rgba(255, 255, 255, 0.08);
+  --t-border: rgba(255, 255, 255, 0.12);
   --t-text: rgba(255, 255, 255, 0.95);
-  --t-text2: rgba(255, 255, 255, 0.5);
-  --t-text3: rgba(255, 255, 255, 0.28);
+  --t-text2: rgba(255, 255, 255, 0.68);
+  --t-text3: rgba(255, 255, 255, 0.48);
   --t-blue: #0a84ff;
   --t-green: #30d158;
   --t-red: #ff453a;
@@ -18,32 +18,40 @@
   --t-chat: #30d158;
   --modal-glass-bg: rgba(28, 30, 36, 0.68);
   --modal-panel-bg: #303034;
+  --modal-backdrop: rgba(0, 0, 0, 0.54);
   --menu-glass-bg: rgba(28, 30, 36, 0.94);
-  --overlay-border: rgba(255, 255, 255, 0.13);
-  --overlay-shadow: 0 18px 48px rgba(0, 0, 0, 0.38);
-  --card-shadow: 0 14px 40px rgba(0, 0, 0, 0.24);
+  --overlay-border: rgba(255, 255, 255, 0.14);
+  --overlay-shadow: 0 18px 48px rgba(0, 0, 0, 0.48);
+  --card-shadow: 0 14px 40px rgba(0, 0, 0, 0.36);
   --color-bg-secondary: rgba(255, 255, 255, 0.055);
   --color-bg-tertiary: rgba(255, 255, 255, 0.075);
-  --color-text-quaternary: rgba(255, 255, 255, 0.24);
-  --color-border-strong: rgba(255, 255, 255, 0.12);
+  --color-text-quaternary: rgba(255, 255, 255, 0.36);
+  --color-border-strong: rgba(255, 255, 255, 0.16);
+  --lg-foreground: #ffffff;
+  --lg-drop: rgba(0, 0, 0, 0.55);
   --lg-glass: #282828;
   --lg-glass-active: #414145;
+  --ui-specular-edge: rgba(255, 255, 255, 0.12);
+  --ui-specular-top: rgba(255, 255, 255, 0.16);
+  --ui-elevation-sm: 0 2px 6px rgba(0, 0, 0, 0.48), 0 1px 2px rgba(0, 0, 0, 0.36);
+  --ui-elevation-md: 0 8px 24px rgba(0, 0, 0, 0.56), 0 2px 6px rgba(0, 0, 0, 0.42);
+  --ui-elevation-lg: 0 20px 56px rgba(0, 0, 0, 0.68), 0 6px 18px rgba(0, 0, 0, 0.48);
   --glass-bg: var(--lg-glass);
   --glass-bg-hover: rgba(255, 255, 255, 0.1);
   --glass-bg-active: rgba(255, 255, 255, 0.16);
   --glass-border: var(--t-border);
-  --glass-shadow: 0 14px 40px rgba(0, 0, 0, 0.24);
-  --glass-shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.34);
+  --glass-shadow: var(--ui-elevation-md);
+  --glass-shadow-lg: var(--ui-elevation-lg);
 }
 
 [data-theme="light"] {
   --t-bg: #f5f5f7;
   --t-card: rgba(255, 255, 255, 0.65);
   --t-card2: rgba(255, 255, 255, 0.8);
-  --t-border: rgba(0, 0, 0, 0.06);
+  --t-border: rgba(0, 0, 0, 0.11);
   --t-text: rgba(0, 0, 0, 0.88);
-  --t-text2: rgba(0, 0, 0, 0.5);
-  --t-text3: rgba(0, 0, 0, 0.28);
+  --t-text2: rgba(0, 0, 0, 0.64);
+  --t-text3: rgba(0, 0, 0, 0.48);
   --t-blue: #007aff;
   --t-green: #34c759;
   --t-red: #ff3b30;
@@ -55,21 +63,29 @@
   --card-shadow: 0 14px 40px rgba(15, 23, 42, 0.08);
   --modal-glass-bg: rgba(234, 237, 244, 0.59);
   --modal-panel-bg: #f5f5f7;
+  --modal-backdrop: rgba(15, 23, 42, 0.28);
   --menu-glass-bg: rgba(234, 237, 244, 0.94);
   --overlay-border: rgba(15, 23, 42, 0.12);
   --overlay-shadow: 0 18px 48px rgba(15, 23, 42, 0.16);
   --color-bg-secondary: var(--t-card2);
   --color-bg-tertiary: rgba(255, 255, 255, 0.58);
-  --color-text-quaternary: rgba(15, 23, 42, 0.24);
-  --color-border-strong: rgba(15, 23, 42, 0.12);
+  --color-text-quaternary: rgba(15, 23, 42, 0.36);
+  --color-border-strong: rgba(15, 23, 42, 0.16);
+  --lg-foreground: #111827;
+  --lg-drop: rgba(15, 23, 42, 0.14);
   --lg-glass: #ffffff;
   --lg-glass-active: #e7e7eb;
+  --ui-specular-edge: rgba(15, 23, 42, 0.09);
+  --ui-specular-top: rgba(255, 255, 255, 0.9);
+  --ui-elevation-sm: 0 2px 6px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.06);
+  --ui-elevation-md: 0 10px 28px rgba(15, 23, 42, 0.11), 0 2px 8px rgba(15, 23, 42, 0.06);
+  --ui-elevation-lg: 0 24px 60px rgba(15, 23, 42, 0.16), 0 6px 18px rgba(15, 23, 42, 0.08);
   --glass-bg: var(--lg-glass);
   --glass-bg-hover: rgba(255, 255, 255, 0.82);
   --glass-bg-active: rgba(255, 255, 255, 0.94);
   --glass-border: var(--t-border);
-  --glass-shadow: 0 14px 40px rgba(15, 23, 42, 0.08);
-  --glass-shadow-lg: 0 24px 60px rgba(15, 23, 42, 0.14);
+  --glass-shadow: var(--ui-elevation-md);
+  --glass-shadow-lg: var(--ui-elevation-lg);
 }
 
 /* Repeat the aliases at theme boundaries so nested previews resolve locally. */
@@ -86,15 +102,23 @@
   --color-warning: var(--t-orange);
 }
 
-/* ==================== Component-Scoped Tokens (Tier 3) ==================== */
+/* ==================== Component-Scoped Tokens & Z-Index Ladder (Tier 3) ==================== */
 
 :root {
+  --z-canvas: 10;
+  --z-chrome: 20;
+  --z-floating: 60;
+  --z-popover: 80;
+  --z-modal: 1000;
+  --z-modal-top: 1200;
+  --z-confirm: 1400;
+  --z-toast: 2000;
+  --z-splash: 9999;
   --card-radius: var(--ui-radius-surface);
   --card-padding: var(--ui-space-4);
   --card-transition: transform 0.3s ease, box-shadow 0.3s ease;
   --toast-font-size: 13px;
-  --toast-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+  --toast-shadow: var(--ui-elevation-md);
   --chip-radius: var(--ui-radius-control);
   --modal-radius: var(--ui-radius-surface);
-  --modal-backdrop: rgba(7, 9, 13, 0.24);
 }
