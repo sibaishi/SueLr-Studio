@@ -1,6 +1,7 @@
 import { ArrowDown, CornersOut } from '@phosphor-icons/react';
 import {
   createContext,
+  type DragEventHandler,
   type ReactNode,
   useCallback,
   useContext,
@@ -32,10 +33,18 @@ export function WorkflowStylePanelShell({
   attachments,
   children,
   initialHeight = STYLE_PANEL_MIN_HEIGHT,
+  dropActive = false,
+  onDragOver,
+  onDragLeave,
+  onDrop,
 }: {
   attachments?: ReactNode;
   children: ReactNode;
   initialHeight?: number;
+  dropActive?: boolean;
+  onDragOver?: DragEventHandler<HTMLDivElement>;
+  onDragLeave?: DragEventHandler<HTMLDivElement>;
+  onDrop?: DragEventHandler<HTMLDivElement>;
 }) {
   const [height, setHeight] = useState(initialHeight);
   const [dragging, setDragging] = useState(false);
@@ -93,8 +102,11 @@ export function WorkflowStylePanelShell({
   return (
     <GlassSurface
       ref={assignPanelRef}
-      className={`workflow-style-panel-shell${floating ? ' workflow-style-panel-shell--floating' : ''}`}
+      className={`workflow-style-panel-shell${floating ? ' workflow-style-panel-shell--floating' : ''}${dropActive ? ' workflow-style-panel-shell--drop-active' : ''}`}
       style={floating ? floatingStyle : { height }}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
     >
       <div
         data-style-panel-resize-handle
@@ -106,7 +118,15 @@ export function WorkflowStylePanelShell({
         onLostPointerCapture={floating ? windowState?.end : undefined}
       />
       {(attachments || windowState) && (
-        <div className="workflow-style-panel-shell__header">
+        <div
+          className={`workflow-style-panel-shell__header${floating ? ' workflow-style-panel-shell__header--draggable' : ''}`}
+          title={floating ? '拖动空白处移动浮动面板' : undefined}
+          onPointerDown={floating && windowState ? (event) => windowState.begin(event) : undefined}
+          onPointerMove={floating ? windowState?.move : undefined}
+          onPointerUp={floating ? windowState?.end : undefined}
+          onPointerCancel={floating ? windowState?.end : undefined}
+          onLostPointerCapture={floating ? windowState?.end : undefined}
+        >
           {attachments}
           {windowState && (
             <IconButton

@@ -23,22 +23,6 @@ interface V2WorkflowNodeShellProps extends V2WorkflowNodeProps {
   fallbackColor: string;
 }
 
-const AI_MODE_ACCENTS: Record<string, { color: string; tag: string }> = {
-  image: { color: '#38bdf8', tag: '图像' },
-  video: { color: '#fb923c', tag: '视频' },
-  chat: { color: '#34d399', tag: '对话' },
-  audio: { color: '#f472b6', tag: '音频' },
-  midjourney: { color: '#c084fc', tag: 'MJ' },
-};
-
-function formatCompactModelBadge(rawModel: unknown): string {
-  if (typeof rawModel !== 'string' || !rawModel.trim()) return '未选模型';
-  const trimmed = rawModel.trim();
-  const sep = trimmed.indexOf('::');
-  const name = sep >= 0 ? trimmed.slice(sep + 2) : trimmed;
-  return name.length > 22 ? `${name.slice(0, 21)}…` : name;
-}
-
 export function V2WorkflowNodeShell({
   id,
   data,
@@ -129,10 +113,7 @@ export function V2WorkflowNodeShell({
 
   if (!def) return null;
 
-  const aiMode = type === 'ai' ? String(data.mode || 'chat') : '';
-  const modeAccent = type === 'ai' ? (AI_MODE_ACCENTS[aiMode] ?? AI_MODE_ACCENTS.chat) : null;
-  const nodeColor = modeAccent ? modeAccent.color : type === 'io' ? '#818cf8' : def.color || fallbackColor;
-  const headerBadge = type === 'ai' ? formatCompactModelBadge(data.model) : '素材 / 文本';
+  const nodeColor = def.color || fallbackColor;
   const className = [
     'flow-node-v2 group',
     selected ? 'flow-node-v2--selected' : '',
@@ -147,22 +128,7 @@ export function V2WorkflowNodeShell({
 
   return (
     <WorkflowCardPresentation
-      color={nodeColor}
-      header={
-        <div className="flow-node-v2__card-header">
-          <span className="flow-node-v2__card-badge" aria-hidden="true">
-            <WorkflowNodeIcon name={def.icon} size={13} />
-          </span>
-          <span className="flow-node-v2__card-title" title={displayLabel}>
-            {displayLabel}
-          </span>
-          {modeAccent && <span className="flow-node-v2__card-mode">{modeAccent.tag}</span>}
-          <span className="flow-node-v2__card-meta" title={headerBadge}>
-            {headerBadge}
-          </span>
-          <span className="flow-node-v2__card-dot" data-status={execStatus} aria-hidden="true" />
-        </div>
-      }
+      color={def.color}
       isConnectable={isConnectable}
       status={execStatus}
       warning={hasWarning ? warningMessage : undefined}

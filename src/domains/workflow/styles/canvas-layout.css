@@ -10,20 +10,18 @@
 }
 
 .workflow-page {
-  --color-bg-canvas:
-    radial-gradient(ellipse 68% 46% at 50% -6%, rgba(59, 130, 246, 0.16), transparent 72%),
-    radial-gradient(ellipse 52% 42% at 88% 96%, rgba(99, 102, 241, 0.11), transparent 74%), #080a10;
-  --color-grid-dot: rgba(148, 163, 184, 0.16);
+  --color-bg-canvas: rgba(0, 0, 0, 0.24);
+  --color-grid-dot: rgba(255, 255, 255, 0.12);
   --canvas-inset: var(--ui-space-6);
   --canvas-bottom-inset: var(--ui-space-3);
   --canvas-bottom-bar-height: calc(var(--ui-control-size) + 2 * var(--ui-surface-padding));
   --canvas-bottom-clearance: calc(var(--canvas-bottom-inset) + var(--canvas-bottom-bar-height) + var(--ui-space-3));
-  --canvas-minimap-mask: rgba(8, 10, 16, 0.34);
-  --canvas-grid-glow: rgba(56, 189, 248, 0.85);
+  --canvas-minimap-mask: rgba(0, 0, 0, 0.18);
+  --canvas-grid-glow: rgba(10, 132, 255, 0.7);
   --canvas-grid-halo: radial-gradient(
     circle,
-    rgba(56, 189, 248, 0.22) 0%,
-    rgba(99, 102, 241, 0.08) 42%,
+    rgba(10, 132, 255, 0.18) 0%,
+    rgba(10, 132, 255, 0.06) 40%,
     transparent 70%
   );
   background: transparent;
@@ -34,11 +32,8 @@
 
 [data-theme="light"] .workflow-page:not([data-theme]),
 .workflow-page[data-theme="light"] {
-  --color-bg-canvas:
-    radial-gradient(ellipse 72% 46% at 50% -6%, rgba(59, 130, 246, 0.09), transparent 70%),
-    radial-gradient(ellipse 48% 38% at 86% 96%, rgba(99, 102, 241, 0.06), transparent 72%), #eef1f7;
-  --color-grid-dot: rgba(51, 65, 85, 0.15);
-  --canvas-minimap-mask: rgba(15, 23, 42, 0.1);
+  --color-bg-canvas: rgba(255, 255, 255, 0.18);
+  --color-grid-dot: rgba(15, 23, 42, 0.12);
 }
 
 .workflow-page img,

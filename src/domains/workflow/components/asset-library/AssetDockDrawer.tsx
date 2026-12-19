@@ -3,45 +3,52 @@ import {
   ArrowsOutSimple,
   DotsSixVertical,
   File,
+  FileText,
   FilmSlate,
-  Images,
   MagnifyingGlass,
   Plus,
   SpeakerHigh,
   UploadSimple,
+  X,
 } from '@phosphor-icons/react';
 import type { DragEvent } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchAssets, type LibraryAsset } from '@/domains/workflow/lib/api/assets';
 import { uploadFile } from '@/domains/workflow/lib/api/files';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
-import { DialogCloseButton } from '@/ui/DialogPrimitives';
-import { GlassSurface } from '@/ui/GlassSurface';
+import { IconButton } from '@/ui/CanvasPrimitives';
+import { PanelHeader, PanelSurface, PanelTabs } from '@/ui/PanelPrimitives';
 import { ASSET_DRAG_MIME, type DraggedLibraryAsset } from './assetDrag';
 import './AssetDockDrawer.css';
 
 const FILTER_OPTIONS = [
-  { id: 'all', label: '全部' },
-  { id: 'image', label: '图片' },
-  { id: 'video', label: '视频' },
-  { id: 'audio', label: '音频' },
+  { value: 'all', label: '全部' },
+  { value: 'image', label: '图片' },
+  { value: 'video', label: '视频' },
+  { value: 'audio', label: '音频' },
+  { value: 'text', label: '文本' },
 ] as const;
 
-const DOCK_IMPORT_ACCEPT = 'image/*,video/*,audio/*,.txt,.md,.json';
+type DockFilterType = (typeof FILTER_OPTIONS)[number]['value'];
+
+const DOCK_IMPORT_ACCEPT = 'image/*,video/*,audio/*,text/*,.txt,.md,.markdown,.json,.csv';
 const ASSETS_UPDATED_EVENT = 'workflow:assets-updated';
 
 export function AssetDockDrawer({
+  motionState = 'entering',
   onClose,
   onOpenFullLibrary,
   onQuickInsert,
 }: {
+  motionState?: 'entering' | 'leaving';
   onClose: () => void;
   onOpenFullLibrary: () => void;
   onQuickInsert: (asset: LibraryAsset) => void;
 }) {
   const [search, setSearch] = useState('');
-  const [typeFilter, setTypeFilter] = useState<(typeof FILTER_OPTIONS)[number]['id']>('all');
+  const [typeFilter, setTypeFilter] = useState<DockFilterType>('all');
   const [assets, setAssets] = useState<LibraryAsset[]>([]);
+  const [textSnippets, setTextSnippets] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [refreshToken, setRefreshToken] = useState(0);
   const [uploading, setUploading] = useState(false);
@@ -91,6 +98,32 @@ export function AssetDockDrawer({
       controller.abort();
     };
   }, [loadAssets, search, typeFilter, refreshToken]);
+
+  useEffect(() => {
+    const textAssets = assets.filter(
+      (asset) => (asset.type === 'text' || asset.type === 'data') && textSnippets[asset.id] === undefined,
+    );
+    if (textAssets.length === 0) return;
+    let cancelled = false;
+    void Promise.all(
+      textAssets.slice(0, 16).map(async (asset) => {
+        try {
+          const response = await fetch(asset.url);
+          if (!response.ok) return [asset.id, ''] as const;
+          const raw = await response.text();
+          return [asset.id, raw.replace(/\s+/g, ' ').trim().slice(0, 120)] as const;
+        } catch {
+          return [asset.id, ''] as const;
+        }
+      }),
+    ).then((entries) => {
+      if (cancelled) return;
+      setTextSnippets((prev) => ({ ...prev, ...Object.fromEntries(entries) }));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [assets, textSnippets]);
 
   useEffect(() => {
     const finishedExecuting = wasExecutingRef.current && !isExecuting;
@@ -146,7 +179,7 @@ export function AssetDockDrawer({
   const isExternalFileDrag = (event: DragEvent) =>
     event.dataTransfer.types.includes('Files') && !event.dataTransfer.types.includes(ASSET_DRAG_MIME);
 
-  const handleDrawerDragOver = (event: DragEvent<HTMLDivElement>) => {
+  const handleDrawerDragOver = (event: DragEvent<HTMLElement>) => {
     if (!isExternalFileDrag(event)) return;
     event.preventDefault();
     event.stopPropagation();
@@ -154,13 +187,13 @@ export function AssetDockDrawer({
     setDraggingFiles(!uploading);
   };
 
-  const handleDrawerDragLeave = (event: DragEvent<HTMLDivElement>) => {
+  const handleDrawerDragLeave = (event: DragEvent<HTMLElement>) => {
     if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) {
       setDraggingFiles(false);
     }
   };
 
-  const handleDrawerDrop = (event: DragEvent<HTMLDivElement>) => {
+  const handleDrawerDrop = (event: DragEvent<HTMLElement>) => {
     if (!isExternalFileDrag(event)) return;
     event.preventDefault();
     event.stopPropagation();
@@ -169,9 +202,9 @@ export function AssetDockDrawer({
   };
 
   return (
-    <GlassSurface
-      className={`asset-dock-drawer${draggingFiles ? ' asset-dock-drawer--dragging' : ''}`}
-      role="region"
+    <PanelSurface
+      glass
+      className={`workflow-panel workflow-results asset-dock-drawer workflow-results--${motionState}${draggingFiles ? ' asset-dock-drawer--dragging' : ''}`}
       aria-label="停靠资产抽屉"
       data-testid="asset-dock-drawer"
       onDragOver={handleDrawerDragOver}
@@ -198,71 +231,59 @@ export function AssetDockDrawer({
         </div>
       )}
 
-      <div className="asset-dock-drawer__header">
-        <div className="asset-dock-drawer__title">
-          <Images size={15} />
-          <span>资产抽屉</span>
-        </div>
-        <div className="asset-dock-drawer__actions">
-          <button
-            type="button"
-            className="asset-dock-drawer__action-btn asset-dock-drawer__action-btn--primary"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={uploading}
-            title="导入本地文件到资产库"
-            data-testid="asset-dock-import"
-          >
-            <UploadSimple size={13} />
-            {uploading ? '导入中' : '导入'}
-          </button>
-          <button
-            type="button"
-            className="asset-dock-drawer__icon-btn"
-            onClick={triggerRefresh}
-            disabled={loading || uploading}
-            aria-label="刷新素材"
-            title="刷新素材"
-            data-testid="asset-dock-refresh"
-          >
-            <ArrowClockwise size={14} className={loading ? 'asset-dock-drawer__spin' : undefined} />
-          </button>
-          <button
-            type="button"
-            className="asset-dock-drawer__expand"
-            onClick={onOpenFullLibrary}
-            title="打开完整资产库"
-            data-testid="asset-dock-open-full"
-          >
-            <ArrowsOutSimple size={13} />
-            完整库
-          </button>
-          <DialogCloseButton label="收起资产抽屉" onClick={onClose} />
+      <PanelHeader
+        eyebrow="素材仓库"
+        title="资产抽屉"
+        description="拖到空白处新建 IO，拖到 IO 追加，拖到 AI 自动连线"
+        actions={
+          <>
+            <IconButton
+              compact
+              label={uploading ? '导入中' : '导入本地文件'}
+              icon={<UploadSimple size={18} />}
+              disabled={uploading}
+              onClick={() => fileInputRef.current?.click()}
+              testId="asset-dock-import"
+            />
+            <IconButton
+              compact
+              label="刷新素材"
+              icon={<ArrowClockwise size={18} className={loading ? 'asset-dock-drawer__spin' : undefined} />}
+              disabled={loading || uploading}
+              onClick={triggerRefresh}
+              testId="asset-dock-refresh"
+            />
+            <IconButton
+              compact
+              label="打开完整资产库"
+              icon={<ArrowsOutSimple size={18} />}
+              onClick={onOpenFullLibrary}
+              testId="asset-dock-open-full"
+            />
+            <IconButton compact label="收起资产抽屉" icon={<X size={18} />} onClick={onClose} />
+          </>
+        }
+      />
+
+      <div className="asset-dock-drawer__controls">
+        <div className="asset-dock-drawer__search">
+          <MagnifyingGlass size={14} className="asset-dock-drawer__search-icon" aria-hidden="true" />
+          <input
+            type="text"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="搜索素材…"
+            aria-label="搜索资产抽屉"
+          />
         </div>
       </div>
 
-      <div className="asset-dock-drawer__search">
-        <MagnifyingGlass size={14} className="asset-dock-drawer__search-icon" aria-hidden="true" />
-        <input
-          type="text"
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-          placeholder="搜索素材…"
-          aria-label="搜索资产抽屉"
-        />
-      </div>
-
-      <div className="asset-dock-drawer__filters" role="group" aria-label="资产类型筛选">
-        {FILTER_OPTIONS.map((option) => (
-          <button
-            key={option.id}
-            type="button"
-            className={`asset-dock-drawer__filter${typeFilter === option.id ? ' asset-dock-drawer__filter--active' : ''}`}
-            onClick={() => setTypeFilter(option.id)}
-          >
-            {option.label}
-          </button>
-        ))}
-      </div>
+      <PanelTabs
+        label="资产类型筛选"
+        value={typeFilter}
+        onChange={setTypeFilter}
+        options={FILTER_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
+      />
 
       {(uploadStatus || uploadError) && (
         <div
@@ -283,75 +304,100 @@ export function AssetDockDrawer({
         </div>
       )}
 
-      <div className="asset-dock-drawer__grid">
-        {loading && assets.length === 0 ? (
-          <div className="asset-dock-drawer__empty">正在加载素材…</div>
-        ) : assets.length === 0 ? (
-          <div className="asset-dock-drawer__empty">
-            暂无匹配素材，点击上方“导入”或直接拖入本地文件，也可运行工作流生成。
-          </div>
-        ) : (
-          assets.map((asset) => {
-            const dragPayload: DraggedLibraryAsset = {
-              id: asset.id,
-              name: asset.name,
-              type: asset.type,
-              url: asset.url,
-              thumbnailUrl: asset.thumbnailUrl,
-            };
-            return (
-              <div
-                key={asset.id}
-                role="group"
-                aria-label={asset.name}
-                className="asset-dock-drawer__item"
-                draggable
-                onDragStart={(event) => {
-                  event.dataTransfer.effectAllowed = 'copy';
-                  event.dataTransfer.setData(ASSET_DRAG_MIME, JSON.stringify(dragPayload));
-                }}
-                title={`${asset.name}（拖到空白处新建 IO，拖到 IO 追加，拖到 AI 自动连线）`}
-              >
-                <div className="asset-dock-drawer__thumb">
-                  {asset.type === 'image' ? (
-                    <img
-                      src={asset.thumbnailUrl || asset.url}
-                      alt={asset.name}
-                      loading="lazy"
-                      decoding="async"
-                      draggable={false}
-                    />
-                  ) : asset.type === 'video' ? (
-                    <FilmSlate size={24} weight="duotone" />
-                  ) : asset.type === 'audio' ? (
-                    <SpeakerHigh size={24} weight="duotone" />
-                  ) : (
-                    <File size={24} weight="duotone" />
-                  )}
-                  <span className="asset-dock-drawer__drag-badge" aria-hidden="true">
-                    <DotsSixVertical size={12} weight="bold" />
-                  </span>
-                  <button
-                    type="button"
-                    className="asset-dock-drawer__insert"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onQuickInsert(asset);
-                    }}
-                    aria-label={`将 ${asset.name} 添加到画布`}
-                    title="直接添加到画布"
-                  >
-                    <Plus size={12} weight="bold" />
-                  </button>
+      <div className="workflow-panel__body asset-dock-drawer__body">
+        <div className="asset-dock-drawer__grid">
+          {loading && assets.length === 0 ? (
+            <div className="asset-dock-drawer__empty">正在加载素材…</div>
+          ) : assets.length === 0 ? (
+            <div className="asset-dock-drawer__empty">
+              暂无匹配素材，点击上方“导入”或直接拖入本地文件，也可运行工作流生成。
+            </div>
+          ) : (
+            assets.map((asset) => {
+              const dragPayload: DraggedLibraryAsset = {
+                id: asset.id,
+                name: asset.name,
+                type: asset.type,
+                url: asset.url,
+                thumbnailUrl: asset.thumbnailUrl,
+              };
+              const isTextAsset = asset.type === 'text' || asset.type === 'data';
+              const snippet = textSnippets[asset.id];
+              return (
+                <div
+                  key={asset.id}
+                  role="group"
+                  aria-label={asset.name}
+                  className="asset-dock-drawer__item"
+                  draggable
+                  onDragStart={(event) => {
+                    event.dataTransfer.effectAllowed = 'copy';
+                    event.dataTransfer.setData(ASSET_DRAG_MIME, JSON.stringify(dragPayload));
+                  }}
+                  title={`${asset.name}（拖到空白处新建 IO，拖到 IO 追加，拖到 AI 自动连线）`}
+                >
+                  <div className="asset-dock-drawer__thumb">
+                    {asset.type === 'image' ? (
+                      <img
+                        src={asset.thumbnailUrl || asset.url}
+                        alt={asset.name}
+                        loading="lazy"
+                        decoding="async"
+                        draggable={false}
+                      />
+                    ) : isTextAsset ? (
+                      <div className="asset-dock-drawer__text-preview">
+                        <div className="asset-dock-drawer__text-badge">
+                          <FileText size={13} aria-hidden="true" />
+                          <span>{asset.type === 'data' ? '数据' : '文本'}</span>
+                        </div>
+                        <p className="asset-dock-drawer__text-excerpt">{snippet || asset.name}</p>
+                      </div>
+                    ) : asset.type === 'video' ? (
+                      <div className="asset-dock-drawer__placeholder">
+                        <FilmSlate size={20} />
+                        <span>视频</span>
+                      </div>
+                    ) : asset.type === 'audio' ? (
+                      <div className="asset-dock-drawer__placeholder">
+                        <SpeakerHigh size={20} />
+                        <span>音频</span>
+                      </div>
+                    ) : (
+                      <div className="asset-dock-drawer__placeholder">
+                        <File size={20} />
+                        <span>文件</span>
+                      </div>
+                    )}
+                    <span className="asset-dock-drawer__drag-hint" aria-hidden="true">
+                      <DotsSixVertical size={12} weight="bold" />
+                    </span>
+                    <button
+                      type="button"
+                      className="asset-dock-drawer__quick-add"
+                      aria-label={`添加 ${asset.name} 到画布`}
+                      title="直接添加到画布"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onQuickInsert(asset);
+                      }}
+                    >
+                      <Plus size={12} weight="bold" />
+                    </button>
+                  </div>
+                  <div className="asset-dock-drawer__name" title={asset.name}>
+                    {asset.name}
+                  </div>
                 </div>
-                <div className="asset-dock-drawer__name">{asset.name}</div>
-              </div>
-            );
-          })
-        )}
+              );
+            })
+          )}
+        </div>
       </div>
 
-      <div className="asset-dock-drawer__hint">拖到空白处新建 IO · 拖到 IO 追加 · 拖到 AI 自动连线</div>
-    </GlassSurface>
+      <div className="workflow-panel__footer asset-dock-drawer__footer">
+        拖到空白处新建 IO · 拖到 IO 追加 · 拖到 AI 自动连线
+      </div>
+    </PanelSurface>
   );
 }

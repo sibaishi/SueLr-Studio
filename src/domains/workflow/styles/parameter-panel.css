@@ -32,11 +32,30 @@
 }
 .workflow-style-panel-shell--floating [data-style-panel-resize-handle] {
   top: var(--ui-space-2);
-  height: var(--ui-space-2);
+  height: var(--ui-space-3);
   cursor: grab;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.workflow-style-panel-shell--floating [data-style-panel-resize-handle]::after {
+  content: "";
+  width: 36px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--color-border-strong);
+  opacity: 0.72;
+  transition: opacity var(--transition-fast);
+}
+.workflow-style-panel-shell--floating [data-style-panel-resize-handle]:hover::after {
+  opacity: 1;
 }
 .workflow-style-panel-shell--floating [data-style-panel-resize-handle]:active {
   cursor: grabbing;
+}
+.workflow-style-panel-shell--drop-active {
+  outline: 2px dashed var(--color-accent);
+  outline-offset: -2px;
 }
 .workflow-style-panel-shell__header {
   display: flex;
@@ -44,6 +63,13 @@
   align-items: center;
   gap: var(--ui-space-2);
   padding-inline-end: var(--ui-space-3);
+}
+.workflow-style-panel-shell__header--draggable {
+  cursor: grab;
+  touch-action: none;
+}
+.workflow-style-panel-shell__header--draggable:active {
+  cursor: grabbing;
 }
 .workflow-style-panel-shell__header > .workflow-attachment-strip {
   flex: 1;

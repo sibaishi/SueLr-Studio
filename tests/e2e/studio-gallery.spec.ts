@@ -27,7 +27,7 @@ test('large canvas editor panels leave the canvas and their backdrops unfiltered
   await expect(panel).toBeVisible();
   expect(await panel.evaluate((element) => element.clientWidth * element.clientHeight)).toBeGreaterThan(80_000);
 
-  await expect(panel).toHaveCSS('backdrop-filter', /blur\(22px\)/);
+  await expect(panel).toHaveCSS('backdrop-filter', 'none');
   await expect(page.locator('.react-flow')).toHaveCSS('filter', 'none');
   await expect(page.locator('[data-glisse-backdrop], feDisplacementMap')).toHaveCount(0);
 });
@@ -140,7 +140,7 @@ test('canvas gallery opens the real image editor with a themed layer menu', asyn
   await trigger.click();
   const layerActions = editor.getByRole('group', { name: '图层操作' });
   await expect(layerActions).toBeVisible();
-  await expect(layerActions.locator('..').locator(':scope > .ui-glass-backdrop')).toHaveCSS('backdrop-filter', /blur\(22px\)/);
+  await expect(layerActions.locator('..').locator(':scope > .ui-glass-backdrop')).toHaveCSS('backdrop-filter', 'none');
   await layerActions.getByRole('button', { name: '复制图层' }).focus();
   await page.keyboard.press('Escape');
   await expect(layerActions).toBeHidden();
@@ -185,8 +185,8 @@ test('studio component gallery uses shared form controls and workspace dialogs i
   const trigger = gallery.getByRole('button', { name: '打开工作区弹窗' });
   const dialog = gallery.getByRole('dialog', { name: '工作区弹窗演示' });
   for (const [label, tone, background] of [
-    ['深色', 'dark', 'rgba(20, 23, 33, 0.82)'],
-    ['浅色', 'light', 'rgba(255, 255, 255, 0.84)'],
+    ['深色', 'dark', 'rgb(40, 40, 40)'],
+    ['浅色', 'light', 'rgb(255, 255, 255)'],
   ]) {
     const toggle = gallery.getByRole('button', { name: label });
     await toggle.click();
@@ -196,7 +196,7 @@ test('studio component gallery uses shared form controls and workspace dialogs i
     const material = dialog.locator('.modal-surface > .ui-glass-backdrop');
     await expect(material).toHaveCSS('background-color', background);
     expect(await material.evaluate((element) => element.clientWidth * element.clientHeight)).toBeGreaterThan(80_000);
-    await expect(material).toHaveCSS('backdrop-filter', /blur\(22px\)/);
+    await expect(material).toHaveCSS('backdrop-filter', 'none');
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
     await expect(trigger).toBeFocused();

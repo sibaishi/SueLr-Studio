@@ -54,6 +54,9 @@ const OUTPUT_FILE_TYPES = new Map([
   ['.m4a', { type: 'audio', mimeType: 'audio/mp4' }],
   ['.json', { type: 'data', mimeType: 'application/json' }],
   ['.txt', { type: 'text', mimeType: 'text/plain' }],
+  ['.md', { type: 'text', mimeType: 'text/markdown' }],
+  ['.markdown', { type: 'text', mimeType: 'text/markdown' }],
+  ['.csv', { type: 'text', mimeType: 'text/csv' }],
 ]);
 
 export function getStoredFileType(filename: string) {

@@ -106,7 +106,13 @@ export function useFloatingWindow({
 
   function begin(event: ReactPointerEvent<HTMLElement>, edge?: FloatingWindowEdge) {
     if (!bounds || event.button !== 0 || gesture.current) return;
-    if (!edge && event.target instanceof Element && event.target.closest('button')) return;
+    if (
+      !edge &&
+      event.target instanceof Element &&
+      event.target.closest('button, input, textarea, select, a, [draggable="true"], [contenteditable="true"]')
+    ) {
+      return;
+    }
     event.preventDefault();
     event.stopPropagation();
     gesture.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, bounds, edge };

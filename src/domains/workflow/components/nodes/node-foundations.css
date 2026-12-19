@@ -31,21 +31,21 @@
 }
 
 [data-theme="dark"] {
-  --node-card-bg: #111520;
-  --node-card-bg-soft: #171c2b;
+  --node-card-bg: #181b22;
+  --node-card-bg-soft: #20242d;
   --node-card-line: rgba(255, 255, 255, 0.12);
-  --node-card-line-strong: rgba(255, 255, 255, 0.22);
-  --node-card-ink: rgba(248, 250, 252, 0.96);
-  --node-card-muted: rgba(203, 213, 225, 0.74);
-  --node-card-faint: rgba(148, 163, 184, 0.58);
-  --node-card-panel: rgba(11, 14, 22, 0.68);
-  --node-card-panel-strong: rgba(255, 255, 255, 0.08);
-  --node-card-field: rgba(255, 255, 255, 0.06);
-  --node-card-field-focus: rgba(255, 255, 255, 0.1);
+  --node-card-line-strong: rgba(255, 255, 255, 0.2);
+  --node-card-ink: rgba(248, 250, 252, 0.94);
+  --node-card-muted: rgba(248, 250, 252, 0.72);
+  --node-card-faint: rgba(248, 250, 252, 0.54);
+  --node-card-panel: rgba(255, 255, 255, 0.055);
+  --node-card-panel-strong: rgba(255, 255, 255, 0.075);
+  --node-card-field: rgba(255, 255, 255, 0.055);
+  --node-card-field-focus: rgba(255, 255, 255, 0.085);
   --node-card-shadow: var(--ui-elevation-sm);
   --node-card-shadow-lift: var(--ui-elevation-md);
   --node-field-border: rgba(255, 255, 255, 0.14);
-  --node-handle-ring: #0c0f17;
+  --node-handle-ring: rgba(14, 17, 23, 0.95);
 
   --workflow-node-content-surface: var(--node-card-panel);
   --workflow-node-input-surface: var(--node-card-field);
@@ -139,11 +139,10 @@
 }
 
 .react-flow__handle {
-  width: 14px !important;
-  height: 14px !important;
-  background: color-mix(in srgb, var(--node-color, var(--color-accent)) 85%, #ffffff) !important;
+  width: 12px !important;
+  height: 12px !important;
   border: 3px solid var(--node-handle-ring) !important;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--node-color, var(--color-accent)) 32%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 18%, transparent);
   transition:
     transform var(--transition-fast),
     box-shadow var(--transition-fast);
@@ -345,7 +344,7 @@
   padding-inline: var(--ui-space-3);
 }
 .workflow-node-shell .flow-node-v2__frame {
-  padding: var(--ui-space-2);
+  padding: var(--ui-space-1);
 }
 .workflow-node-shell .node-v2-appendix-bar {
   height: 40px;
@@ -394,41 +393,25 @@
   opacity: 1;
 }
 
-/* AI/IO studio craft cards with modality accent sheen, hover lift & luminous selection aura. */
+/* AI/IO keep their geometry and state cues with the shared glass elevation. */
 .workflow-node-shell[data-variant="card"] {
   --node-rest-shadow: var(--node-card-shadow);
-  border: 1px solid color-mix(in srgb, var(--node-color) 22%, var(--node-card-line));
+  border: 0.5px solid var(--node-card-line);
   box-shadow: var(--node-rest-shadow);
-  transition:
-    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 180ms ease,
-    box-shadow 180ms ease,
-    opacity 160ms ease;
-}
-.workflow-node-shell[data-variant="card"] > .ui-glass-backdrop {
-  background-image: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--node-color) 16%, transparent) 0%,
-    color-mix(in srgb, var(--node-color) 4%, transparent) 38%,
-    transparent 65%
-  );
 }
 .workflow-node-shell[data-variant="card"]:hover {
-  transform: translateY(-2px);
-  border-color: color-mix(in srgb, var(--node-color) 48%, var(--node-card-line-strong));
   box-shadow:
     var(--node-card-shadow-lift),
-    0 12px 32px color-mix(in srgb, var(--node-color) 18%, transparent);
+    0 0 12px 4px var(--node-tint);
 }
 .workflow-node-shell[data-variant="card"][data-locked="true"] {
   border-color: color-mix(in srgb, var(--node-color) 36%, var(--node-card-line-strong));
 }
 .workflow-node-shell[data-variant="card"][data-selected="true"] {
-  border-color: color-mix(in srgb, var(--node-color) 86%, var(--node-card-line));
+  border-color: color-mix(in srgb, var(--node-color) 72%, var(--node-card-line));
   box-shadow:
     var(--node-card-shadow-lift),
-    0 0 0 2px color-mix(in srgb, var(--node-color) 42%, transparent),
-    0 16px 40px color-mix(in srgb, var(--node-color) 24%, transparent);
+    0 0 0 2px color-mix(in srgb, var(--node-color) 32%, transparent);
 }
 .workflow-node-shell[data-variant="card"]:is([data-warning="true"], [data-status="error"], [data-status="running"]) {
   border-color: var(--node-state-color);
@@ -854,4 +837,93 @@
   background: rgba(24, 24, 29, 0.84);
   color: #fff;
   border-color: rgba(255, 255, 255, 0.18);
+}
+
+/* Uniform minimalist hover drag & remove controls for all IO content kinds and AI outputs */
+.workflow-io-item,
+.workflow-ai-output-item {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.workflow-ai-output-item--fill {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.workflow-io-item[draggable="true"],
+.workflow-ai-output-item[draggable="true"] {
+  cursor: grab;
+}
+
+.workflow-io-item[draggable="true"]:active,
+.workflow-ai-output-item[draggable="true"]:active {
+  cursor: grabbing;
+}
+
+.workflow-io-item[data-dragging],
+.workflow-ai-output-item[data-dragging] {
+  opacity: 0.45;
+}
+
+.workflow-io-item[data-drop-target] {
+  outline: 2px solid var(--ui-focus-color);
+  outline-offset: -2px;
+  border-radius: var(--ui-radius-small);
+}
+
+.workflow-io-item-drag-handle {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-start: 4px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--ui-radius-small);
+  background: rgba(0, 0, 0, 0.62);
+  color: #ffffff;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.workflow-io-item:hover .workflow-io-item-drag-handle,
+.workflow-io-item:focus-within .workflow-io-item-drag-handle,
+.workflow-ai-output-item:hover .workflow-io-item-drag-handle,
+.workflow-ai-output-item:focus-within .workflow-io-item-drag-handle {
+  opacity: 1;
+}
+
+.workflow-io-item .workflow-io-thumbnail-remove {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 4px;
+  z-index: 3;
+  width: 22px;
+  height: 22px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #ffffff;
+  opacity: 0;
+}
+
+.workflow-io-item:hover .workflow-io-thumbnail-remove,
+.workflow-io-item:focus-within .workflow-io-thumbnail-remove {
+  opacity: 1;
+}
+
+.workflow-io-item .workflow-io-thumbnail-remove:hover {
+  background: rgba(0, 0, 0, 0.9);
+  color: #ffffff;
+}
+
+@media (hover: none) {
+  .workflow-io-item .workflow-io-thumbnail-remove,
+  .workflow-io-item-drag-handle {
+    opacity: 1;
+  }
 }

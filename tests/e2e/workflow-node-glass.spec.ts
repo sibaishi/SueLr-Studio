@@ -27,8 +27,8 @@ test('node and group backgrounds are solid and keep their contours in both theme
   await expect(page.locator('[data-glisse-backdrop], feDisplacementMap')).toHaveCount(0);
 
   const fills = {
-    light: { group: 'rgb(236, 238, 243)', card: 'rgba(255, 255, 255, 0.84)' },
-    dark: { group: 'rgb(28, 28, 32)', card: 'rgba(20, 23, 33, 0.82)' },
+    light: { group: 'rgb(236, 238, 243)', card: 'rgb(255, 255, 255)' },
+    dark: { group: 'rgb(28, 28, 32)', card: 'rgb(40, 40, 40)' },
   };
   for (const theme of ['light', 'dark'] as const) {
     await page.locator('.workflow-page').evaluate((element, value) => element.setAttribute('data-theme', value), theme);
@@ -36,7 +36,7 @@ test('node and group backgrounds are solid and keep their contours in both theme
       const shell = page.locator(`.workflow-node-shell[data-variant="${variant}"]`).first();
       const material = shell.locator(':scope > .ui-glass-backdrop');
       await expect(material).toHaveCSS('background-color', fills[theme][variant]);
-      await expect(material).toHaveCSS('backdrop-filter', /blur\(22px\)/);
+      await expect(material).toHaveCSS('backdrop-filter', 'none');
       // The material and its highlight must have the host's actual contour.
       const contour = await shell.evaluate((element) => {
         const host = getComputedStyle(element);

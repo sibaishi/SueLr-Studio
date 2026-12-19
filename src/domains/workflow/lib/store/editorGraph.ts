@@ -357,31 +357,31 @@ export function createWorkflowGraphEditorActions(
       if (!source) return;
 
       const files = readIoNodeFiles(source.data);
-      const image = findIoFile(files, reference);
-      if (image?.kind !== 'image' || !image.src) return;
+      const item = findIoFile(files, reference);
+      if (!item?.src) return;
 
       if (edit.type === 'reorder') {
-        const images = files.filter((file) => file.kind === 'image' && file.src);
-        const target = findIoFile(images, edit.target);
-        if (!target || image === target) return;
-        const targetIndex = images.indexOf(target);
-        images.splice(images.indexOf(image), 1);
-        images.splice(targetIndex, 0, image);
+        const sameKind = files.filter((file) => file.kind === item.kind && file.src);
+        const target = findIoFile(sameKind, edit.target);
+        if (!target || item === target) return;
+        const targetIndex = sameKind.indexOf(target);
+        sameKind.splice(sameKind.indexOf(item), 1);
+        sameKind.splice(targetIndex, 0, item);
         let index = 0;
         state.updateNodeData(
           nodeId,
-          buildIoFilePatch(files.map((file) => (file.kind === 'image' && file.src ? images[index++] : file))),
+          buildIoFilePatch(files.map((file) => (file.kind === item.kind && file.src ? sameKind[index++] : file))),
         );
         return;
       }
 
-      const remaining = files.filter((file) => file !== image);
+      const remaining = files.filter((file) => file !== item);
       if (edit.type === 'transfer') {
         if (edit.targetNodeId === nodeId) return;
         const target = findEditableIoNode(edit.targetNodeId, nodes, edges);
         if (!target) return;
         const sourceData = buildIoFilePatch(remaining);
-        const targetData = insertIoNodeFile(target.data, image, edit.before);
+        const targetData = insertIoNodeFile(target.data, item, edit.before);
         const updatedNodes = nodes.map((node) => {
           const patch = node === source ? sourceData : node === target ? targetData : undefined;
           return patch ? { ...node, data: { ...node.data, ...patch, ...extractOwnUpdates(patch) } } : node;
@@ -413,7 +413,7 @@ export function createWorkflowGraphEditorActions(
         type: 'io',
         position: edit.position,
         selected: true,
-        data: { ...getDefaultData('io'), ...buildIoFilePatch([image]) },
+        data: { ...getDefaultData('io'), ...buildIoFilePatch([item]) },
       };
 
       set({

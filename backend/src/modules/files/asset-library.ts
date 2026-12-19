@@ -124,7 +124,7 @@ function inventory(options: ScopeOptions, metadata = readMetadata(options)): Lib
         const originalName = record?.fileName || entry.name;
         if (record?.mimeType) {
           const mediaType = record.mimeType.split('/')[0];
-          if (['image', 'video', 'audio'].includes(mediaType)) info.type = mediaType;
+          if (['image', 'video', 'audio', 'text'].includes(mediaType)) info.type = mediaType;
         }
         const prefix = source === 'uploaded' ? '/api/files/' : '/api/outputs/';
         const url = prefix + relativePath.split('/').map(encodeURIComponent).join('/');

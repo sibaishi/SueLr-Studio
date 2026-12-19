@@ -95,17 +95,17 @@ test('image parameter menus stay anchored without moving the toolbar', async ({ 
 test('settings, asset library and menus use solid surfaces in both themes', async ({ page }) => {
   await clearLocalState(page);
   const themes = [
-    { name: 'dark', frame: 'rgba(20, 23, 33, 0.82)', inset: 'rgba(24, 28, 40, 0.92)' },
-    { name: 'light', frame: 'rgba(255, 255, 255, 0.84)', inset: 'rgba(246, 248, 252, 0.94)' },
+    { name: 'dark', frame: 'rgb(40, 40, 40)', inset: 'rgb(48, 48, 52)' },
+    { name: 'light', frame: 'rgb(255, 255, 255)', inset: 'rgb(245, 245, 247)' },
   ];
   for (const theme of themes) {
     await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme.name);
     await openSettings(page);
     const settings = page.locator('.ui-workspace-dialog__panel');
     await expect(settings.locator(':scope > .ui-glass-backdrop')).toHaveCSS('background-color', theme.frame);
-    await expect(settings.locator(':scope > .ui-glass-backdrop')).toHaveCSS('backdrop-filter', /blur\(22px\)/);
+    await expect(settings.locator(':scope > .ui-glass-backdrop')).toHaveCSS('backdrop-filter', 'none');
     await expect(settings.locator('main.modal-inset-panel > .ui-glass-backdrop')).toHaveCSS('background-color', theme.inset);
-    await expect(settings.locator('main.modal-inset-panel > .ui-glass-backdrop')).toHaveCSS('backdrop-filter', /blur\(22px\)/);
+    await expect(settings.locator('main.modal-inset-panel > .ui-glass-backdrop')).toHaveCSS('backdrop-filter', 'none');
     await expect(page.locator('.react-flow')).toHaveCSS('filter', 'none');
     await page.keyboard.press('Escape');
     await expect(settings).toBeHidden();
@@ -115,7 +115,7 @@ test('settings, asset library and menus use solid surfaces in both themes', asyn
     await expect(assets.locator(':scope > .ui-glass-backdrop')).toHaveCSS('background-color', theme.frame);
     const assetsInset = assets.locator('main.modal-inset-panel > .ui-glass-backdrop');
     await expect(assetsInset).toHaveCSS('background-color', theme.inset);
-    await expect(assetsInset).toHaveCSS('backdrop-filter', /blur\(22px\)/);
+    await expect(assetsInset).toHaveCSS('backdrop-filter', 'none');
     const typeFilter = assets.getByRole('combobox', { name: '资产类型' });
     const filtered = page.waitForResponse((response) => {
       const url = new URL(response.url());
@@ -128,7 +128,7 @@ test('settings, asset library and menus use solid surfaces in both themes', asyn
     await page.getByTestId('workflow-add-node').click();
     const menu = page.locator('.workflow-context-menu--panel');
     await expect(menu).toHaveCSS('background-color', theme.frame);
-    await expect(menu).toHaveCSS('backdrop-filter', /blur\(22px\)/);
+    await expect(menu).toHaveCSS('backdrop-filter', 'none');
     await expect(page.locator('.react-flow')).toHaveCSS('filter', 'none');
     await expect(menu.locator('.menu-group')).toHaveCSS('backdrop-filter', 'none');
     await page.getByTestId('workflow-node-catalog-item-io').click();

@@ -91,9 +91,10 @@ export default function WorkflowPage({ onOpenStudioSettings, onToggleTheme, them
 function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }: WorkflowPageProps) {
   const confirm = useWorkflowConfirm();
   const store = useWorkflowPageStore();
-  const [rightPanel, setRightPanel] = useState<'results' | 'agent' | null>(null);
+  const [rightPanel, setRightPanel] = useState<'results' | 'agent' | 'assets' | null>(null);
   const rightPanelCollapsed = rightPanel === null;
   const resultsOpen = rightPanel === 'results';
+  const assetsOpen = rightPanel === 'assets';
   const availableModels = useWorkflowStore((state) => state.availableModels);
   const [agentFloating, setAgentFloating] = useState(false);
   const [floatingAgentOpen, setFloatingAgentOpen] = useState(false);
@@ -172,7 +173,6 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
   const panelMotion = rightPanel ? 'entering' : 'leaving';
   const assetPositionRef = useRef({ x: 300, y: 200 });
   const [assetLibraryOpen, setAssetLibraryOpen] = useState(false);
-  const [assetDockOpen, setAssetDockOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
   const [arcInlineOpen, setArcInlineOpen] = useState(false);
@@ -430,7 +430,7 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
       const module = (event as CustomEvent<{ module?: 'connection' | 'models' }>).detail?.module;
       onOpenStudioSettings?.(module);
     };
-    const handleToggleAssetDockEvent = () => setAssetDockOpen((open) => !open);
+    const handleToggleAssetDockEvent = () => setRightPanel((panel) => (panel === 'assets' ? null : 'assets'));
     const handleOpenCommandPaletteEvent = () => setCommandPaletteOpen(true);
     const handleOpenShortcutsEvent = () => setShortcutHelpOpen(true);
     const handleArcPromptEvent = (event: Event) => {
@@ -618,11 +618,10 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
         <FloatingToolbar
           onAddNode={handleOpenNodeCatalog}
           onOpenAssetLibrary={() => {
-            setAssetDockOpen(false);
             setAssetLibraryOpen(true);
           }}
-          assetDockOpen={assetDockOpen}
-          onToggleAssetDock={() => setAssetDockOpen((open) => !open)}
+          assetDockOpen={assetsOpen}
+          onToggleAssetDock={() => setRightPanel(assetsOpen ? null : 'assets')}
           onOpenSettings={onOpenStudioSettings}
           onToggleTheme={onToggleTheme}
           themeMode={themeMode}
@@ -676,50 +675,53 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
           </Suspense>
         )}
 
-        {assetDockOpen && (
-          <Suspense fallback={null}>
-            <AssetDockDrawer
-              onClose={() => setAssetDockOpen(false)}
-              onOpenFullLibrary={() => {
-                setAssetDockOpen(false);
-                setAssetLibraryOpen(true);
-              }}
-              onQuickInsert={(asset: LibraryAsset) => {
-                if (asset.type === 'text' || asset.type === 'data') {
-                  const documentId = useWorkflowStore.getState().activeDocumentId;
-                  void fetch(asset.url)
-                    .then((response) => (response.ok ? response.text() : ''))
-                    .then((textContent) => {
-                      const latest = useWorkflowStore.getState();
-                      if (latest.activeDocumentId !== documentId) return;
-                      const createdId = latest.addNode('io', getCenteredPosition('io', assetPositionRef.current), {
-                        ...buildDefaultData('io'),
-                        text: textContent,
+        {visiblePanel === 'assets' && (
+          <ErrorBoundary>
+            <Suspense fallback={null}>
+              <AssetDockDrawer
+                motionState={panelMotion}
+                onClose={() => setRightPanel(null)}
+                onOpenFullLibrary={() => {
+                  setRightPanel(null);
+                  setAssetLibraryOpen(true);
+                }}
+                onQuickInsert={(asset: LibraryAsset) => {
+                  if (asset.type === 'text' || asset.type === 'data') {
+                    const documentId = useWorkflowStore.getState().activeDocumentId;
+                    void fetch(asset.url)
+                      .then((response) => (response.ok ? response.text() : ''))
+                      .then((textContent) => {
+                        const latest = useWorkflowStore.getState();
+                        if (latest.activeDocumentId !== documentId) return;
+                        const createdId = latest.addNode('io', getCenteredPosition('io', assetPositionRef.current), {
+                          ...buildDefaultData('io'),
+                          text: textContent,
+                        });
+                        if (createdId) latest.selectNode(createdId);
+                      })
+                      .catch(() => {
+                        // Ignore transient text asset read errors
                       });
-                      if (createdId) latest.selectNode(createdId);
-                    })
-                    .catch(() => {
-                      // Ignore transient text asset read errors
-                    });
-                  return;
-                }
-                const kind = asset.type === 'video' || asset.type === 'audio' ? asset.type : 'image';
-                const newFile = {
-                  index: 0,
-                  id: fileRawStore.reserveId(),
-                  kind,
-                  name: asset.name,
-                  content: asset.url,
-                  src: asset.url,
-                  thumbnail: asset.thumbnailUrl || undefined,
-                };
-                const createdId = useWorkflowStore
-                  .getState()
-                  .addNode('io', getCenteredPosition('io', assetPositionRef.current), buildIoFilePatch([newFile]));
-                if (createdId) useWorkflowStore.getState().selectNode(createdId);
-              }}
-            />
-          </Suspense>
+                    return;
+                  }
+                  const kind = asset.type === 'video' || asset.type === 'audio' ? asset.type : 'image';
+                  const newFile = {
+                    index: 0,
+                    id: fileRawStore.reserveId(),
+                    kind,
+                    name: asset.name,
+                    content: asset.url,
+                    src: asset.url,
+                    thumbnail: asset.thumbnailUrl || undefined,
+                  };
+                  const createdId = useWorkflowStore
+                    .getState()
+                    .addNode('io', getCenteredPosition('io', assetPositionRef.current), buildIoFilePatch([newFile]));
+                  if (createdId) useWorkflowStore.getState().selectNode(createdId);
+                }}
+              />
+            </Suspense>
+          </ErrorBoundary>
         )}
 
         {visiblePanel === 'results' && (
@@ -856,7 +858,7 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
               else setRightPanel((panel) => (panel === 'agent' ? null : 'agent'));
             }}
             onOpenAssetLibrary={() => setAssetLibraryOpen(true)}
-            onToggleAssetDock={() => setAssetDockOpen((open) => !open)}
+            onToggleAssetDock={() => setRightPanel((panel) => (panel === 'assets' ? null : 'assets'))}
             onOpenSettings={(module) => onOpenStudioSettings?.(module === 'overview' ? undefined : module)}
             onToggleTheme={() => onToggleTheme?.()}
             onOpenShortcuts={() => setShortcutHelpOpen(true)}
@@ -878,7 +880,7 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
               onClose={handleCloseAssets}
               onDockToCanvas={() => {
                 setAssetLibraryOpen(false);
-                setAssetDockOpen(true);
+                setRightPanel('assets');
               }}
             />
           </Suspense>

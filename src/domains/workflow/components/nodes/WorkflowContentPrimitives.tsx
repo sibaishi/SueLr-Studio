@@ -219,6 +219,7 @@ export function NodeInputAttachments({
                   <button
                     key={item.id}
                     type="button"
+                    draggable={false}
                     className="image-prompt-attachment"
                     data-number={number}
                     aria-label={`插入 @image${number}`}

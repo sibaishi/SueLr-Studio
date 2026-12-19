@@ -1,6 +1,7 @@
 import {
   CaretLeft,
   CaretRight,
+  DotsSixVertical,
   FilmSlate,
   Image,
   Palette,
@@ -9,11 +10,12 @@ import {
   Square,
   SquaresFour,
 } from '@phosphor-icons/react';
-import type { CSSProperties } from 'react';
+import type { CSSProperties, DragEvent } from 'react';
 import { useState } from 'react';
 import { ImagePreviewModal } from '@/domains/workflow/components/ImagePreviewModal';
 import { type NodeOutputVersion, useWorkflowStore } from '@/domains/workflow/lib/store';
 import type { ParamDef } from '@/domains/workflow/lib/types';
+import { endIoImageDrag, type IoDraggedMediaKind, startIoImageDrag } from '../../io/ioImageDrag';
 import {
   NodeContentFrame,
   NodeContentSurface,
@@ -114,6 +116,25 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [imageViewMode, setImageViewMode] = useState<'single' | 'grid'>('single');
   const [fullscreenText, setFullscreenText] = useState<string | null>(null);
+  const [draggingOutputKey, setDraggingOutputKey] = useState<string | null>(null);
+
+  const startOutputDrag = (event: DragEvent<HTMLElement>, key: string, src: string, kind: IoDraggedMediaKind) => {
+    if (!nodeId || !src) return;
+    event.stopPropagation();
+    startIoImageDrag(event.dataTransfer, {
+      documentId: useWorkflowStore.getState().activeDocumentId,
+      nodeId,
+      type: 'upstream',
+      src,
+      kind,
+    });
+    setDraggingOutputKey(key);
+  };
+
+  const resetOutputDrag = () => {
+    endIoImageDrag();
+    setDraggingOutputKey(null);
+  };
 
   const mode = (data.mode as string) || 'chat';
   const isRunning = execStatus === 'running';
@@ -144,10 +165,14 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
                   <button
                     key={`${src}-${index}`}
                     type="button"
-                    className="ai-image-grid__item"
+                    draggable={Boolean(nodeId)}
+                    data-dragging={draggingOutputKey === `img-${index}` || undefined}
+                    className="ai-image-grid__item workflow-ai-output-item"
                     data-active={index === safeImageIndex || undefined}
-                    title={`点击全屏查看第 ${index + 1} 张图片`}
+                    title={`点击全屏查看第 ${index + 1} 张图片，或拖动到画布/IO 节点`}
                     aria-label={`全屏查看第 ${index + 1} 张生成图片`}
+                    onDragStart={(event) => startOutputDrag(event, `img-${index}`, src, 'image')}
+                    onDragEnd={resetOutputDrag}
                     onClick={(event) => {
                       event.stopPropagation();
                       setActiveImageIndex(index);
@@ -160,11 +185,27 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
                 ))}
               </div>
             ) : (
-              <NodeImagePreview
-                src={outputImages[safeImageIndex]}
-                alt={hasMultipleImages ? `生成图片 ${safeImageIndex + 1}` : '生成图片'}
-                onPreview={() => setPreviewIndex(safeImageIndex)}
-              />
+              // biome-ignore lint/a11y/noStaticElementInteractions: Draggable wrapper enables dragging generated images onto canvas or IO nodes.
+              <div
+                className="workflow-ai-output-item workflow-ai-output-item--fill nodrag nopan"
+                draggable={Boolean(nodeId)}
+                data-dragging={draggingOutputKey === `img-${safeImageIndex}` || undefined}
+                onDragStart={(event) =>
+                  startOutputDrag(event, `img-${safeImageIndex}`, outputImages[safeImageIndex], 'image')
+                }
+                onDragEnd={resetOutputDrag}
+              >
+                <NodeImagePreview
+                  src={outputImages[safeImageIndex]}
+                  alt={hasMultipleImages ? `生成图片 ${safeImageIndex + 1}` : '生成图片'}
+                  onPreview={() => setPreviewIndex(safeImageIndex)}
+                />
+                {nodeId && (
+                  <span className="workflow-io-item-drag-handle" aria-hidden="true" title="拖动到画布或 IO 节点">
+                    <DotsSixVertical size={11} weight="bold" />
+                  </span>
+                )}
+              </div>
             )
           ) : isRunning ? (
             progress('正在生成图片...')
@@ -239,7 +280,21 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
       <NodeContentSurface className="ai-content-surface" style={outerStyle}>
         <NodeContentFrame>
           {audioUrl ? (
-            <NodeMediaPreview kind="audio" src={audioUrl} />
+            // biome-ignore lint/a11y/noStaticElementInteractions: Draggable wrapper enables dragging generated audio onto canvas or IO nodes.
+            <div
+              className="workflow-ai-output-item workflow-ai-output-item--media nodrag nopan"
+              draggable={Boolean(nodeId)}
+              data-dragging={draggingOutputKey === 'audio' || undefined}
+              onDragStart={(event) => startOutputDrag(event, 'audio', audioUrl, 'audio')}
+              onDragEnd={resetOutputDrag}
+            >
+              <NodeMediaPreview kind="audio" src={audioUrl} />
+              {nodeId && (
+                <span className="workflow-io-item-drag-handle" aria-hidden="true" title="拖动到画布或 IO 节点">
+                  <DotsSixVertical size={11} weight="bold" />
+                </span>
+              )}
+            </div>
           ) : isRunning ? (
             progress('正在合成语音...')
           ) : (
@@ -262,7 +317,21 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
       <NodeContentSurface className="ai-content-surface" style={{ ...outerStyle, overflow: 'hidden' }}>
         <NodeContentFrame>
           {videoUrl ? (
-            <NodeMediaPreview kind="video" src={videoUrl} fill />
+            // biome-ignore lint/a11y/noStaticElementInteractions: Draggable wrapper enables dragging generated video onto canvas or IO nodes.
+            <div
+              className="workflow-ai-output-item workflow-ai-output-item--fill nodrag nopan"
+              draggable={Boolean(nodeId)}
+              data-dragging={draggingOutputKey === 'video' || undefined}
+              onDragStart={(event) => startOutputDrag(event, 'video', videoUrl, 'video')}
+              onDragEnd={resetOutputDrag}
+            >
+              <NodeMediaPreview kind="video" src={videoUrl} fill />
+              {nodeId && (
+                <span className="workflow-io-item-drag-handle" aria-hidden="true" title="拖动到画布或 IO 节点">
+                  <DotsSixVertical size={11} weight="bold" />
+                </span>
+              )}
+            </div>
           ) : isRunning ? (
             progress('正在生成视频，等待供应商返回进度...')
           ) : (
@@ -285,9 +354,26 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
     <NodeContentSurface className="ai-content-surface" style={{ ...outerStyle, overflow: 'hidden' }}>
       <NodeContentFrame layout="text">
         {response ? (
-          <NodeTextPreview title="双击或按 Enter 全屏查看" onPreview={() => setFullscreenText(response)}>
-            {response}
-          </NodeTextPreview>
+          // biome-ignore lint/a11y/noStaticElementInteractions: Draggable wrapper enables dragging generated text onto canvas or IO nodes.
+          <div
+            className="workflow-ai-output-item workflow-ai-output-item--fill nodrag nopan"
+            draggable={Boolean(nodeId)}
+            data-dragging={draggingOutputKey === 'text' || undefined}
+            onDragStart={(event) => startOutputDrag(event, 'text', response, 'text')}
+            onDragEnd={resetOutputDrag}
+          >
+            <NodeTextPreview
+              title="双击或按 Enter 全屏查看，也可拖动到画布/IO 节点"
+              onPreview={() => setFullscreenText(response)}
+            >
+              {response}
+            </NodeTextPreview>
+            {nodeId && (
+              <span className="workflow-io-item-drag-handle" aria-hidden="true" title="拖动到画布或 IO 节点">
+                <DotsSixVertical size={11} weight="bold" />
+              </span>
+            )}
+          </div>
         ) : isRunning ? (
           progress('正在生成回复...')
         ) : (

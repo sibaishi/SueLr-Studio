@@ -1,4 +1,4 @@
-import { PaintBrush, PencilSimple, Stack, X } from '@phosphor-icons/react';
+import { DotsSixVertical, PaintBrush, PencilSimple, Stack, X } from '@phosphor-icons/react';
 import type { CSSProperties } from 'react';
 import { lazy, Suspense, useMemo, useRef, useState } from 'react';
 import FileSourceButton from '@/domains/workflow/components/FileSourceButton';
@@ -231,7 +231,8 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
     : [...(ownText.trim() ? [{ key: 'text', value: ownText, type: classifyIoValue(ownText) }] : []), ...ownItems];
   const hasContent = items.length > 0;
   const images = items.filter((item) => item.type === 'image');
-  const textItems = items.filter((item) => item.type === 'text').map((item) => item.value);
+  const textEntries = items.filter((item) => item.type === 'text');
+  const textItems = textEntries.map((item) => item.value);
   const videoItems = items.filter((item) => item.type === 'video');
   const audioItems = items.filter((item) => item.type === 'audio');
   const previewImage = images[previewIdx];
@@ -425,8 +426,8 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
                       startIoImageDrag(
                         event.dataTransfer,
                         canMove && image.file
-                          ? { ...origin, type: 'own', file: image.file }
-                          : { ...origin, type: 'upstream', src: image.value },
+                          ? { ...origin, type: 'own', file: image.file, kind: 'image' }
+                          : { ...origin, type: 'upstream', src: image.value, kind: 'image' },
                       );
                       setDraggedImageKey(image.key);
                     }}
@@ -481,24 +482,163 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
           )}
 
           {/* Text snippets */}
-          {textItems.map((text, idx) => (
-            <NodeTextPreview
-              key={`t${idx}`}
-              variant="snippet"
-              title="双击或按 Enter 查看文本"
-              onPreview={() => setTextModalIdx(idx)}
-            >
-              {String(text)}
-            </NodeTextPreview>
-          ))}
+          {textEntries.map((entry, idx) => {
+            const isOwnText = canEditSourceImages && entry.key === 'text';
+            const canDragText = isOwnText || Boolean(editable && upstreamItems?.length);
+            return (
+              // biome-ignore lint/a11y/noStaticElementInteractions: Text snippet wrapper supports drag-to-canvas/IO while removal remains a button.
+              <div
+                key={entry.key}
+                className="workflow-io-item workflow-io-item--text nodrag nopan"
+                draggable={canDragText}
+                data-dragging={draggedImageKey === entry.key || undefined}
+                onDragStart={(event) => {
+                  if (!nodeId || !canDragText) return;
+                  event.stopPropagation();
+                  const origin = { documentId: useWorkflowStore.getState().activeDocumentId, nodeId };
+                  startIoImageDrag(
+                    event.dataTransfer,
+                    isOwnText
+                      ? { ...origin, type: 'own-text', text: entry.value }
+                      : { ...origin, type: 'upstream', src: entry.value, kind: 'text' },
+                  );
+                  setDraggedImageKey(entry.key);
+                }}
+                onDragEnd={resetImageDrag}
+              >
+                <NodeTextPreview
+                  variant="snippet"
+                  title="双击或按 Enter 查看文本，也可拖动移出"
+                  onPreview={() => setTextModalIdx(idx)}
+                >
+                  {String(entry.value)}
+                </NodeTextPreview>
+                {canDragText && (
+                  <span className="workflow-io-item-drag-handle" aria-hidden="true" title="拖动到画布或其他 IO 节点">
+                    <DotsSixVertical size={11} weight="bold" />
+                  </span>
+                )}
+                {isOwnText && (
+                  <button
+                    type="button"
+                    className="workflow-attachment-remove workflow-io-thumbnail-remove nodrag nopan"
+                    aria-label="移除文本"
+                    title="移除文本"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      if (nodeId) updateNodeData(nodeId, { text: '' });
+                    }}
+                  >
+                    <X size={12} weight="bold" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
 
-          {audioItems.map(({ key, value }) => (
-            <NodeMediaPreview key={key} kind="audio" src={value} />
-          ))}
+          {audioItems.map((item, idx) => {
+            const canMove = Boolean(canEditSourceImages && item.file);
+            const canDrag = canMove || Boolean(editable && upstreamItems?.length);
+            return (
+              // biome-ignore lint/a11y/noStaticElementInteractions: Audio card wrapper supports drag-and-reorder while removal remains a button.
+              <div
+                key={item.key}
+                className="workflow-io-item workflow-io-item--media nodrag nopan"
+                draggable={canDrag}
+                data-dragging={draggedImageKey === item.key || undefined}
+                data-io-file-index={canMove ? item.file?.index : undefined}
+                data-drop-target={(canMove && dropTarget === item.file?.index) || undefined}
+                onDragStart={(event) => {
+                  if (!nodeId || !canDrag) return;
+                  event.stopPropagation();
+                  const origin = { documentId: useWorkflowStore.getState().activeDocumentId, nodeId };
+                  startIoImageDrag(
+                    event.dataTransfer,
+                    canMove && item.file
+                      ? { ...origin, type: 'own', file: item.file, kind: 'audio' }
+                      : { ...origin, type: 'upstream', src: item.value, kind: 'audio' },
+                  );
+                  setDraggedImageKey(item.key);
+                }}
+                onDragEnd={resetImageDrag}
+              >
+                <NodeMediaPreview kind="audio" src={item.value} />
+                {canDrag && (
+                  <span className="workflow-io-item-drag-handle" aria-hidden="true" title="拖动到画布或其他 IO 节点">
+                    <DotsSixVertical size={11} weight="bold" />
+                  </span>
+                )}
+                {canMove && (
+                  <button
+                    type="button"
+                    className="workflow-attachment-remove workflow-io-thumbnail-remove nodrag nopan"
+                    aria-label={`移除音频 ${idx + 1}`}
+                    title="移除音频"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      if (nodeId && item.file) {
+                        useWorkflowStore.getState().editIoImage(nodeId, item.file, { type: 'remove' });
+                      }
+                    }}
+                  >
+                    <X size={12} weight="bold" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
 
-          {videoItems.map(({ key, value }) => (
-            <NodeMediaPreview key={key} kind="video" src={value} />
-          ))}
+          {videoItems.map((item, idx) => {
+            const canMove = Boolean(canEditSourceImages && item.file);
+            const canDrag = canMove || Boolean(editable && upstreamItems?.length);
+            return (
+              // biome-ignore lint/a11y/noStaticElementInteractions: Video card wrapper supports drag-and-reorder while removal remains a button.
+              <div
+                key={item.key}
+                className="workflow-io-item workflow-io-item--media nodrag nopan"
+                draggable={canDrag}
+                data-dragging={draggedImageKey === item.key || undefined}
+                data-io-file-index={canMove ? item.file?.index : undefined}
+                data-drop-target={(canMove && dropTarget === item.file?.index) || undefined}
+                onDragStart={(event) => {
+                  if (!nodeId || !canDrag) return;
+                  event.stopPropagation();
+                  const origin = { documentId: useWorkflowStore.getState().activeDocumentId, nodeId };
+                  startIoImageDrag(
+                    event.dataTransfer,
+                    canMove && item.file
+                      ? { ...origin, type: 'own', file: item.file, kind: 'video' }
+                      : { ...origin, type: 'upstream', src: item.value, kind: 'video' },
+                  );
+                  setDraggedImageKey(item.key);
+                }}
+                onDragEnd={resetImageDrag}
+              >
+                <NodeMediaPreview kind="video" src={item.value} />
+                {canDrag && (
+                  <span className="workflow-io-item-drag-handle" aria-hidden="true" title="拖动到画布或其他 IO 节点">
+                    <DotsSixVertical size={11} weight="bold" />
+                  </span>
+                )}
+                {canMove && (
+                  <button
+                    type="button"
+                    className="workflow-attachment-remove workflow-io-thumbnail-remove nodrag nopan"
+                    aria-label={`移除视频 ${idx + 1}`}
+                    title="移除视频"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      if (nodeId && item.file) {
+                        useWorkflowStore.getState().editIoImage(nodeId, item.file, { type: 'remove' });
+                      }
+                    }}
+                  >
+                    <X size={12} weight="bold" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
 
           {canEditSourceImages && nodeId && (
             <div className="workflow-io-populated-actions">

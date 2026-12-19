@@ -134,10 +134,16 @@ function uploadDroppedMediaFile(mediaFile: DroppedMediaFile) {
     });
 }
 
-function getIoImageDropTarget(event: DragEvent, sourceNodeId: string, type: 'own' | 'upstream') {
+function getIoImageDropTarget(event: DragEvent, sourceNodeId: string, type: 'own' | 'own-text' | 'upstream') {
   const element = event.target;
   if (!(element instanceof Element)) return null;
   if (element.matches('.react-flow__pane')) return { type: 'canvas' as const };
+
+  const aiCard = element.closest<HTMLElement>('.react-flow__node-ai');
+  const aiNodeId = aiCard?.dataset.id;
+  if (aiNodeId && aiNodeId !== sourceNodeId) {
+    return { type: 'ai' as const, nodeId: aiNodeId };
+  }
 
   const card = element.closest<HTMLElement>('.react-flow__node-io');
   const nodeId = card?.dataset.id;
@@ -223,7 +229,8 @@ export function useFlowFileDrop({ store, reactFlow, closeContextMenu }: UseFlowF
       event.preventDefault();
       const target = getIoImageDropTarget(event, image.nodeId, image.type);
       const sameDocument = useWorkflowStore.getState().activeDocumentId === image.documentId;
-      event.dataTransfer.dropEffect = target && sameDocument ? (image.type === 'own' ? 'move' : 'copy') : 'none';
+      const isMove = image.type === 'own' || image.type === 'own-text';
+      event.dataTransfer.dropEffect = target && sameDocument ? (isMove ? 'move' : 'copy') : 'none';
       return;
     }
     if (event.dataTransfer.types.includes(ASSET_DRAG_MIME)) {
@@ -255,16 +262,33 @@ export function useFlowFileDrop({ store, reactFlow, closeContextMenu }: UseFlowF
         const targetNode =
           destination.type === 'io' ? findEditableIoNode(destination.nodeId, state.nodes, state.edges) : undefined;
         if (destination.type === 'io' && !targetNode) return;
+        const targetAiNode =
+          destination.type === 'ai'
+            ? (state.nodes.find((node) => node.id === destination.nodeId && node.type === 'ai') as
+                | FlowNodeType
+                | undefined)
+            : undefined;
+        if (destination.type === 'ai' && !targetAiNode) return;
+
+        const draggedKind =
+          image.type === 'own' ? image.kind || 'image' : image.type === 'own-text' ? 'text' : image.kind || 'image';
         const before =
           targetNode && destination.type === 'io' && destination.beforeIndex !== undefined
             ? readIoNodeFiles(targetNode.data).find(
-                (file) => file.index === destination.beforeIndex && file.kind === 'image',
+                (file) => file.index === destination.beforeIndex && file.kind === draggedKind,
               )
             : undefined;
+
         if (image.type === 'own') {
           if (destination.type === 'canvas') {
             state.editIoImage(image.nodeId, image.file, { type: 'move', position: targetPosition });
-          } else if (destination.nodeId !== image.nodeId) {
+          } else if (destination.type === 'ai' && targetAiNode) {
+            const ioPosition = computeAiReferenceIoPosition(state.nodes as FlowNodeType[], targetAiNode);
+            state.editIoImage(image.nodeId, image.file, { type: 'move', position: ioPosition });
+            const latest = useWorkflowStore.getState();
+            const createdNode = latest.nodes.find((node) => node.selected && node.type === 'io');
+            if (createdNode) latest.addEdge(createdNode.id, 'result', targetAiNode.id, 'input');
+          } else if (destination.type === 'io' && destination.nodeId !== image.nodeId) {
             state.editIoImage(image.nodeId, image.file, { type: 'transfer', targetNodeId: destination.nodeId, before });
           } else if (before) {
             state.editIoImage(image.nodeId, image.file, { type: 'reorder', target: before });
@@ -272,18 +296,90 @@ export function useFlowFileDrop({ store, reactFlow, closeContextMenu }: UseFlowF
           return;
         }
 
-        const placeImage = (id: number, src: string, name: string) => {
+        if (image.type === 'own-text') {
+          const sourceEditable = findEditableIoNode(image.nodeId, state.nodes, state.edges);
+          if (!sourceEditable) return;
+          if (destination.type === 'canvas') {
+            state.updateNodeData(image.nodeId, { text: '' });
+            const createdId = useWorkflowStore.getState().addNode('io', targetPosition, {
+              ...buildDefaultData('io'),
+              text: image.text,
+            });
+            if (createdId) selectSingleNode(useWorkflowStore.getState(), createdId);
+          } else if (destination.type === 'ai' && targetAiNode) {
+            const ioPosition = computeAiReferenceIoPosition(state.nodes as FlowNodeType[], targetAiNode);
+            state.updateNodeData(image.nodeId, { text: '' });
+            const latest = useWorkflowStore.getState();
+            const createdId = latest.addNode('io', ioPosition, {
+              ...buildDefaultData('io'),
+              text: image.text,
+            });
+            if (createdId) {
+              latest.addEdge(createdId, 'result', targetAiNode.id, 'input');
+              selectSingleNode(useWorkflowStore.getState(), createdId);
+            }
+          } else if (destination.type === 'io' && targetNode && destination.nodeId !== image.nodeId) {
+            const currentText = typeof targetNode.data?.text === 'string' ? targetNode.data.text : '';
+            state.updateNodeData(image.nodeId, { text: '' });
+            useWorkflowStore.getState().updateNodeData(targetNode.id, {
+              text: [currentText, image.text].filter(Boolean).join('\n'),
+            });
+            selectSingleNode(useWorkflowStore.getState(), targetNode.id);
+          }
+          return;
+        }
+
+        if (draggedKind === 'text') {
+          if (destination.type === 'canvas') {
+            const createdId = state.addNode('io', targetPosition, {
+              ...buildDefaultData('io'),
+              text: image.src,
+            });
+            if (createdId) selectSingleNode(useWorkflowStore.getState(), createdId);
+          } else if (destination.type === 'ai' && targetAiNode) {
+            const ioPosition = computeAiReferenceIoPosition(state.nodes as FlowNodeType[], targetAiNode);
+            const createdId = state.addNode('io', ioPosition, {
+              ...buildDefaultData('io'),
+              text: image.src,
+            });
+            if (createdId) {
+              state.addEdge(createdId, 'result', targetAiNode.id, 'input');
+              selectSingleNode(useWorkflowStore.getState(), createdId);
+            }
+          } else if (destination.type === 'io' && targetNode) {
+            const currentText = typeof targetNode.data?.text === 'string' ? targetNode.data.text : '';
+            state.updateNodeData(targetNode.id, {
+              text: [currentText, image.src].filter(Boolean).join('\n'),
+            });
+            selectSingleNode(useWorkflowStore.getState(), targetNode.id);
+          }
+          return;
+        }
+
+        const placeMedia = (id: number, src: string, name: string) => {
           const current = useWorkflowStore.getState();
           if (
             current.activeDocumentId !== image.documentId ||
-            !current.nodes.some((node) => node.id === image.nodeId && node.type === 'io') ||
+            !current.nodes.some((node) => node.id === image.nodeId) ||
             isNodeLockedWithAncestors(image.nodeId, current.nodes)
           )
             return false;
-          const file = { index: 0, id, kind: 'image', name, content: src, src };
+          const file = { index: 0, id, kind: draggedKind, name, content: src, src };
           if (destination.type === 'canvas') {
-            current.addNode('io', targetPosition, buildIoFilePatch([file]));
-          } else {
+            const createdId = current.addNode('io', targetPosition, buildIoFilePatch([file]));
+            if (createdId) selectSingleNode(useWorkflowStore.getState(), createdId);
+          } else if (destination.type === 'ai' && targetAiNode) {
+            const latestAi = current.nodes.find((node) => node.id === targetAiNode.id && node.type === 'ai') as
+              | FlowNodeType
+              | undefined;
+            if (!latestAi) return false;
+            const ioPosition = computeAiReferenceIoPosition(current.nodes as FlowNodeType[], latestAi);
+            const createdId = current.addNode('io', ioPosition, buildIoFilePatch([file]));
+            if (createdId) {
+              current.addEdge(createdId, 'result', latestAi.id, 'input');
+              selectSingleNode(useWorkflowStore.getState(), createdId);
+            }
+          } else if (destination.type === 'io') {
             const target = findEditableIoNode(destination.nodeId, current.nodes, current.edges);
             if (!target) return false;
             current.updateNodeData(target.id, insertIoNodeFile(target.data, file, before));
@@ -291,8 +387,10 @@ export function useFlowFileDrop({ store, reactFlow, closeContextMenu }: UseFlowF
           return true;
         };
 
-        void resolveWorkflowMediaUrl(image.src)
-          .then((url) => placeImage(fileRawStore.reserveId(), url, imageFileNameFromUrl(url)))
+        const resolvedPromise =
+          draggedKind === 'image' ? resolveWorkflowMediaUrl(image.src) : Promise.resolve(image.src);
+        void resolvedPromise
+          .then((url) => placeMedia(fileRawStore.reserveId(), url, imageFileNameFromUrl(url)))
           .catch(console.warn);
         return;
       }
