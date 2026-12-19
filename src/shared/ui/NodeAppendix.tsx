@@ -25,8 +25,7 @@ export const NodeAppendix = memo(function NodeAppendix({
       className={cn(
         'absolute left-1/2 -translate-x-1/2 w-max',
         'flex items-center gap-1',
-        showOnHover &&
-          'pointer-events-none opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100',
+        showOnHover && 'opacity-0 group-hover:opacity-100 transition-opacity duration-150',
         className,
       )}
       style={{

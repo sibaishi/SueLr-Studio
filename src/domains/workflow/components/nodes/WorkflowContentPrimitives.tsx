@@ -73,7 +73,7 @@ export function NodeImagePreview({
         }
       }}
     >
-      <img {...props} />
+      <img decoding="async" loading={thumbnail ? 'lazy' : undefined} {...props} alt={props.alt ?? ''} />
     </button>
   );
 }
@@ -139,7 +139,7 @@ export function NodeAttachmentThumbnail({
       title={type === 'text' ? value : label}
     >
       {(type === 'image' || type === 'video') && src && failedSrc !== src ? (
-        <img src={src} alt="" draggable={false} onError={() => setFailedSrc(src)} />
+        <img src={src} alt="" decoding="async" loading="lazy" draggable={false} onError={() => setFailedSrc(src)} />
       ) : type === 'text' ? (
         <span className="workflow-attachment-excerpt">{value.slice(0, 30)}</span>
       ) : (

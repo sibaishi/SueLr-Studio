@@ -1,8 +1,10 @@
 import { CaretLeft, CaretRight, Columns, Copy, Download, Minus, PaintBrush, Plus, X } from '@phosphor-icons/react';
 import {
   type CSSProperties,
+  lazy,
   type PointerEvent,
   type ReactNode,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -17,13 +19,16 @@ import { Button } from '@/ui/FormPrimitives';
 import { GlassHost } from '@/ui/GlassSurface';
 import { ModalSurface } from '@/ui/ModalSurface';
 import { TextComposer } from '@/ui/TextComposer';
-import { NodeCanvasEditorModal } from './NodeCanvasEditorModal';
 import {
   isolateWorkflowModalKey,
   stopWorkflowModalEvent,
   useWorkflowModalIsolation,
   workflowModalPointerBoundary,
 } from './workflowModalIsolation';
+
+const NodeCanvasEditorModal = lazy(() =>
+  import('./NodeCanvasEditorModal').then((module) => ({ default: module.NodeCanvasEditorModal })),
+);
 
 const FIT_VIEW = { zoom: 1, x: 0, y: 0 };
 const MAX_ZOOM = 8;
@@ -532,6 +537,7 @@ export function ImagePreviewModal({
                   src={isCompareMode ? compareSrcA : displaySrc}
                   alt={isCompareMode ? '对比图 A' : alt}
                   className="workflow-image-preview-modal__image"
+                  decoding="async"
                   draggable={false}
                 />
                 {isCompareMode && <span className="workflow-image-preview-modal__pane-label">A</span>}
@@ -542,6 +548,7 @@ export function ImagePreviewModal({
                     src={compareSrcB}
                     alt="对比图 B"
                     className="workflow-image-preview-modal__image"
+                    decoding="async"
                     draggable={false}
                   />
                   <span className="workflow-image-preview-modal__pane-label">B</span>
@@ -622,7 +629,13 @@ export function ImagePreviewModal({
                         title={item.name}
                         onClick={() => handleCompareSelect(index)}
                       >
-                        <img src={item.thumbnailSrc || item.src} alt="" draggable={false} />
+                        <img
+                          src={item.thumbnailSrc || item.src}
+                          alt=""
+                          decoding="async"
+                          loading="lazy"
+                          draggable={false}
+                        />
                         {slot && (
                           <span className="workflow-media-badge workflow-image-preview-modal__thumb-badge">{slot}</span>
                         )}
@@ -635,14 +648,16 @@ export function ImagePreviewModal({
           </div>
 
           {canvasEditorOpen && canEditImage && !isCompareMode && (
-            <NodeCanvasEditorModal
-              src={displaySrc}
-              theme={theme}
-              nodeLabel={activeImage.name || '画板'}
-              onClose={() => setCanvasEditorOpen(false)}
-              onSavePaint={handleCanvasSave}
-              onExportLayer={onExportLayer}
-            />
+            <Suspense fallback={null}>
+              <NodeCanvasEditorModal
+                src={displaySrc}
+                theme={theme}
+                nodeLabel={activeImage.name || '画板'}
+                onClose={() => setCanvasEditorOpen(false)}
+                onSavePaint={handleCanvasSave}
+                onExportLayer={onExportLayer}
+              />
+            </Suspense>
           )}
         </>
       )}

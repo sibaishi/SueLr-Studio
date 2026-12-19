@@ -122,6 +122,7 @@ export function ImagePromptEditor({
         if (picture?.value) {
           const img = document.createElement('img');
           img.alt = '';
+          img.decoding = 'async';
           img.draggable = false;
           img.src = inferImageThumbnailUrl(picture.value) || picture.value;
           chip.append(img);
@@ -308,6 +309,22 @@ export function ImagePromptEditor({
             return;
           }
           if (key.startsWith('Arrow') || key === 'Home' || key === 'End') setMenu(null);
+          if (
+            (key === 'Home' || key === 'End') &&
+            !event.shiftKey &&
+            !event.ctrlKey &&
+            !event.metaKey &&
+            !event.altKey
+          ) {
+            const sel = window.getSelection() as
+              | (Selection & { modify?: (a: string, d: string, g: string) => void })
+              | null;
+            if (sel?.modify) {
+              event.preventDefault();
+              sel.modify('move', key === 'Home' ? 'backward' : 'forward', 'lineboundary');
+              return;
+            }
+          }
           const pos = selection(root);
           if (key === 'Enter') {
             event.preventDefault();
@@ -337,7 +354,11 @@ export function ImagePromptEditor({
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => insert(id)}
             >
-              {value ? <img alt="" src={inferImageThumbnailUrl(value) || value} /> : <span>图</span>}
+              {value ? (
+                <img alt="" decoding="async" loading="lazy" src={inferImageThumbnailUrl(value) || value} />
+              ) : (
+                <span>图</span>
+              )}
               {token}
               <small>{label}</small>
             </button>
@@ -349,6 +370,7 @@ export function ImagePromptEditor({
           <img
             className="image-prompt-preview"
             alt="参考图预览"
+            decoding="async"
             src={preview.src}
             style={{ left: preview.x, top: preview.y }}
           />,

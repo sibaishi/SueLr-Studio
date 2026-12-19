@@ -20,20 +20,6 @@ function manualChunks(id: string) {
   if (id.includes('/react/') || id.includes('/react-dom/') || id.includes('/scheduler/')) {
     return 'vendor-react';
   }
-  if (
-    id.includes('react-markdown') ||
-    id.includes('/remark-') ||
-    id.includes('/rehype-') ||
-    id.includes('/micromark') ||
-    id.includes('/mdast') ||
-    id.includes('/hast') ||
-    id.includes('/unified')
-  ) {
-    return 'vendor-markdown';
-  }
-  if (id.includes('@phosphor-icons/react')) {
-    return 'vendor-icons';
-  }
 
   return undefined;
 }

@@ -200,6 +200,13 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const fittedDocumentIdRef = useRef<string | null>(null);
   const [spaceHeld, setSpaceHeld] = useState(false);
+  const [trackpadMode, setTrackpadMode] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('suelr_canvas_pan_mode') === 'trackpad';
+    } catch {
+      return false;
+    }
+  });
   const [edgeInsertionCandidate, setEdgeInsertionCandidate] = useState<EdgeInsertionCandidate | null>(null);
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
   const lastPointerFlowPositionRef = useRef<{ x: number; y: number } | null>(null);
@@ -296,6 +303,24 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
     window.addEventListener('workflow:focus-node', handleFocusNode);
     return () => window.removeEventListener('workflow:focus-node', handleFocusNode);
   }, [reactFlow, store]);
+
+  useEffect(() => {
+    const handlePanModeChange = (event: Event) => {
+      const mode = (event as CustomEvent<string>).detail;
+      setTrackpadMode(mode === 'trackpad');
+    };
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === 'suelr_canvas_pan_mode') {
+        setTrackpadMode(event.newValue === 'trackpad');
+      }
+    };
+    window.addEventListener('workflow:pan-mode-change', handlePanModeChange);
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      window.removeEventListener('workflow:pan-mode-change', handlePanModeChange);
+      window.removeEventListener('storage', handleStorage);
+    };
+  }, []);
 
   useEffect(() => {
     const handleOpenNodeCatalog = () => {
@@ -909,8 +934,8 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
         proOptions={FLOW_PRO_OPTIONS}
         style={canvasStyle}
         panOnDrag={edgeCut.edgeCuttingActive ? false : spaceHeld ? [0, 1] : [1]}
-        panOnScroll={false}
-        zoomOnScroll
+        panOnScroll={trackpadMode}
+        zoomOnScroll={!trackpadMode}
         zoomOnPinch
         zoomOnDoubleClick={false}
         selectionOnDrag={!spaceHeld && !edgeCut.edgeCuttingActive}

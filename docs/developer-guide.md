@@ -1,6 +1,6 @@
 # SueLr Studio Developer Guide
 
-> Current architecture baseline: 2026-12-18.
+> Current architecture baseline: 2026-12-19.
 
 ## Overview
 
@@ -27,7 +27,7 @@ Frontend large surfaces are decomposed into focused submodules while keeping thi
 - `src/domains/workflow/components/AssetLibraryModal.tsx` composes `src/domains/workflow/components/asset-library/`
 - `src/features/settings/components/SettingsPanel.tsx` composes `src/features/settings/components/settings-panel/`
 - `src/domains/workflow/index.css` imports cascade-ordered stylesheets under `src/domains/workflow/styles/`
-- `tests/e2e/` splits Playwright E2E coverage into domain specs (`studio-smoke.spec.ts`, `studio-canvas.spec.ts`, `studio-canvas-editor.spec.ts`, `studio-assets.spec.ts`, `studio-agent.spec.ts`, `studio-gallery.spec.ts`) sharing `tests/e2e/helpers/studio-helpers.ts`
+- `tests/e2e/` splits Playwright E2E coverage into domain specs (`studio-smoke.spec.ts`, `studio-flagship.spec.ts`, `studio-canvas.spec.ts`, `studio-canvas-editor.spec.ts`, `studio-assets.spec.ts`, `studio-agent.spec.ts`, `studio-gallery.spec.ts`) sharing `tests/e2e/helpers/studio-helpers.ts`
 
 This document is the first place a maintainer should look before searching the whole repo.
 
@@ -75,7 +75,9 @@ Repository note:
 支持 `corner-shape: squircle` 时统一启用连续曲率，否则保留普通圆角。每个声明圆角的表面同时声明自身轮廓；`inherit` 圆角的媒体和装饰层继承父轮廓。Glisse 使用 `--lg-corner-shape` 跟随同一尺度，圆形/胶囊表面局部覆写为 round，确保裁切与高光一致。不要全局裁切外层容器，节点端口、外置工具栏、焦点框仍需正常溢出。工作流 smoothstep 连线、SVG 图标和画布绘制图形的转角参数保持独立。
 
 
-2026-12-04 更新。`src/ui/GlassSurface.tsx` 与 `GlassSurface.css` 提供共享实色表面。深浅主题分别定义不透明的底板色和内层色，分组使用独立底色。Glisse 的基础样式放在独立的 CSS 层中，组件自身的定位和尺寸优先。应用使用原生 DOM 渲染底板与执行按钮。共享样式统一关闭背景滤镜，画布保留常规网格和光晕渲染。装饰层继承宿主的圆角和轮廓，并使用 `pointer-events: none`。节点状态边框、内容底板和按钮布局由各自的领域组件控制。
+2026-12-19 更新（Phase 1–5 架构升级）。共享底板已全面收敛为原生哑光设计系统（Native Matte Design System），移除了 `glisse` 运行时依赖；`src/ui/GlassSurface.tsx` 与 `GlassSurface.css` 直接通过原生语义底色、阴影与连续曲率轮廓渲染浮动表面与内层面板。全站叠放层级统一收敛至 `src/ui/theme.css` 中的语义 `--z-*` 变量（`--z-canvas`、`--z-chrome`、`--z-floating`、`--z-popover`、`--z-modal`、`--z-modal-top`、`--z-confirm`、`--z-toast`、`--z-splash`），取代各组件分散的魔术数字 `z-index`。
+
+2026-12-04 更新。`src/ui/GlassSurface.tsx` 与 `GlassSurface.css` 提供共享实色表面。深浅主题分别定义不透明的底板色和内层色，分组使用独立底色。应用使用原生 DOM 渲染底板与执行按钮。共享样式统一关闭背景滤镜，画布保留常规网格和光晕渲染。装饰层继承宿主的圆角和轮廓，并使用 `pointer-events: none`。节点状态边框、内容底板和按钮布局由各自的领域组件控制。
 
 Updated 2026-11-22: `src/ui/foundations.css` owns the reusable floating-surface and icon-button styles (`ui-floating-surface`, `ui-icon-button`) and their dark/light semantic tokens. It is imported by the workflow stylesheet. New consumers should reuse these foundations instead of declaring per-component blur, border, shadow, hover, active, or disabled colors. The surface uses an inset hairline so borders do not alter layout dimensions. Both themes define their own surface and control colors; the shared default is dark.
 
@@ -257,8 +259,10 @@ Current cleanup and ownership notes:
 - `src/domains/workflow/components/nodes/NodePorts.tsx`
   - regular node handles. Canvas groups have no handles
 - `src/domains/workflow/components/NodeCanvasEditorModal.tsx`
-  - 图片与草图共用的画板。编辑会话管理画布尺寸、位图图层、矩形、椭圆和自由手绘套索选区。绘画辅助在 `nodeCanvasShapes.ts` 中处理指针平滑、形状路径与手绘识别，应用后写入图层像素。选区布尔运算与羽化在 `nodeCanvasSelection.ts` 中生成透明度蒙版。自由变换的预览保存在会话状态，应用时只提交一条历史；几何与位图绘制在 `nodeCanvasTransform.ts`。撤销历史复用未修改的图层位图。预览与 PNG 输出使用同一合成画布，保存回调接收 PNG 文件。
+  - 图片与草图共用的画板。编辑会话管理画布尺寸、位图图层、矩形、椭圆和自由手绘套索选区，以及吸管（`I`）、文字（`T`）、画笔不透明度与蒙版 PNG（`inpainting-mask.png`）导出。图层工程通过 `src/domains/workflow/components/node-canvas/canvasProjectStorage.ts` 非破坏性地持久化到浏览器 IndexedDB，再次打开可恢复独立图层与混合模式。绘画辅助在 `nodeCanvasShapes.ts` 中处理指针平滑、形状路径与手绘识别，应用后写入图层像素。选区布尔运算与羽化在 `nodeCanvasSelection.ts` 中生成透明度蒙版。自由变换的预览保存在会话状态，应用时只提交一条历史；几何与位图绘制在 `nodeCanvasTransform.ts`。撤销历史复用未修改的图层位图。预览与 PNG 输出使用同一合成画布，保存回调接收 PNG 文件。
   - 画板、图片预览和长文本使用与工作室设置、资产库相同的 `ModalSurface` 和遮罩样式。弹窗与浮层菜单分别使用 `modal-surface` 和 `menu-surface`，共用主题边框与阴影。弹窗与菜单使用实色底板，设置、资产库和工作流库的 `modal-inset-panel` 使用不同的实色色阶，`menu-group` 在同一底板上区分菜单选项和控件。画板、预览、长文本和确认弹窗共用 `workflowModalIsolation.ts` 管理键盘焦点，并用 inert 暂停工作区和下层弹窗的交互。工作流快捷键和粘贴入口在这些弹窗打开时暂停。
+- `src/domains/workflow/components/CommandPaletteModal.tsx`、`ShortcutHelpModal.tsx`、`ArcInlineBar.tsx`、`GhostPlanOverlay.tsx` 与 `asset-library/AssetDockDrawer.tsx`
+  - 分别负责 `Cmd/Ctrl + K` 全局命令面板、`?` 快捷键速查、`Cmd/Ctrl + J` 弧光画布快捷指令栏、画布变更方案 Ghost Diff 预览浮层，以及可停靠拖放至画布的资产抽屉。
 - `src/domains/workflow/components/ResultsPanel.tsx`
   - outputs, logs, and run diagnostics
 - `src/domains/workflow/lib/groupLayout.ts`
@@ -368,9 +372,9 @@ The shared ownership model is:
 
 ## Frontend Build Shape
 
-The main app shell in `src/app/App.tsx` lazy-loads workflow-first product surfaces:
+The main app shell in `src/app/App.tsx` and the workflow shell in `src/domains/workflow/App.tsx` lazy-load non-critical and heavy product surfaces through `React.lazy`:
 
-- workflow, modal settings, and first-run onboarding are loaded through `React.lazy`
+- modal settings, first-run onboarding, and heavy workflow modals/drawers (such as asset library, workflow library, canvas editor, command palette, and Arc side surfaces) are code-split and loaded on demand to keep initial startup bundles lean
 - Workflow stays mounted as the primary surface; Settings is opened as a modal child of the workflow workspace
 - workflow CSS stays imported by the app shell because it is a shared canvas styling dependency
 
@@ -430,7 +434,7 @@ Cross-runtime contracts remain independently typed at each runtime boundary. Beh
 ### Workflow engine
 
 - `backend/src/engine/executor.ts`
-  - workflow runtime coordinator
+  - workflow runtime coordinator; supports DAG incremental execution via optional `cachedNodeOutputs` (validated by `execution.schema.ts` and forwarded by `execution.service.ts`), reusing valid cached outputs for unchanged upstream nodes instead of re-invoking them
 - `backend/src/engine/executor-helpers.ts`
   - executor-side helper extraction for shared runtime behavior
 - `backend/src/engine/contracts/node-registry.ts`
@@ -573,6 +577,7 @@ For the product-facing external data path entry, `desktop` and `local-web` may u
 Current test layers:
 
 - frontend unit coverage under `tests/`
+- Playwright E2E suites under `tests/e2e/`, including `tests/e2e/studio-flagship.spec.ts` (covering `1024×680` Electron minimum window layout, first-run onboarding sticky footer & presets, `Cmd/Ctrl + K` command palette & `?` shortcut sheet, blank canvas right-click menu, and backend-offline `BootstrapBlocker` resilience)
 - backend tests under `backend/tests/`
 - release doc guard through `npm run check:docs`
 
@@ -738,7 +743,9 @@ The workflow client supports both its existing JSON format and ZIP bundles with 
 
 `src/domains/agent/` 负责右侧会话界面、附件预览和图像转换。会话、草稿与附件保存在浏览器 IndexedDB，导入和保存的 Skills 存在浏览器本地。 `AgentMarkdown` 在显示层渲染回复，复制和下载直接使用原文，历史请求和 Skill 导入继续读取原始回复。工作流页面负责右侧面板互斥切换。
 
-`POST /api/agent/chat` 校验会话顺序、附件数据和 Skills，按已启用的连接解析模型及凭据，复用现有模型适配层。客户端只提交文本和图像数据，视频由浏览器抽帧。前端请求取消会传递到上游模型请求。
+`POST /api/agent/chat` 校验会话顺序、附件数据和 Skills，按已启用的连接解析模型及凭据，复用现有模型适配层。接口支持基于 `Accept: text/event-stream` 的 SSE 流式输出（推送 `step`、`delta`、`done`、`error` 事件帧，并兼容普通 JSON 响应回退）。客户端只提交文本和图像数据，视频由浏览器抽帧。前端请求取消会传递到上游模型请求。
+
+画布变更提案支持 Ghost Diff 预览浮层（`GhostPlanOverlay.tsx`）与 `Cmd/Ctrl + J` 快捷指令栏（`ArcInlineBar.tsx`），在应用方案前直观展示新增/修改/删除节点和连线的增量摘要。
 
 画布引用由工作流域生成，只传白名单字段、截断后的日志及匹配的运行摘要。画布引用按会话保存开关，按消息捕获快照，区分活跃任务和历史记录。快照包含节点位置和历史运行的本地时间，帮助弧光使用可读的节点与运行描述。请求只从当前会话构建历史，保留已完成的用户消息和回复，并剔除旧快照与自动附带的画布产物。缺少快照起始位置的旧记录使用原始用户文字和附件名恢复历史。会话持久化按顺序写入，以保留删除与切换结果。
 

@@ -10,7 +10,7 @@ import {
   VideoCamera,
   Warning,
 } from '@phosphor-icons/react';
-import { type ReactNode, useRef, useState } from 'react';
+import { lazy, type ReactNode, Suspense, useRef, useState } from 'react';
 import type { ExecutionHistoryEntry } from '@/domains/workflow/lib/api/execution';
 import type { GeneratedOutputFile } from '@/domains/workflow/lib/api/files';
 import { getNodeDef } from '@/domains/workflow/lib/constants';
@@ -21,11 +21,14 @@ import type { GenerationRecord } from '@/shared/types/generation';
 import { StatusBadge, StatusNotice } from '@/ui/FeedbackPrimitives';
 import { MediaPlayer } from '@/ui/MediaPlayer';
 import { PanelButton, PanelEmptyState, PanelHeader, PanelSurface, PanelTabs } from '@/ui/PanelPrimitives';
-import { ImagePreviewModal } from './ImagePreviewModal';
 import { ImageSizeLabel } from './ImageSizeLabel';
 import { inferImageThumbnailUrl } from './nodes/NodeMedia';
 import { WorkflowNodeIcon } from './nodes/WorkflowNodeIcon';
 import { type GenerationActions, ResultGenerationDetails } from './ResultGenerationDetails';
+
+const ImagePreviewModal = lazy(() =>
+  import('./ImagePreviewModal').then((module) => ({ default: module.ImagePreviewModal })),
+);
 
 type ReadableLog = ExecutionLogEntry & {
   count: number;
@@ -399,7 +402,7 @@ function ImageResult({
       aria-label="预览结果图片"
       className={`workflow-results__media ${compact ? 'workflow-results__media--compact' : ''}`}
     >
-      <img src={thumbnailSrc || src} alt="" className="h-full w-full object-cover" />
+      <img src={thumbnailSrc || src} alt="" decoding="async" loading="lazy" className="h-full w-full object-cover" />
       <ImageSizeLabel src={src} width={width} height={height} className="workflow-results__media-size" />
     </button>
   );
@@ -616,44 +619,46 @@ function TextFileResult({
         </span>
       </button>
       {isPreviewOpen && (
-        <ImagePreviewModal
-          src=""
-          textContent={text || '（加载中……）'}
-          title={titleWithMeta}
-          renderTextActions={
-            onBackfillText
-              ? () => (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onBackfillText(text);
-                      setIsPreviewOpen(false);
-                    }}
-                    className="workflow-image-preview-modal__icon-button"
-                    title="回填到画布"
-                    disabled={!text}
-                  >
-                    <svg
-                      width="14"
-                      height="14"
-                      viewBox="0 0 16 16"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.6"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
+        <Suspense fallback={null}>
+          <ImagePreviewModal
+            src=""
+            textContent={text || '（加载中……）'}
+            title={titleWithMeta}
+            renderTextActions={
+              onBackfillText
+                ? () => (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onBackfillText(text);
+                        setIsPreviewOpen(false);
+                      }}
+                      className="workflow-image-preview-modal__icon-button"
+                      title="回填到画布"
+                      disabled={!text}
                     >
-                      <title>回填到画布</title>
-                      <path d="M12 2H4a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2Z" />
-                      <polyline points="8 6 8 12" />
-                      <polyline points="5 9 8 12 11 9" />
-                    </svg>
-                  </button>
-                )
-              : undefined
-          }
-          onClose={() => setIsPreviewOpen(false)}
-        />
+                      <svg
+                        width="14"
+                        height="14"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.6"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <title>回填到画布</title>
+                        <path d="M12 2H4a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2Z" />
+                        <polyline points="8 6 8 12" />
+                        <polyline points="5 9 8 12 11 9" />
+                      </svg>
+                    </button>
+                  )
+                : undefined
+            }
+            onClose={() => setIsPreviewOpen(false)}
+          />
+        </Suspense>
       )}
     </div>
   );

@@ -1,9 +1,7 @@
 import { PaintBrush, PencilSimple, Stack, X } from '@phosphor-icons/react';
 import type { CSSProperties } from 'react';
-import { useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useMemo, useRef, useState } from 'react';
 import FileSourceButton from '@/domains/workflow/components/FileSourceButton';
-import { ImagePreviewModal } from '@/domains/workflow/components/ImagePreviewModal';
-import { NodeCanvasEditorModal } from '@/domains/workflow/components/NodeCanvasEditorModal';
 import {
   consumePendingFileProject,
   normalizeCanvasProjectKey,
@@ -45,6 +43,17 @@ import {
 import { fileRawStore } from '../fileRawStore';
 import { endIoImageDrag, getIoImageDrag, startIoImageDrag } from '../ioImageDrag';
 import '../../node-v2.css';
+
+const ImagePreviewModal = lazy(() =>
+  import('@/domains/workflow/components/ImagePreviewModal').then((module) => ({
+    default: module.ImagePreviewModal,
+  })),
+);
+const NodeCanvasEditorModal = lazy(() =>
+  import('@/domains/workflow/components/NodeCanvasEditorModal').then((module) => ({
+    default: module.NodeCanvasEditorModal,
+  })),
+);
 
 interface IoContentProps {
   params: ParamDef[];
@@ -509,63 +518,71 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
 
           {/* Modal viewer */}
           {previewImage && (
-            <ImagePreviewModal
-              src={previewImage.value}
-              images={images.map((image) => ({ src: image.value }))}
-              initialIndex={previewIdx}
-              onClose={() => setPreviewIdx(-1)}
-              showEditActions={canEditSourceImages}
-              onExportLayer={nodeId && canEditSourceImages ? appendBoardImage : undefined}
-              onSaveBoardImage={async (url, blob, _activeItem, activeIndex) => {
-                const item = images[activeIndex ?? previewIdx];
-                if (!item) return;
-                await saveEditedIoImage(item, blob, url);
-              }}
-            />
+            <Suspense fallback={null}>
+              <ImagePreviewModal
+                src={previewImage.value}
+                images={images.map((image) => ({ src: image.value }))}
+                initialIndex={previewIdx}
+                onClose={() => setPreviewIdx(-1)}
+                showEditActions={canEditSourceImages}
+                onExportLayer={nodeId && canEditSourceImages ? appendBoardImage : undefined}
+                onSaveBoardImage={async (url, blob, _activeItem, activeIndex) => {
+                  const item = images[activeIndex ?? previewIdx];
+                  if (!item) return;
+                  await saveEditedIoImage(item, blob, url);
+                }}
+              />
+            </Suspense>
           )}
 
           {/* Text editor/viewer modal */}
           {textModalIdx !== null && textItems[textModalIdx] !== undefined && (
-            <ImagePreviewModal
-              src=""
-              textContent={String(textItems[textModalIdx] || '')}
-              onTextChange={
-                !upstreamSlots
-                  ? (text) => {
-                      if (nodeId) updateNodeData(nodeId, { text });
-                    }
-                  : undefined
-              }
-              onClose={() => setTextModalIdx(null)}
-            />
+            <Suspense fallback={null}>
+              <ImagePreviewModal
+                src=""
+                textContent={String(textItems[textModalIdx] || '')}
+                onTextChange={
+                  !upstreamSlots
+                    ? (text) => {
+                        if (nodeId) updateNodeData(nodeId, { text });
+                      }
+                    : undefined
+                }
+                onClose={() => setTextModalIdx(null)}
+              />
+            </Suspense>
           )}
         </NodeContentFrame>
       )}
       {isSketchOpen && (
-        <NodeCanvasEditorModal
-          nodeLabel="绘制草图"
-          onClose={() => setIsSketchOpen(false)}
-          onSavePaint={appendBoardImage}
-          onExportLayer={appendBoardImage}
-        />
+        <Suspense fallback={null}>
+          <NodeCanvasEditorModal
+            nodeLabel="绘制草图"
+            onClose={() => setIsSketchOpen(false)}
+            onSavePaint={appendBoardImage}
+            onExportLayer={appendBoardImage}
+          />
+        </Suspense>
       )}
       {directEditSession && (
-        <NodeCanvasEditorModal
-          src={directEditSession.initialSrc}
-          nodeLabel={directEditSession.label}
-          onClose={() => {
-            directEditFileRef.current = undefined;
-            setDirectEditSession(null);
-          }}
-          onSavePaint={async (file) => {
-            const saved = await saveEditedIoImage(
-              { value: directEditSession.initialSrc, file: directEditFileRef.current },
-              file,
-            );
-            if (saved) directEditFileRef.current = saved;
-          }}
-          onExportLayer={appendBoardImage}
-        />
+        <Suspense fallback={null}>
+          <NodeCanvasEditorModal
+            src={directEditSession.initialSrc}
+            nodeLabel={directEditSession.label}
+            onClose={() => {
+              directEditFileRef.current = undefined;
+              setDirectEditSession(null);
+            }}
+            onSavePaint={async (file) => {
+              const saved = await saveEditedIoImage(
+                { value: directEditSession.initialSrc, file: directEditFileRef.current },
+                file,
+              );
+              if (saved) directEditFileRef.current = saved;
+            }}
+            onExportLayer={appendBoardImage}
+          />
+        </Suspense>
       )}
     </NodeContentSurface>
   );

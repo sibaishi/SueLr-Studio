@@ -3,17 +3,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { fetchAssets, type LibraryAsset } from '@/domains/workflow/lib/api/assets';
 import { DialogCloseButton } from '@/ui/DialogPrimitives';
 import { GlassSurface } from '@/ui/GlassSurface';
+import { ASSET_DRAG_MIME, type DraggedLibraryAsset } from './assetDrag';
 import './AssetDockDrawer.css';
-
-export const ASSET_DRAG_MIME = 'application/x-suelr-asset';
-
-export interface DraggedLibraryAsset {
-  id: string;
-  name: string;
-  type: LibraryAsset['type'];
-  url: string;
-  thumbnailUrl: string;
-}
 
 const FILTER_OPTIONS = [
   { id: 'all', label: '全部' },

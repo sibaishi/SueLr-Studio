@@ -38,7 +38,10 @@ export function V2WorkflowNodeShell({
   const execTime = useWorkflowStore((state) => state.nodeExecutionTime[id]);
   const execStartedAt = useWorkflowStore((state) => state.nodeExecutionStartedAt[id]);
   const nodeOutputs = useWorkflowStore((state) => state.nodeOutputs[id]);
-  const nodes = useWorkflowStore((state) => state.nodes);
+  const isLocked = useWorkflowStore((state) => isNodeLockedWithAncestors(id, state.nodes));
+  const parentId = useWorkflowStore(
+    (state) => (state.nodes.find((node) => node.id === id) as { parentId?: string } | undefined)?.parentId,
+  );
   const updateNodeData = useWorkflowStore((state) => state.updateNodeData);
   const setNodeSize = useWorkflowStore((state) => state.setNodeSize);
   const snapToGridEnabled = useWorkflowStore((state) => state.snapToGridEnabled);
@@ -48,7 +51,6 @@ export function V2WorkflowNodeShell({
   const updateNodeInternals = useUpdateNodeInternals();
 
   const isDisabled = Boolean(data.disabled);
-  const isLocked = isNodeLockedWithAncestors(id, nodes);
   const isDirectlyLocked = Boolean(data.locked);
   const isRunning = execStatus === 'running' && !isDisabled;
   const isError = execStatus === 'error';
@@ -89,8 +91,6 @@ export function V2WorkflowNodeShell({
   }, [isEditingLabel]);
 
   const minSize = def ? getNodeDefaultSize(type, 0) : { w: 280, h: 280 };
-  const currentNode = nodes.find((node) => node.id === id);
-  const parentId = (currentNode as typeof currentNode & { parentId?: string })?.parentId;
   const [tick, setTick] = useState(() => Date.now());
 
   useEffect(() => {
@@ -109,7 +109,7 @@ export function V2WorkflowNodeShell({
 
   useEffect(() => {
     updateNodeInternals(id);
-  }, [data, id, isLocked, parentId, updateNodeInternals]);
+  }, [id, isLocked, parentId, type, data.mode, updateNodeInternals]);
 
   if (!def) return null;
 

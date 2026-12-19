@@ -16,10 +16,10 @@
       "preset": "recommended",
       "a11y": {
         "noLabelWithoutControl": "off",
-        "useAltText": "off",
-        "useButtonType": "off",
-        "useKeyWithClickEvents": "off",
-        "useMediaCaption": "off",
+        "useAltText": "error",
+        "useButtonType": "error",
+        "useKeyWithClickEvents": "error",
+        "useMediaCaption": "error",
         "useSemanticElements": "off"
       },
       "complexity": {

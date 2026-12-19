@@ -198,7 +198,7 @@
   --node-state-color: var(--node-color);
   --node-tint: color-mix(in srgb, var(--node-color) 14%, transparent);
   --node-tint-strong: color-mix(in srgb, var(--node-color) 24%, transparent);
-  --appendix-gap: var(--ui-space-3);
+  --appendix-gap: var(--ui-space-2);
   --node-card-shadow: var(--ui-elevation-sm);
   --node-card-shadow-lift: var(--ui-elevation-md);
   display: flex;
@@ -757,4 +757,84 @@
 .workflow-attachment-remove:focus-visible {
   outline: 2px solid var(--ui-focus-color);
   outline-offset: 2px;
+}
+
+/* Direct IO node thumbnail "画板" edit button & populated sketch action (loaded eagerly with nodes) */
+.workflow-io-thumbnail .workflow-io-thumbnail-board {
+  position: absolute;
+  inset-block-end: 2px;
+  inset-inline-start: 2px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: var(--ui-radius-detail);
+  background: rgba(15, 16, 20, 0.8);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 120ms ease,
+    background-color 120ms ease;
+}
+
+.workflow-io-thumbnail:hover .workflow-io-thumbnail-board,
+.workflow-io-thumbnail:focus-within .workflow-io-thumbnail-board {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.workflow-io-thumbnail .workflow-io-thumbnail-board:hover {
+  background: rgba(15, 16, 20, 0.96);
+}
+
+@media (hover: none) {
+  .workflow-io-thumbnail .workflow-io-thumbnail-board {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.workflow-io-populated-actions {
+  position: absolute;
+  right: var(--ui-space-2);
+  bottom: var(--ui-space-2);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--transition-fast);
+}
+
+.workflow-node-shell:hover .workflow-io-populated-actions,
+.workflow-node-shell:focus-within .workflow-io-populated-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .workflow-io-populated-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.workflow-io-populated-actions .workflow-io-sketch-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  font-size: 11px;
+  line-height: 1.35;
+  background: rgba(24, 24, 29, 0.84);
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.18);
 }

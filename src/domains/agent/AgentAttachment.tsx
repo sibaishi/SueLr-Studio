@@ -68,7 +68,9 @@ export default function AgentAttachment({ file }: { file: File }) {
 
   return (
     <figure className="agent-panel__attachment-preview" onDoubleClick={() => void open()}>
-      {!failed && preview && kind === 'image' && <img src={preview} alt={file.name} onError={() => setFailed(true)} />}
+      {!failed && preview && kind === 'image' && (
+        <img src={preview} alt={file.name} decoding="async" loading="lazy" onError={() => setFailed(true)} />
+      )}
       {!failed && preview && kind === 'video' && (
         <MediaPlayer kind="video" src={preview} aria-label={file.name} onError={() => setFailed(true)} />
       )}

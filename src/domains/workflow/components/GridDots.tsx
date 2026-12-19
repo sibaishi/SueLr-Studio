@@ -1,5 +1,5 @@
 import { useViewport } from '@xyflow/react';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useResolvedTheme } from '@/providers/ThemeContext';
 
 interface GridDotsProps {
@@ -40,6 +40,32 @@ export function GridDots({
   const { x: vpX, y: vpY, zoom } = useViewport();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rafRef = useRef(0);
+  const hasCanvas = Boolean(containerWidth && containerHeight);
+  const resolvedColorsRef = useRef<{ dot: string; glow: string }>({ dot: color, glow: glowColor });
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      : false,
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const handleChange = (event: MediaQueryListEvent) => setPrefersReducedMotion(event.matches);
+    setPrefersReducedMotion(mediaQuery.matches);
+    mediaQuery.addEventListener('change', handleChange);
+    return () => mediaQuery.removeEventListener('change', handleChange);
+  }, []);
+
+  // Resolve CSS custom properties only when theme/color props change (never inside rAF)
+  useEffect(() => {
+    const target = canvasRef.current ?? (typeof document !== 'undefined' ? document.documentElement : null);
+    if (!target) return;
+    resolvedColorsRef.current = {
+      dot: resolveColor(color, target),
+      glow: resolveColor(glowColor, target),
+    };
+  }, [color, glowColor, theme, hasCanvas]);
 
   // layer 1: static baseline grid — only recalculated when viewport changes
   const baseDots = useMemo(() => {
@@ -64,9 +90,9 @@ export function GridDots({
     return result;
   }, [vpX, vpY, zoom, gap, containerWidth, containerHeight]);
 
-  // layer 2: glow overlay — dots within glow radius, affected by fadeOut
+  // layer 2: glow overlay — dots within glow radius clamped to cursor bbox ∩ viewport
   const glowDots = useMemo(() => {
-    if (!containerWidth || !containerHeight || !mouseFlowPos || fadeOut >= 1) return [];
+    if (prefersReducedMotion || !containerWidth || !containerHeight || !mouseFlowPos || fadeOut >= 1) return [];
 
     const glowInFlow = glowRadius / zoom;
     const visibleLeft = -vpX / zoom - gap;
@@ -74,10 +100,16 @@ export function GridDots({
     const visibleRight = visibleLeft + containerWidth / zoom + gap * 2;
     const visibleBottom = visibleTop + containerHeight / zoom + gap * 2;
 
-    const startX = Math.floor(visibleLeft / gap) * gap;
-    const startY = Math.floor(visibleTop / gap) * gap;
-    const endX = Math.ceil(visibleRight / gap) * gap;
-    const endY = Math.ceil(visibleBottom / gap) * gap;
+    const minX = Math.max(visibleLeft, mouseFlowPos.x - glowInFlow);
+    const maxX = Math.min(visibleRight, mouseFlowPos.x + glowInFlow);
+    const minY = Math.max(visibleTop, mouseFlowPos.y - glowInFlow);
+    const maxY = Math.min(visibleBottom, mouseFlowPos.y + glowInFlow);
+    if (minX > maxX || minY > maxY) return [];
+
+    const startX = Math.floor(minX / gap) * gap;
+    const startY = Math.floor(minY / gap) * gap;
+    const endX = Math.ceil(maxX / gap) * gap;
+    const endY = Math.ceil(maxY / gap) * gap;
 
     const result: Array<{
       x: number;
@@ -105,7 +137,20 @@ export function GridDots({
     }
 
     return result;
-  }, [vpX, vpY, zoom, gap, size, hoverSize, glowRadius, containerWidth, containerHeight, mouseFlowPos, fadeOut]);
+  }, [
+    prefersReducedMotion,
+    vpX,
+    vpY,
+    zoom,
+    gap,
+    size,
+    hoverSize,
+    glowRadius,
+    containerWidth,
+    containerHeight,
+    mouseFlowPos,
+    fadeOut,
+  ]);
 
   // Draw everything on canvas — throttled via rAF so we never paint more than once per frame
   useEffect(() => {
@@ -134,25 +179,27 @@ export function GridDots({
       ctx.translate(vpX, vpY);
       ctx.scale(zoom, zoom);
 
-      // Layer 1: baseline dots
-      const dotColor = resolveColor(color, canvas);
-      ctx.fillStyle = dotColor;
-      for (let i = 0; i < baseDots.length; i++) {
-        const d = baseDots[i];
+      // Layer 1: baseline dots — batched into a single path draw call
+      const { dot: dotColor, glow: resolvedGlow } = resolvedColorsRef.current;
+      if (baseDots.length > 0) {
+        ctx.fillStyle = dotColor;
         ctx.beginPath();
-        ctx.arc(d.x, d.y, size, 0, Math.PI * 2);
+        for (let i = 0; i < baseDots.length; i++) {
+          const d = baseDots[i];
+          ctx.moveTo(d.x + size, d.y);
+          ctx.arc(d.x, d.y, size, 0, Math.PI * 2);
+        }
         ctx.fill();
       }
 
       // Layer 2: glow dots with shadow blur for the halo
       if (glowDots.length > 0) {
-        const resolvedGlow = resolveColor(glowColor, canvas);
         ctx.shadowColor = resolvedGlow;
         ctx.shadowBlur = 4;
+        ctx.fillStyle = resolvedGlow;
         for (let i = 0; i < glowDots.length; i++) {
           const d = glowDots[i];
           ctx.globalAlpha = d.opacity;
-          ctx.fillStyle = resolvedGlow;
           ctx.beginPath();
           ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
           ctx.fill();

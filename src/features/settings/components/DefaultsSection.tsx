@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import type { ThemeMode } from '@/shared/types';
 import { Button, FieldLabel, SegmentedControl, TextInput } from '@/ui/FormPrimitives';
 import { SectionCard } from '@/ui/PanelPrimitives';
@@ -9,12 +10,51 @@ type Props = {
   view: SettingsViewModel;
 };
 
+type CanvasPanMode = 'zoom' | 'trackpad';
+
+const CANVAS_PAN_MODE_KEY = 'suelr_canvas_pan_mode';
+
+const canvasPanModeOptions = [
+  { label: '滚轮缩放（鼠标推荐，默认）', value: 'zoom' },
+  { label: '双指平移（触控板推荐）', value: 'trackpad' },
+];
+
+function readCanvasPanMode(): CanvasPanMode {
+  try {
+    return window.localStorage.getItem(CANVAS_PAN_MODE_KEY) === 'trackpad' ? 'trackpad' : 'zoom';
+  } catch {
+    return 'zoom';
+  }
+}
+
 const concurrencyModeOptions = [
   { label: '关闭', value: 'off' },
   { label: '开启', value: 'on' },
 ];
 
 export function DefaultsSection({ actions, view }: Props) {
+  const [canvasPanMode, setCanvasPanMode] = useState<CanvasPanMode>(readCanvasPanMode);
+
+  useEffect(() => {
+    const handlePanModeChange = (event: Event) => {
+      const mode = (event as CustomEvent<string>).detail;
+      setCanvasPanMode(mode === 'trackpad' ? 'trackpad' : 'zoom');
+    };
+    window.addEventListener('workflow:pan-mode-change', handlePanModeChange);
+    return () => window.removeEventListener('workflow:pan-mode-change', handlePanModeChange);
+  }, []);
+
+  const handleCanvasPanModeChange = (value: string) => {
+    const mode: CanvasPanMode = value === 'trackpad' ? 'trackpad' : 'zoom';
+    setCanvasPanMode(mode);
+    try {
+      window.localStorage.setItem(CANVAS_PAN_MODE_KEY, mode);
+    } catch {
+      // ignore storage errors in restricted contexts
+    }
+    window.dispatchEvent(new CustomEvent('workflow:pan-mode-change', { detail: mode }));
+  };
+
   const storageSourceLabel = {
     env: '环境变量覆盖',
     custom: '用户自定义',
@@ -40,27 +80,38 @@ export function DefaultsSection({ actions, view }: Props) {
 
   return (
     <div className="settings-section-stack">
-      <SectionCard title="主题与界面偏好" description="切换当前工作室的颜色主题和连线风格。">
-        <div className="settings-flex-fields">
-          <div className="settings-flex-field">
-            <FieldLabel>颜色主题</FieldLabel>
-            <SegmentedControl
-              label="颜色主题"
-              options={view.themeOptions}
-              value={view.themeMode}
-              onChange={(value) => actions.setThemeMode(value as ThemeMode)}
-            />
+      <SectionCard title="主题与界面偏好" description="切换当前工作室的颜色主题、连线风格和画布滚轮操作方式。">
+        <div className="settings-card-stack">
+          <div className="settings-flex-fields">
+            <div className="settings-flex-field">
+              <FieldLabel>颜色主题</FieldLabel>
+              <SegmentedControl
+                label="颜色主题"
+                options={view.themeOptions}
+                value={view.themeMode}
+                onChange={(value) => actions.setThemeMode(value as ThemeMode)}
+              />
+            </div>
+            <div className="settings-flex-field settings-flex-field--compact">
+              <FieldLabel>连线风格</FieldLabel>
+              <SegmentedControl
+                label="连线风格"
+                options={[
+                  { label: '贝塞尔', value: 'bezier' },
+                  { label: '平滑阶梯', value: 'smoothstep' },
+                ]}
+                value={view.edgeStyle}
+                onChange={(value) => actions.setEdgeStyle(value as 'bezier' | 'smoothstep')}
+              />
+            </div>
           </div>
-          <div className="settings-flex-field settings-flex-field--compact">
-            <FieldLabel>连线风格</FieldLabel>
+          <div>
+            <FieldLabel>画布滚轮操作</FieldLabel>
             <SegmentedControl
-              label="连线风格"
-              options={[
-                { label: '贝塞尔', value: 'bezier' },
-                { label: '平滑阶梯', value: 'smoothstep' },
-              ]}
-              value={view.edgeStyle}
-              onChange={(value) => actions.setEdgeStyle(value as 'bezier' | 'smoothstep')}
+              label="画布滚轮操作"
+              options={canvasPanModeOptions}
+              value={canvasPanMode}
+              onChange={handleCanvasPanModeChange}
             />
           </div>
         </div>

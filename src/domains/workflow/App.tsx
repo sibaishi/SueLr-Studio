@@ -1,27 +1,15 @@
 import { Cube } from '@phosphor-icons/react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { ErrorBoundary } from '@/app/bootstrap/ErrorBoundary';
-import AgentPanel from '@/domains/agent/AgentPanel';
 import AiStylePanel from '@/domains/workflow/components/AiStylePanel';
-import { ArcInlineBar } from '@/domains/workflow/components/ArcInlineBar';
-import AssetLibraryModal from '@/domains/workflow/components/AssetLibraryModal';
-import { AssetDockDrawer } from '@/domains/workflow/components/asset-library/AssetDockDrawer';
-import { CommandPaletteModal } from '@/domains/workflow/components/CommandPaletteModal';
 import FloatingToolbar from '@/domains/workflow/components/FloatingToolbar';
 import FlowCanvas from '@/domains/workflow/components/FlowCanvas';
-import { GhostPlanOverlay, type PendingGhostPlan } from '@/domains/workflow/components/GhostPlanOverlay';
+import type { PendingGhostPlan } from '@/domains/workflow/components/GhostPlanOverlay';
 import IoStylePanel from '@/domains/workflow/components/IoStylePanel';
 import { fileRawStore } from '@/domains/workflow/components/nodes/io/fileRawStore';
-import ResultsPanel from '@/domains/workflow/components/ResultsPanel';
-import { ShortcutHelpModal } from '@/domains/workflow/components/ShortcutHelpModal';
 import StatusBar from '@/domains/workflow/components/StatusBar';
 import Toolbar from '@/domains/workflow/components/Toolbar';
 import { useWorkflowConfirm, WorkflowConfirmProvider } from '@/domains/workflow/components/WorkflowConfirmDialog';
-import WorkflowExportModal from '@/domains/workflow/components/WorkflowExportModal';
-import WorkflowImportReportModal, {
-  WorkflowIssueDialog,
-} from '@/domains/workflow/components/WorkflowImportReportModal';
-import WorkflowLibraryModal from '@/domains/workflow/components/WorkflowLibraryModal';
 import { STYLE_PANEL_MIN_HEIGHT, StylePanelWindowContext } from '@/domains/workflow/components/WorkflowStylePanelShell';
 import { useWorkflowHistory } from '@/domains/workflow/hooks/useWorkflowHistory';
 import { useWorkflowImport } from '@/domains/workflow/hooks/useWorkflowImport';
@@ -38,6 +26,44 @@ import type { ThemeMode } from '@/shared/types';
 import { useFloatingWindow } from '@/ui/useFloatingWindow';
 import { buildDefaultData, getCenteredPosition } from './components/flowCanvasHelpers';
 import { isWorkflowModalOpen } from './components/workflowModalIsolation';
+
+const AgentPanel = lazy(() => import('@/domains/agent/AgentPanel'));
+const ArcInlineBar = lazy(() =>
+  import('@/domains/workflow/components/ArcInlineBar').then((module) => ({ default: module.ArcInlineBar })),
+);
+const AssetLibraryModal = lazy(() => import('@/domains/workflow/components/AssetLibraryModal'));
+const AssetDockDrawer = lazy(() =>
+  import('@/domains/workflow/components/asset-library/AssetDockDrawer').then((module) => ({
+    default: module.AssetDockDrawer,
+  })),
+);
+const CommandPaletteModal = lazy(() =>
+  import('@/domains/workflow/components/CommandPaletteModal').then((module) => ({
+    default: module.CommandPaletteModal,
+  })),
+);
+const GhostPlanOverlay = lazy(() =>
+  import('@/domains/workflow/components/GhostPlanOverlay').then((module) => ({ default: module.GhostPlanOverlay })),
+);
+const ResultsPanel = lazy(() => import('@/domains/workflow/components/ResultsPanel'));
+const ShortcutHelpModal = lazy(() =>
+  import('@/domains/workflow/components/ShortcutHelpModal').then((module) => ({ default: module.ShortcutHelpModal })),
+);
+const WorkflowExportModal = lazy(() => import('@/domains/workflow/components/WorkflowExportModal'));
+const WorkflowImportReportModal = lazy(() => import('@/domains/workflow/components/WorkflowImportReportModal'));
+const WorkflowIssueDialog = lazy(() =>
+  import('@/domains/workflow/components/WorkflowImportReportModal').then((module) => ({
+    default: module.WorkflowIssueDialog,
+  })),
+);
+const WorkflowLibraryModal = lazy(() => import('@/domains/workflow/components/WorkflowLibraryModal'));
+
+function AgentReadyNotifier({ onReady }: { onReady: () => void }) {
+  useEffect(() => {
+    onReady();
+  }, [onReady]);
+  return null;
+}
 
 const NODE_PANEL_FLOAT_MIN_WIDTH = 420;
 const NODE_PANEL_FLOAT_MIN_INITIAL_HEIGHT = 280;
@@ -72,6 +98,26 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
   const [agentFloating, setAgentFloating] = useState(false);
   const [floatingAgentOpen, setFloatingAgentOpen] = useState(false);
   const agentOpen = agentFloating ? floatingAgentOpen : rightPanel === 'agent';
+  const [agentMounted, setAgentMounted] = useState(false);
+  const agentReadyRef = useRef(false);
+  const pendingArcPromptRef = useRef<{ prompt: string; autoSend?: boolean } | null>(null);
+  const shouldMountAgent = agentMounted || agentOpen;
+
+  useEffect(() => {
+    if (agentOpen) setAgentMounted(true);
+  }, [agentOpen]);
+
+  const handleAgentReady = useCallback(() => {
+    agentReadyRef.current = true;
+    const pending = pendingArcPromptRef.current;
+    if (!pending) return;
+    pendingArcPromptRef.current = null;
+    window.dispatchEvent(
+      new CustomEvent('workflow:arc-prompt', {
+        detail: { ...pending, __replayed: true },
+      }),
+    );
+  }, []);
   const flowArea = useRef<HTMLDivElement>(null);
   const nodePanelWindow = useFloatingWindow({
     minWidth: NODE_PANEL_FLOAT_MIN_WIDTH,
@@ -387,7 +433,12 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
     const handleToggleAssetDockEvent = () => setAssetDockOpen((open) => !open);
     const handleOpenCommandPaletteEvent = () => setCommandPaletteOpen(true);
     const handleOpenShortcutsEvent = () => setShortcutHelpOpen(true);
-    const handleArcPromptEvent = () => {
+    const handleArcPromptEvent = (event: Event) => {
+      const detail = (event as CustomEvent<{ prompt?: string; autoSend?: boolean; __replayed?: boolean }>).detail;
+      if (!agentReadyRef.current && !detail?.__replayed && typeof detail?.prompt === 'string' && detail.prompt.trim()) {
+        pendingArcPromptRef.current = { prompt: detail.prompt, autoSend: detail.autoSend };
+      }
+      setAgentMounted(true);
       if (agentFloating) setFloatingAgentOpen(true);
       else setRightPanel('agent');
     };
@@ -583,88 +634,101 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
         />
 
         {arcInlineOpen && (
-          <ArcInlineBar
-            selectedCount={store.nodes.filter((node) => node.selected).length}
-            onClose={() => setArcInlineOpen(false)}
-            onSubmit={(prompt) => {
-              const selectedLabels = store.nodes
-                .filter((node) => node.selected)
-                .map((node) => String(node.data?.label || node.id));
-              const scopedPrompt =
-                selectedLabels.length > 0 ? `针对当前选中的节点（${selectedLabels.join('、')}）：${prompt}` : prompt;
-              window.dispatchEvent(
-                new CustomEvent('workflow:arc-prompt', {
-                  detail: { prompt: scopedPrompt, autoSend: true },
-                }),
-              );
-            }}
-          />
+          <Suspense fallback={null}>
+            <ArcInlineBar
+              selectedCount={store.nodes.filter((node) => node.selected).length}
+              onClose={() => setArcInlineOpen(false)}
+              onSubmit={(prompt) => {
+                const selectedLabels = store.nodes
+                  .filter((node) => node.selected)
+                  .map((node) => String(node.data?.label || node.id));
+                const scopedPrompt =
+                  selectedLabels.length > 0 ? `针对当前选中的节点（${selectedLabels.join('、')}）：${prompt}` : prompt;
+                window.dispatchEvent(
+                  new CustomEvent('workflow:arc-prompt', {
+                    detail: { prompt: scopedPrompt, autoSend: true },
+                  }),
+                );
+              }}
+            />
+          </Suspense>
         )}
 
         {!arcInlineOpen && pendingGhostPlan && (
-          <GhostPlanOverlay
-            pending={pendingGhostPlan}
-            onApply={(run) => {
-              window.dispatchEvent(
-                new CustomEvent('workflow:arc-apply-plan', {
-                  detail: { messageId: pendingGhostPlan.messageId, run },
-                }),
-              );
-              setPendingGhostPlan(null);
-            }}
-            onDismiss={() => setPendingGhostPlan(null)}
-          />
+          <Suspense fallback={null}>
+            <GhostPlanOverlay
+              pending={pendingGhostPlan}
+              onApply={(run) => {
+                window.dispatchEvent(
+                  new CustomEvent('workflow:arc-apply-plan', {
+                    detail: { messageId: pendingGhostPlan.messageId, run },
+                  }),
+                );
+                setPendingGhostPlan(null);
+              }}
+              onDismiss={() => setPendingGhostPlan(null)}
+            />
+          </Suspense>
         )}
 
         {assetDockOpen && (
-          <AssetDockDrawer
-            onClose={() => setAssetDockOpen(false)}
-            onOpenFullLibrary={() => {
-              setAssetDockOpen(false);
-              setAssetLibraryOpen(true);
-            }}
-            onQuickInsert={(asset: LibraryAsset) => {
-              const kind = asset.type === 'video' || asset.type === 'audio' ? asset.type : 'image';
-              const newFile = {
-                index: 0,
-                id: fileRawStore.reserveId(),
-                kind,
-                name: asset.name,
-                content: asset.url,
-                src: asset.url,
-                thumbnail: asset.thumbnailUrl || undefined,
-              };
-              const createdId = useWorkflowStore
-                .getState()
-                .addNode('io', getCenteredPosition('io', assetPositionRef.current), buildIoFilePatch([newFile]));
-              if (createdId) useWorkflowStore.getState().selectNode(createdId);
-            }}
-          />
+          <Suspense fallback={null}>
+            <AssetDockDrawer
+              onClose={() => setAssetDockOpen(false)}
+              onOpenFullLibrary={() => {
+                setAssetDockOpen(false);
+                setAssetLibraryOpen(true);
+              }}
+              onQuickInsert={(asset: LibraryAsset) => {
+                const kind = asset.type === 'video' || asset.type === 'audio' ? asset.type : 'image';
+                const newFile = {
+                  index: 0,
+                  id: fileRawStore.reserveId(),
+                  kind,
+                  name: asset.name,
+                  content: asset.url,
+                  src: asset.url,
+                  thumbnail: asset.thumbnailUrl || undefined,
+                };
+                const createdId = useWorkflowStore
+                  .getState()
+                  .addNode('io', getCenteredPosition('io', assetPositionRef.current), buildIoFilePatch([newFile]));
+                if (createdId) useWorkflowStore.getState().selectNode(createdId);
+              }}
+            />
+          </Suspense>
         )}
 
         {visiblePanel === 'results' && (
           <ErrorBoundary>
-            <ResultsPanel motionState={panelMotion} onOpenSettings={onOpenStudioSettings} />
+            <Suspense fallback={null}>
+              <ResultsPanel motionState={panelMotion} onOpenSettings={onOpenStudioSettings} />
+            </Suspense>
           </ErrorBoundary>
         )}
 
-        <ErrorBoundary>
-          <AgentPanel
-            captureCanvas={captureAgentCanvasContext}
-            applyCanvasPlan={applyAgentCanvasPlan}
-            runCanvas={handleExecute}
-            hidden={agentFloating ? !floatingAgentOpen : visiblePanel !== 'agent'}
-            motionState={agentFloating ? 'entering' : panelMotion}
-            floating={agentFloating}
-            onToggleMode={toggleAgentMode}
-            onClose={() => setFloatingAgentOpen(false)}
-            models={{
-              chat: availableModels.chat,
-              image: availableModels.image,
-              video: availableModels.video,
-            }}
-          />
-        </ErrorBoundary>
+        {shouldMountAgent && (
+          <ErrorBoundary>
+            <Suspense fallback={null}>
+              <AgentPanel
+                captureCanvas={captureAgentCanvasContext}
+                applyCanvasPlan={applyAgentCanvasPlan}
+                runCanvas={handleExecute}
+                hidden={agentFloating ? !floatingAgentOpen : visiblePanel !== 'agent'}
+                motionState={agentFloating ? 'entering' : panelMotion}
+                floating={agentFloating}
+                onToggleMode={toggleAgentMode}
+                onClose={() => setFloatingAgentOpen(false)}
+                models={{
+                  chat: availableModels.chat,
+                  image: availableModels.image,
+                  video: availableModels.video,
+                }}
+              />
+              <AgentReadyNotifier onReady={handleAgentReady} />
+            </Suspense>
+          </ErrorBoundary>
+        )}
 
         <StatusBar
           documents={store.documents}
@@ -702,94 +766,112 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
       </div>
 
       {importErrorMessage && (
-        <WorkflowIssueDialog
-          title="导入没有完成"
-          message={importErrorMessage}
-          onClose={() => setImportErrorMessage(null)}
-        />
+        <Suspense fallback={null}>
+          <WorkflowIssueDialog
+            title="导入没有完成"
+            message={importErrorMessage}
+            onClose={() => setImportErrorMessage(null)}
+          />
+        </Suspense>
       )}
 
       {workflowErrorMessage && (
-        <WorkflowIssueDialog
-          title="操作没有完成"
-          message={workflowErrorMessage}
-          onClose={() => setWorkflowErrorMessage(null)}
-        />
+        <Suspense fallback={null}>
+          <WorkflowIssueDialog
+            title="操作没有完成"
+            message={workflowErrorMessage}
+            onClose={() => setWorkflowErrorMessage(null)}
+          />
+        </Suspense>
       )}
 
       {exportRequest && (
-        <WorkflowExportModal
-          references={exportRequest.references}
-          busy={exportBusy}
-          error={exportError}
-          onClose={closeExport}
-          onDownload={(withMedia) => void downloadExport(withMedia)}
-        />
+        <Suspense fallback={null}>
+          <WorkflowExportModal
+            references={exportRequest.references}
+            busy={exportBusy}
+            error={exportError}
+            onClose={closeExport}
+            onDownload={(withMedia) => void downloadExport(withMedia)}
+          />
+        </Suspense>
       )}
 
       {importReport && (
-        <WorkflowImportReportModal
-          fileName={importReportFileName}
-          report={importReport}
-          onClose={() => setImportReport(null)}
-        />
+        <Suspense fallback={null}>
+          <WorkflowImportReportModal
+            fileName={importReportFileName}
+            report={importReport}
+            onClose={() => setImportReport(null)}
+          />
+        </Suspense>
       )}
 
       {commandPaletteOpen && (
-        <CommandPaletteModal
-          workflows={store.workflowList}
-          onClose={() => setCommandPaletteOpen(false)}
-          onAddNode={(type) => {
-            const createdId = useWorkflowStore
-              .getState()
-              .addNode(type, getCenteredPosition(type, assetPositionRef.current), buildDefaultData(type));
-            if (createdId) useWorkflowStore.getState().selectNode(createdId);
-          }}
-          onExecute={() => void handleExecute()}
-          onNewWorkflow={handleNewWorkflow}
-          onSaveWorkflow={() => void handleSave()}
-          onOpenWorkflow={(workflowId) => void handleSelectWorkflow(workflowId)}
-          onOpenWorkflowLibrary={() => setWorkflowLibraryOpen(true)}
-          onAutoArrange={store.autoArrangeWorkflow}
-          onFitView={() => {
-            document.querySelector<HTMLButtonElement>('.react-flow__controls-fitview')?.click();
-          }}
-          onToggleResults={() => setRightPanel((panel) => (panel === 'results' ? null : 'results'))}
-          onToggleAgent={() => {
-            if (agentFloating) setFloatingAgentOpen((open) => !open);
-            else setRightPanel((panel) => (panel === 'agent' ? null : 'agent'));
-          }}
-          onOpenAssetLibrary={() => setAssetLibraryOpen(true)}
-          onToggleAssetDock={() => setAssetDockOpen((open) => !open)}
-          onOpenSettings={(module) => onOpenStudioSettings?.(module === 'overview' ? undefined : module)}
-          onToggleTheme={() => onToggleTheme?.()}
-          onOpenShortcuts={() => setShortcutHelpOpen(true)}
-        />
+        <Suspense fallback={null}>
+          <CommandPaletteModal
+            workflows={store.workflowList}
+            onClose={() => setCommandPaletteOpen(false)}
+            onAddNode={(type) => {
+              const createdId = useWorkflowStore
+                .getState()
+                .addNode(type, getCenteredPosition(type, assetPositionRef.current), buildDefaultData(type));
+              if (createdId) useWorkflowStore.getState().selectNode(createdId);
+            }}
+            onExecute={() => void handleExecute()}
+            onNewWorkflow={handleNewWorkflow}
+            onSaveWorkflow={() => void handleSave()}
+            onOpenWorkflow={(workflowId) => void handleSelectWorkflow(workflowId)}
+            onOpenWorkflowLibrary={() => setWorkflowLibraryOpen(true)}
+            onAutoArrange={store.autoArrangeWorkflow}
+            onFitView={() => {
+              document.querySelector<HTMLButtonElement>('.react-flow__controls-fitview')?.click();
+            }}
+            onToggleResults={() => setRightPanel((panel) => (panel === 'results' ? null : 'results'))}
+            onToggleAgent={() => {
+              if (agentFloating) setFloatingAgentOpen((open) => !open);
+              else setRightPanel((panel) => (panel === 'agent' ? null : 'agent'));
+            }}
+            onOpenAssetLibrary={() => setAssetLibraryOpen(true)}
+            onToggleAssetDock={() => setAssetDockOpen((open) => !open)}
+            onOpenSettings={(module) => onOpenStudioSettings?.(module === 'overview' ? undefined : module)}
+            onToggleTheme={() => onToggleTheme?.()}
+            onOpenShortcuts={() => setShortcutHelpOpen(true)}
+          />
+        </Suspense>
       )}
 
-      {shortcutHelpOpen && <ShortcutHelpModal onClose={() => setShortcutHelpOpen(false)} />}
+      {shortcutHelpOpen && (
+        <Suspense fallback={null}>
+          <ShortcutHelpModal onClose={() => setShortcutHelpOpen(false)} />
+        </Suspense>
+      )}
 
       {assetLibraryOpen && (
         <ErrorBoundary>
-          <AssetLibraryModal position={assetPositionRef.current} onClose={handleCloseAssets} />
+          <Suspense fallback={null}>
+            <AssetLibraryModal position={assetPositionRef.current} onClose={handleCloseAssets} />
+          </Suspense>
         </ErrorBoundary>
       )}
 
       {workflowLibraryOpen && (
         <ErrorBoundary>
-          <WorkflowLibraryModal
-            workflows={store.workflowList}
-            activeWorkflowId={store.workflowId}
-            openDocumentWorkflowIds={store.documents
-              .map((document) => document.sourceWorkflowId)
-              .filter((workflowId): workflowId is string => Boolean(workflowId))}
-            isBusy={workflowLibraryBusy}
-            onClose={() => setWorkflowLibraryOpen(false)}
-            onOpenWorkflow={handleLibraryOpenWorkflow}
-            onRenameWorkflow={handleLibraryRenameWorkflow}
-            onDeleteWorkflow={handleLibraryDeleteWorkflow}
-            onDuplicateWorkflow={handleLibraryDuplicateWorkflow}
-          />
+          <Suspense fallback={null}>
+            <WorkflowLibraryModal
+              workflows={store.workflowList}
+              activeWorkflowId={store.workflowId}
+              openDocumentWorkflowIds={store.documents
+                .map((document) => document.sourceWorkflowId)
+                .filter((workflowId): workflowId is string => Boolean(workflowId))}
+              isBusy={workflowLibraryBusy}
+              onClose={() => setWorkflowLibraryOpen(false)}
+              onOpenWorkflow={handleLibraryOpenWorkflow}
+              onRenameWorkflow={handleLibraryRenameWorkflow}
+              onDeleteWorkflow={handleLibraryDeleteWorkflow}
+              onDuplicateWorkflow={handleLibraryDuplicateWorkflow}
+            />
+          </Suspense>
         </ErrorBoundary>
       )}
 

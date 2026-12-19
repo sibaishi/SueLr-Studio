@@ -1,10 +1,11 @@
 import { FolderOpen, HardDrive } from '@phosphor-icons/react';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { lazy, type ReactNode, Suspense, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { GlassSurface } from '@/ui/GlassSurface';
 import { MenuGroup, MenuItem } from '@/ui/MenuPrimitives';
 import type { LibraryAsset } from '../lib/api/assets';
-import AssetLibraryModal from './AssetLibraryModal';
+
+const AssetLibraryModal = lazy(() => import('./AssetLibraryModal'));
 
 export default function FileSourceButton({
   children,
@@ -132,17 +133,19 @@ export default function FileSourceButton({
             onClick={(event) => event.stopPropagation()}
             onKeyDown={(event) => event.stopPropagation()}
           >
-            <AssetLibraryModal
-              position={{ x: 0, y: 0 }}
-              pickType={assetType}
-              pickAction={assetAction}
-              onPick={onAssets}
-              pickLimit={assetLimit}
-              onClose={() => {
-                setLibrary(false);
-                requestAnimationFrame(() => trigger.current?.focus());
-              }}
-            />
+            <Suspense fallback={null}>
+              <AssetLibraryModal
+                position={{ x: 0, y: 0 }}
+                pickType={assetType}
+                pickAction={assetAction}
+                onPick={onAssets}
+                pickLimit={assetLimit}
+                onClose={() => {
+                  setLibrary(false);
+                  requestAnimationFrame(() => trigger.current?.focus());
+                }}
+              />
+            </Suspense>
           </div>,
           document.body,
         )}

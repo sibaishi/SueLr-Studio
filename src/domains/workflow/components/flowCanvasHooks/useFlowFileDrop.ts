@@ -12,7 +12,7 @@ import {
 } from '@/domains/workflow/lib/ioNodeFiles';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import { isNodeLockedWithAncestors } from '@/domains/workflow/lib/store/editorShared';
-import { ASSET_DRAG_MIME, type DraggedLibraryAsset } from '../asset-library/AssetDockDrawer';
+import { ASSET_DRAG_MIME, type DraggedLibraryAsset } from '../asset-library/assetDrag';
 import { getNodeRenderRect } from '../flowCanvasClipboard';
 import { FLOW_DISABLED_NEW_NODE_TYPES } from '../flowCanvasConfig';
 import {

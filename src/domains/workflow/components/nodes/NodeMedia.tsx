@@ -1,8 +1,13 @@
-import { type CSSProperties, useEffect, useState } from 'react';
-import { ImagePreviewModal } from '@/domains/workflow/components/ImagePreviewModal';
+import { type CSSProperties, lazy, Suspense, useEffect, useState } from 'react';
 import { ImageSizeLabel } from '@/domains/workflow/components/ImageSizeLabel';
 import { MediaPlayer } from '@/ui/MediaPlayer';
 import { LongTextEditorModal } from './LongTextEditorModal';
+
+const ImagePreviewModal = lazy(() =>
+  import('@/domains/workflow/components/ImagePreviewModal').then((module) => ({
+    default: module.ImagePreviewModal,
+  })),
+);
 
 export function inferImageThumbnailUrl(value: string) {
   const source = String(value || '').trim();
@@ -88,7 +93,11 @@ export function MediaCard({
         {kind === 'image' && <ActionButton label="查看大图" onClick={() => setPreviewOpen(true)} />}
         <ActionButton label="下载保存" onClick={() => downloadUrl(value)} />
       </div>
-      {previewOpen && <ImagePreviewModal src={value} onClose={() => setPreviewOpen(false)} />}
+      {previewOpen && (
+        <Suspense fallback={null}>
+          <ImagePreviewModal src={value} onClose={() => setPreviewOpen(false)} />
+        </Suspense>
+      )}
     </div>
   );
 }
@@ -146,6 +155,8 @@ export function MediaPreview({
         <img
           src={resolvedPreviewValue}
           alt=""
+          decoding="async"
+          loading="lazy"
           draggable={false}
           className="absolute inset-0 h-full w-full object-contain"
           onError={() => {

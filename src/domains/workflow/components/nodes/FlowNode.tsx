@@ -62,8 +62,6 @@ function FlowNodeContent({
   const execStartedAt = useWorkflowStore((s) => s.nodeExecutionStartedAt[id]);
   const warningMessage = useWorkflowStore((s) => s.nodeWarnings[id]);
   const nodeOutputs = useWorkflowStore((s) => s.nodeOutputs[id]);
-  const edges = useWorkflowStore((s) => s.edges);
-  const nodes = useWorkflowStore((s) => s.nodes);
   const updateNodeData = useWorkflowStore((s) => s.updateNodeData);
   const toggleGroupCollapsed = useWorkflowStore((s) => s.toggleGroupCollapsed);
   const setNodeSize = useWorkflowStore((s) => s.setNodeSize);
@@ -85,42 +83,63 @@ function FlowNodeContent({
   const effectiveOutputs: PortDef[] = def.maxOutputs ? getExpandedNodeOutputs(type, data) : def.outputs;
   const hasOutputs = effectiveOutputs.length > 0;
   const isDisabled = Boolean(data.disabled);
-  const isLocked = isNodeLockedWithAncestors(id, nodes);
+  const isLocked = useWorkflowStore((s) => isNodeLockedWithAncestors(id, s.nodes));
   const isDirectlyLocked = Boolean(data.locked);
   const isRunning = execStatus === 'running' && !isDisabled;
   const isError = execStatus === 'error';
   const hasWarning = Boolean(warningMessage) && !isError;
   const [tick, setTick] = useState(() => Date.now());
-  const currentNode = nodes.find((node) => node.id === id);
-  const parentId = (currentNode as typeof currentNode & { parentId?: string })?.parentId;
-  const parentGroup = parentId ? nodes.find((node) => node.id === parentId && node.type === 'group') : undefined;
-  const parentGroupSize = parentGroup ? getEffectiveNodeSize(parentGroup) : null;
-  const resizeMaxWidth =
-    parentGroupSize && currentNode
-      ? Math.max(
-          minSize.w,
-          Math.round((parentGroupSize.width - GROUP_CONTENT_INSET_X - currentNode.position.x) / GRID_SIZE) * GRID_SIZE,
-        )
-      : undefined;
-  const resizeMaxHeight =
-    parentGroupSize && currentNode
-      ? Math.max(
-          minSize.h,
-          Math.round((parentGroupSize.height - GROUP_CONTENT_INSET_BOTTOM - currentNode.position.y) / GRID_SIZE) *
-            GRID_SIZE,
-        )
-      : undefined;
+  const nodeWidth = useWorkflowStore((s) => s.nodes.find((node) => node.id === id)?.width);
+  const nodeHeight = useWorkflowStore((s) => s.nodes.find((node) => node.id === id)?.height);
+  const parentId = useWorkflowStore(
+    (s) => (s.nodes.find((node) => node.id === id) as { parentId?: string } | undefined)?.parentId,
+  );
+  const resizeMaxWidth = useWorkflowStore((s) => {
+    const currentNode = s.nodes.find((node) => node.id === id);
+    const currentParentId = (currentNode as { parentId?: string } | undefined)?.parentId;
+    if (!currentNode || !currentParentId) return undefined;
+    const parentGroup = s.nodes.find((node) => node.id === currentParentId && node.type === 'group');
+    if (!parentGroup) return undefined;
+    const parentGroupSize = getEffectiveNodeSize(parentGroup);
+    return Math.max(
+      minSize.w,
+      Math.round((parentGroupSize.width - GROUP_CONTENT_INSET_X - currentNode.position.x) / GRID_SIZE) * GRID_SIZE,
+    );
+  });
+  const resizeMaxHeight = useWorkflowStore((s) => {
+    const currentNode = s.nodes.find((node) => node.id === id);
+    const currentParentId = (currentNode as { parentId?: string } | undefined)?.parentId;
+    if (!currentNode || !currentParentId) return undefined;
+    const parentGroup = s.nodes.find((node) => node.id === currentParentId && node.type === 'group');
+    if (!parentGroup) return undefined;
+    const parentGroupSize = getEffectiveNodeSize(parentGroup);
+    return Math.max(
+      minSize.h,
+      Math.round((parentGroupSize.height - GROUP_CONTENT_INSET_BOTTOM - currentNode.position.y) / GRID_SIZE) *
+        GRID_SIZE,
+    );
+  });
+  const connectedInputKey = useWorkflowStore((s) => {
+    const handles: string[] = [];
+    for (const edge of s.edges) {
+      if (edge.target === id && edge.targetHandle) handles.push(edge.targetHandle);
+    }
+    handles.sort();
+    return handles.join('\0');
+  });
 
   useEffect(() => {
     updateNodeInternals(id);
   }, [
-    currentNode?.height,
-    currentNode?.width,
-    data,
+    data.showCollapsedInputAnchor,
+    data.showCollapsedOutputAnchor,
     id,
     inputCount,
     isCollapsed,
     isLocked,
+    nodeHeight,
+    nodeWidth,
+    outputCount,
     parentId,
     updateNodeInternals,
   ]);
@@ -150,10 +169,10 @@ function FlowNodeContent({
       }))
     : def.inputs;
 
-  const connectedInputs = new Set<string>();
-  for (const edge of edges) {
-    if (edge.target === id && edge.targetHandle) connectedInputs.add(edge.targetHandle);
-  }
+  const connectedInputs = useMemo(
+    () => new Set(connectedInputKey ? connectedInputKey.split('\0') : []),
+    [connectedInputKey],
+  );
 
   const className = [
     'flow-node',

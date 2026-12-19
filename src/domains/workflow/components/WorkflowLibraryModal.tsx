@@ -212,6 +212,12 @@ export default function WorkflowLibraryModal({
                       : {}),
                   }}
                   onClick={() => onOpenWorkflow(workflow.id)}
+                  onKeyDown={(event) => {
+                    if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+                      event.preventDefault();
+                      onOpenWorkflow(workflow.id);
+                    }
+                  }}
                 >
                   <div
                     style={{

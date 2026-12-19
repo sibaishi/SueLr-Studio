@@ -133,6 +133,9 @@ export function AssetLibraryGrid({
       onClick={(event) => {
         if (event.target === event.currentTarget && !blocked) onClearPage();
       }}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && event.target === event.currentTarget && !blocked) onClearPage();
+      }}
     >
       {layout === 'list' && (
         <div className="asset-library__columns">

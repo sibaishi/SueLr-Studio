@@ -101,7 +101,13 @@ export function CanvasNodeCatalog({
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: Backdrop layer dismisses the node picker on outside click; the dialog itself has role=dialog.
-    <div className="workflow-context-panel-layer" onClick={onDismiss}>
+    <div
+      className="workflow-context-panel-layer"
+      onClick={onDismiss}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') onDismiss();
+      }}
+    >
       <CanvasMenuSurface
         className="workflow-context-menu--panel"
         role="dialog"

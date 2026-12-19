@@ -1,6 +1,6 @@
 # SueLr Studio User Guide
 
-> Current product baseline: 2026-12-18.
+> Current product baseline: 2026-12-19.
 
 ## Overview
 
@@ -262,7 +262,14 @@ To use a hand-drawn reference, click **绘制草图** on an empty IO node with n
 
 打开画板、大图或文本弹窗时，键盘、点击和滚动都由最上层弹窗处理，背景画布的发光效果也不会跟随鼠标。按 Tab 在弹窗内切换焦点，关闭后可继续使用工作流快捷键。
 
-保存输出合成 PNG，图层保留在本次编辑中。提示词通过工作流中的 **AI** 节点填写。
+保存输出合成 PNG，同时画板会自动将图层工程非破坏性地保存到当前浏览器的 IndexedDB；再次打开同一素材编辑时可恢复原有独立图层。画板新增支持：
+
+- **吸管工具（`I`）**：在画布上实时采样像素颜色并应用到当前画笔/填充颜色。
+- **文字工具（`T`）**：在画布上直接放置并编辑文字图层。
+- **画笔不透明度与快捷调径**：顶部选项栏支持独立调节画笔不透明度，按 `[` / `]` 可快速缩小或放大画笔/橡皮尺寸。
+- **蒙版导出**：可将当前选区或绘制内容导出为局部重绘蒙版（`inpainting-mask.png`），直接用于图生图蒙版编辑。
+
+提示词通过工作流中的 **AI** 节点填写。
 
 Workflow management:
 
@@ -275,6 +282,8 @@ Workflow management:
 Execution behavior:
 
 - `Execute` starts a backend workflow run and streams progress to the canvas.
+- **DAG 增量缓存**：重复执行或仅执行下游节点时，引擎会复用未改动上游节点的有效缓存输出（`cachedNodeOutputs`），跳过重复计费与耗时计算。
+- **AI 节点直接执行与多图／版本切换**：点击 AI 节点上的执行按钮可直接运行至该节点；单节点多次生成或多图产出时，可直接在节点卡片内浏览多图网格，并通过底部版本切换胶囊（`v1` / `v2` …）回看并切换当前生效版本。
 - `Stop` is the explicit way to cancel a running workflow.
 - Closing the browser tab, refreshing the page, or losing the streaming connection does not by itself cancel the backend run. The app can recover run status by polling after reconnecting.
 - If a run finishes while the stream is disconnected, the latest terminal status is still available from the run-status endpoint for recovery.
@@ -323,10 +332,11 @@ Canvas interaction notes:
 - use `Ctrl+Tab` / `Ctrl+Shift+Tab` to cycle workflow tabs
 - use `Ctrl+B` / `Cmd+B` to disable or enable selected nodes（禁用/启用选中节点）
 - use `Ctrl+P` / `Cmd+P` to toggle the results panel（打开/收起结果面板）
-- use `Ctrl+K` / `Cmd+K` to open the command palette（命令面板）
-- press `?` to open the keyboard shortcut cheat sheet（快捷键速查）
+- use `Ctrl+K` / `Cmd+K` to open the Spotlight command palette（全局命令面板，支持搜索新建节点、整理画布、切换面板或快速打开已保存工作流）
+- use `Ctrl+J` / `Cmd+J` to open the inline Arc command bar（弧光画布快捷指令栏，配合 Ghost Diff 预览确认画布变更方案）
+- press `?` to open the keyboard shortcut & gesture cheat sheet（快捷键与画布手势速查）
 
-Connection appearance can be switched between Bézier and smooth-step styles in `Settings -> Defaults`; the preference is persisted locally.
+Connection appearance (Bézier vs. smooth-step) and **触控板平移模式（Trackpad Pan Mode）** can be switched in `Settings -> Defaults`; preferences are persisted locally so laptop trackpad users can pan smoothly with two-finger scrolling and pinch to zoom.
 
 ### 3. Persist Outputs with IO Nodes
 
@@ -456,7 +466,7 @@ AI 能力节点的文本、图像、视频和 Midjourney 模式使用统一的�
 
 ## 资产库
 
-点击画布工具栏的文件夹按钮，打开资产库。上传素材和历史生成结果会自动汇总，生成结果不受当前会话限制。支持：
+点击画布工具栏的文件夹按钮，打开资产库。也可通过工作区停靠式资产抽屉（可从命令面板或快捷入口展开）浏览最近资产，并直接将资产卡片拖放到画布空白处新建 IO 节点或追加到已有 IO 节点。上传素材和历史生成结果会自动汇总，生成结果不受当前会话限制。支持：
 
 - 点击“导入素材”或把图片、视频、音频拖到资产库。导入成功后会重置筛选，回到最近更新的第一页。已有选材清单会保留，清单为空时选中最后成功导入的素材。
 - 搜索名称、原始名称、分类、标签，按类型、来源、分类或收藏筛选。点击“重置筛选”恢复默认排序和分组。
@@ -508,7 +518,7 @@ Skills 支持启用内置指导、导入 Markdown 正文，或通过对话生成
 
 需要复盘时，直接发送问题。弧光会收到当前流程结构、可用的运行状态与日志摘要，以及最近一次匹配运行的记录。可读取的本地产物可附带图像或视频静帧供评审。开启画布引用时，每次发送都会重新读取当前画布。关闭画布关联或切换画布后，弧光仍会延续当前会话的问答。历史画布快照与自动附带的产物会从后续请求中移除。消息下方显示引用的画布名称，完整运行 ID 可以在结果栏的「历史」中展开对应记录并复制。
 
-可以请弧光添加 IO 或 AI 节点、修改节点名称与文本，或连接这些节点。先检查对话中的「画布修改方案」，再点「应用到画布」。新 AI 节点使用弧光菜单中选定的对应模型。方案应用到提出时的画布，可用画布撤销操作回退。完成后可在画布上检查，也可让弧光提出运行方案。
+可以请弧光添加 IO 或 AI 节点、修改节点名称与文本，或连接这些节点。除了右侧对话栏，也可以在画布上按 `Ctrl+J` / `Cmd+J` 唤出**弧光画布快捷指令栏**直接下达修改或创作意图。弧光回复支持流式逐字输出与阶段状态提示；提出画布修改方案时，画布底部会展示 **Ghost Diff** 变更摘要浮层（列出新增/修改/删除节点与连线数量），先检查方案再点「应用到画布」或「确认并运行」。新 AI 节点使用弧光菜单中选定的对应模型。方案应用到提出时的画布，可用画布撤销操作回退。完成后可在画布上检查，也可让弧光提出运行方案。
 
 弧光默认随每条消息读取发送时的当前画布，可用输入区的画布图标关闭。开关按会话保存，聊天历史只在同一会话内使用。它也可以提出移动、删除、启用或禁用节点、断开连线，以及运行工作流的方案。包含运行的方案需要点击「确认并运行」，会使用画布现有的执行入口。
 
