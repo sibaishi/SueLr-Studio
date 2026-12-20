@@ -31,13 +31,23 @@ import {
   ResultsPanelView,
   RunHistoryList,
 } from './ResultsPresentation';
+import type { WorkspaceDrawerMode } from './RightDrawerHeader';
 
 interface ResultsPanelProps {
   motionState?: 'entering' | 'leaving';
   onOpenSettings?: (module: 'connection' | 'models') => void;
+  onSwitchDrawerMode?: (mode: WorkspaceDrawerMode) => void;
+  onOpenFullLibrary?: () => void;
+  onClose?: () => void;
 }
 
-export default function ResultsPanel({ motionState = 'entering', onOpenSettings }: ResultsPanelProps) {
+export default function ResultsPanel({
+  motionState = 'entering',
+  onOpenSettings,
+  onSwitchDrawerMode,
+  onOpenFullLibrary,
+  onClose,
+}: ResultsPanelProps) {
   const confirm = useWorkflowConfirm();
   const [tab, setTab] = useState<PanelTab>('results');
   const [previewImage, setPreviewImage] = useState<string | null>(null);
@@ -233,6 +243,9 @@ export default function ResultsPanel({ motionState = 'entering', onOpenSettings 
       duration={formatDurationSeconds(lastExecutionTime) || '暂无记录'}
       tone={isExecuting ? 'accent' : lastExecutionStatus === 'error' ? 'danger' : 'neutral'}
       logsLabel={formatLogsTabLabel(readableExecutionLogCount, executionLogs.length)}
+      onSwitchDrawerMode={onSwitchDrawerMode}
+      onOpenFullLibrary={onOpenFullLibrary}
+      onClose={onClose}
     >
       {isServerRuntime && tab === 'results' && generatedOutputs.length > 0 ? (
         <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 'var(--ui-space-3)' }}>

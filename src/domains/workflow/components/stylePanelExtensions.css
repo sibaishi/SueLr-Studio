@@ -1,9 +1,38 @@
 /* Extensions for AiStylePanel and IoStylePanel: task modes, optimizer, URL reader, and template helpers. */
 
 .ai-parameter-toolbar {
+  display: flex;
   flex-wrap: nowrap;
   justify-content: flex-end;
   align-items: center;
+  gap: var(--ui-space-1);
+  overflow: visible;
+}
+
+.ai-parameter-toolbar > .workflow-panel-popover-root,
+.ai-parameter-toolbar > .ui-menu-trigger {
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+/* Allow the model picker trigger to shrink cleanly before anything overflows. */
+.ai-parameter-toolbar > .workflow-panel-popover-root:first-child {
+  flex: 0 1 auto;
+  max-width: 132px;
+}
+
+.ai-parameter-toolbar .ui-menu-trigger {
+  max-width: 100%;
+  padding: 0 7px;
+  gap: 3px;
+}
+
+.ai-parameter-toolbar .ui-menu-trigger-caption {
+  overflow: hidden;
+}
+
+.ai-parameter-toolbar .ui-menu-trigger-caption strong {
+  max-width: 84px;
 }
 
 .style-panel-icon-trigger.ui-menu-trigger {
@@ -52,26 +81,44 @@
   border-top: 1px solid var(--t-border);
 }
 
-.style-panel-inline-toggle {
+.style-panel-inline-toggle,
+.story-bible-section__trigger {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--ui-space-2);
   width: 100%;
-  padding: 6px 8px;
+  min-height: 32px;
+  padding: 5px 10px;
   border: 1px solid var(--t-border);
   border-radius: var(--ui-radius-small);
   corner-shape: var(--ui-corner-shape);
   background: color-mix(in srgb, var(--t-text) 3%, var(--t-bg));
   color: var(--t-text);
   font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
 }
 
-.style-panel-inline-toggle[aria-pressed="true"] {
+.style-panel-inline-toggle:hover,
+.story-bible-section__trigger:hover {
+  border-color: color-mix(in srgb, var(--t-blue) 36%, var(--t-border));
+  background: color-mix(in srgb, var(--t-blue) 6%, var(--t-bg));
+}
+
+.style-panel-inline-toggle[aria-pressed="true"],
+.story-bible-section__trigger[aria-expanded="true"] {
   border-color: color-mix(in srgb, var(--t-blue) 45%, var(--t-border));
   background: color-mix(in srgb, var(--t-blue) 12%, var(--modal-panel-bg));
-  font-weight: 600;
+}
+
+.style-panel-state-off {
+  color: var(--t-text3);
+  font-size: 11px;
+  font-weight: 500;
 }
 
 .io-header-tools {
@@ -79,6 +126,13 @@
   align-items: center;
   gap: var(--ui-space-1);
   flex-shrink: 0;
+}
+
+.io-header-action-btn.ui-menu-trigger {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 0 var(--ui-space-2);
+  white-space: nowrap;
 }
 
 .style-panel-status-chip {
@@ -160,6 +214,10 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.style-panel-collapsible-list {
+  padding-top: var(--ui-space-1);
 }
 
 .style-panel-optimizer-hint {
@@ -315,31 +373,31 @@
 .relight-widget {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  width: 248px;
+  gap: 8px;
+  width: 100%;
+  min-width: 248px;
   max-width: calc(100vw - 72px);
-  padding: 2px 2px 0;
+  padding: 2px 0 0;
   user-select: none;
 }
 
-.relight-widget__stage {
+.relight-widget__studio {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
 
 .relight-widget__sphere {
   position: relative;
-  width: 148px;
-  height: 148px;
+  flex: none;
+  width: 108px;
+  height: 108px;
   border-radius: 50%;
-  background-color: #191d28;
-  border: 1px solid color-mix(in srgb, var(--t-text) 16%, var(--t-border));
+  background-color: #161a24;
+  border: 1px solid color-mix(in srgb, var(--t-text) 14%, var(--t-border));
   box-shadow:
-    inset 0 2px 10px rgba(255, 255, 255, 0.12),
-    inset 0 -14px 26px rgba(0, 0, 0, 0.68),
-    0 6px 18px rgba(0, 0, 0, 0.32);
+    inset 0 1px 6px rgba(255, 255, 255, 0.08),
+    inset 0 -8px 16px rgba(0, 0, 0, 0.45);
   cursor: grab;
   touch-action: none;
   overflow: hidden;
@@ -354,7 +412,7 @@
 
 .relight-widget__sphere[data-dragging="true"] {
   cursor: grabbing;
-  border-color: color-mix(in srgb, var(--t-blue) 65%, var(--t-border));
+  border-color: color-mix(in srgb, var(--t-blue) 68%, var(--t-border));
 }
 
 .relight-widget__sphere:focus-visible {
@@ -373,19 +431,25 @@
 .relight-widget__guides circle,
 .relight-widget__guides line {
   fill: none;
-  stroke: rgba(255, 255, 255, 0.14);
+  stroke: rgba(255, 255, 255, 0.12);
   stroke-width: 1;
 }
 
 .relight-widget__guides .relight-widget__ray {
-  stroke: rgba(255, 255, 255, 0.34);
-  stroke-dasharray: 2.5 2.5;
+  stroke: rgba(255, 255, 255, 0.36);
+  stroke-dasharray: 2 2;
 }
 
-.relight-widget__guides .relight-widget__center-dot {
-  fill: rgba(255, 255, 255, 0.72);
-  stroke: rgba(0, 0, 0, 0.35);
-  stroke-width: 1;
+.relight-widget__subject {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 34px;
+  height: 34px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background-color: #6b7280;
+  pointer-events: none;
 }
 
 .relight-widget__compass {
@@ -393,38 +457,38 @@
   font-size: 9px;
   font-weight: 600;
   line-height: 1;
-  color: rgba(255, 255, 255, 0.44);
+  color: rgba(255, 255, 255, 0.42);
   pointer-events: none;
 }
 
 .relight-widget__compass--top {
-  top: 5px;
+  top: 4px;
   left: 50%;
   transform: translateX(-50%);
 }
 
 .relight-widget__compass--bottom {
-  bottom: 5px;
+  bottom: 4px;
   left: 50%;
   transform: translateX(-50%);
 }
 
 .relight-widget__compass--left {
-  left: 6px;
+  left: 5px;
   top: 50%;
   transform: translateY(-50%);
 }
 
 .relight-widget__compass--right {
-  right: 6px;
+  right: 5px;
   top: 50%;
   transform: translateY(-50%);
 }
 
 .relight-widget__orb {
   position: absolute;
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
   transform: translate(-50%, -50%);
   pointer-events: none;
@@ -435,17 +499,29 @@
   transform: translate(-50%, -50%) scale(1.16);
 }
 
+.relight-widget__controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
 .relight-widget__summary {
   margin: 0;
-  width: 100%;
-  padding: 4px 8px;
+  padding: 4px 7px;
   border-radius: var(--ui-radius-small);
-  background: color-mix(in srgb, var(--t-text) 5%, transparent);
+  corner-shape: var(--ui-corner-shape);
+  background: color-mix(in srgb, var(--t-text) 4%, var(--t-bg));
+  border: 1px solid var(--t-border);
   color: var(--t-text2);
-  font-size: 11px;
+  font-size: 10.5px;
+  font-weight: 500;
   line-height: 1.35;
-  text-align: center;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .relight-widget__presets {
@@ -456,10 +532,11 @@
 
 .relight-widget__preset-btn {
   flex: 1 1 auto;
-  min-height: 24px;
+  min-height: 26px;
   padding: 2px 7px;
   border: 1px solid var(--t-border);
-  border-radius: var(--ui-radius-pill, 999px);
+  border-radius: var(--ui-radius-small);
+  corner-shape: var(--ui-corner-shape);
   background: color-mix(in srgb, var(--t-text) 3%, var(--t-bg));
   color: var(--t-text2);
   font-size: 11px;
@@ -480,14 +557,14 @@
 .relight-widget__preset-btn[aria-pressed="true"] {
   color: var(--t-text);
   border-color: color-mix(in srgb, var(--t-blue) 52%, var(--t-border));
-  background: color-mix(in srgb, var(--t-blue) 16%, var(--modal-panel-bg));
+  background: color-mix(in srgb, var(--t-blue) 14%, var(--modal-panel-bg));
   font-weight: 600;
 }
 
 .relight-widget__sliders {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
 }
 
 .relight-widget__slider-row {
@@ -527,7 +604,7 @@
   font-weight: 600;
 }
 
-.relight-widget__range {
+.relight-widget input[type="range"].relight-widget__range {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
@@ -538,54 +615,70 @@
   cursor: pointer;
 }
 
-.relight-widget__range--temp {
-  background: linear-gradient(90deg, #ff9640 0%, #ffd5a1 30%, #f8fafc 52%, #b9d7ff 78%, #7cb4ff 100%);
+.relight-widget input[type="range"].relight-widget__range--temp {
+  background: linear-gradient(90deg, #ff9640 0%, #ffd5a1 32%, #f8fafc 52%, #b9d7ff 78%, #7cb4ff 100%);
   border: 1px solid color-mix(in srgb, var(--t-text) 14%, transparent);
 }
 
-.relight-widget__range--intensity {
+.relight-widget input[type="range"].relight-widget__range--intensity {
   background: linear-gradient(90deg, color-mix(in srgb, var(--t-text) 14%, var(--t-bg)) 0%, var(--t-blue) 100%);
   border: 1px solid color-mix(in srgb, var(--t-text) 12%, transparent);
 }
 
-.relight-widget__range::-webkit-slider-thumb {
+.relight-widget input[type="range"].relight-widget__range::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
   background: #ffffff;
-  border: 1.5px solid rgba(15, 23, 42, 0.35);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  border: 1.5px solid rgba(15, 23, 42, 0.28);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.28);
   cursor: pointer;
 }
 
-.relight-widget__range::-moz-range-thumb {
-  width: 14px;
-  height: 14px;
+.relight-widget input[type="range"].relight-widget__range::-moz-range-thumb {
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
   background: #ffffff;
-  border: 1.5px solid rgba(15, 23, 42, 0.35);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  border: 1.5px solid rgba(15, 23, 42, 0.28);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.28);
   cursor: pointer;
 }
 
-.relight-widget__range:focus-visible {
+.relight-widget input[type="range"].relight-widget__range:focus-visible {
   outline: 2px solid var(--ui-focus-color, var(--t-blue));
   outline-offset: 2px;
 }
 
 [data-theme="light"] .relight-widget__sphere {
-  background-color: #2c3446;
-  border-color: rgba(15, 23, 42, 0.22);
+  background-color: #eceff5;
+  border-color: rgba(15, 23, 42, 0.14);
   box-shadow:
-    inset 0 2px 10px rgba(255, 255, 255, 0.18),
-    inset 0 -14px 24px rgba(15, 23, 42, 0.56),
-    0 4px 12px rgba(15, 23, 42, 0.16);
+    inset 0 2px 6px rgba(255, 255, 255, 0.85),
+    inset 0 -8px 16px rgba(15, 23, 42, 0.09);
+}
+
+[data-theme="light"] .relight-widget__guides circle,
+[data-theme="light"] .relight-widget__guides line {
+  stroke: rgba(15, 23, 42, 0.11);
+}
+
+[data-theme="light"] .relight-widget__guides .relight-widget__ray {
+  stroke: rgba(15, 23, 42, 0.28);
+}
+
+[data-theme="light"] .relight-widget__subject {
+  background-color: #cbd3e0;
+}
+
+[data-theme="light"] .relight-widget__compass {
+  color: rgba(15, 23, 42, 0.44);
 }
 
 [data-theme="light"] .relight-widget__summary {
-  background: rgba(15, 23, 42, 0.05);
+  background: rgba(15, 23, 42, 0.035);
 }
 
 [data-theme="light"] .relight-widget__temp-dot {
@@ -961,25 +1054,6 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-}
-
-.story-bible-section__trigger {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
-  padding: 6px 8px;
-  border: 1px solid var(--t-border);
-  border-radius: var(--ui-radius-small);
-  background: color-mix(in srgb, var(--t-text) 3%, var(--t-bg));
-  color: var(--t-text);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.story-bible-section__trigger:hover {
-  border-color: color-mix(in srgb, var(--t-blue) 36%, var(--t-border));
 }
 
 .story-bible-section__title {

@@ -27,6 +27,7 @@ import { ImageSizeLabel } from './ImageSizeLabel';
 import { inferImageThumbnailUrl } from './nodes/NodeMedia';
 import { WorkflowNodeIcon } from './nodes/WorkflowNodeIcon';
 import { type GenerationActions, ResultGenerationDetails } from './ResultGenerationDetails';
+import { RightDrawerHeader, type WorkspaceDrawerMode } from './RightDrawerHeader';
 
 const ImagePreviewModal = lazy(() =>
   import('./ImagePreviewModal').then((module) => ({ default: module.ImagePreviewModal })),
@@ -51,6 +52,9 @@ export function ResultsPanelView({
   duration,
   tone,
   logsLabel,
+  onSwitchDrawerMode,
+  onOpenFullLibrary,
+  onClose,
   children,
 }: {
   motionState?: 'entering' | 'leaving';
@@ -60,6 +64,9 @@ export function ResultsPanelView({
   duration: string;
   tone: 'accent' | 'danger' | 'neutral';
   logsLabel: string;
+  onSwitchDrawerMode?: (mode: WorkspaceDrawerMode) => void;
+  onOpenFullLibrary?: () => void;
+  onClose?: () => void;
   children: ReactNode;
 }) {
   return (
@@ -68,7 +75,16 @@ export function ResultsPanelView({
       className={`workflow-panel workflow-results workflow-results--${motionState}`}
       aria-label="结果与经过"
     >
-      <PanelHeader eyebrow="刚刚发生了什么" title="结果与经过" description="画布跑完后的产物和经过" />
+      {onSwitchDrawerMode ? (
+        <RightDrawerHeader
+          mode="results"
+          onSwitchMode={onSwitchDrawerMode}
+          onOpenFullLibrary={onOpenFullLibrary}
+          onClose={onClose}
+        />
+      ) : (
+        <PanelHeader eyebrow="刚刚发生了什么" title="结果与经过" description="画布跑完后的产物和经过" />
+      )}
       <div className="workflow-results__summary">
         <SummaryCard icon={<PlayCircle size={16} />} label="运行状态" value={status} tone={tone} />
         <SummaryCard icon={<Clock size={16} />} label="最近耗时" value={duration} tone="neutral" />

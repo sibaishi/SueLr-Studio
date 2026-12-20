@@ -10,8 +10,8 @@ import {
   type SerializedCanvasProject,
   saveCanvasProject,
   serializeCanvasSnapshot,
-} from '@/domains/workflow/components/node-canvas/canvasProjectStorage';
-import type { CanvasSnapshot } from '@/domains/workflow/components/node-canvas/types';
+} from '@/domains/image-studio/node-canvas/canvasProjectStorage';
+import type { CanvasSnapshot } from '@/domains/image-studio/node-canvas/types';
 
 function makeMockCanvas(width: number, height: number, tag: string): HTMLCanvasElement {
   return {

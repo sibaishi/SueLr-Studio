@@ -150,20 +150,13 @@ export default function WorkflowLibraryModal({
         eyebrow="Workflow Library"
         title="工作流库"
         description="管理已保存的工作流记录，打开后会进入独立标签页编辑。"
-        actions={<DialogCloseButton label="关闭工作流库" onClick={onClose} />}
+        actions={
+          <>
+            <Badge>{workflows.length} 个已保存</Badge>
+            <DialogCloseButton label="关闭工作流库" onClick={onClose} />
+          </>
+        }
       />
-
-      <GlassHost as="div" className="workflow-library-modal__toolbar modal-inset-panel">
-        <SearchInput
-          className="workflow-library-modal__search"
-          icon={<MagnifyingGlass size={14} />}
-          aria-label="搜索工作流"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="搜索名称或 ID"
-        />
-        <Badge>{workflows.length} 个已保存</Badge>
-      </GlassHost>
 
       {errorMessage && (
         <StatusNotice tone="error" role="alert">
@@ -172,9 +165,19 @@ export default function WorkflowLibraryModal({
       )}
 
       <GlassHost as="section" className="workflow-library-modal__content modal-inset-panel" aria-label="已保存的工作流">
-        <div>
-          <Eyebrow>工作流浏览</Eyebrow>
-          <h3 className="workflow-library-modal__section-title">已保存的工作流</h3>
+        <div className="workflow-library-modal__section-head">
+          <div>
+            <Eyebrow>工作流浏览</Eyebrow>
+            <h3 className="workflow-library-modal__section-title">已保存的工作流</h3>
+          </div>
+          <SearchInput
+            className="workflow-library-modal__search"
+            icon={<MagnifyingGlass size={14} />}
+            aria-label="搜索工作流"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="搜索名称或 ID"
+          />
         </div>
         <div className="workflow-library-modal__body" data-testid="workflow-library-modal">
           {filteredWorkflows.length === 0 ? (

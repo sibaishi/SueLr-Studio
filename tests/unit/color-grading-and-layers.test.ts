@@ -3,7 +3,7 @@ import {
   computeOutpaintExpandForRatio,
   flipDocumentPixels,
   rotateDocument90,
-} from '@/domains/workflow/components/node-canvas/canvasDocument';
+} from '@/domains/image-studio/node-canvas/canvasDocument';
 import {
   applyClippingOverlay,
   applyColorGradingToImageData,
@@ -17,10 +17,10 @@ import {
   DEFAULT_COLOR_GRADING,
   isDefaultColorGrading,
   sampleFreeCurve,
-} from '@/domains/workflow/components/node-canvas/colorGrading';
-import { applyCubeLutToImageData, parseCubeLut } from '@/domains/workflow/components/node-canvas/cubeLut';
-import { BLEND_MODES } from '@/domains/workflow/components/node-canvas/types';
-import { invertSelectionMask, magicWandSelect } from '@/domains/workflow/components/nodeCanvasSelection';
+} from '@/domains/image-studio/node-canvas/colorGrading';
+import { applyCubeLutToImageData, parseCubeLut } from '@/domains/image-studio/node-canvas/cubeLut';
+import { BLEND_MODES } from '@/domains/image-studio/node-canvas/types';
+import { invertSelectionMask, magicWandSelect } from '@/domains/image-studio/nodeCanvasSelection';
 
 describe('color grading engine', () => {
   it('treats default parameters as a no-op and preserves alpha', () => {

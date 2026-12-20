@@ -17,12 +17,12 @@ import {
   UploadSimple,
 } from '@phosphor-icons/react';
 import { type FocusEvent as ReactFocusEvent, type RefObject, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import FileSourceButton from '@/domains/workflow/components/FileSourceButton';
+import { readLibraryFile } from '@/domains/workflow/lib/addIoFiles';
 import { IconButton } from '@/ui/CanvasPrimitives';
 import { Select } from '@/ui/FormPrimitives';
 import { GlassHost } from '@/ui/GlassSurface';
 import { MenuGroup, MenuItem } from '@/ui/MenuPrimitives';
-import { readLibraryFile } from '../../lib/addIoFiles';
-import FileSourceButton from '../FileSourceButton';
 import type { Marquee } from '../nodeCanvasSelection';
 import { type CanvasRect, findInkBounds } from '../nodeCanvasTransform';
 import { CommitNumber } from './CommitNumber';

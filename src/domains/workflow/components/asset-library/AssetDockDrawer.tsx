@@ -19,6 +19,7 @@ import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import { IconButton } from '@/ui/CanvasPrimitives';
 import { PanelHeader, PanelSurface, PanelTabs } from '@/ui/PanelPrimitives';
 import { VideoThumbnail } from '@/ui/VideoThumbnail';
+import { RightDrawerHeader, type WorkspaceDrawerMode } from '../RightDrawerHeader';
 import { ASSET_DRAG_MIME, type DraggedLibraryAsset } from './assetDrag';
 import './AssetDockDrawer.css';
 
@@ -40,11 +41,13 @@ export function AssetDockDrawer({
   onClose,
   onOpenFullLibrary,
   onQuickInsert,
+  onSwitchDrawerMode,
 }: {
   motionState?: 'entering' | 'leaving';
   onClose: () => void;
   onOpenFullLibrary: () => void;
   onQuickInsert: (asset: LibraryAsset) => void;
+  onSwitchDrawerMode?: (mode: WorkspaceDrawerMode) => void;
 }) {
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<DockFilterType>('all');
@@ -232,39 +235,68 @@ export function AssetDockDrawer({
         </div>
       )}
 
-      <PanelHeader
-        eyebrow="素材仓库"
-        title="资产抽屉"
-        description="拖到空白处新建 IO，拖到 IO 追加，拖到 AI 自动连线"
-        actions={
-          <>
-            <IconButton
-              compact
-              label={uploading ? '导入中' : '导入本地文件'}
-              icon={<UploadSimple size={18} />}
-              disabled={uploading}
-              onClick={() => fileInputRef.current?.click()}
-              testId="asset-dock-import"
-            />
-            <IconButton
-              compact
-              label="刷新素材"
-              icon={<ArrowClockwise size={18} className={loading ? 'asset-dock-drawer__spin' : undefined} />}
-              disabled={loading || uploading}
-              onClick={triggerRefresh}
-              testId="asset-dock-refresh"
-            />
-            <IconButton
-              compact
-              label="打开完整资产库"
-              icon={<ArrowsOutSimple size={18} />}
-              onClick={onOpenFullLibrary}
-              testId="asset-dock-open-full"
-            />
-            <IconButton compact label="收起资产抽屉" icon={<X size={18} />} onClick={onClose} />
-          </>
-        }
-      />
+      {onSwitchDrawerMode ? (
+        <RightDrawerHeader
+          mode="assets"
+          onSwitchMode={onSwitchDrawerMode}
+          onOpenFullLibrary={onOpenFullLibrary}
+          onClose={onClose}
+          extraActions={
+            <>
+              <IconButton
+                compact
+                label={uploading ? '导入中' : '导入本地文件'}
+                icon={<UploadSimple size={16} />}
+                disabled={uploading}
+                onClick={() => fileInputRef.current?.click()}
+                testId="asset-dock-import"
+              />
+              <IconButton
+                compact
+                label="刷新素材"
+                icon={<ArrowClockwise size={16} className={loading ? 'asset-dock-drawer__spin' : undefined} />}
+                disabled={loading || uploading}
+                onClick={triggerRefresh}
+                testId="asset-dock-refresh"
+              />
+            </>
+          }
+        />
+      ) : (
+        <PanelHeader
+          eyebrow="素材仓库"
+          title="资产抽屉"
+          description="拖到空白处新建 IO，拖到 IO 追加，拖到 AI 自动连线"
+          actions={
+            <>
+              <IconButton
+                compact
+                label={uploading ? '导入中' : '导入本地文件'}
+                icon={<UploadSimple size={18} />}
+                disabled={uploading}
+                onClick={() => fileInputRef.current?.click()}
+                testId="asset-dock-import"
+              />
+              <IconButton
+                compact
+                label="刷新素材"
+                icon={<ArrowClockwise size={18} className={loading ? 'asset-dock-drawer__spin' : undefined} />}
+                disabled={loading || uploading}
+                onClick={triggerRefresh}
+                testId="asset-dock-refresh"
+              />
+              <IconButton
+                compact
+                label="打开完整资产库"
+                icon={<ArrowsOutSimple size={18} />}
+                onClick={onOpenFullLibrary}
+                testId="asset-dock-open-full"
+              />
+              <IconButton compact label="收起资产抽屉" icon={<X size={18} />} onClick={onClose} />
+            </>
+          }
+        />
+      )}
 
       <div className="asset-dock-drawer__controls">
         <div className="asset-dock-drawer__search">

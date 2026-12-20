@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { openAssetLibrary } from './helpers/studio-helpers';
 
 test('canvas component gallery includes new-node and context menus in light theme', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -75,7 +76,7 @@ test('canvas gallery exercises the real asset library without project requests',
   });
   await page.goto('/?view=canvas-components');
   await page.getByRole('button', { name: '切换浅色模式' }).click();
-  await page.getByRole('button', { name: '打开资产库' }).click();
+  await openAssetLibrary(page);
   const assets = page.getByRole('dialog', { name: '资产库', exact: true });
   await expect(assets).toHaveAttribute('data-theme', 'light');
   await assets.getByRole('combobox', { name: '资产类型' }).selectOption('text');

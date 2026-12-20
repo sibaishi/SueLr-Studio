@@ -28,6 +28,14 @@ export async function openSettings(page: Page) {
   await expect(page.getByTestId('settings-page')).toBeVisible();
 }
 
+export async function openAssetLibrary(page: Page) {
+  const openFullButton = page.getByTestId('workflow-open-assets');
+  if (!(await openFullButton.isVisible())) {
+    await page.getByTestId('workflow-toggle-right-panel').click();
+  }
+  await openFullButton.click();
+}
+
 export async function openConnectionSettings(page: Page) {
   await openSettings(page);
   await page.getByTestId('settings-module-connection').click();

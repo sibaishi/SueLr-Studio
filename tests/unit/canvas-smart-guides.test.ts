@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { snapCanvasMove, snapCanvasPoint, snapCanvasResize } from '@/domains/workflow/components/nodeCanvasTransform';
+import { snapCanvasMove, snapCanvasPoint, snapCanvasResize } from '@/domains/image-studio/nodeCanvasTransform';
 
 it('snaps to the nearest layer edge and canvas center independently', () => {
   const result = snapCanvasMove(

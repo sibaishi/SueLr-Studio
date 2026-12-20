@@ -279,7 +279,10 @@
 }
 
 .workflow-image-preview-modal__actions .image-preview-tools {
+  display: inline-flex;
+  align-items: center;
   flex-wrap: wrap;
+  gap: var(--ui-space-2);
 }
 
 .image-preview-tools .node-quick-action-bar__popover {

@@ -135,7 +135,7 @@
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  padding: var(--ui-space-3);
+  padding: var(--ui-space-4) var(--ui-space-5);
   gap: var(--ui-space-4);
 }
 
@@ -147,17 +147,20 @@
   font-variant-numeric: tabular-nums;
 }
 
-.workflow-library-modal__toolbar {
+.workflow-library-modal__section-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--ui-space-3);
-  padding: var(--ui-space-3);
+  padding-bottom: var(--ui-space-3);
+  border-bottom: 1px solid var(--color-border);
   flex-shrink: 0;
 }
 
 .workflow-library-modal__search {
-  flex: 1 1 360px;
+  flex: 0 1 280px;
+  min-width: 180px;
 }
 
 .workflow-library-modal__section-title {

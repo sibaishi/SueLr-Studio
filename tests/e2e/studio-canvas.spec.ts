@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { addWorkflowNode, clearLocalState, openSettings } from './helpers/studio-helpers';
+import { addWorkflowNode, clearLocalState, openAssetLibrary, openSettings } from './helpers/studio-helpers';
 
 test('result image size labels stay readable and use the original image dimensions', async ({ page }) => {
   const source = '/api/outputs/images/layout-source.png';
@@ -110,7 +110,7 @@ test('settings, asset library and menus use solid surfaces in both themes', asyn
     await page.keyboard.press('Escape');
     await expect(settings).toBeHidden();
 
-    await page.getByRole('button', { name: '打开资产库' }).click();
+    await openAssetLibrary(page);
     const assets = page.locator('.ui-workspace-dialog__panel.asset-library');
     await expect(assets.locator(':scope > .ui-glass-backdrop')).toHaveCSS('background-color', theme.frame);
     const assetsInset = assets.locator('main.modal-inset-panel > .ui-glass-backdrop');

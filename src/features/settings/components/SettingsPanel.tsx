@@ -8,7 +8,7 @@ import {
 import type { SettingsPanelProps } from '@/features/settings';
 import { useSettingsPanelController } from '@/features/settings';
 import type { ApiConfig, ModelInfo, ProjectModel, ProviderConfig } from '@/shared/types';
-import { DialogCloseButton } from '@/ui/DialogPrimitives';
+import { DialogCloseButton, DialogHeader } from '@/ui/DialogPrimitives';
 import { GlassHost } from '@/ui/GlassSurface';
 import { Badge } from '@/ui/PanelPrimitives';
 import { themeColors as T } from '@/ui/theme';
@@ -397,27 +397,27 @@ export function SettingsPanel({
 
   return (
     <div className="workflow-page settings-panel" data-testid="settings-page">
-      <GlassHost as="div" className="settings-panel__header modal-inset-panel">
-        <div className="settings-panel__identity">
-          <div className="settings-eyebrow">Studio Settings</div>
-          <h2 className="settings-section-title">工作室设置</h2>
-          <p className="settings-panel__description">集中管理连接、模型、工作室偏好与运行诊断。</p>
-        </div>
-
-        <div className="settings-panel__header-right">
-          <div className="settings-panel__status">
-            <div className="settings-panel__active-config">
-              <div className="settings-panel__active-config-label">当前配置</div>
-              <div className="settings-panel__active-config-name">{activeConfig?.name || '未命名配置'}</div>
+      <DialogHeader
+        className="settings-panel__header modal-inset-panel"
+        eyebrow="Studio Settings"
+        title="工作室设置"
+        description="集中管理连接、模型、工作室偏好与运行诊断。"
+        actions={
+          <div className="settings-panel__header-right">
+            <div className="settings-panel__status">
+              <div className="settings-panel__active-config">
+                <div className="settings-panel__active-config-label">当前配置</div>
+                <div className="settings-panel__active-config-name">{activeConfig?.name || '未命名配置'}</div>
+              </div>
+              <div className="settings-panel__badges">
+                <Badge accent={hasConnectionDetails ? T.blue : T.orange}>{connectionLabel}</Badge>
+                <Badge accent={models.length > 0 ? T.blue : undefined}>{models.length} 个已发现</Badge>
+              </div>
             </div>
-            <div className="settings-panel__badges">
-              <Badge accent={hasConnectionDetails ? T.blue : T.orange}>{connectionLabel}</Badge>
-              <Badge accent={models.length > 0 ? T.blue : undefined}>{models.length} 个已发现</Badge>
-            </div>
+            {onClose && <DialogCloseButton label="关闭设置" onClick={onClose} />}
           </div>
-          {onClose && <DialogCloseButton label="关闭设置" onClick={onClose} />}
-        </div>
-      </GlassHost>
+        }
+      />
 
       <div className="workflow-shell settings-panel__shell">
         <SettingsNavigationSidebar modules={modules} activeModule={activeModule} onSelectModule={setActiveModule} />

@@ -1,9 +1,7 @@
 import {
   ArrowsOutSimple,
   CaretDown,
-  ClipboardText,
   CornersOut,
-  Cube,
   Eraser,
   GridNine,
   type Icon,
@@ -16,11 +14,9 @@ import {
   Scan,
   Scissors,
   SlidersHorizontal,
-  Smiley,
   Sparkle,
   SquaresFour,
   Stack,
-  Sun,
 } from '@phosphor-icons/react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import {
@@ -39,6 +35,7 @@ import {
   type OpenCanvasStudioDetail,
 } from '@/domains/workflow/lib/nodeExtensionActions';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
+import { Button } from '@/ui/FormPrimitives';
 import { GlassSurface } from '@/ui/GlassSurface';
 import { ImageEnhancementSettings } from './ImageEnhancementSettings';
 import type { PreviewImageItem } from './ImagePreviewModal';
@@ -68,18 +65,6 @@ const ENHANCEMENTS: readonly { icon: Icon; label: string; options: DeriveLinkedA
     },
   },
   {
-    icon: SquaresFour,
-    label: '拆分图层（RGBA）',
-    options: {
-      label: '拆分图层',
-      mode: 'image',
-      imageTaskMode: 'decompose',
-      layerCount: 4,
-      background: 'transparent',
-      output_format: 'png',
-    },
-  },
-  {
     icon: Scissors,
     label: '智能抠图',
     options: {
@@ -90,33 +75,7 @@ const ENHANCEMENTS: readonly { icon: Icon; label: string; options: DeriveLinkedA
       output_format: 'png',
     },
   },
-  { icon: Sun, label: 'AI 重打光', options: { mode: 'image', imageTaskMode: 'relight' } },
-  {
-    icon: Cube,
-    label: '生成三视图',
-    options: { mode: 'image', imageTaskMode: 'multi-view', multiViewPreset: 'three-view' },
-  },
-  {
-    icon: Mountains,
-    label: '换背景 / 电商棚拍',
-    options: {
-      mode: 'image',
-      imageTaskMode: 'scene-swap',
-      sceneSwapMode: 'ecommerce-studio',
-    },
-  },
-  {
-    icon: Smiley,
-    label: '表情与视线微调',
-    options: {
-      mode: 'image',
-      imageTaskMode: 'face-edit',
-      faceEditMode: 'expression',
-      expressionPreset: 'smile',
-    },
-  },
   { icon: Sparkle, label: '反推提示词', options: { mode: 'chat', textPreset: 'reverse-prompt' } },
-  { icon: ClipboardText, label: 'AI 审片评审', options: { mode: 'chat', textPreset: 'critic' } },
 ];
 
 const CONTROL_MAPS: readonly { kind: ControlMapKind; label: string; icon: Icon }[] = [
@@ -144,18 +103,19 @@ function ToolMenu({
 }) {
   return (
     <div className="node-quick-action-bar__more-root">
-      <button
-        type="button"
-        className="node-quick-action-bar__btn"
+      <Button
+        small
+        variant="secondary"
+        className="ui-foreground-surface workflow-image-preview-modal__action"
         aria-expanded={expanded}
-        data-open={expanded || undefined}
+        aria-pressed={expanded}
         disabled={disabled}
         onClick={onToggle}
       >
-        <IconComponent size={13} weight="bold" aria-hidden="true" />
+        <IconComponent size={14} aria-hidden="true" />
         {label}
-        <CaretDown size={10} aria-hidden="true" />
-      </button>
+        <CaretDown size={11} aria-hidden="true" />
+      </Button>
       {expanded && <GlassSurface className="node-quick-action-bar__popover">{children}</GlassSurface>}
     </div>
   );
@@ -300,9 +260,9 @@ export function ImagePreviewTools({
   return (
     <>
       {/* The toolbar handles Escape before it reaches the preview dialog. */}
-      <GlassSurface
+      <div
         ref={toolbarRef}
-        className="node-quick-action-bar image-preview-tools"
+        className="image-preview-tools"
         role="toolbar"
         aria-label="图片工具"
         onKeyDown={(event) => {
@@ -314,15 +274,16 @@ export function ImagePreviewTools({
           trigger?.focus();
         }}
       >
-        <button
-          type="button"
-          className="node-quick-action-bar__btn"
+        <Button
+          small
+          variant="secondary"
+          className="ui-foreground-surface workflow-image-preview-modal__action"
           disabled={isBusy}
           onClick={() => openStudio('color')}
         >
-          <SlidersHorizontal size={13} weight="bold" aria-hidden="true" />
+          <SlidersHorizontal size={14} aria-hidden="true" />
           调色
-        </button>
+        </Button>
         <ToolMenu
           icon={PaintBrush}
           label="修图"
@@ -370,7 +331,7 @@ export function ImagePreviewTools({
             <ToolItem key={kind} icon={icon} label={`提取${label}`} onClick={() => void extract(kind, label)} />
           ))}
         </ToolMenu>
-      </GlassSurface>
+      </div>
       {notice && <output className="node-quick-action-bar__toast image-preview-tools__status">{notice}</output>}
       {enhancement && (
         <ImageEnhancementSettings

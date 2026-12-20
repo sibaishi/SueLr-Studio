@@ -1,31 +1,18 @@
 import {
-  ArrowsSplit,
   BracketsCurly,
-  CaretDown,
-  ChatText,
-  ClipboardText,
-  FilmSlate,
   GitBranch,
   GitMerge,
   GridNine,
-  Images,
   ListBullets,
   Microphone,
-  Sparkle,
   SpinnerGap,
   Stack,
-  TShirt,
-  UserSwitch,
   X,
 } from '@phosphor-icons/react';
 import type { Edge, Node } from '@xyflow/react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type {
-  AiStudioEditPayload,
-  InitialCanvasLayer,
-  StudioTab,
-} from '@/domains/workflow/components/node-canvas/types';
-import { generatePromptVariations, stitchImages, transcribeAudioMedia } from '@/domains/workflow/lib/api/extensions';
+import type { AiStudioEditPayload, InitialCanvasLayer, StudioTab } from '@/domains/image-studio/node-canvas/types';
+import { stitchImages, transcribeAudioMedia } from '@/domains/workflow/lib/api/extensions';
 import { uploadFile } from '@/domains/workflow/lib/api/files';
 import { resolveWorkflowConnections } from '@/domains/workflow/lib/executionGraph';
 import { getEffectiveNodeSize } from '@/domains/workflow/lib/groupLayout';
@@ -37,23 +24,20 @@ import {
   deriveLinkedIoNode,
   deriveMergedAiNode,
   expandStoryboardToCanvas,
-  expandVariationsToCanvas,
   mergeTextNodesToIoNode,
   type NodeMediaSummary,
   OPEN_CANVAS_STUDIO_EVENT,
   type OpenCanvasStudioDetail,
   parseStoryboardShots,
   pickPreferredModelForMode,
-  splitTextItems,
   splitTextToDownstreamIoNodes,
 } from '@/domains/workflow/lib/nodeExtensionActions';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import { GlassSurface } from '@/ui/GlassSurface';
-import { ImageEnhancementSettings } from './ImageEnhancementSettings';
 import './NodeQuickActionBar.css';
 
 const NodeCanvasEditorModal = lazy(() =>
-  import('@/domains/workflow/components/NodeCanvasEditorModal').then((module) => ({
+  import('@/domains/image-studio/NodeCanvasEditorModal').then((module) => ({
     default: module.NodeCanvasEditorModal,
   })),
 );
@@ -149,15 +133,8 @@ export default function NodeQuickActionBar() {
   );
   const selectedNode = selectedNodes.length === 1 ? selectedNodes[0] : null;
   const selectedNodeId = selectedNode?.id ?? null;
-  const selectionKey = useMemo(() => selectedNodes.map((node) => node.id).join(','), [selectedNodes]);
 
-  const [openMenu, setOpenMenu] = useState<'text' | null>(null);
   const [studioSession, setStudioSession] = useState<StudioSessionState | null>(null);
-  const [multiEnhancement, setMultiEnhancement] = useState<{
-    sources: [string, string];
-    documentId: string;
-    preset: Parameters<typeof deriveLinkedAiNode>[1];
-  } | null>(null);
   const [toast, setToast] = useState<BarToastState | null>(null);
   const barRef = useRef<HTMLDivElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -185,30 +162,6 @@ export default function NodeQuickActionBar() {
       }
     };
   }, []);
-
-  useEffect(() => {
-    setOpenMenu(null);
-  }, [selectionKey]);
-
-  useEffect(() => {
-    if (!openMenu) return;
-    const handlePointerDown = (event: MouseEvent) => {
-      if (event.target instanceof Node && !barRef.current?.contains(event.target)) {
-        setOpenMenu(null);
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setOpenMenu(null);
-      }
-    };
-    document.addEventListener('mousedown', handlePointerDown, true);
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', handlePointerDown, true);
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [openMenu]);
 
   // Allow AiContent.tsx (or any node surface) to open Canvas Studio directly
   useEffect(() => {
@@ -277,27 +230,6 @@ export default function NodeQuickActionBar() {
   const combinedText = useMemo(() => media.texts.join('\n\n').trim(), [media.texts]);
   const storyboardShots = useMemo(() => (combinedText ? parseStoryboardShots(combinedText) : []), [combinedText]);
   const canExpandStoryboard = storyboardShots.length >= 2;
-  const batchTextItems = useMemo(() => (combinedText ? splitTextItems(combinedText, 'auto') : []), [combinedText]);
-  const canBatchMatrix = batchTextItems.length >= 2;
-
-  const handleDeriveAiAction = useCallback(
-    (options: Parameters<typeof deriveLinkedAiNode>[1]) => {
-      if (!selectedNodeId) return;
-      setOpenMenu(null);
-      const chosenModel =
-        options.model?.trim() ||
-        pickPreferredModelForMode(options.mode, {
-          preferDecompose: options.imageTaskMode === 'decompose',
-        });
-      if (!chosenModel) {
-        const typeLabel = options.mode === 'image' ? '图像' : '对话';
-        showToast({ tone: 'error', message: `请先在「设置 → 模型库」中启用至少一个${typeLabel}模型` }, 4500);
-        return;
-      }
-      deriveLinkedAiNode(selectedNodeId, options);
-    },
-    [selectedNodeId, showToast],
-  );
 
   const pickRightmostMultiAnchorId = useCallback((): string | null => {
     if (multiImageEntries.length === 0) return null;
@@ -352,15 +284,6 @@ export default function NodeQuickActionBar() {
     });
   }, [isBusy, multiImageEntries, pickRightmostMultiAnchorId]);
 
-  const openMultiEnhancement = (preset: Parameters<typeof deriveLinkedAiNode>[1]) => {
-    if (multiImageEntries.length < 2) return;
-    setMultiEnhancement({
-      preset,
-      documentId: useWorkflowStore.getState().activeDocumentId,
-      sources: [multiImageEntries[0].node.id, multiImageEntries[1].node.id],
-    });
-  };
-
   const handleExpandStoryboard = useCallback(() => {
     if (!selectedNodeId || !combinedText) return;
     const { createdCount } = expandStoryboardToCanvas(selectedNodeId, combinedText);
@@ -381,34 +304,8 @@ export default function NodeQuickActionBar() {
     }
   }, [combinedText, selectedNodeId, showToast]);
 
-  const handlePromptVariations = useCallback(async () => {
-    if (!selectedNodeId || !combinedText || isBusy) return;
-    setOpenMenu(null);
-    showToast({ tone: 'busy', message: '正在生成 4 路提示词裂变...' });
-    try {
-      const chatModel = pickPreferredModelForMode('chat');
-      const result = await generatePromptVariations({
-        prompt: combinedText,
-        targetMode: 'image',
-        count: 4,
-        ...(chatModel ? { model: chatModel } : {}),
-      });
-      if (!result.variations?.length) {
-        throw new Error('未返回有效的提示词裂变结果');
-      }
-      const createdIds = expandVariationsToCanvas(selectedNodeId, result.variations);
-      if (createdIds.length === 0) {
-        throw new Error('未展开有效的提示词裂变节点');
-      }
-      showToast({ tone: 'success', message: `已展开 ${createdIds.length} 路提示词裂变节点` }, 2800);
-    } catch (error) {
-      showToast({ tone: 'error', message: error instanceof Error ? error.message : '提示词裂变失败' }, 5000);
-    }
-  }, [combinedText, isBusy, selectedNodeId, showToast]);
-
   const handleTranscribeAudio = useCallback(async () => {
     if (!selectedNodeId || !primaryAudioOrVideo || isBusy) return;
-    setOpenMenu(null);
     showToast({ tone: 'busy', message: '正在将音视频转为文字...' });
     try {
       const resolvedUrl = await resolveWorkflowMediaUrl(primaryAudioOrVideo);
@@ -559,7 +456,7 @@ export default function NodeQuickActionBar() {
 
   const showSingleBar = Boolean(selectedNode && (hasTexts || hasAudioOrVideo));
   const showBar = showSingleBar || isMultiSelection;
-  if (!showBar && !studioSession && !multiEnhancement) {
+  if (!showBar && !studioSession) {
     return null;
   }
 
@@ -625,40 +522,6 @@ export default function NodeQuickActionBar() {
                   <Stack size={13} weight="bold" aria-hidden="true" />
                   <span>图层融合</span>
                 </button>
-                <button
-                  type="button"
-                  className="node-quick-action-bar__btn"
-                  disabled={isBusy || isExecuting}
-                  onClick={() =>
-                    openMultiEnhancement({
-                      label: '虚拟换装',
-                      mode: 'image',
-                      imageTaskMode: 'scene-swap',
-                      sceneSwapMode: 'virtual-tryon',
-                    })
-                  }
-                  title="连接前两张所选图片派生虚拟换装 AI 节点（图 1 人物，图 2 服装）"
-                >
-                  <TShirt size={13} weight="bold" aria-hidden="true" />
-                  <span>虚拟换装</span>
-                </button>
-                <button
-                  type="button"
-                  className="node-quick-action-bar__btn"
-                  disabled={isBusy || isExecuting}
-                  onClick={() =>
-                    openMultiEnhancement({
-                      label: '人物换脸',
-                      mode: 'image',
-                      imageTaskMode: 'face-edit',
-                      faceEditMode: 'face-swap',
-                    })
-                  }
-                  title="连接前两张所选图片派生人物换脸 AI 节点（图 1 场景，图 2 人脸）"
-                >
-                  <UserSwitch size={13} weight="bold" aria-hidden="true" />
-                  <span>人物换脸</span>
-                </button>
               </div>
             )}
 
@@ -696,121 +559,6 @@ export default function NodeQuickActionBar() {
 
             {showSingleBar && hasTexts && (
               <div className="node-quick-action-bar__group">
-                <div className="node-quick-action-bar__more-root">
-                  <button
-                    type="button"
-                    className="node-quick-action-bar__btn"
-                    data-open={openMenu === 'text' || undefined}
-                    aria-expanded={openMenu === 'text'}
-                    aria-haspopup="menu"
-                    disabled={isBusy}
-                    onClick={() => setOpenMenu((cur) => (cur === 'text' ? null : 'text'))}
-                  >
-                    <Sparkle size={13} weight="bold" aria-hidden="true" />
-                    <span>文本增强</span>
-                    <CaretDown size={10} weight="bold" aria-hidden="true" />
-                  </button>
-                  {openMenu === 'text' && (
-                    <GlassSurface
-                      className="node-quick-action-bar__popover nodrag nowheel"
-                      role="menu"
-                      aria-label="文本增强与批量矩阵"
-                    >
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="node-quick-action-bar__menu-item"
-                        disabled={isBusy}
-                        onClick={() => void handlePromptVariations()}
-                      >
-                        <ArrowsSplit size={14} weight="bold" aria-hidden="true" />
-                        <span>提示词裂变 (4路)</span>
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="node-quick-action-bar__menu-item"
-                        disabled={isExecuting}
-                        onClick={() =>
-                          handleDeriveAiAction({
-                            label: '分镜脚本',
-                            mode: 'chat',
-                            textPreset: 'storyboard',
-                          })
-                        }
-                      >
-                        <FilmSlate size={14} weight="bold" aria-hidden="true" />
-                        <span>分镜脚本</span>
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="node-quick-action-bar__menu-item"
-                        disabled={isExecuting}
-                        onClick={() =>
-                          handleDeriveAiAction({
-                            label: 'AI 审片评审',
-                            mode: 'chat',
-                            textPreset: 'critic',
-                          })
-                        }
-                      >
-                        <ClipboardText size={14} weight="bold" aria-hidden="true" />
-                        <span>AI 审片评审</span>
-                      </button>
-                      <div className="node-quick-action-bar__menu-sep" role="separator" />
-                      <div className="node-quick-action-bar__menu-heading">
-                        {canBatchMatrix ? `批量矩阵（检测到 ${batchTextItems.length} 项）` : '批量矩阵（需 ≥2 行/段）'}
-                      </div>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="node-quick-action-bar__menu-item"
-                        disabled={!canBatchMatrix || isExecuting}
-                        title={
-                          canBatchMatrix
-                            ? `派生批量生图 AI 节点，按行/段落并发处理 ${batchTextItems.length} 项`
-                            : '文本需包含至少 2 行或 2 段内容方可启用批量矩阵'
-                        }
-                        onClick={() =>
-                          handleDeriveAiAction({
-                            label: '批量生图',
-                            mode: 'image',
-                            batchMode: true,
-                            batchSeparator: 'auto',
-                            autoRun: false,
-                          })
-                        }
-                      >
-                        <Images size={14} weight="bold" aria-hidden="true" />
-                        <span>批量矩阵生图</span>
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="node-quick-action-bar__menu-item"
-                        disabled={!canBatchMatrix || isExecuting}
-                        title={
-                          canBatchMatrix
-                            ? `派生批量对话 AI 节点，按行/段落并发处理 ${batchTextItems.length} 项`
-                            : '文本需包含至少 2 行或 2 段内容方可启用批量矩阵'
-                        }
-                        onClick={() =>
-                          handleDeriveAiAction({
-                            label: '批量文本',
-                            mode: 'chat',
-                            batchMode: true,
-                            batchSeparator: 'auto',
-                            autoRun: false,
-                          })
-                        }
-                      >
-                        <ChatText size={14} weight="bold" aria-hidden="true" />
-                        <span>批量矩阵文本</span>
-                      </button>
-                    </GlassSurface>
-                  )}
-                </div>
                 {canExpandStoryboard && (
                   <button
                     type="button"
@@ -858,26 +606,6 @@ export default function NodeQuickActionBar() {
             )}
           </GlassSurface>
         </div>
-      )}
-
-      {multiEnhancement && (
-        <ImageEnhancementSettings
-          preset={multiEnhancement.preset}
-          onClose={() => setMultiEnhancement(null)}
-          onRun={(options) => {
-            const store = useWorkflowStore.getState();
-            const [primaryId, secondaryId] = multiEnhancement.sources;
-            if (
-              store.activeDocumentId !== multiEnhancement.documentId ||
-              !multiEnhancement.sources.every((id) => store.nodes.some((node) => node.id === id))
-            ) {
-              throw new Error('来源节点已发生变化，请重新选择图片。');
-            }
-            if (!deriveLinkedAiNode(primaryId, { ...options, extraSourceNodeIds: [secondaryId], autoRun: true })) {
-              throw new Error('无法创建 AI 节点。');
-            }
-          }}
-        />
       )}
 
       {studioSession && (

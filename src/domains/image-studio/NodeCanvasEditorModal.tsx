@@ -25,6 +25,12 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useWorkflowConfirm } from '@/domains/workflow/components/WorkflowConfirmDialog';
+import {
+  isolateWorkflowModalKey,
+  stopWorkflowModalEvent,
+  useWorkflowModalIsolation,
+  workflowModalPointerBoundary,
+} from '@/domains/workflow/components/workflowModalIsolation';
 import { loadWorkflowImage } from '@/domains/workflow/lib/browserImage';
 import { Button } from '@/ui/FormPrimitives';
 import { ModalSurface } from '@/ui/ModalSurface';
@@ -90,12 +96,6 @@ import { useCanvasViewport } from './node-canvas/useCanvasViewport';
 import { invertSelectionMask, type Marquee, type SelectionMode } from './nodeCanvasSelection';
 import type { ShapeKind } from './nodeCanvasShapes';
 import { findInkBounds } from './nodeCanvasTransform';
-import {
-  isolateWorkflowModalKey,
-  stopWorkflowModalEvent,
-  useWorkflowModalIsolation,
-  workflowModalPointerBoundary,
-} from './workflowModalIsolation';
 import './NodeCanvasEditorModal.css';
 
 const ZERO_OUTPAINT_EXPAND: OutpaintExpand = { top: 0, right: 0, bottom: 0, left: 0 };

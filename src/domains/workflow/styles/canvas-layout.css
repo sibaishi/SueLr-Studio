@@ -144,6 +144,59 @@
   animation: workflowResultsSlideOut var(--transition-normal) both;
 }
 
+.workflow-drawer-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-3) var(--ui-space-3) var(--ui-space-3);
+}
+
+.workflow-drawer-bar__tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+  height: var(--ui-control-compact-size);
+  padding: 3px;
+  border-radius: var(--ui-radius-control);
+  corner-shape: var(--ui-corner-shape);
+  background: var(--ui-panel-inset);
+  box-shadow: inset 0 0 0 1px var(--ui-panel-line);
+}
+
+.workflow-drawer-bar__tabs button {
+  min-width: 60px;
+  height: 100%;
+  padding: 0 var(--ui-space-3);
+  border: 0;
+  border-radius: var(--ui-radius-small);
+  corner-shape: var(--ui-corner-shape);
+  background: transparent;
+  color: var(--ui-panel-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.workflow-drawer-bar__tabs button:hover {
+  background: var(--ui-control-hover);
+  color: var(--color-text-primary);
+}
+
+.workflow-drawer-bar__tabs button[aria-pressed="true"] {
+  background: var(--ui-control-selected);
+  color: var(--t-blue);
+  font-weight: 600;
+}
+
+.workflow-drawer-bar__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+  flex-shrink: 0;
+}
+
 .workflow-panel__header {
   padding: var(--ui-space-5) var(--ui-space-5) var(--ui-space-3);
 }

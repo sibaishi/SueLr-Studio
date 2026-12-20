@@ -1,6 +1,6 @@
 import type { Node } from '@xyflow/react';
+import type { InitialCanvasLayer, StudioTab } from '@/domains/image-studio/node-canvas/types';
 import { buildDefaultData } from '@/domains/workflow/components/flowCanvasHelpers';
-import type { InitialCanvasLayer, StudioTab } from '@/domains/workflow/components/node-canvas/types';
 import { getNodeDef } from '@/domains/workflow/lib/constants';
 import { getEffectiveNodeSize } from '@/domains/workflow/lib/groupLayout';
 import { imageFileNameFromUrl } from '@/domains/workflow/lib/ioImageFiles';

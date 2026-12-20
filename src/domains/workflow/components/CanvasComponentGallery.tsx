@@ -379,7 +379,6 @@ function VirtualCanvas({
               const rect = stageRef.current?.getBoundingClientRect();
               if (rect) openCatalog(rect.left + rect.width / 2, rect.top + rect.height / 2);
             }}
-            onOpenAssetLibrary={() => setWorkflowDialog('assets')}
             onOpenSettings={() => setWorkflowDialog('settings')}
             onToggleRightPanel={() => {
               setSidePanel(sidePanel === 'results' ? null : 'results');
@@ -409,6 +408,8 @@ function VirtualCanvas({
               key={scenario}
               scenario={scenario}
               notify={setMessage}
+              onOpenAssetLibrary={() => setWorkflowDialog('assets')}
+              onClose={() => setSidePanel(null)}
               onPreview={() => setPreview({ kind: 'io', title: '结果图像演示', content: 'image', text: '' })}
             />
           )}

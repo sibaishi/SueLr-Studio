@@ -1,11 +1,9 @@
 import {
   ArrowUp,
-  CaretRight,
   Crosshair,
   File,
   Graph,
   Image,
-  MagnifyingGlassPlus,
   Paperclip,
   PuzzlePiece,
   Stop,
@@ -18,151 +16,46 @@ import FileSourceButton from '@/domains/workflow/components/FileSourceButton';
 import { useWorkflowConfirm } from '@/domains/workflow/components/WorkflowConfirmDialog';
 import { readLibraryFile } from '@/domains/workflow/lib/addIoFiles';
 import type { CanvasPlan, CanvasPlanTarget } from '@/domains/workflow/lib/agentCanvasPlan';
-import { GENERATION_PARAMETER_LABELS, generationParameterText } from '@/domains/workflow/lib/generationReuse';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import { loadJSON, saveJSON } from '@/shared/runtime';
 import { StatusNotice } from '@/ui/FeedbackPrimitives';
 import { Select, ToggleSwitch } from '@/ui/FormPrimitives';
 import { GlassSurface } from '@/ui/GlassSurface';
-import { MediaPlayer } from '@/ui/MediaPlayer';
 import { PanelButton, PanelSurface } from '@/ui/PanelPrimitives';
 import AgentAttachment, { getAttachmentKind } from './AgentAttachment';
 import AgentMarkdown from './AgentMarkdown';
 import { AgentMediaPreview, type AgentPreview } from './AgentMediaPreview';
-import {
-  AgentComposer,
-  AgentEmptyState,
-  AgentMessage,
-  AgentPanelHeader,
-  AgentPlanCard,
-  AgentReply,
-} from './AgentPresentation';
+import { AgentCanvasPlanCard, AgentGenerationCard } from './AgentMessageCards';
+import { AgentComposer, AgentEmptyState, AgentMessage, AgentPanelHeader, AgentReply } from './AgentPresentation';
 import {
   buildAgentHistory,
   type ContentPart,
-  type GeneratedMedia,
-  type GenerationPlan,
   prepareAgentMessage,
   prepareCanvasOutputs,
   requestAgentChat,
   requestAgentGeneration,
 } from './agentChat';
+import {
+  type AgentSession,
+  type AgentWorkspace,
+  ARC_MODEL_IDS_KEY,
+  ARC_SELECTED_SKILLS_KEY,
+  createSession,
+  type DraftMessage,
+  extractSnapshotNodeLabels,
+  type ModelKind,
+  type ModelOption,
+  modelKinds,
+  modelOrder,
+  readPersistedModelIds,
+  readPersistedSelectedSkills,
+} from './agentPanelModel';
 import { readAgentSessions, writeAgentSessions } from './agentSessions';
 import { builtinSkills } from './builtinSkills';
 import SkillLibrary from './SkillLibrary';
 import { buildSkillCatalog, type PreviewSkill, parseSkill, readSkillPreview } from './skillPreview';
 import { agentResizeEdges, useAgentWindow } from './useAgentWindow';
 import './agent-panel.css';
-
-type ModelOption = { value: string; label: string; configName?: string; group?: string };
-const modelKinds = { chat: '对话模型', image: '图像模型', video: '视频模型' };
-type ModelKind = keyof typeof modelKinds;
-const modelOrder = ['chat', 'image', 'video'] as const;
-const ARC_MODEL_IDS_KEY = 'suelr_arc_model_ids';
-const ARC_SELECTED_SKILLS_KEY = 'suelr_arc_selected_skills';
-
-const PLAN_PARAMETER_LABELS: Record<string, string> = {
-  ...GENERATION_PARAMETER_LABELS,
-  prompt: '提示词',
-  model: '模型',
-  mode: '生成类型',
-  ratio: '画面比例',
-  aspectRatio: '画面比例',
-  imageResolution: '分辨率',
-  resolution: '分辨率',
-  duration: '时长（秒）',
-  firstLastFrame: '首尾帧',
-  generateAudio: '生成音频',
-  watermark: '水印',
-  n: '生成数量',
-  outputFormat: '输出格式',
-  output_format: '输出格式',
-  systemPrompt: '系统提示词',
-  text: '文本内容',
-  label: '节点名称',
-};
-
-function readPersistedModelIds(): Partial<Record<ModelKind, string>> {
-  const saved = loadJSON<unknown>(ARC_MODEL_IDS_KEY, {});
-  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {};
-  const record = saved as Record<string, unknown>;
-  const result: Partial<Record<ModelKind, string>> = {};
-  for (const kind of modelOrder) {
-    if (typeof record[kind] === 'string' && record[kind]) result[kind] = record[kind];
-  }
-  return result;
-}
-
-function readPersistedSelectedSkills(availableSkills: PreviewSkill[]): string[] {
-  const saved = loadJSON<unknown>(ARC_SELECTED_SKILLS_KEY, []);
-  if (!Array.isArray(saved)) return [];
-  const validIds = new Set(availableSkills.map(({ id }) => id));
-  return [...new Set(saved.filter((item): item is string => typeof item === 'string' && validIds.has(item)))].slice(
-    0,
-    12,
-  );
-}
-
-function extractSnapshotNodeLabels(summary: unknown): Record<string, string> {
-  if (!summary || typeof summary !== 'object' || Array.isArray(summary)) return {};
-  const canvas = (summary as Record<string, unknown>).canvas;
-  if (!canvas || typeof canvas !== 'object' || Array.isArray(canvas)) return {};
-  const nodes = (canvas as Record<string, unknown>).nodes;
-  if (!Array.isArray(nodes)) return {};
-  const labels: Record<string, string> = {};
-  for (const node of nodes) {
-    if (!node || typeof node !== 'object' || Array.isArray(node)) continue;
-    const record = node as Record<string, unknown>;
-    if (typeof record.id === 'string' && typeof record.name === 'string' && record.name.trim()) {
-      labels[record.id] = record.name.trim();
-    }
-  }
-  return labels;
-}
-
-function formatPlanSetting(key: string, value: unknown): string {
-  const label = PLAN_PARAMETER_LABELS[key] ?? key;
-  const formatted =
-    typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
-      ? generationParameterText(key, value)
-      : String(value ?? '');
-  return `${label}：${formatted}`;
-}
-
-type DraftMessage = {
-  generation?: { plan: GenerationPlan; model: ModelOption; result?: GeneratedMedia };
-  plan?: { changes: CanvasPlan; target: CanvasPlanTarget; applied?: boolean; textWriteFixed?: boolean };
-  canvas?: {
-    label: string;
-    runId?: string;
-    contentStart?: number;
-    documentId?: string;
-    workflowId?: string;
-    nodeLabels?: Record<string, string>;
-  };
-  id: string;
-  status: 'pending' | 'complete' | 'stopped' | 'failed';
-  error?: string;
-  text: string;
-  attachments: File[];
-  models: string[];
-  skills: string[];
-  content: ContentPart[];
-  answer?: string;
-};
-
-type AgentSession = {
-  id: string;
-  messages: DraftMessage[];
-  draft?: string;
-  attachments?: File[];
-  includeCanvas?: boolean;
-};
-type AgentWorkspace = { activeId: string; sessions: AgentSession[] };
-
-function createSession(): AgentSession {
-  return { id: crypto.randomUUID(), messages: [] };
-}
 
 export default function AgentPanel({
   hidden,
@@ -826,170 +719,19 @@ export default function AgentPanel({
                   )}
                 </AgentReply>
               )}
-              {message.generation && (
-                <AgentPlanCard className="agent-panel__generation" aria-label="生成方案">
-                  <h3>{message.generation.plan.kind === 'image' ? '直接生成图像' : '直接生成视频'}</h3>
-                  <p className="agent-panel__generation-meta">
-                    {message.generation.model.label} · {message.generation.plan.ratio ?? '自动比例'}
-                    {message.generation.plan.kind === 'image'
-                      ? ` · ${message.generation.plan.count ?? 1} 张`
-                      : ` · ${message.generation.plan.duration ?? 5} 秒`}
-                  </p>
-                  <details>
-                    <summary>
-                      <CaretRight size={12} aria-hidden="true" />
-                      提示词
-                    </summary>
-                    <div>{message.generation.plan.prompt}</div>
-                  </details>
-                  {message.generation.result ? (
-                    <div className="agent-panel__generation-media">
-                      {(() => {
-                        const generationResult = message.generation.result;
-                        return generationResult.urls.map((url, index) => {
-                          const kind = generationResult.kind;
-                          const name = `生成${kind === 'image' ? '图像' : '视频'} ${index + 1}`;
-                          const open = () => setMediaPreview({ kind, name, source: url });
-                          return (
-                            // biome-ignore lint/a11y/noStaticElementInteractions: Double-click is a pointer shortcut; the card also has a keyboard-accessible preview button.
-                            <div className="agent-panel__generation-item" key={index} onDoubleClick={open}>
-                              {kind === 'image' ? <img src={url} alt={name} /> : <MediaPlayer kind="video" src={url} />}
-                              <div className="agent-panel__generation-item-actions">
-                                <button
-                                  type="button"
-                                  className="agent-backfill-trigger"
-                                  title={`将 ${name} 回填到画布`}
-                                  aria-label={`回填到画布：${name}`}
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    window.dispatchEvent(
-                                      new CustomEvent('workflow:backfill-media', {
-                                        detail: { url, kind, name },
-                                      }),
-                                    );
-                                  }}
-                                >
-                                  回填到画布
-                                </button>
-                                <button
-                                  type="button"
-                                  className="agent-preview-trigger"
-                                  title={`查看 ${name}`}
-                                  aria-label={`查看 ${name}`}
-                                  onClick={open}
-                                >
-                                  <MagnifyingGlassPlus size={16} aria-hidden="true" />
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        });
-                      })()}
-                    </div>
-                  ) : (
-                    <PanelButton disabled={busy} onClick={() => void generate(message)}>
-                      {generatingId === message.id ? '生成中…' : '确认生成'}
-                    </PanelButton>
-                  )}
-                </AgentPlanCard>
-              )}
-              {message.plan &&
-                (() => {
-                  const planData = message.plan;
-                  const refLabels = new Map<string, string>();
-                  for (const op of planData.changes.operations) {
-                    if (op.kind === 'add' && op.ref && op.label) refLabels.set(op.ref, op.label);
-                  }
-                  const resolveNodeName = (nodeId: string) => {
-                    const label =
-                      refLabels.get(nodeId) || liveNodeLabels.get(nodeId) || message.canvas?.nodeLabels?.[nodeId];
-                    return label ? `「${label}」` : nodeId;
-                  };
-                  return (
-                    <AgentPlanCard aria-label="画布修改方案">
-                      <strong>画布修改方案</strong>
-                      <ol>
-                        {planData.changes.operations.map((operation, index) => (
-                          <li key={index}>
-                            {operation.kind === 'add' && (
-                              <>
-                                添加「{operation.label}」（{operation.type === 'io' ? 'IO' : 'AI'}）
-                              </>
-                            )}
-                            {operation.kind === 'update' && (
-                              <>
-                                修改{resolveNodeName(operation.nodeId)}
-                                {operation.label && ` · ${operation.label}`}
-                              </>
-                            )}
-                            {operation.kind === 'connect' && (
-                              <>
-                                连接{resolveNodeName(operation.source)} → {resolveNodeName(operation.target)}
-                              </>
-                            )}
-                            {operation.kind === 'disconnect' && (
-                              <>
-                                断开{resolveNodeName(operation.source)} → {resolveNodeName(operation.target)}
-                              </>
-                            )}
-                            {operation.kind === 'clear' && '清空当前画布的全部节点和连线'}
-                            {operation.kind === 'remove' && <>删除节点{resolveNodeName(operation.nodeId)}</>}
-                            {operation.kind === 'disable' && (
-                              <>
-                                {operation.disabled ? '禁用' : '启用'}
-                                {resolveNodeName(operation.nodeId)}
-                              </>
-                            )}
-                            {operation.kind === 'move' && (
-                              <>
-                                移动{resolveNodeName(operation.nodeId)}到 ({operation.x}, {operation.y})
-                              </>
-                            )}
-                            {operation.kind === 'run' && '运行当前工作流'}
-                            {operation.kind === 'configure' && (
-                              <>
-                                设置节点{resolveNodeName(operation.nodeId)}
-                                <details>
-                                  <summary>查看参数</summary>
-                                  <div>
-                                    {Object.entries(operation.settings)
-                                      .filter(([, value]) => value !== undefined)
-                                      .map(([key, value]) => formatPlanSetting(key, value))
-                                      .join('\n')}
-                                  </div>
-                                </details>
-                              </>
-                            )}
-                            {'text' in operation && operation.text && (
-                              <details>
-                                <summary>查看内容</summary>
-                                <div>{operation.text}</div>
-                              </details>
-                            )}
-                          </li>
-                        ))}
-                      </ol>
-                      <PanelButton
-                        disabled={
-                          busy ||
-                          (planData.applied &&
-                            (planData.textWriteFixed ||
-                              !planData.changes.operations.every(({ kind }) => kind === 'update')))
-                        }
-                        onClick={() => applyPlanById(message.id)}
-                      >
-                        {planData.applied
-                          ? !planData.textWriteFixed &&
-                            planData.changes.operations.every(({ kind }) => kind === 'update')
-                            ? '重新应用'
-                            : '已应用'
-                          : planData.changes.operations.some(({ kind }) => kind === 'run')
-                            ? '确认并运行'
-                            : '应用到画布'}
-                      </PanelButton>
-                    </AgentPlanCard>
-                  );
-                })()}
+              <AgentGenerationCard
+                message={message}
+                busy={busy}
+                generatingId={generatingId}
+                onGenerate={(item) => void generate(item)}
+                onPreviewMedia={setMediaPreview}
+              />
+              <AgentCanvasPlanCard
+                message={message}
+                liveNodeLabels={liveNodeLabels}
+                busy={busy}
+                onApplyPlan={applyPlanById}
+              />
               {message.status === 'pending' &&
                 (() => {
                   const activeStream = streamState?.messageId === message.id ? streamState : null;

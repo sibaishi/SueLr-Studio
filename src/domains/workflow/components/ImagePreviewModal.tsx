@@ -29,7 +29,7 @@ import {
 } from './workflowModalIsolation';
 
 const NodeCanvasEditorModal = lazy(() =>
-  import('./NodeCanvasEditorModal').then((module) => ({ default: module.NodeCanvasEditorModal })),
+  import('@/domains/image-studio/NodeCanvasEditorModal').then((module) => ({ default: module.NodeCanvasEditorModal })),
 );
 
 const FIT_VIEW = { zoom: 1, x: 0, y: 0 };

@@ -1,46 +1,24 @@
 import {
-  ArrowCounterClockwise,
-  BookOpen,
   CaretDown,
   Clock,
   Crosshair,
-  Cube,
   Gauge,
-  GitFork,
   Globe,
   GridNine,
   Image,
-  MagicWand,
-  Mountains,
   Ruler,
   SlidersHorizontal,
-  Smiley,
-  Sparkle,
   SpeakerHigh,
-  SpinnerGap,
-  Sun,
-  TextAa,
-  X,
 } from '@phosphor-icons/react';
-import type { Node as FlowNodeType } from '@xyflow/react';
-import { type DragEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { inferImageThumbnailUrl } from '@/domains/workflow/components/nodes/NodeMedia';
 import { resolveStylePanelInput } from '@/domains/workflow/components/stylePanelInputResolver';
 import {
   StylePanelPopoverButton,
   WorkflowStylePanelShell,
 } from '@/domains/workflow/components/WorkflowStylePanelShell';
-import { addIoFiles } from '@/domains/workflow/lib/addIoFiles';
-import {
-  generatePromptVariations,
-  optimizePrompt,
-  type PromptOptimizeAction,
-} from '@/domains/workflow/lib/api/extensions';
 import { getNodeDef } from '@/domains/workflow/lib/constants';
 import { resolveWorkflowConnections } from '@/domains/workflow/lib/executionGraph';
-import { imageFileNameFromUrl, resolveWorkflowMediaUrl } from '@/domains/workflow/lib/ioImageFiles';
-import { buildIoFilePatch, findEditableIoNode } from '@/domains/workflow/lib/ioNodeFiles';
-import { expandVariationsToCanvas } from '@/domains/workflow/lib/nodeExtensionActions';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import {
   expandAiInputSlots,
@@ -63,126 +41,31 @@ import {
   supportsVideoRatio,
   supportsVideoResolution,
 } from '@/shared/workflow/video-capabilities';
-import { ChoiceGroup, ControlField, MenuGroup, MenuItem, MenuTrigger } from '@/ui/MenuPrimitives';
+import { ChoiceGroup, ControlField, MenuGroup, MenuItem } from '@/ui/MenuPrimitives';
 import { TextComposer } from '@/ui/TextComposer';
-import { ASSET_DRAG_MIME, type DraggedLibraryAsset } from './asset-library/assetDrag';
-import { getNodeRenderRect } from './flowCanvasClipboard';
-import { buildDefaultData } from './flowCanvasHelpers';
+import {
+  ADVANCED_IMAGE_TASK_MODE_SET,
+  FORMAT_OPTIONS,
+  IMAGE_BATCH_OPTIONS,
+  IMAGE_TASK_MODE_OPTIONS,
+  MIDJOURNEY_MODE_OPTIONS,
+  MIDJOURNEY_RATIO_OPTIONS,
+  MIDJOURNEY_VERSION_OPTIONS,
+  ParameterChoices,
+  RATIO_OPTIONS,
+  roundToNearest16,
+  TEXT_PRESET_OPTIONS,
+} from './ai-style-panel/constants';
+import { ImageTaskPopover } from './ai-style-panel/ImageTaskPopover';
+import { OrchestrationControls } from './ai-style-panel/OrchestrationControls';
+import { PromptToolsPopover } from './ai-style-panel/PromptToolsPopover';
+import { useAiPanelDrop } from './ai-style-panel/useAiPanelDrop';
 import { ImagePromptEditor, type ImagePromptHandle } from './ImagePromptEditor';
-
-import {
-  DECOMPOSE_LAYER_OPTIONS,
-  EXPRESSION_PRESET_OPTIONS,
-  MULTI_VIEW_PRESET_OPTIONS,
-  SCENE_SWAP_MODE_OPTIONS,
-  UPSCALE_MODE_OPTIONS,
-  UPSCALE_SCALE_OPTIONS,
-} from './imageTaskOptions';
+import { EXPRESSION_PRESET_OPTIONS, MULTI_VIEW_PRESET_OPTIONS, SCENE_SWAP_MODE_OPTIONS } from './imageTaskOptions';
 import ModelTreeSelector from './ModelTreeSelector';
-import { fileRawStore } from './nodes/io/fileRawStore';
-import { endIoImageDrag, getIoImageDrag } from './nodes/io/ioImageDrag';
 import { NodeInputAttachments } from './nodes/WorkflowContentPrimitives';
-import { PromptLibraryPopover } from './PromptLibraryPopover';
-import {
-  DEFAULT_RELIGHT_CONFIG,
-  formatRelightSummary,
-  getRelightPresetLabel,
-  normalizeRelightConfig,
-  RelightControlWidget,
-} from './RelightControlWidget';
-import { StoryBiblePopover } from './StoryBiblePopover';
+import { DEFAULT_RELIGHT_CONFIG, getRelightPresetLabel, normalizeRelightConfig } from './RelightControlWidget';
 import './stylePanelExtensions.css';
-
-const IMAGE_TASK_MODE_OPTIONS = [
-  { label: '文生 / 图生图', shortLabel: '生图', value: 'generate' },
-  { label: '局部重绘', shortLabel: '重绘', value: 'inpaint' },
-  { label: '智能消除', shortLabel: '消除', value: 'erase' },
-  { label: '自由扩图', shortLabel: '扩图', value: 'outpaint' },
-  { label: '高清放大', shortLabel: '放大', value: 'upscale' },
-  { label: '拆分图层', shortLabel: '拆图层', value: 'decompose' },
-  { label: '智能抠图', shortLabel: '抠图', value: 'remove-bg' },
-  { label: 'AI 重打光', shortLabel: '重打光', value: 'relight' },
-  { label: '多视角 / 三视图', shortLabel: '多视角', value: 'multi-view' },
-  { label: '换背景 / 棚拍 / 换装', shortLabel: '换场景', value: 'scene-swap' },
-  { label: '换脸 / 表情微调', shortLabel: '人脸编辑', value: 'face-edit' },
-] as const;
-
-const FACE_EDIT_MODE_OPTIONS = [
-  { label: '表情微调', value: 'expression' },
-  { label: '双图换脸', value: 'face-swap' },
-] as const;
-
-const TEXT_PRESET_OPTIONS = [
-  { label: '自由对话', value: 'chat' },
-  { label: '提示词工程', value: 'prompt-engineer' },
-  { label: '一键分镜脚本', value: 'storyboard' },
-  { label: '爆款文案改写', value: 'copywriter' },
-  { label: '视觉反推', value: 'reverse-prompt' },
-  { label: 'AI 审片评审', value: 'critic' },
-] as const;
-
-const BATCH_SEPARATOR_OPTIONS = [
-  { label: '自动', value: 'auto' },
-  { label: '按行', value: 'lines' },
-  { label: '空行', value: 'paragraphs' },
-  { label: 'JSON', value: 'json' },
-] as const;
-
-const PROMPT_OPTIMIZE_ACTIONS: ReadonlyArray<{ action: PromptOptimizeAction; label: string; hint: string }> = [
-  { action: 'enhance', label: '润色扩写', hint: '丰富细节与结构' },
-  { action: 'translate-en', label: '专业英译', hint: '地道英文提示词' },
-  { action: 'translate-zh', label: '专业中译', hint: '精准中文表达' },
-  { action: 'cinematic', label: '镜头感增强', hint: '构图与运镜层次' },
-  { action: 'concise', label: '精简提炼', hint: '去冗余留核心' },
-];
-
-const RATIO_OPTIONS = [
-  { label: 'auto', value: 'auto' },
-  { label: '1:1', value: '1:1' },
-  { label: '4:3', value: '4:3' },
-  { label: '3:4', value: '3:4' },
-  { label: '16:9', value: '16:9' },
-  { label: '9:16', value: '9:16' },
-  { label: '3:2', value: '3:2' },
-  { label: '2:3', value: '2:3' },
-];
-
-const FORMAT_OPTIONS = [
-  { label: 'PNG', value: 'png' },
-  { label: 'JPEG', value: 'jpeg' },
-  { label: 'WEBP', value: 'webp' },
-];
-
-const IMAGE_BATCH_OPTIONS = Array.from({ length: 8 }, (_, index) => ({
-  label: String(index + 1),
-  value: String(index + 1),
-}));
-
-const MIDJOURNEY_MODE_OPTIONS = [
-  { label: 'Fast', value: 'fast' },
-  { label: 'Relax', value: 'relax' },
-  { label: 'Turbo', value: 'turbo' },
-];
-
-const MIDJOURNEY_RATIO_OPTIONS = [
-  ...RATIO_OPTIONS.filter(({ value }) => value !== 'auto'),
-  { label: '21:9', value: '21:9' },
-];
-
-const MIDJOURNEY_VERSION_OPTIONS = [
-  { label: '默认', value: '' },
-  { label: 'V8.1', value: '8.1' },
-  { label: 'V7', value: '7' },
-  { label: 'V6.1', value: '6.1' },
-  { label: 'Niji7', value: 'niji 7' },
-  { label: 'Niji6', value: 'niji 6' },
-];
-
-function roundToNearest16(value: unknown) {
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric) || numeric < 16) return 0;
-  return Math.round(numeric / 16) * 16;
-}
 
 type InputThumb = {
   id: string;
@@ -193,6 +76,16 @@ type InputThumb = {
   edgeId: string;
 };
 
+const TYPE_ORDER_KEYS = ['text', 'image', 'video', 'audio'] as const;
+const TYPE_LABEL: Record<string, string> = { text: '文本', image: '图片', video: '视频', audio: '音频' };
+const CAT_LABELS: Record<string, string> = {
+  chat: '对话',
+  image: '图像',
+  video: '视频',
+  audio: '音频',
+  midjourney: 'Midjourney',
+};
+
 export default function AiStylePanel() {
   const nodes = useWorkflowStore((s) => s.nodes);
   const canvasEdges = useWorkflowStore((s) => s.edges);
@@ -201,7 +94,7 @@ export default function AiStylePanel() {
   const availableModels = useWorkflowStore((s) => s.availableModels);
   const projectModels = useWorkflowStore((s) => s.projectModels);
   const nodeOutputs = useWorkflowStore((s) => s.nodeOutputs);
-  // Only show panel when exactly one panel-capable node is selected across all types
+
   const v3Node = (() => {
     const selectedPanelNodes = nodes.filter((n) => n.selected && (n.type === 'io' || n.type === 'ai'));
     if (selectedPanelNodes.length !== 1) return null;
@@ -209,43 +102,19 @@ export default function AiStylePanel() {
   })();
 
   const [openPopover, setOpenPopover] = useState<string | null>(null);
-  const [panelDropActive, setPanelDropActive] = useState(false);
-  const [optimizingAction, setOptimizingAction] = useState<PromptOptimizeAction | null>(null);
-  const [optimizeError, setOptimizeError] = useState<string | null>(null);
-  const [promptToolTab, setPromptToolTab] = useState<'optimize' | 'library'>('optimize');
-  const [variations, setVariations] = useState<Array<{ title: string; prompt: string }>>([]);
-  const [generatingVariations, setGeneratingVariations] = useState(false);
-  const [variationError, setVariationError] = useState<string | null>(null);
   const [storyBibleExpanded, setStoryBibleExpanded] = useState(false);
-  const [previousPromptSnapshot, setPreviousPromptSnapshot] = useState<{
-    field: 'prompt' | 'systemPrompt';
-    value: string;
-  } | null>(null);
-  const optimizeAbortRef = useRef<AbortController | null>(null);
-  const variationRequestSeqRef = useRef(0);
-  const activeNodeIdRef = useRef<string | undefined>(v3Node?.id);
-  activeNodeIdRef.current = v3Node?.id;
+  const [advancedImageTasksExpanded, setAdvancedImageTasksExpanded] = useState(false);
+  const [textPresetExpanded, setTextPresetExpanded] = useState(false);
+
+  const { panelDropActive, handlePanelDragOver, handlePanelDragLeave, handlePanelDrop } = useAiPanelDrop(v3Node?.id);
+
   useEffect(() => {
     setOpenPopover(null);
-    setPanelDropActive(false);
-    optimizeAbortRef.current?.abort();
-    optimizeAbortRef.current = null;
-    variationRequestSeqRef.current += 1;
-    setOptimizingAction(null);
-    setOptimizeError(null);
-    setPromptToolTab('optimize');
-    setVariations([]);
-    setGeneratingVariations(false);
-    setVariationError(null);
     setStoryBibleExpanded(false);
-    setPreviousPromptSnapshot(null);
+    setAdvancedImageTasksExpanded(false);
+    setTextPresetExpanded(false);
   }, [v3Node?.id]);
-  useEffect(
-    () => () => {
-      optimizeAbortRef.current?.abort();
-    },
-    [],
-  );
+
   const typeGroupsRef = useRef<Record<string, { items: InputThumb[]; sourceNodeId: string }[]>>({});
   const imageEditor = useRef<ImagePromptHandle>(null);
   const [promptValue, setPromptValue] = useState('');
@@ -276,7 +145,6 @@ export default function AiStylePanel() {
         if (t === type) newOrder[t] = reordered;
         else newOrder[t] = typeGroupsRef.current[t].map((e) => e.items[0]?.edgeId || '');
       }
-      // Preserve _legacy if it existed
       if (currentOrder._legacy) newOrder._legacy = currentOrder._legacy;
 
       setData({ inputOrder: newOrder });
@@ -284,12 +152,10 @@ export default function AiStylePanel() {
     [v3Node, setData],
   );
 
-  // sync prompt from nodeData when node changes
   useEffect(() => {
     setPromptValue(String(nodeData.prompt || ''));
   }, [v3Node?.id, nodeData.prompt]);
 
-  // ── mode detection (all hooks before early return) ──
   const selectedModel = v3Node ? String(((v3Node.data || {}) as Record<string, unknown>).model || '') : '';
 
   const isModelMatch = (m: { value: string; modelId: string }, modelValue: string) =>
@@ -353,32 +219,24 @@ export default function AiStylePanel() {
     [determineMode, nodeData, setData],
   );
 
-  // ── type labels (used in both rawInputs & typeGroups, hoist before early return) ──
-  const TYPE_ORDER_KEYS = ['text', 'image', 'video', 'audio'] as const;
-  const TYPE_LABEL: Record<string, string> = { text: '文本', image: '图片', video: '视频', audio: '音频' };
-  const getNodeTypeLabel = (type: string) => TYPE_LABEL[type] || type;
-
-  // ── rawInputs (useMemo: must be before early return to keep hook count stable) ──
   const rawInputs: InputThumb[] = useMemo(() => {
     if (!v3Node) return [];
     const filterResult = filterAiInputSlots(v3Node.id, currentMode, edges, nodes);
     return filterResult.acceptedSlots.map((slot) => {
       const { sourceNode, type: finalType, value } = resolveStylePanelInput(slot, nodes, edges, nodeOutputs);
-
       const label =
         finalType === 'text' && slot.sourceNodeType === 'io'
           ? '文本'
           : slot.sourceNodeType === 'io'
             ? `文件${(slot.fileIdx ?? 0) + 1}`
             : finalType !== 'text'
-              ? getNodeTypeLabel(finalType)
+              ? TYPE_LABEL[finalType] || finalType
               : sourceNode?.type || '?';
 
       return { id: slot.id, type: finalType, label, value, sourceNodeId: slot.sourceNodeId, edgeId: slot.edgeId };
     });
   }, [v3Node, currentMode, edges, nodes, nodeOutputs]);
 
-  // ── type-grouped per-item chips (match IoStylePanel upstream style) ──
   const typeGroups = useMemo(() => {
     if (!v3Node) return {} as Record<string, { sourceNodeId: string; sourceNodeLabel: string; items: InputThumb[] }[]>;
     const groups: Record<string, { sourceNodeId: string; sourceNodeLabel: string; items: InputThumb[] }[]> = {};
@@ -403,7 +261,6 @@ export default function AiStylePanel() {
         return { sourceNodeId, sourceNodeLabel: nodeLabel, items };
       });
 
-      // Apply per-type edge ordering from inputOrder
       const typeOrder = nodeInputOrder[type];
       if (typeOrder && typeOrder.length > 0) {
         const orderMap = new Map(typeOrder.map((eid, i) => [eid, i]));
@@ -423,27 +280,18 @@ export default function AiStylePanel() {
     return groups;
   }, [rawInputs, nodes, v3Node]);
 
-  // ── 模型三级树（must be before early return to keep hook count stable）──
-  const catLabels: Record<string, string> = {
-    chat: '对话',
-    image: '图像',
-    video: '视频',
-    audio: '音频',
-    midjourney: 'Midjourney',
-  };
-  const allModelOptions = [
-    ...(availableModels.chat || []).map((m) => ({ ...m, _cat: 'chat' as const })),
-    ...(availableModels.image || []).map((m) => ({ ...m, _cat: 'image' as const })),
-    ...(availableModels.audio || []).map((m) => ({ ...m, _cat: 'audio' as const })),
-    ...(availableModels.video || []).map((m) => ({ ...m, _cat: 'video' as const })),
-    ...(availableModels.midjourney || []).map((m) => ({ ...m, _cat: 'midjourney' as const })),
-  ];
-  const modelTree: Array<{
-    configName: string;
-    configId: string;
-    cats: Array<{ cat: string; label: string; models: typeof allModelOptions }>;
-  }> = useMemo(() => {
-    // 直接从 localStorage 读配置名，不依赖后端
+  const allModelOptions = useMemo(
+    () => [
+      ...(availableModels.chat || []).map((m) => ({ ...m, _cat: 'chat' as const })),
+      ...(availableModels.image || []).map((m) => ({ ...m, _cat: 'image' as const })),
+      ...(availableModels.audio || []).map((m) => ({ ...m, _cat: 'audio' as const })),
+      ...(availableModels.video || []).map((m) => ({ ...m, _cat: 'video' as const })),
+      ...(availableModels.midjourney || []).map((m) => ({ ...m, _cat: 'midjourney' as const })),
+    ],
+    [availableModels],
+  );
+
+  const modelTree = useMemo(() => {
     const localConfigs: ApiConfig[] = loadJSON('ai_configs', []);
     const configLabelMap = new Map(
       localConfigs.map((c, i) => [c.id, c.name?.trim() || c.base?.trim() || `API 配置 ${i + 1}`]),
@@ -468,11 +316,10 @@ export default function AiStylePanel() {
       configId,
       cats: catOrder
         .filter((cat) => entry.cats[cat]?.length)
-        .map((cat) => ({ cat, label: catLabels[cat] || cat, models: entry.cats[cat] })),
+        .map((cat) => ({ cat, label: CAT_LABELS[cat] || cat, models: entry.cats[cat] })),
     }));
   }, [allModelOptions]);
 
-  // ── pill value hints (must be before early return to keep hook count stable) ──
   const modelLabel = useMemo(() => {
     for (const cfg of modelTree) {
       for (const cat of cfg.cats) {
@@ -498,6 +345,7 @@ export default function AiStylePanel() {
     : imageResolution === 'auto'
       ? imageFormat.toUpperCase()
       : `${imageResolution.toUpperCase()} · ${imageFormat.toUpperCase()}`;
+
   const videoCapabilities = useMemo(() => resolveVideoModelCapabilities(selectedModel), [selectedModel]);
   const videoDurationOptions = useMemo(() => {
     const values = getVideoDurationValues(selectedModel).map((value) => ({
@@ -597,6 +445,7 @@ export default function AiStylePanel() {
     videoFirstLastFrame,
     videoInputCount,
   ]);
+
   const mjMode = String(nodeData.mjMode || 'fast');
   const mjModeHint = MIDJOURNEY_MODE_OPTIONS.find(({ value }) => value === mjMode)?.label || mjMode;
   const mjAr = String(nodeData.mjAr || '1:1');
@@ -628,12 +477,6 @@ export default function AiStylePanel() {
   const imageTaskMode = String(nodeData.imageTaskMode || 'generate');
   const transparentBackground = nodeData.background === 'transparent';
   const imageTaskModeOption = IMAGE_TASK_MODE_OPTIONS.find((option) => option.value === imageTaskMode);
-  const imageTaskModeHint =
-    imageTaskMode === 'generate'
-      ? transparentBackground
-        ? '透明生图'
-        : '生图'
-      : imageTaskModeOption?.shortLabel || '生图';
   const upscaleScale = nodeData.upscaleScale === '4x' ? '4x' : '2x';
   const upscaleMode = nodeData.upscaleMode === 'creative' ? 'creative' : 'faithful';
   const decomposeLayerCount = Math.max(2, Math.min(6, Math.round(Number(nodeData.layerCount) || 4)));
@@ -658,6 +501,22 @@ export default function AiStylePanel() {
   const expressionPresetLabel =
     EXPRESSION_PRESET_OPTIONS.find((option) => option.value === expressionPreset)?.label || '微笑';
   const faceEditValueHint = faceEditMode === 'face-swap' ? '双图换脸' : `表情·${expressionPresetLabel}`;
+  const imageTaskModeHint =
+    imageTaskMode === 'generate'
+      ? transparentBackground
+        ? '透明'
+        : '生图'
+      : imageTaskModeOption?.shortLabel || '生图';
+  const imageTaskModeTitle =
+    imageTaskMode === 'relight'
+      ? `AI 重打光 · ${relightValueHint}`
+      : imageTaskMode === 'multi-view'
+        ? `多视角 · ${multiViewPresetLabel}`
+        : imageTaskMode === 'scene-swap'
+          ? `换场景 · ${sceneSwapModeLabel}`
+          : imageTaskMode === 'face-edit'
+            ? `人脸编辑 · ${faceEditValueHint}`
+            : imageTaskModeOption?.label || '图像任务';
   const hasMask = typeof nodeData.mask === 'string' && nodeData.mask.trim().length > 0;
   const showTransparentBgToggle =
     imageTaskMode === 'generate' || imageTaskMode === 'remove-bg' || imageTaskMode === 'decompose';
@@ -668,9 +527,7 @@ export default function AiStylePanel() {
       if (nextMode === 'decompose' || nextMode === 'remove-bg') {
         patch.background = 'transparent';
         patch.output_format = 'png';
-        if (nextMode === 'decompose' && !nodeData.layerCount) {
-          patch.layerCount = 4;
-        }
+        if (nextMode === 'decompose' && !nodeData.layerCount) patch.layerCount = 4;
       } else if (nextMode === 'upscale') {
         if (!nodeData.upscaleScale) patch.upscaleScale = '2x';
         if (!nodeData.upscaleMode) patch.upscaleMode = 'faithful';
@@ -701,67 +558,9 @@ export default function AiStylePanel() {
   );
 
   const handleToggleTransparentBg = useCallback(() => {
-    if (transparentBackground) {
-      setData({ background: undefined });
-    } else {
-      setData({ background: 'transparent', output_format: 'png' });
-    }
+    if (transparentBackground) setData({ background: undefined });
+    else setData({ background: 'transparent', output_format: 'png' });
   }, [setData, transparentBackground]);
-
-  const handleOptimizePrompt = useCallback(
-    async (action: PromptOptimizeAction) => {
-      if (!v3Node || optimizingAction) return;
-      const field: 'prompt' | 'systemPrompt' = currentMode === 'chat' ? 'systemPrompt' : 'prompt';
-      const rawPrompt = String(nodeData[field] || '');
-      const trimmedPrompt = rawPrompt.trim();
-      if (!trimmedPrompt) {
-        setOptimizeError(field === 'systemPrompt' ? '请先输入系统提示词内容' : '请先输入提示词内容');
-        return;
-      }
-
-      optimizeAbortRef.current?.abort();
-      const controller = new AbortController();
-      optimizeAbortRef.current = controller;
-      const targetNodeId = v3Node.id;
-      const targetMode: 'image' | 'video' | 'chat' =
-        currentMode === 'image' ? 'image' : currentMode === 'video' ? 'video' : 'chat';
-
-      setOptimizingAction(action);
-      setOptimizeError(null);
-      try {
-        const result = await optimizePrompt(
-          {
-            prompt: trimmedPrompt,
-            targetMode,
-            action,
-            targetModel: selectedModel || undefined,
-          },
-          controller.signal,
-        );
-        if (controller.signal.aborted || activeNodeIdRef.current !== targetNodeId) return;
-        setPreviousPromptSnapshot({ field, value: rawPrompt });
-        updateNodeData(targetNodeId, { [field]: result.prompt });
-        setOpenPopover(null);
-      } catch (err) {
-        if (controller.signal.aborted) return;
-        setOptimizeError(err instanceof Error && err.message ? err.message : '提示词优化失败，请稍后重试');
-      } finally {
-        if (optimizeAbortRef.current === controller) {
-          optimizeAbortRef.current = null;
-          setOptimizingAction(null);
-        }
-      }
-    },
-    [currentMode, nodeData, optimizingAction, selectedModel, updateNodeData, v3Node],
-  );
-
-  const handleUndoOptimize = useCallback(() => {
-    if (!previousPromptSnapshot) return;
-    setData({ [previousPromptSnapshot.field]: previousPromptSnapshot.value });
-    setPreviousPromptSnapshot(null);
-    setOptimizeError(null);
-    setOpenPopover(null);
-  }, [previousPromptSnapshot, setData]);
 
   const batchMode = nodeData.batchMode === true;
   const batchSeparator =
@@ -785,64 +584,16 @@ export default function AiStylePanel() {
         : storyBibleIds.length > 0
           ? `设定 ${storyBibleIds.length}`
           : undefined;
-
-  const handleGenerateVariations = useCallback(async () => {
-    if (!v3Node || generatingVariations || optimizingAction) return;
-    const field: 'prompt' | 'systemPrompt' = currentMode === 'chat' ? 'systemPrompt' : 'prompt';
-    const trimmedPrompt = String(nodeData[field] || '').trim();
-    if (!trimmedPrompt) {
-      setVariationError(field === 'systemPrompt' ? '请先输入系统提示词内容' : '请先输入提示词内容');
-      return;
-    }
-
-    const targetNodeId = v3Node.id;
-    const requestSeq = variationRequestSeqRef.current + 1;
-    variationRequestSeqRef.current = requestSeq;
-    const targetMode: 'image' | 'video' | 'chat' =
-      currentMode === 'image' ? 'image' : currentMode === 'video' ? 'video' : 'chat';
-
-    setGeneratingVariations(true);
-    setVariationError(null);
-    try {
-      const result = await generatePromptVariations({
-        prompt: trimmedPrompt,
-        targetMode,
-        count: 4,
-      });
-      if (variationRequestSeqRef.current !== requestSeq || activeNodeIdRef.current !== targetNodeId) return;
-      const list = Array.isArray(result?.variations) ? result.variations.filter((item) => item?.prompt?.trim()) : [];
-      if (list.length === 0) {
-        setVariations([]);
-        setVariationError('未生成可用变体，请调整提示词后重试');
-        return;
-      }
-      setVariations(list);
-    } catch (err) {
-      if (variationRequestSeqRef.current !== requestSeq) return;
-      setVariationError(err instanceof Error && err.message ? err.message : '提示词裂变失败，请稍后重试');
-    } finally {
-      if (variationRequestSeqRef.current === requestSeq) {
-        setGeneratingVariations(false);
-      }
-    }
-  }, [currentMode, generatingVariations, nodeData, optimizingAction, v3Node]);
-
-  const handleApplyVariation = useCallback(
-    (variationPrompt: string) => {
-      const field: 'prompt' | 'systemPrompt' = currentMode === 'chat' ? 'systemPrompt' : 'prompt';
-      const rawPrompt = String(nodeData[field] || '');
-      setPreviousPromptSnapshot({ field, value: rawPrompt });
-      setData({ [field]: variationPrompt });
-      setOpenPopover(null);
-    },
-    [currentMode, nodeData, setData],
-  );
-
-  const handleExpandVariations = useCallback(() => {
-    if (!v3Node || variations.length === 0) return;
-    expandVariationsToCanvas(v3Node.id, variations);
-    setOpenPopover(null);
-  }, [v3Node, variations]);
+  const chatToolBadges = [
+    ...(webSearchEnabled ? ['联网'] : []),
+    ...(textPreset !== 'chat' ? [textPresetLabel.slice(0, 2)] : []),
+    ...(batchMode ? ['批量'] : []),
+    ...(storyBibleIds.length > 0 ? ['设定'] : []),
+  ];
+  const hasChatToolExtras = chatToolBadges.length > 0;
+  const chatToolsHint =
+    chatToolBadges.length > 1 ? `${chatToolBadges[0]}+${chatToolBadges.length - 1}` : chatToolBadges[0];
+  const isAdvancedImageTaskActive = ADVANCED_IMAGE_TASK_MODE_SET.has(imageTaskMode);
 
   const handleStoryBibleSelectionChange = useCallback(
     (nextIds: string[], formattedContext: string) => {
@@ -854,186 +605,9 @@ export default function AiStylePanel() {
     [setData],
   );
 
-  const isSupportedPanelDrop = useCallback((event: DragEvent<HTMLDivElement>) => {
-    const types = event.dataTransfer.types;
-    return Boolean(getIoImageDrag(event.dataTransfer) || types.includes(ASSET_DRAG_MIME) || types.includes('Files'));
-  }, []);
-
-  const handlePanelDragOver = useCallback(
-    (event: DragEvent<HTMLDivElement>) => {
-      if (!v3Node || !isSupportedPanelDrop(event)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const draggedItem = getIoImageDrag(event.dataTransfer);
-      event.dataTransfer.dropEffect =
-        draggedItem && (draggedItem.type === 'own' || draggedItem.type === 'own-text') ? 'move' : 'copy';
-      setPanelDropActive(true);
-    },
-    [isSupportedPanelDrop, v3Node],
-  );
-
-  const handlePanelDragLeave = useCallback((event: DragEvent<HTMLDivElement>) => {
-    if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) {
-      setPanelDropActive(false);
-    }
-  }, []);
-
-  const handlePanelDrop = useCallback(
-    (event: DragEvent<HTMLDivElement>) => {
-      if (!v3Node || !isSupportedPanelDrop(event)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      setPanelDropActive(false);
-
-      const aiNodeId = v3Node.id;
-      const computeReferencePosition = (currentNodes: FlowNodeType[], targetNode: FlowNodeType) => {
-        const nodeMap = new Map(currentNodes.map((node) => [node.id, node]));
-        const targetRect = getNodeRenderRect(targetNode, nodeMap);
-        const candidate = { x: targetRect.x - 340, y: targetRect.y };
-        const existingRects = currentNodes.map((node) => getNodeRenderRect(node, nodeMap));
-        while (
-          existingRects.some((rect) => Math.abs(rect.x - candidate.x) < 24 && Math.abs(rect.y - candidate.y) < 24)
-        ) {
-          candidate.y += 180;
-        }
-        return candidate;
-      };
-
-      const keepAiSelected = () => {
-        const latest = useWorkflowStore.getState();
-        latest.onNodesChange(
-          latest.nodes.map(({ id }) => ({ type: 'select' as const, id, selected: id === aiNodeId })),
-        );
-        latest.selectNode(aiNodeId);
-      };
-
-      const state = useWorkflowStore.getState();
-      const targetAi = state.nodes.find((node) => node.id === aiNodeId && node.type === 'ai') as
-        | FlowNodeType
-        | undefined;
-      if (!targetAi) return;
-
-      const draggedItem = getIoImageDrag(event.dataTransfer);
-      if (draggedItem) {
-        endIoImageDrag();
-        if (draggedItem.documentId !== state.activeDocumentId) return;
-        const ioPosition = computeReferencePosition(state.nodes as FlowNodeType[], targetAi);
-        if (draggedItem.type === 'own') {
-          state.editIoImage(draggedItem.nodeId, draggedItem.file, { type: 'move', position: ioPosition });
-          const latest = useWorkflowStore.getState();
-          const created = latest.nodes.find((node) => node.selected && node.type === 'io');
-          if (created) latest.addEdge(created.id, 'result', aiNodeId, 'input');
-          keepAiSelected();
-          return;
-        }
-        if (draggedItem.type === 'own-text') {
-          const sourceEditable = findEditableIoNode(draggedItem.nodeId, state.nodes, state.edges);
-          if (!sourceEditable) return;
-          state.updateNodeData(draggedItem.nodeId, { text: '' });
-          const latest = useWorkflowStore.getState();
-          const createdId = latest.addNode('io', ioPosition, {
-            ...buildDefaultData('io'),
-            text: draggedItem.text,
-          });
-          if (createdId) latest.addEdge(createdId, 'result', aiNodeId, 'input');
-          keepAiSelected();
-          return;
-        }
-        const draggedKind = draggedItem.kind || 'image';
-        if (draggedKind === 'text') {
-          const createdId = state.addNode('io', ioPosition, {
-            ...buildDefaultData('io'),
-            text: draggedItem.src,
-          });
-          if (createdId) state.addEdge(createdId, 'result', aiNodeId, 'input');
-          keepAiSelected();
-          return;
-        }
-        const documentId = state.activeDocumentId;
-        const resolvePromise =
-          draggedKind === 'image' ? resolveWorkflowMediaUrl(draggedItem.src) : Promise.resolve(draggedItem.src);
-        void resolvePromise
-          .then((url) => {
-            const latest = useWorkflowStore.getState();
-            if (latest.activeDocumentId !== documentId) return;
-            const latestAi = latest.nodes.find((node) => node.id === aiNodeId && node.type === 'ai') as
-              | FlowNodeType
-              | undefined;
-            if (!latestAi) return;
-            const nextPos = computeReferencePosition(latest.nodes as FlowNodeType[], latestAi);
-            const file = {
-              index: 0,
-              id: fileRawStore.reserveId(),
-              kind: draggedKind,
-              name: imageFileNameFromUrl(url),
-              content: url,
-              src: url,
-            };
-            const createdId = latest.addNode('io', nextPos, buildIoFilePatch([file]));
-            if (createdId) latest.addEdge(createdId, 'result', aiNodeId, 'input');
-            keepAiSelected();
-          })
-          .catch(console.warn);
-        return;
-      }
-
-      const assetRaw = event.dataTransfer.getData(ASSET_DRAG_MIME);
-      if (assetRaw) {
-        try {
-          const asset = JSON.parse(assetRaw) as DraggedLibraryAsset;
-          if (!asset?.url) return;
-          const ioPosition = computeReferencePosition(state.nodes as FlowNodeType[], targetAi);
-          if (asset.type === 'text' || asset.type === 'data') {
-            const documentId = state.activeDocumentId;
-            void fetch(asset.url)
-              .then((response) => (response.ok ? response.text() : ''))
-              .then((textContent) => {
-                const latest = useWorkflowStore.getState();
-                if (latest.activeDocumentId !== documentId) return;
-                const createdId = latest.addNode('io', ioPosition, {
-                  ...buildDefaultData('io'),
-                  text: textContent,
-                });
-                if (createdId) latest.addEdge(createdId, 'result', aiNodeId, 'input');
-                keepAiSelected();
-              })
-              .catch(() => {});
-            return;
-          }
-          const kind = asset.type === 'video' || asset.type === 'audio' ? asset.type : 'image';
-          const newFile = {
-            index: 0,
-            id: fileRawStore.reserveId(),
-            kind,
-            name: asset.name || imageFileNameFromUrl(asset.url),
-            content: asset.url,
-            src: asset.url,
-            thumbnail: asset.thumbnailUrl || undefined,
-          };
-          const createdId = state.addNode('io', ioPosition, buildIoFilePatch([newFile]));
-          if (createdId) state.addEdge(createdId, 'result', aiNodeId, 'input');
-          keepAiSelected();
-        } catch {
-          // Ignore malformed asset drag payloads
-        }
-        return;
-      }
-
-      const files = Array.from(event.dataTransfer.files || []);
-      if (files.length === 0) return;
-      const ioPosition = computeReferencePosition(state.nodes as FlowNodeType[], targetAi);
-      const createdId = state.addNode('io', ioPosition, buildDefaultData('io'));
-      if (createdId) {
-        state.addEdge(createdId, 'result', aiNodeId, 'input');
-        keepAiSelected();
-        void addIoFiles(createdId, files).catch(console.warn);
-      }
-    },
-    [isSupportedPanelDrop, v3Node],
-  );
-
-  // ── early exit ──
   if (!v3Node) return null;
+  typeGroupsRef.current = typeGroups;
+
   const pictures = (typeGroups.image || []).flatMap((group) =>
     group.items.map((item) => ({ ...item, label: `${group.sourceNodeLabel} · ${item.label}` })),
   );
@@ -1049,234 +623,34 @@ export default function AiStylePanel() {
     />
   );
 
-  // Keep ref for handleGroupReorder
-  typeGroupsRef.current = typeGroups;
-
   const activePromptField: 'prompt' | 'systemPrompt' = currentMode === 'chat' ? 'systemPrompt' : 'prompt';
   const activePromptText = String(nodeData[activePromptField] || '');
-  const promptToolBusy = Boolean(optimizingAction) || generatingVariations;
 
-  const renderOrchestrationControls = (withTopDivider: boolean) => (
-    <div className={withTopDivider ? 'style-panel-task-section' : 'style-panel-orchestration-stack'}>
-      <MenuGroup label="批量与设定一致性">
-        <div className="style-panel-orchestration-group">
-          <button
-            type="button"
-            className="style-panel-inline-toggle"
-            aria-pressed={batchMode}
-            onClick={(event) => {
-              event.stopPropagation();
-              setData({
-                batchMode: !batchMode,
-                ...(!batchMode && !nodeData.batchSeparator ? { batchSeparator: 'auto' } : {}),
-              });
-            }}
-          >
-            <span>批量列表迭代（Batch）</span>
-            <span>{batchMode ? '已开启' : '关闭'}</span>
-          </button>
-          {batchMode && (
-            <div className="style-panel-batch-config">
-              <div className="style-panel-batch-pills" role="group" aria-label="批量拆分方式">
-                {BATCH_SEPARATOR_OPTIONS.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    className="style-panel-batch-pill"
-                    aria-pressed={batchSeparator === option.value}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      setData({ batchSeparator: option.value });
-                    }}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-              <p className="ai-parameter-note">多行提示词或 CSV 行将自动拆分为批量任务依次执行。</p>
-            </div>
-          )}
-
-          <div className="story-bible-section">
-            <button
-              type="button"
-              className="story-bible-section__trigger"
-              aria-expanded={storyBibleExpanded}
-              onClick={(event) => {
-                event.stopPropagation();
-                setStoryBibleExpanded((prev) => !prev);
-              }}
-            >
-              <span className="story-bible-section__title">
-                <BookOpen size={13} aria-hidden="true" />
-                <span>角色与世界观设定卡</span>
-              </span>
-              <span className="story-bible-section__meta">
-                {storyBibleIds.length > 0 && (
-                  <span className="story-bible-count-badge">已绑 {storyBibleIds.length}</span>
-                )}
-                <CaretDown
-                  size={12}
-                  aria-hidden="true"
-                  className={storyBibleExpanded ? 'story-bible-section__caret is-open' : 'story-bible-section__caret'}
-                />
-              </span>
-            </button>
-            {storyBibleExpanded && (
-              <StoryBiblePopover selectedIds={storyBibleIds} onChangeSelection={handleStoryBibleSelectionChange} />
-            )}
-          </div>
-        </div>
-      </MenuGroup>
-    </div>
+  const orchestrationBlock = (withTopDivider: boolean) => (
+    <OrchestrationControls
+      withTopDivider={withTopDivider}
+      batchMode={batchMode}
+      batchSeparator={batchSeparator}
+      hasBatchSeparator={Boolean(nodeData.batchSeparator)}
+      storyBibleIds={storyBibleIds}
+      storyBibleExpanded={storyBibleExpanded}
+      onToggleStoryBible={() => setStoryBibleExpanded((prev) => !prev)}
+      onChangeStoryBible={handleStoryBibleSelectionChange}
+      onSetData={setData}
+    />
   );
 
-  const promptOptimizerButton = (
-    <StylePanelPopoverButton
-      icon={promptToolBusy ? <SpinnerGap size={15} className="style-panel-spin" /> : <Sparkle size={15} />}
-      label="智能提示词"
-      iconOnly
-      title={
-        optimizingAction
-          ? '正在优化提示词…'
-          : generatingVariations
-            ? '正在生成 4 路提示词变体…'
-            : '智能提示词与风格词库'
-      }
+  const promptToolsButton = (
+    <PromptToolsPopover
+      nodeId={v3Node.id}
+      currentMode={currentMode}
+      activePromptField={activePromptField}
+      activePromptText={activePromptText}
       open={openPopover === 'optimize'}
-      onToggle={() => {
-        setOptimizeError(null);
-        setVariationError(null);
-        setOpenPopover(openPopover === 'optimize' ? null : 'optimize');
-      }}
-    >
-      <div className="style-panel-popover-tools">
-        <div className="style-panel-popover-tabs" role="tablist" aria-label="提示词工具切换">
-          <button
-            type="button"
-            role="tab"
-            className="style-panel-popover-tab"
-            aria-selected={promptToolTab === 'optimize'}
-            onClick={(event) => {
-              event.stopPropagation();
-              setPromptToolTab('optimize');
-            }}
-          >
-            智能优化
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className="style-panel-popover-tab"
-            aria-selected={promptToolTab === 'library'}
-            onClick={(event) => {
-              event.stopPropagation();
-              setPromptToolTab('library');
-            }}
-          >
-            风格词库
-          </button>
-        </div>
-
-        {promptToolTab === 'optimize' ? (
-          <MenuGroup label="一键优化提示词">
-            <div className="style-panel-optimizer-list">
-              {PROMPT_OPTIMIZE_ACTIONS.map(({ action, label, hint }) => (
-                <MenuItem
-                  key={action}
-                  disabled={promptToolBusy}
-                  aria-busy={optimizingAction === action || undefined}
-                  onClick={() => void handleOptimizePrompt(action)}
-                >
-                  <span>{label}</span>
-                  <span className="style-panel-optimizer-hint">{optimizingAction === action ? '处理中…' : hint}</span>
-                </MenuItem>
-              ))}
-              {previousPromptSnapshot && (
-                <>
-                  <div className="style-panel-optimizer-divider" role="separator" />
-                  <MenuItem disabled={promptToolBusy} onClick={handleUndoOptimize}>
-                    <span>撤销优化</span>
-                    <ArrowCounterClockwise size={14} aria-hidden="true" />
-                  </MenuItem>
-                </>
-              )}
-              <div className="style-panel-optimizer-divider" role="separator" />
-              <MenuItem
-                className="style-panel-variation-trigger"
-                disabled={promptToolBusy}
-                aria-busy={generatingVariations || undefined}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  void handleGenerateVariations();
-                }}
-              >
-                <span className="style-panel-variation-trigger__label">
-                  {generatingVariations ? (
-                    <SpinnerGap size={14} className="style-panel-spin" aria-hidden="true" />
-                  ) : (
-                    <GitFork size={14} aria-hidden="true" />
-                  )}
-                  <span>提示词裂变 (4路)</span>
-                </span>
-                <span className="style-panel-optimizer-hint">{generatingVariations ? '裂变中…' : '4 个创意方向'}</span>
-              </MenuItem>
-            </div>
-            {optimizeError && (
-              <p className="style-panel-inline-feedback" data-tone="error" role="alert">
-                {optimizeError}
-              </p>
-            )}
-            {variationError && (
-              <p className="style-panel-inline-feedback" data-tone="error" role="alert">
-                {variationError}
-              </p>
-            )}
-            {variations.length > 0 && (
-              <div className="style-panel-variation-results">
-                <div className="style-panel-variation-list">
-                  {variations.map((item, idx) => (
-                    <div key={`${item.title}-${idx}`} className="style-panel-variation-card">
-                      <div className="style-panel-variation-card__head">
-                        <span className="style-panel-variation-card__title">{item.title || `方向 ${idx + 1}`}</span>
-                        <button
-                          type="button"
-                          className="style-panel-variation-fill-btn"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            handleApplyVariation(item.prompt);
-                          }}
-                        >
-                          填入
-                        </button>
-                      </div>
-                      <p className="style-panel-variation-card__prompt">{item.prompt}</p>
-                    </div>
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  className="style-panel-primary-btn style-panel-variation-expand-btn"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    handleExpandVariations();
-                  }}
-                >
-                  <GitFork size={14} aria-hidden="true" />
-                  <span>展开为 {variations.length} 个画布分支节点</span>
-                </button>
-              </div>
-            )}
-          </MenuGroup>
-        ) : (
-          <PromptLibraryPopover
-            prompt={activePromptText}
-            mode={currentMode}
-            onChangePrompt={(nextPrompt) => setData({ [activePromptField]: nextPrompt })}
-          />
-        )}
-      </div>
-    </StylePanelPopoverButton>
+      onToggle={() => setOpenPopover(openPopover === 'optimize' ? null : 'optimize')}
+      onClose={() => setOpenPopover(null)}
+      onSetData={setData}
+    />
   );
 
   return (
@@ -1307,7 +681,6 @@ export default function AiStylePanel() {
         )
       }
     >
-      {/* ── CHAT MODE ── */}
       {currentMode === 'chat' && (
         <TextComposer
           className="node-text-composer"
@@ -1321,55 +694,6 @@ export default function AiStylePanel() {
           }}
         >
           <div className="nodrag ai-parameter-toolbar" aria-label="文本参数" role="group">
-            <MenuTrigger
-              icon={<Globe size={15} />}
-              label={webSearchLabel}
-              onClick={() => setData({ enableWebSearch: !webSearchEnabled })}
-              className="nodrag"
-              aria-pressed={webSearchEnabled}
-              title={webSearchTitle}
-            />
-            <StylePanelPopoverButton
-              icon={<TextAa size={15} />}
-              label="场景"
-              valueHint={textPresetLabel}
-              open={openPopover === 'textPreset'}
-              onToggle={() => setOpenPopover(openPopover === 'textPreset' ? null : 'textPreset')}
-            >
-              <div className="style-panel-popover-compact">
-                <MenuGroup label="文本场景预设">
-                  <div className="style-panel-optimizer-list">
-                    {TEXT_PRESET_OPTIONS.map((option) => (
-                      <MenuItem
-                        key={option.value}
-                        aria-pressed={textPreset === option.value}
-                        onClick={() => {
-                          setData({ textPreset: option.value });
-                          setOpenPopover(null);
-                        }}
-                      >
-                        <span>{option.label}</span>
-                      </MenuItem>
-                    ))}
-                  </div>
-                </MenuGroup>
-              </div>
-            </StylePanelPopoverButton>
-            <StylePanelPopoverButton
-              icon={<SlidersHorizontal size={15} />}
-              label="更多"
-              valueHint={orchestrationMoreHint}
-              indicator={hasOrchestrationExtras}
-              open={openPopover === 'chatMore'}
-              onToggle={() => {
-                const opening = openPopover !== 'chatMore';
-                if (opening && storyBibleIds.length > 0) setStoryBibleExpanded(true);
-                setOpenPopover(opening ? 'chatMore' : null);
-              }}
-            >
-              <div className="style-panel-popover-tools">{renderOrchestrationControls(false)}</div>
-            </StylePanelPopoverButton>
-            {promptOptimizerButton}
             <StylePanelPopoverButton
               icon={<Crosshair size={15} />}
               label="模型"
@@ -1379,11 +703,96 @@ export default function AiStylePanel() {
             >
               <ModelTreeSelector tree={modelTree} selectedModel={selectedModel} onSelect={handleModelChange} />
             </StylePanelPopoverButton>
+            <StylePanelPopoverButton
+              icon={<SlidersHorizontal size={15} />}
+              label="工具"
+              valueHint={chatToolsHint}
+              indicator={hasChatToolExtras}
+              open={openPopover === 'chatTools'}
+              onToggle={() => {
+                const opening = openPopover !== 'chatTools';
+                if (opening) {
+                  if (textPreset !== 'chat') setTextPresetExpanded(true);
+                  if (storyBibleIds.length > 0) setStoryBibleExpanded(true);
+                }
+                setOpenPopover(opening ? 'chatTools' : null);
+              }}
+            >
+              <div className="style-panel-popover-tools">
+                <MenuGroup label="检索与场景">
+                  <div className="style-panel-orchestration-group">
+                    <button
+                      type="button"
+                      className="style-panel-inline-toggle"
+                      aria-pressed={webSearchEnabled}
+                      title={webSearchTitle}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setData({ enableWebSearch: !webSearchEnabled });
+                      }}
+                    >
+                      <span className="story-bible-section__title">
+                        <Globe size={13} aria-hidden="true" />
+                        <span>{webSearchLabel}</span>
+                      </span>
+                      <span className="story-bible-section__meta">
+                        <span className={webSearchEnabled ? 'story-bible-count-badge' : 'style-panel-state-off'}>
+                          {webSearchEnabled ? '已开启' : '关闭'}
+                        </span>
+                      </span>
+                    </button>
+
+                    <div className="story-bible-section">
+                      <button
+                        type="button"
+                        className="story-bible-section__trigger"
+                        aria-expanded={textPresetExpanded}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setTextPresetExpanded((prev) => !prev);
+                        }}
+                      >
+                        <span className="story-bible-section__title">
+                          <span>文本场景预设</span>
+                        </span>
+                        <span className="story-bible-section__meta">
+                          {textPreset !== 'chat' && <span className="story-bible-count-badge">{textPresetLabel}</span>}
+                          <CaretDown
+                            size={12}
+                            aria-hidden="true"
+                            className={
+                              textPresetExpanded ? 'story-bible-section__caret is-open' : 'story-bible-section__caret'
+                            }
+                          />
+                        </span>
+                      </button>
+                      {textPresetExpanded && (
+                        <div className="style-panel-optimizer-list style-panel-collapsible-list">
+                          {TEXT_PRESET_OPTIONS.map((option) => (
+                            <MenuItem
+                              key={option.value}
+                              aria-pressed={textPreset === option.value}
+                              onClick={() => {
+                                setData({ textPreset: option.value });
+                                setOpenPopover(null);
+                              }}
+                            >
+                              <span>{option.label}</span>
+                            </MenuItem>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </MenuGroup>
+                {orchestrationBlock(true)}
+              </div>
+            </StylePanelPopoverButton>
+            {promptToolsButton}
           </div>
         </TextComposer>
       )}
 
-      {/* ── IMAGE MODE ── */}
       {currentMode === 'image' && (
         <div className="text-composer node-text-composer image-prompt">
           {imagePrompt('输入提示词...')}
@@ -1397,214 +806,36 @@ export default function AiStylePanel() {
             >
               <ModelTreeSelector tree={modelTree} selectedModel={selectedModel} onSelect={handleModelChange} />
             </StylePanelPopoverButton>
-            <StylePanelPopoverButton
-              icon={<MagicWand size={15} />}
-              label="任务"
-              valueHint={imageTaskModeHint}
-              indicator={hasMask || imageTaskMode !== 'generate' || transparentBackground}
+            <ImageTaskPopover
+              imageTaskMode={imageTaskMode}
+              imageTaskModeHint={imageTaskModeHint}
+              imageTaskModeTitle={imageTaskModeTitle}
+              isAdvancedImageTaskActive={isAdvancedImageTaskActive}
+              advancedImageTasksExpanded={advancedImageTasksExpanded}
+              onToggleAdvancedImageTasks={() => setAdvancedImageTasksExpanded((prev) => !prev)}
+              hasMask={hasMask}
+              transparentBackground={transparentBackground}
+              showTransparentBgToggle={showTransparentBgToggle}
+              upscaleScale={upscaleScale}
+              upscaleMode={upscaleMode}
+              decomposeLayerCount={decomposeLayerCount}
+              relightConfig={relightConfig}
+              multiViewPreset={multiViewPreset}
+              sceneSwapMode={sceneSwapMode}
+              faceEditMode={faceEditMode}
+              expressionPreset={expressionPreset}
+              hasExpressionPreset={Boolean(nodeData.expressionPreset)}
               open={openPopover === 'imageTaskMode'}
-              onToggle={() => setOpenPopover(openPopover === 'imageTaskMode' ? null : 'imageTaskMode')}
-            >
-              <MenuGroup label="图像任务模式">
-                <div className="style-panel-task-grid">
-                  {IMAGE_TASK_MODE_OPTIONS.map((option) => (
-                    <button
-                      key={option.value}
-                      type="button"
-                      data-span={option.value === 'generate' ? 'full' : undefined}
-                      aria-pressed={imageTaskMode === option.value}
-                      onClick={() => handleImageTaskModeChange(option.value)}
-                    >
-                      {option.label}
-                    </button>
-                  ))}
-                </div>
-              </MenuGroup>
-              {imageTaskMode === 'upscale' && (
-                <div className="style-panel-task-section">
-                  <ChoiceGroup
-                    label="放大倍率"
-                    options={UPSCALE_SCALE_OPTIONS}
-                    value={upscaleScale}
-                    onChange={(value) => setData({ upscaleScale: value })}
-                  />
-                  <ChoiceGroup
-                    label="放大模式"
-                    options={UPSCALE_MODE_OPTIONS}
-                    value={upscaleMode}
-                    onChange={(value) => setData({ upscaleMode: value })}
-                  />
-                </div>
-              )}
-              {imageTaskMode === 'decompose' && (
-                <div className="style-panel-task-section">
-                  <ChoiceGroup
-                    label="拆分图层数"
-                    options={DECOMPOSE_LAYER_OPTIONS}
-                    value={String(decomposeLayerCount)}
-                    onChange={(value) =>
-                      setData({
-                        layerCount: Math.max(2, Math.min(6, Number(value) || 4)),
-                        background: 'transparent',
-                        output_format: 'png',
-                      })
-                    }
-                  />
-                </div>
-              )}
-              {(showTransparentBgToggle || hasMask) && (
-                <div className="style-panel-task-section">
-                  {showTransparentBgToggle && (
-                    <button
-                      type="button"
-                      className="style-panel-inline-toggle"
-                      aria-pressed={transparentBackground}
-                      onClick={handleToggleTransparentBg}
-                    >
-                      <span>透明背景（PNG）</span>
-                      <span>{transparentBackground ? '已开启' : '关闭'}</span>
-                    </button>
-                  )}
-                  {hasMask && (
-                    <span className="style-panel-status-chip nodrag" role="status" title="已附加局部蒙版">
-                      <span>已附加局部蒙版</span>
-                      <button
-                        type="button"
-                        className="style-panel-status-chip-clear"
-                        aria-label="清除蒙版"
-                        title="清除蒙版"
-                        onClick={() => setData({ mask: undefined })}
-                      >
-                        <X size={11} weight="bold" />
-                      </button>
-                    </span>
-                  )}
-                </div>
-              )}
-            </StylePanelPopoverButton>
-            {imageTaskMode === 'relight' && (
-              <StylePanelPopoverButton
-                icon={<Sun size={15} />}
-                label="光源"
-                valueHint={relightValueHint}
-                title={formatRelightSummary(relightConfig)}
-                open={openPopover === 'relight'}
-                onToggle={() => setOpenPopover(openPopover === 'relight' ? null : 'relight')}
-              >
-                <RelightControlWidget
-                  value={relightConfig}
-                  onChange={(nextConfig) => setData({ relightConfig: nextConfig })}
-                />
-              </StylePanelPopoverButton>
-            )}
-            {imageTaskMode === 'multi-view' && (
-              <StylePanelPopoverButton
-                icon={<Cube size={15} />}
-                label="视角"
-                valueHint={multiViewPresetLabel}
-                open={openPopover === 'multiView'}
-                onToggle={() => setOpenPopover(openPopover === 'multiView' ? null : 'multiView')}
-              >
-                <div className="style-panel-popover-compact">
-                  <MenuGroup label="多视角预设">
-                    <div className="style-panel-optimizer-list">
-                      {MULTI_VIEW_PRESET_OPTIONS.map((option) => (
-                        <MenuItem
-                          key={option.value}
-                          aria-pressed={multiViewPreset === option.value}
-                          onClick={() => {
-                            setData({ multiViewPreset: option.value });
-                            setOpenPopover(null);
-                          }}
-                        >
-                          <span>{option.label}</span>
-                        </MenuItem>
-                      ))}
-                    </div>
-                  </MenuGroup>
-                </div>
-              </StylePanelPopoverButton>
-            )}
-            {imageTaskMode === 'scene-swap' && (
-              <StylePanelPopoverButton
-                icon={<Mountains size={15} />}
-                label="场景"
-                valueHint={sceneSwapModeLabel}
-                open={openPopover === 'sceneSwap'}
-                onToggle={() => setOpenPopover(openPopover === 'sceneSwap' ? null : 'sceneSwap')}
-              >
-                <div className="style-panel-popover-compact">
-                  <MenuGroup label="场景与换装模式">
-                    <div className="style-panel-optimizer-list">
-                      {SCENE_SWAP_MODE_OPTIONS.map((option) => (
-                        <MenuItem
-                          key={option.value}
-                          aria-pressed={sceneSwapMode === option.value}
-                          onClick={() => {
-                            setData({ sceneSwapMode: option.value });
-                            setOpenPopover(null);
-                          }}
-                        >
-                          <span>{option.label}</span>
-                        </MenuItem>
-                      ))}
-                    </div>
-                    {sceneSwapMode === 'virtual-tryon' && (
-                      <p className="ai-parameter-note">连接 2 张参考图：图 1 为人物主体，图 2 为目标服装。</p>
-                    )}
-                  </MenuGroup>
-                </div>
-              </StylePanelPopoverButton>
-            )}
-            {imageTaskMode === 'face-edit' && (
-              <StylePanelPopoverButton
-                icon={<Smiley size={15} />}
-                label="模式"
-                valueHint={faceEditValueHint}
-                open={openPopover === 'faceEdit'}
-                onToggle={() => setOpenPopover(openPopover === 'faceEdit' ? null : 'faceEdit')}
-              >
-                <div className="style-panel-popover-compact">
-                  <ChoiceGroup
-                    label="人脸编辑模式"
-                    options={[...FACE_EDIT_MODE_OPTIONS]}
-                    value={faceEditMode}
-                    onChange={(value) => {
-                      const nextMode = value === 'face-swap' ? 'face-swap' : 'expression';
-                      setData({
-                        faceEditMode: nextMode,
-                        ...(nextMode === 'expression' && !nodeData.expressionPreset
-                          ? { expressionPreset: 'smile' }
-                          : {}),
-                      });
-                    }}
-                  />
-                  {faceEditMode === 'expression' ? (
-                    <div className="style-panel-task-section">
-                      <MenuGroup label="表情与视线快捷预设">
-                        <div className="style-panel-expression-grid">
-                          {EXPRESSION_PRESET_OPTIONS.map((option) => (
-                            <button
-                              key={option.value}
-                              type="button"
-                              aria-pressed={expressionPreset === option.value}
-                              onClick={() => {
-                                setData({ faceEditMode: 'expression', expressionPreset: option.value });
-                                setOpenPopover(null);
-                              }}
-                            >
-                              {option.label}
-                            </button>
-                          ))}
-                        </div>
-                      </MenuGroup>
-                    </div>
-                  ) : (
-                    <p className="ai-parameter-note">连接 2 张参考图：图 1 为目标场景/身姿，图 2 为目标人脸。</p>
-                  )}
-                </div>
-              </StylePanelPopoverButton>
-            )}
+              onToggle={() => {
+                const opening = openPopover !== 'imageTaskMode';
+                if (opening && isAdvancedImageTaskActive) setAdvancedImageTasksExpanded(true);
+                setOpenPopover(opening ? 'imageTaskMode' : null);
+              }}
+              onClose={() => setOpenPopover(null)}
+              onSelectTaskMode={handleImageTaskModeChange}
+              onToggleTransparentBg={handleToggleTransparentBg}
+              onSetData={setData}
+            />
             <StylePanelPopoverButton
               icon={<GridNine size={15} />}
               label="比例"
@@ -1702,14 +933,13 @@ export default function AiStylePanel() {
                   恢复自动尺寸
                 </MenuItem>
               </MenuGroup>
-              {renderOrchestrationControls(true)}
+              {orchestrationBlock(true)}
             </StylePanelPopoverButton>
-            {promptOptimizerButton}
+            {promptToolsButton}
           </div>
         </div>
       )}
 
-      {/* ── VIDEO MODE ── */}
       {currentMode === 'video' && (
         <div className="text-composer node-text-composer image-prompt">
           {imagePrompt('输入提示词（描述视频画面和运镜）...')}
@@ -1830,9 +1060,9 @@ export default function AiStylePanel() {
                   onChange={(value) => setData({ generateAudio: value === 'default' ? undefined : value === 'on' })}
                 />
               )}
-              <div className="style-panel-popover-tools">{renderOrchestrationControls(hasAdvancedVideoParams)}</div>
+              <div className="style-panel-popover-tools">{orchestrationBlock(hasAdvancedVideoParams)}</div>
             </StylePanelPopoverButton>
-            {promptOptimizerButton}
+            {promptToolsButton}
           </div>
         </div>
       )}
@@ -1883,7 +1113,6 @@ export default function AiStylePanel() {
         </TextComposer>
       )}
 
-      {/* ── MIDJOURNEY MODE ── */}
       {currentMode === 'midjourney' && (
         <TextComposer
           className="node-text-composer"
@@ -2005,45 +1234,5 @@ export default function AiStylePanel() {
         </TextComposer>
       )}
     </WorkflowStylePanelShell>
-  );
-}
-
-function ParameterChoices({
-  label,
-  options,
-  value,
-  onChange,
-  showRatio = false,
-}: {
-  label: string;
-  options: { label: string; value: string }[];
-  value: string;
-  onChange: (value: string) => void;
-  showRatio?: boolean;
-}) {
-  return (
-    <ChoiceGroup
-      label={label}
-      options={options.map((option) => ({ ...option, label: option.value === 'auto' ? '自动' : option.label }))}
-      value={value}
-      onChange={onChange}
-      columns={showRatio ? 4 : undefined}
-      renderIcon={
-        showRatio
-          ? (ratio) => {
-              const [width, height] = ratio.split(':').map(Number);
-              const longestSide = Math.max(width, height);
-              return longestSide ? (
-                <span
-                  className="workflow-ratio-preview"
-                  style={{ width: (20 * width) / longestSide, height: (20 * height) / longestSide }}
-                />
-              ) : (
-                <SlidersHorizontal size={16} />
-              );
-            }
-          : undefined
-      }
-    />
   );
 }

@@ -248,8 +248,6 @@ export function RelightControlWidget({ value, onChange }: RelightControlWidgetPr
   // Keep the draggable handle slightly inside the outer bezel while representing full elevation range
   const handleX = 50 + nx * 43;
   const handleY = 50 + ny * 43;
-  const specX = 50 + nx * 34;
-  const specY = 50 + ny * 34;
   const oppositeX = 50 - nx * 42;
   const oppositeY = 50 - ny * 42;
 
@@ -260,42 +258,47 @@ export function RelightControlWidget({ value, onChange }: RelightControlWidgetPr
 
   const sphereStyle = useMemo<CSSProperties>(() => {
     const lightColor = `${rgb.r}, ${rgb.g}, ${rgb.b}`;
-    const coreAlpha = (0.34 + intensityFactor * 0.56).toFixed(3);
-    const midAlpha = (0.16 + intensityFactor * 0.34).toFixed(3);
-    const rimAlpha = (rimFactor * 0.52).toFixed(3);
+    const auraAlpha = (0.14 + intensityFactor * 0.24).toFixed(3);
+    const rimAlpha = (rimFactor * 0.34).toFixed(3);
     const neonBounce = isNeonPreset
-      ? `, radial-gradient(circle at ${oppositeX.toFixed(1)}% ${oppositeY.toFixed(1)}%, rgba(236, 72, 153, 0.42) 0%, rgba(168, 85, 247, 0.16) 28%, transparent 56%)`
+      ? `, radial-gradient(circle at ${oppositeX.toFixed(1)}% ${oppositeY.toFixed(1)}%, rgba(236, 72, 153, 0.28) 0%, rgba(168, 85, 247, 0.1) 34%, transparent 62%)`
       : '';
 
     return {
       backgroundImage:
         [
-          `radial-gradient(circle at ${specX.toFixed(1)}% ${specY.toFixed(1)}%, rgba(255, 255, 255, ${(0.28 + intensityFactor * 0.48).toFixed(3)}) 0%, rgba(${lightColor}, ${coreAlpha}) 18%, rgba(${lightColor}, ${midAlpha}) 42%, transparent 72%)`,
-          `radial-gradient(circle at ${handleX.toFixed(1)}% ${handleY.toFixed(1)}%, rgba(${lightColor}, ${rimAlpha}) 0%, transparent 48%)`,
-          `radial-gradient(circle at ${oppositeX.toFixed(1)}% ${oppositeY.toFixed(1)}%, rgba(5, 8, 18, 0.72) 0%, rgba(10, 14, 24, 0.32) 48%, transparent 76%)`,
+          `radial-gradient(circle at ${handleX.toFixed(1)}% ${handleY.toFixed(1)}%, rgba(${lightColor}, ${auraAlpha}) 0%, rgba(${lightColor}, ${(Number(auraAlpha) * 0.35).toFixed(3)}) 34%, transparent 68%)`,
+          `radial-gradient(circle at ${handleX.toFixed(1)}% ${handleY.toFixed(1)}%, rgba(${lightColor}, ${rimAlpha}) 0%, transparent 44%)`,
         ].join(', ') + neonBounce,
     };
-  }, [
-    handleX,
-    handleY,
-    intensityFactor,
-    isNeonPreset,
-    oppositeX,
-    oppositeY,
-    rgb.b,
-    rgb.g,
-    rgb.r,
-    rimFactor,
-    specX,
-    specY,
-  ]);
+  }, [handleX, handleY, intensityFactor, isNeonPreset, oppositeX, oppositeY, rgb.b, rgb.g, rgb.r, rimFactor]);
+
+  const subjectStyle = useMemo<CSSProperties>(() => {
+    const lightColor = `${rgb.r}, ${rgb.g}, ${rgb.b}`;
+    const subSpecX = clamp(50 + nx * 36, 16, 84);
+    const subSpecY = clamp(50 + ny * 36, 16, 84);
+    const shadowX = clamp(50 - nx * 42, 10, 90);
+    const shadowY = clamp(50 - ny * 42, 10, 90);
+    const neonRim = isNeonPreset
+      ? `, radial-gradient(circle at ${shadowX.toFixed(1)}% ${shadowY.toFixed(1)}%, rgba(236, 72, 153, 0.55) 0%, transparent 52%)`
+      : '';
+
+    return {
+      backgroundImage:
+        [
+          `radial-gradient(circle at ${subSpecX.toFixed(1)}% ${subSpecY.toFixed(1)}%, rgba(255, 255, 255, ${(0.5 + intensityFactor * 0.44).toFixed(3)}) 0%, rgba(${lightColor}, ${(0.45 + intensityFactor * 0.45).toFixed(3)}) 24%, rgba(${lightColor}, ${(0.14 + intensityFactor * 0.24).toFixed(3)}) 52%, transparent 78%)`,
+          `radial-gradient(circle at ${shadowX.toFixed(1)}% ${shadowY.toFixed(1)}%, rgba(15, 23, 42, ${(0.32 + intensityFactor * 0.34).toFixed(3)}) 0%, rgba(15, 23, 42, 0.14) 48%, transparent 78%)`,
+        ].join(', ') + neonRim,
+      boxShadow: `${(-nx * 5).toFixed(1)}px ${(-ny * 5).toFixed(1)}px 10px rgba(15, 23, 42, 0.22), inset 0 0 0 1px rgba(255, 255, 255, 0.28)`,
+    };
+  }, [intensityFactor, isNeonPreset, nx, ny, rgb.b, rgb.g, rgb.r]);
 
   const handleStyle = useMemo<CSSProperties>(
     () => ({
       left: `${handleX.toFixed(2)}%`,
       top: `${handleY.toFixed(2)}%`,
       backgroundColor: `rgb(${rgb.r}, ${rgb.g}, ${rgb.b})`,
-      boxShadow: `0 0 ${Math.round(8 + intensityFactor * 14)}px rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${(0.45 + intensityFactor * 0.45).toFixed(2)}), 0 0 0 2px rgba(255, 255, 255, 0.9)`,
+      boxShadow: `0 0 ${Math.round(6 + intensityFactor * 10)}px rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${(0.45 + intensityFactor * 0.4).toFixed(2)}), 0 1px 4px rgba(15, 23, 42, 0.28), 0 0 0 2px #ffffff`,
     }),
     [handleX, handleY, intensityFactor, rgb.b, rgb.g, rgb.r],
   );
@@ -308,7 +311,7 @@ export function RelightControlWidget({ value, onChange }: RelightControlWidgetPr
       onPointerDown={(event) => event.stopPropagation()}
       data-testid="relight-control-widget"
     >
-      <div className="relight-widget__stage">
+      <div className="relight-widget__studio">
         <div
           ref={sphereRef}
           role="slider"
@@ -327,20 +330,20 @@ export function RelightControlWidget({ value, onChange }: RelightControlWidgetPr
           onPointerCancel={handlePointerEnd}
           onKeyDown={handleSphereKeyDown}
         >
-          <svg className="relight-widget__guides" viewBox="0 0 148 148" aria-hidden="true">
-            <circle cx="74" cy="74" r="52" />
-            <circle cx="74" cy="74" r="28" />
-            <line x1="74" y1="16" x2="74" y2="132" />
-            <line x1="16" y1="74" x2="132" y2="74" />
+          <svg className="relight-widget__guides" viewBox="0 0 108 108" aria-hidden="true">
+            <circle cx="54" cy="54" r="39" />
+            <line x1="54" y1="13" x2="54" y2="95" />
+            <line x1="13" y1="54" x2="95" y2="54" />
             <line
-              x1="74"
-              y1="74"
-              x2={(handleX / 100) * 148}
-              y2={(handleY / 100) * 148}
+              x1="54"
+              y1="54"
+              x2={(handleX / 100) * 108}
+              y2={(handleY / 100) * 108}
               className="relight-widget__ray"
             />
-            <circle cx="74" cy="74" r="3.2" className="relight-widget__center-dot" />
           </svg>
+
+          <span className="relight-widget__subject" style={subjectStyle} aria-hidden="true" />
 
           <span className="relight-widget__compass relight-widget__compass--top" aria-hidden="true">
             后
@@ -358,9 +361,66 @@ export function RelightControlWidget({ value, onChange }: RelightControlWidgetPr
           <span className="relight-widget__orb" style={handleStyle} aria-hidden="true" />
         </div>
 
-        <p className="relight-widget__summary" role="status" aria-live="polite">
-          {summary}
-        </p>
+        <div className="relight-widget__controls">
+          <p className="relight-widget__summary" role="status" aria-live="polite" title={summary}>
+            {summary}
+          </p>
+
+          <div className="relight-widget__sliders">
+            <label className="relight-widget__slider-row">
+              <span className="relight-widget__slider-head">
+                <span className="relight-widget__slider-label">
+                  <span
+                    className="relight-widget__temp-dot"
+                    style={{ backgroundColor: `rgb(${rgb.r}, ${rgb.g}, ${rgb.b})` }}
+                    aria-hidden="true"
+                  />
+                  色温
+                </span>
+                <span className="relight-widget__slider-value">{config.colorTemp}K</span>
+              </span>
+              <input
+                type="range"
+                className="relight-widget__range relight-widget__range--temp"
+                min={COLOR_TEMP_MIN}
+                max={COLOR_TEMP_MAX}
+                step={100}
+                value={config.colorTemp}
+                aria-label="光源色温"
+                onChange={(event) =>
+                  onChange({
+                    ...config,
+                    colorTemp: Number(event.target.value),
+                    preset: undefined,
+                  })
+                }
+              />
+            </label>
+
+            <label className="relight-widget__slider-row">
+              <span className="relight-widget__slider-head">
+                <span className="relight-widget__slider-label">强度</span>
+                <span className="relight-widget__slider-value">{config.intensity}%</span>
+              </span>
+              <input
+                type="range"
+                className="relight-widget__range relight-widget__range--intensity"
+                min={INTENSITY_MIN}
+                max={INTENSITY_MAX}
+                step={1}
+                value={config.intensity}
+                aria-label="光源强度"
+                onChange={(event) =>
+                  onChange({
+                    ...config,
+                    intensity: Number(event.target.value),
+                    preset: undefined,
+                  })
+                }
+              />
+            </label>
+          </div>
+        </div>
       </div>
 
       <div className="relight-widget__presets" role="group" aria-label="快捷光效预设">
@@ -375,61 +435,6 @@ export function RelightControlWidget({ value, onChange }: RelightControlWidgetPr
             {preset.label}
           </button>
         ))}
-      </div>
-
-      <div className="relight-widget__sliders">
-        <label className="relight-widget__slider-row">
-          <span className="relight-widget__slider-head">
-            <span className="relight-widget__slider-label">
-              <span
-                className="relight-widget__temp-dot"
-                style={{ backgroundColor: `rgb(${rgb.r}, ${rgb.g}, ${rgb.b})` }}
-                aria-hidden="true"
-              />
-              色温
-            </span>
-            <span className="relight-widget__slider-value">{config.colorTemp}K</span>
-          </span>
-          <input
-            type="range"
-            className="relight-widget__range relight-widget__range--temp"
-            min={COLOR_TEMP_MIN}
-            max={COLOR_TEMP_MAX}
-            step={100}
-            value={config.colorTemp}
-            aria-label="光源色温"
-            onChange={(event) =>
-              onChange({
-                ...config,
-                colorTemp: Number(event.target.value),
-                preset: undefined,
-              })
-            }
-          />
-        </label>
-
-        <label className="relight-widget__slider-row">
-          <span className="relight-widget__slider-head">
-            <span className="relight-widget__slider-label">强度</span>
-            <span className="relight-widget__slider-value">{config.intensity}%</span>
-          </span>
-          <input
-            type="range"
-            className="relight-widget__range relight-widget__range--intensity"
-            min={INTENSITY_MIN}
-            max={INTENSITY_MAX}
-            step={1}
-            value={config.intensity}
-            aria-label="光源强度"
-            onChange={(event) =>
-              onChange({
-                ...config,
-                intensity: Number(event.target.value),
-                preset: undefined,
-              })
-            }
-          />
-        </label>
       </div>
     </div>
   );

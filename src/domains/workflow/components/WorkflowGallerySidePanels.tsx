@@ -40,10 +40,14 @@ export function GalleryResultsPanel({
   scenario,
   notify,
   onPreview,
+  onOpenAssetLibrary,
+  onClose,
 }: {
   scenario: GalleryPanelScenario;
   notify: (message: string) => void;
   onPreview: (src: string) => void;
+  onOpenAssetLibrary?: () => void;
+  onClose?: () => void;
 }) {
   const [tab, setTab] = useState<PanelTab>('results');
   const [cleared, setCleared] = useState(false);
@@ -57,6 +61,15 @@ export function GalleryResultsPanel({
       duration={empty ? '暂无记录' : '1.2 秒'}
       tone={error ? 'danger' : scenario === 'loading' ? 'accent' : 'neutral'}
       logsLabel="记录"
+      onSwitchDrawerMode={
+        onOpenAssetLibrary
+          ? (mode) => {
+              if (mode === 'assets') onOpenAssetLibrary();
+            }
+          : undefined
+      }
+      onOpenFullLibrary={onOpenAssetLibrary}
+      onClose={onClose}
     >
       <div className="workflow-panel__body workflow-results__body">
         {tab === 'results' ? (

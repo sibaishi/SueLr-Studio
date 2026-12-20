@@ -1,12 +1,12 @@
 import { ArrowsOutSimple, DotsSixVertical, PaintBrush, PencilSimple, Stack, X } from '@phosphor-icons/react';
 import type { CSSProperties } from 'react';
 import { lazy, Suspense, useMemo, useRef, useState } from 'react';
-import FileSourceButton from '@/domains/workflow/components/FileSourceButton';
 import {
   consumePendingFileProject,
   normalizeCanvasProjectKey,
   saveCanvasProject,
-} from '@/domains/workflow/components/node-canvas/canvasProjectStorage';
+} from '@/domains/image-studio/node-canvas/canvasProjectStorage';
+import FileSourceButton from '@/domains/workflow/components/FileSourceButton';
 import { addIoFiles } from '@/domains/workflow/lib/addIoFiles';
 import { uploadFile } from '@/domains/workflow/lib/api/files';
 import { resolveWorkflowConnections } from '@/domains/workflow/lib/executionGraph';
@@ -50,7 +50,7 @@ const ImagePreviewModal = lazy(() =>
   })),
 );
 const NodeCanvasEditorModal = lazy(() =>
-  import('@/domains/workflow/components/NodeCanvasEditorModal').then((module) => ({
+  import('@/domains/image-studio/NodeCanvasEditorModal').then((module) => ({
     default: module.NodeCanvasEditorModal,
   })),
 );

@@ -1,11 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import { unzipSync } from 'fflate';
-import { addWorkflowNode, clearLocalState, readStableNodeCount } from './helpers/studio-helpers';
+import { addWorkflowNode, clearLocalState, openAssetLibrary, readStableNodeCount } from './helpers/studio-helpers';
 
 test('资产库直接多选、范围收缩、快速查看和紧凑列表', async ({ page }) => {
   await clearLocalState(page);
-  await page.getByTestId('workflow-open-assets').click();
+  await openAssetLibrary(page);
   const library = page.getByRole('dialog', { name: '资产库', exact: true });
   const prefix = `选取-${Date.now()}`;
   const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
@@ -60,7 +60,7 @@ test('资产库直接多选、范围收缩、快速查看和紧凑列表', async
 test('资产库在窄窗中可切换侧栏、重试坏图并快速查看文本', async ({ page }) => {
   await page.setViewportSize({width: 780, height: 600});
   await page.goto('/?view=canvas-components');
-  await page.getByRole('button', { name: '打开资产库' }).click();
+  await openAssetLibrary(page);
   const library = page.getByRole('dialog', { name: '资产库', exact: true });
   await expect(library.getByRole('navigation')).toBeHidden();
   await library.getByRole('button', { name: '切换侧边栏' }).click();
@@ -84,7 +84,7 @@ test('资产库在窄窗中可切换侧栏、重试坏图并快速查看文本',
 
 test('资产库拖入后定位新素材，筛选和取消收藏不保留失效选择', async ({ page }) => {
   await clearLocalState(page);
-  await page.getByTestId('workflow-open-assets').click();
+  await openAssetLibrary(page);
   const library = page.getByRole('dialog', { name: '资产库', exact: true });
   const name = `拖入-${Date.now()}.png`;
   const search = library.getByRole('searchbox');
@@ -241,7 +241,7 @@ test('资产库批量回填只新建一个 IO，替换已有内容需要确认',
   await clearLocalState(page);
   const initialNodes = await readStableNodeCount(page);
   const prefix = `批量回填-${Date.now()}`;
-  await page.getByTestId('workflow-open-assets').click();
+  await openAssetLibrary(page);
   const library = page.getByRole('dialog', { name: '资产库', exact: true });
   const names = [1, 2].map((index) => `${prefix}-${index}.png`);
   await library.getByTestId('asset-import').setInputFiles(names.map((name) => ({
@@ -260,7 +260,7 @@ test('资产库批量回填只新建一个 IO，替换已有内容需要确认',
     return draft.nodes?.at(-1)?.data?._fileNames;
   });
   await expect.poll(readNames).toEqual(names);
-  await page.getByTestId('workflow-open-assets').click();
+  await openAssetLibrary(page);
   await library.getByRole('button', { name: `查看 ${names[1]}` }).click();
   const replace = library.getByRole('button', { name: '替换选中 IO 的内容' });
   await replace.click();
@@ -303,7 +303,7 @@ test('资产库支持导入、整理、收藏、搜索和持久化回填', async
   await clearLocalState(page);
   const initialNodes = await readStableNodeCount(page);
   const filename = `资产测试-${Date.now()}.png`;
-  await page.getByTestId('workflow-open-assets').click();
+  await openAssetLibrary(page);
   const dialog = page.getByRole('dialog', { name: '资产库', exact: true });
   await expect(dialog).toBeVisible();
   await expect(dialog.locator('.modal-inset-panel')).toHaveCount(4);
@@ -320,7 +320,7 @@ test('资产库支持导入、整理、收藏、搜索和持久化回填', async
   await dialog.getByRole('button', { name: `收藏 已整理-${filename}`, exact: true }).click();
   await expect(dialog.getByRole('button', { name: `取消收藏 已整理-${filename}`, exact: true })).toBeVisible();
   await page.reload();
-  await page.getByTestId('workflow-open-assets').click();
+  await openAssetLibrary(page);
   await dialog.getByLabel('搜索资产', { exact: true }).fill(`已整理-${filename}`);
   await dialog.getByRole('button', { name: '仅收藏', exact: true }).click();
   await dialog.getByRole('navigation', { name: '资产位置' }).getByRole('button', { name: '测试参考', exact: true }).click();
@@ -354,7 +354,7 @@ test('资产库支持导入、整理、收藏、搜索和持久化回填', async
   await page.reload();
   await expect(page.locator('.react-flow__node')).toHaveCount(initialNodes + 1);
   // Reopening the library should not create a duplicate upload during backfill.
-  await page.getByTestId('workflow-open-assets').click();
+  await openAssetLibrary(page);
   await dialog.getByLabel('搜索资产', { exact: true }).fill(filename);
   await expect(dialog.locator('.asset-library__card')).toHaveCount(1);
   await dialog.getByRole('button', { name: `查看 已整理-${filename}`, exact: true }).focus();
@@ -380,7 +380,7 @@ test('资产库支持多选、批量编辑和批量删除', async ({ page }) => 
   await clearLocalState(page);
   const prefix = `批量资产-${Date.now()}`;
   const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
-  await page.getByTestId('workflow-open-assets').click();
+  await openAssetLibrary(page);
   const dialog = page.getByRole('dialog', { name: '资产库', exact: true });
   const cards = dialog.locator('.asset-library__card');
   await dialog.getByTestId('asset-import').setInputFiles([1, 2, 3].map((index) => ({
@@ -433,7 +433,7 @@ test('资产库支持多选、批量编辑和批量删除', async ({ page }) => 
 
 test('资产库从结果区边缘或未选中行框选，拖到分类后保留名称和标签', async ({ page }) => {
   await page.goto('/?view=canvas-components');
-  await page.getByRole('button', { name: '打开资产库' }).click();
+  await openAssetLibrary(page);
   const assets = page.getByRole('dialog', { name: '资产库', exact: true });
   const grid = assets.locator('.asset-library__grid');
   const cards = grid.locator('[data-library-asset]');
@@ -467,8 +467,7 @@ test('资产库从结果区边缘或未选中行框选，拖到分类后保留�
 
 test('资产库就地重命名并保存可重复使用的搜索', async ({ page }) => {
   await page.goto('/?view=canvas-components');
-  const open = page.getByRole('button', { name: '打开资产库' });
-  await open.click();
+  await openAssetLibrary(page);
   const assets = page.getByRole('dialog', { name: '资产库', exact: true });
   const original = assets.getByRole('button', { name: '查看 示例提示词', exact: true });
   await original.click();
@@ -502,7 +501,7 @@ test('资产库就地重命名并保存可重复使用的搜索', async ({ page 
   await name.press('Enter');
   await expect(assets.getByRole('button', { name: '分镜文案', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.reload();
-  await open.click();
+  await openAssetLibrary(page);
   const saved = assets.getByRole('button', { name: '分镜文案', exact: true });
   await saved.click();
   await expect(search).toHaveValue('项目分镜');
@@ -514,7 +513,7 @@ test('资产库就地重命名并保存可重复使用的搜索', async ({ page 
 
 test('资产库网格在卡片上滚轮仍可滚动', async ({ page }) => {
   await clearLocalState(page);
-  await page.getByTestId('workflow-open-assets').click();
+  await openAssetLibrary(page);
   const dialog = page.getByRole('dialog', { name: '资产库', exact: true });
   await expect(dialog).toBeVisible();
 

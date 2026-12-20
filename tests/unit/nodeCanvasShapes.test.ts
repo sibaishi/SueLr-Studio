@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { makeShape, recognizeShape, smoothPointer } from '@/domains/workflow/components/nodeCanvasShapes';
+import { makeShape, recognizeShape, smoothPointer } from '@/domains/image-studio/nodeCanvasShapes';
 
 const points = (pairs: number[][]) => pairs.map(([x, y]) => ({ x, y }));
 

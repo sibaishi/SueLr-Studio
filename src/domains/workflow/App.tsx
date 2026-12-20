@@ -92,9 +92,16 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
   const confirm = useWorkflowConfirm();
   const store = useWorkflowPageStore();
   const [rightPanel, setRightPanel] = useState<'results' | 'agent' | 'assets' | null>(null);
+  const [workspaceDrawerTab, setWorkspaceDrawerTab] = useState<'results' | 'assets'>('results');
   const rightPanelCollapsed = rightPanel === null;
-  const resultsOpen = rightPanel === 'results';
-  const assetsOpen = rightPanel === 'assets';
+  const workspaceDrawerOpen = rightPanel === 'results' || rightPanel === 'assets';
+  const handleSwitchWorkspaceDrawer = useCallback((mode: 'results' | 'assets') => {
+    setWorkspaceDrawerTab(mode);
+    setRightPanel(mode);
+  }, []);
+  const handleToggleWorkspaceDrawer = useCallback(() => {
+    setRightPanel((panel) => (panel === 'results' || panel === 'assets' ? null : workspaceDrawerTab));
+  }, [workspaceDrawerTab]);
   const availableModels = useWorkflowStore((state) => state.availableModels);
   const [agentFloating, setAgentFloating] = useState(false);
   const [floatingAgentOpen, setFloatingAgentOpen] = useState(false);
@@ -226,7 +233,8 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
   const nodeWarnings = useWorkflowStore((state) => state.nodeWarnings);
   useEffect(() => {
     if (workflowWarningMessage || store.isExecuting) {
-      setRightPanel((panel) => panel ?? 'results');
+      setWorkspaceDrawerTab('results');
+      setRightPanel((panel) => (panel === 'agent' ? panel : 'results'));
     }
   }, [nodeWarnings, workflowWarningMessage, store.isExecuting]);
 
@@ -330,10 +338,10 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
         return;
       }
 
-      // Ctrl/Cmd+P: toggle results panel (also switches cleanly from docked Arc)
+      // Ctrl/Cmd+P: toggle unified results & assets drawer (also switches cleanly from docked Arc)
       if (hasPrimaryModifier && !event.shiftKey && !event.altKey && key === 'p') {
         event.preventDefault();
-        setRightPanel((panel) => (panel === 'results' ? null : 'results'));
+        handleToggleWorkspaceDrawer();
         return;
       }
 
@@ -423,14 +431,17 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleCreateSelectedNodeGroup, handleExecute, handleRedo, handleSave, handleUndo]);
+  }, [handleCreateSelectedNodeGroup, handleExecute, handleRedo, handleSave, handleToggleWorkspaceDrawer, handleUndo]);
 
   useEffect(() => {
     const handleOpenSettingsEvent = (event: Event) => {
       const module = (event as CustomEvent<{ module?: 'connection' | 'models' }>).detail?.module;
       onOpenStudioSettings?.(module);
     };
-    const handleToggleAssetDockEvent = () => setRightPanel((panel) => (panel === 'assets' ? null : 'assets'));
+    const handleToggleAssetDockEvent = () => {
+      setWorkspaceDrawerTab('assets');
+      setRightPanel((panel) => (panel === 'assets' ? null : 'assets'));
+    };
     const handleOpenCommandPaletteEvent = () => setCommandPaletteOpen(true);
     const handleOpenShortcutsEvent = () => setShortcutHelpOpen(true);
     const handleArcPromptEvent = (event: Event) => {
@@ -617,16 +628,11 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
         {!store.isHydratingWorkflow && store.nodes.length === 0 && <EmptyCanvasHint />}
         <FloatingToolbar
           onAddNode={handleOpenNodeCatalog}
-          onOpenAssetLibrary={() => {
-            setAssetLibraryOpen(true);
-          }}
-          assetDockOpen={assetsOpen}
-          onToggleAssetDock={() => setRightPanel(assetsOpen ? null : 'assets')}
           onOpenSettings={onOpenStudioSettings}
           onToggleTheme={onToggleTheme}
           themeMode={themeMode}
-          onToggleRightPanel={() => setRightPanel(resultsOpen ? null : 'results')}
-          rightPanelCollapsed={!resultsOpen}
+          onToggleRightPanel={handleToggleWorkspaceDrawer}
+          rightPanelCollapsed={!workspaceDrawerOpen}
           onToggleAgent={() => {
             if (agentFloating) setFloatingAgentOpen(!floatingAgentOpen);
             else setRightPanel(agentOpen ? null : 'agent');
@@ -681,6 +687,7 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
               <AssetDockDrawer
                 motionState={panelMotion}
                 onClose={() => setRightPanel(null)}
+                onSwitchDrawerMode={handleSwitchWorkspaceDrawer}
                 onOpenFullLibrary={() => {
                   setRightPanel(null);
                   setAssetLibraryOpen(true);
@@ -727,7 +734,16 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
         {visiblePanel === 'results' && (
           <ErrorBoundary>
             <Suspense fallback={null}>
-              <ResultsPanel motionState={panelMotion} onOpenSettings={onOpenStudioSettings} />
+              <ResultsPanel
+                motionState={panelMotion}
+                onOpenSettings={onOpenStudioSettings}
+                onSwitchDrawerMode={handleSwitchWorkspaceDrawer}
+                onOpenFullLibrary={() => {
+                  setRightPanel(null);
+                  setAssetLibraryOpen(true);
+                }}
+                onClose={() => setRightPanel(null)}
+              />
             </Suspense>
           </ErrorBoundary>
         )}
@@ -852,7 +868,7 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
             onFitView={() => {
               document.querySelector<HTMLButtonElement>('.react-flow__controls-fitview')?.click();
             }}
-            onToggleResults={() => setRightPanel((panel) => (panel === 'results' ? null : 'results'))}
+            onToggleResults={handleToggleWorkspaceDrawer}
             onToggleAgent={() => {
               if (agentFloating) setFloatingAgentOpen((open) => !open);
               else setRightPanel((panel) => (panel === 'agent' ? null : 'agent'));

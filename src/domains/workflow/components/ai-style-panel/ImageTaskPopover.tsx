@@ -1,0 +1,300 @@
+import { CaretDown, MagicWand, X } from '@phosphor-icons/react';
+import type { RelightConfig } from '@/domains/workflow/lib/nodeExtensionActions';
+import { ChoiceGroup, MenuGroup, MenuItem } from '@/ui/MenuPrimitives';
+import {
+  DECOMPOSE_LAYER_OPTIONS,
+  EXPRESSION_PRESET_OPTIONS,
+  MULTI_VIEW_PRESET_OPTIONS,
+  SCENE_SWAP_MODE_OPTIONS,
+  UPSCALE_MODE_OPTIONS,
+  UPSCALE_SCALE_OPTIONS,
+} from '../imageTaskOptions';
+import { RelightControlWidget } from '../RelightControlWidget';
+import { StylePanelPopoverButton } from '../WorkflowStylePanelShell';
+import { ADVANCED_IMAGE_TASK_MODE_OPTIONS, FACE_EDIT_MODE_OPTIONS, PRIMARY_IMAGE_TASK_MODE_OPTIONS } from './constants';
+
+export function ImageTaskPopover({
+  imageTaskMode,
+  imageTaskModeHint,
+  imageTaskModeTitle,
+  isAdvancedImageTaskActive,
+  advancedImageTasksExpanded,
+  onToggleAdvancedImageTasks,
+  hasMask,
+  transparentBackground,
+  showTransparentBgToggle,
+  upscaleScale,
+  upscaleMode,
+  decomposeLayerCount,
+  relightConfig,
+  multiViewPreset,
+  sceneSwapMode,
+  faceEditMode,
+  expressionPreset,
+  hasExpressionPreset,
+  open,
+  onToggle,
+  onClose,
+  onSelectTaskMode,
+  onToggleTransparentBg,
+  onSetData,
+}: {
+  imageTaskMode: string;
+  imageTaskModeHint: string;
+  imageTaskModeTitle: string;
+  isAdvancedImageTaskActive: boolean;
+  advancedImageTasksExpanded: boolean;
+  onToggleAdvancedImageTasks: () => void;
+  hasMask: boolean;
+  transparentBackground: boolean;
+  showTransparentBgToggle: boolean;
+  upscaleScale: '2x' | '4x';
+  upscaleMode: 'faithful' | 'creative';
+  decomposeLayerCount: number;
+  relightConfig: RelightConfig;
+  multiViewPreset: string;
+  sceneSwapMode: string;
+  faceEditMode: 'expression' | 'face-swap';
+  expressionPreset: string;
+  hasExpressionPreset: boolean;
+  open: boolean;
+  onToggle: () => void;
+  onClose: () => void;
+  onSelectTaskMode: (nextMode: string) => void;
+  onToggleTransparentBg: () => void;
+  onSetData: (patch: Record<string, unknown>) => void;
+}) {
+  return (
+    <StylePanelPopoverButton
+      icon={<MagicWand size={15} />}
+      label="任务"
+      valueHint={imageTaskModeHint}
+      title={imageTaskModeTitle}
+      indicator={hasMask || imageTaskMode !== 'generate' || transparentBackground}
+      open={open}
+      onToggle={onToggle}
+    >
+      <MenuGroup label="常用图像任务">
+        <div className="style-panel-task-grid">
+          {PRIMARY_IMAGE_TASK_MODE_OPTIONS.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              data-span={option.value === 'generate' ? 'full' : undefined}
+              aria-pressed={imageTaskMode === option.value}
+              onClick={() => onSelectTaskMode(option.value)}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      </MenuGroup>
+
+      <div className="style-panel-task-section">
+        <div className="story-bible-section">
+          <button
+            type="button"
+            className="story-bible-section__trigger"
+            aria-expanded={advancedImageTasksExpanded}
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggleAdvancedImageTasks();
+            }}
+          >
+            <span className="story-bible-section__title">
+              <span>进阶与垂类任务</span>
+            </span>
+            <span className="story-bible-section__meta">
+              {isAdvancedImageTaskActive && <span className="story-bible-count-badge">{imageTaskModeHint}</span>}
+              <CaretDown
+                size={12}
+                aria-hidden="true"
+                className={
+                  advancedImageTasksExpanded ? 'story-bible-section__caret is-open' : 'story-bible-section__caret'
+                }
+              />
+            </span>
+          </button>
+          {advancedImageTasksExpanded && (
+            <div className="style-panel-task-grid style-panel-collapsible-list">
+              {ADVANCED_IMAGE_TASK_MODE_OPTIONS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-pressed={imageTaskMode === option.value}
+                  onClick={() => onSelectTaskMode(option.value)}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {imageTaskMode === 'upscale' && (
+        <div className="style-panel-task-section">
+          <ChoiceGroup
+            label="放大倍率"
+            options={UPSCALE_SCALE_OPTIONS}
+            value={upscaleScale}
+            onChange={(value) => onSetData({ upscaleScale: value })}
+          />
+          <ChoiceGroup
+            label="放大模式"
+            options={UPSCALE_MODE_OPTIONS}
+            value={upscaleMode}
+            onChange={(value) => onSetData({ upscaleMode: value })}
+          />
+        </div>
+      )}
+
+      {imageTaskMode === 'decompose' && (
+        <div className="style-panel-task-section">
+          <ChoiceGroup
+            label="拆分图层数"
+            options={DECOMPOSE_LAYER_OPTIONS}
+            value={String(decomposeLayerCount)}
+            onChange={(value) =>
+              onSetData({
+                layerCount: Math.max(2, Math.min(6, Number(value) || 4)),
+                background: 'transparent',
+                output_format: 'png',
+              })
+            }
+          />
+        </div>
+      )}
+
+      {imageTaskMode === 'relight' && (
+        <div className="style-panel-task-section">
+          <RelightControlWidget
+            value={relightConfig}
+            onChange={(nextConfig) => onSetData({ relightConfig: nextConfig })}
+          />
+        </div>
+      )}
+
+      {imageTaskMode === 'multi-view' && (
+        <div className="style-panel-task-section">
+          <MenuGroup label="多视角预设">
+            <div className="style-panel-optimizer-list">
+              {MULTI_VIEW_PRESET_OPTIONS.map((option) => (
+                <MenuItem
+                  key={option.value}
+                  aria-pressed={multiViewPreset === option.value}
+                  onClick={() => {
+                    onSetData({ multiViewPreset: option.value });
+                    onClose();
+                  }}
+                >
+                  <span>{option.label}</span>
+                </MenuItem>
+              ))}
+            </div>
+          </MenuGroup>
+        </div>
+      )}
+
+      {imageTaskMode === 'scene-swap' && (
+        <div className="style-panel-task-section">
+          <MenuGroup label="场景与换装模式">
+            <div className="style-panel-optimizer-list">
+              {SCENE_SWAP_MODE_OPTIONS.map((option) => (
+                <MenuItem
+                  key={option.value}
+                  aria-pressed={sceneSwapMode === option.value}
+                  onClick={() => {
+                    onSetData({ sceneSwapMode: option.value });
+                    onClose();
+                  }}
+                >
+                  <span>{option.label}</span>
+                </MenuItem>
+              ))}
+            </div>
+            {sceneSwapMode === 'virtual-tryon' && (
+              <p className="ai-parameter-note">连接 2 张参考图：图 1 为人物主体，图 2 为目标服装。</p>
+            )}
+          </MenuGroup>
+        </div>
+      )}
+
+      {imageTaskMode === 'face-edit' && (
+        <div className="style-panel-task-section">
+          <ChoiceGroup
+            label="人脸编辑模式"
+            options={[...FACE_EDIT_MODE_OPTIONS]}
+            value={faceEditMode}
+            onChange={(value) => {
+              const nextMode = value === 'face-swap' ? 'face-swap' : 'expression';
+              onSetData({
+                faceEditMode: nextMode,
+                ...(nextMode === 'expression' && !hasExpressionPreset ? { expressionPreset: 'smile' } : {}),
+              });
+            }}
+          />
+          {faceEditMode === 'expression' ? (
+            <div className="style-panel-task-section">
+              <MenuGroup label="表情与视线快捷预设">
+                <div className="style-panel-expression-grid">
+                  {EXPRESSION_PRESET_OPTIONS.map((option) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      aria-pressed={expressionPreset === option.value}
+                      onClick={() => {
+                        onSetData({ faceEditMode: 'expression', expressionPreset: option.value });
+                        onClose();
+                      }}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+              </MenuGroup>
+            </div>
+          ) : (
+            <p className="ai-parameter-note">连接 2 张参考图：图 1 为目标场景/身姿，图 2 为目标人脸。</p>
+          )}
+        </div>
+      )}
+
+      {(showTransparentBgToggle || hasMask) && (
+        <div className="style-panel-task-section">
+          {showTransparentBgToggle && (
+            <button
+              type="button"
+              className="style-panel-inline-toggle"
+              aria-pressed={transparentBackground}
+              onClick={onToggleTransparentBg}
+            >
+              <span className="story-bible-section__title">
+                <span>透明背景（PNG）</span>
+              </span>
+              <span className="story-bible-section__meta">
+                <span className={transparentBackground ? 'story-bible-count-badge' : 'style-panel-state-off'}>
+                  {transparentBackground ? '已开启' : '关闭'}
+                </span>
+              </span>
+            </button>
+          )}
+          {hasMask && (
+            <span className="style-panel-status-chip nodrag" role="status" title="已附加局部蒙版">
+              <span>已附加局部蒙版</span>
+              <button
+                type="button"
+                className="style-panel-status-chip-clear"
+                aria-label="清除蒙版"
+                title="清除蒙版"
+                onClick={() => onSetData({ mask: undefined })}
+              >
+                <X size={11} weight="bold" />
+              </button>
+            </span>
+          )}
+        </div>
+      )}
+    </StylePanelPopoverButton>
+  );
+}
