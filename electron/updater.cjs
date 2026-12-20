@@ -246,8 +246,11 @@ function selectReleaseAsset(assets, { platform = process.platform, arch = proces
       isTrustedUpdateUrl(asset.browser_download_url),
   );
 
-  const archToken = arch === 'arm64' ? 'arm64' : 'x64';
-  const matchesArch = (name) => name.toLowerCase().includes(archToken);
+  const archTokens = arch === 'arm64' ? ['arm64', 'aarch64'] : ['x64', 'x86_64', 'amd64'];
+  const matchesArch = (name) => {
+    const lower = name.toLowerCase();
+    return archTokens.some((token) => lower.includes(token));
+  };
 
   if (platform === 'darwin') {
     const zipForArch = validAssets.find((asset) => asset.name.endsWith('.zip') && matchesArch(asset.name));

@@ -169,8 +169,14 @@ describe('Electron updater helpers', () => {
         browser_download_url: 'https://github.com/sibaishi/SueLr-Studio/releases/download/v2.2.0/SueLr-Studio.exe',
       },
       {
-        name: 'SueLr-Studio-2.2.0-x64.AppImage',
-        browser_download_url: 'https://github.com/sibaishi/SueLr-Studio/releases/download/v2.2.0/SueLr-Studio-2.2.0-x64.AppImage',
+        name: 'SueLr-Studio-2.2.0-x86_64.AppImage',
+        browser_download_url:
+          'https://github.com/sibaishi/SueLr-Studio/releases/download/v2.2.0/SueLr-Studio-2.2.0-x86_64.AppImage',
+      },
+      {
+        name: 'SueLr-Studio-2.2.0-amd64.deb',
+        browser_download_url:
+          'https://github.com/sibaishi/SueLr-Studio/releases/download/v2.2.0/SueLr-Studio-2.2.0-amd64.deb',
       },
     ];
 
@@ -183,7 +189,7 @@ describe('Electron updater helpers', () => {
     expect(updaterModule.selectReleaseAsset(assets, { platform: 'win32', arch: 'x64' })?.name).toBe('SueLr-Studio.exe');
     expect(
       updaterModule.selectReleaseAsset(assets, { platform: 'linux', arch: 'x64', installKind: 'linux-appimage' })?.name,
-    ).toBe('SueLr-Studio-2.2.0-x64.AppImage');
+    ).toBe('SueLr-Studio-2.2.0-x86_64.AppImage');
   });
 });
 
@@ -265,9 +271,10 @@ describe('Electron updater lifecycle', () => {
     expect(installed.status).toBe('installing');
     expect(execFileImpl).toHaveBeenCalledOnce();
     expect(stopBackendGracefully).toHaveBeenCalledOnce();
+    const expectedTargetApp = fakeCurrentApp.replaceAll('\\', '/');
     expect(spawnImpl).toHaveBeenCalledWith(
       '/bin/sh',
-      expect.arrayContaining([expect.stringMatching(/apply-update\.sh$/), String(process.pid), fakeCurrentApp]),
+      expect.arrayContaining([expect.stringMatching(/apply-update\.sh$/), String(process.pid), expectedTargetApp]),
       expect.objectContaining({ detached: true, stdio: 'ignore' }),
     );
     expect(exitApp).toHaveBeenCalledWith(0);

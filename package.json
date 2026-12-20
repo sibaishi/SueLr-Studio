@@ -1,7 +1,7 @@
 {
   "name": "suelr-studio",
   "private": true,
-  "version": "2.1.7",
+  "version": "2.1.8",
   "description": "Local-first multimodal AI studio",
   "author": "SueLr",
   "license": "UNLICENSED",
@@ -159,6 +159,7 @@
     "linux": {
       "icon": "build/icon.png",
       "category": "Development",
+      "maintainer": "SueLr <sibaishi@users.noreply.github.com>",
       "artifactName": "SueLr-Studio-${version}-${arch}.${ext}",
       "target": [
         {
