@@ -1,24 +1,16 @@
-import {
-  CaretDown,
-  Clock,
-  Crosshair,
-  Gauge,
-  Globe,
-  GridNine,
-  Image,
-  Ruler,
-  SlidersHorizontal,
-  SpeakerHigh,
-} from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { inferImageThumbnailUrl } from '@/domains/workflow/components/nodes/NodeMedia';
 import { resolveStylePanelInput } from '@/domains/workflow/components/stylePanelInputResolver';
-import {
-  StylePanelPopoverButton,
-  WorkflowStylePanelShell,
-} from '@/domains/workflow/components/WorkflowStylePanelShell';
+import { WorkflowStylePanelShell } from '@/domains/workflow/components/WorkflowStylePanelShell';
 import { getNodeDef } from '@/domains/workflow/lib/constants';
 import { resolveWorkflowConnections } from '@/domains/workflow/lib/executionGraph';
+import {
+  type AiPrimaryMode,
+  type AiRuntimeMode,
+  getNodeVisualMeta,
+  resolveAiPrimaryMode,
+  resolveAiRuntimeMode,
+} from '@/domains/workflow/lib/nodeModality';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import {
   expandAiInputSlots,
@@ -41,28 +33,22 @@ import {
   supportsVideoRatio,
   supportsVideoResolution,
 } from '@/shared/workflow/video-capabilities';
-import { ChoiceGroup, ControlField, MenuGroup, MenuItem } from '@/ui/MenuPrimitives';
-import { TextComposer } from '@/ui/TextComposer';
+import { AiBlankModeMenu, AiModeSwitchButton } from './ai-style-panel/AiModePicker';
+import { AudioAiConsole } from './ai-style-panel/AudioAiConsole';
 import {
   ADVANCED_IMAGE_TASK_MODE_SET,
-  FORMAT_OPTIONS,
-  IMAGE_BATCH_OPTIONS,
   IMAGE_TASK_MODE_OPTIONS,
   MIDJOURNEY_MODE_OPTIONS,
-  MIDJOURNEY_RATIO_OPTIONS,
-  MIDJOURNEY_VERSION_OPTIONS,
-  ParameterChoices,
-  RATIO_OPTIONS,
-  roundToNearest16,
   TEXT_PRESET_OPTIONS,
 } from './ai-style-panel/constants';
-import { ImageTaskPopover } from './ai-style-panel/ImageTaskPopover';
+import { ImageAiConsole } from './ai-style-panel/ImageAiConsole';
 import { OrchestrationControls } from './ai-style-panel/OrchestrationControls';
 import { PromptToolsPopover } from './ai-style-panel/PromptToolsPopover';
+import { TextAiConsole } from './ai-style-panel/TextAiConsole';
 import { useAiPanelDrop } from './ai-style-panel/useAiPanelDrop';
+import { VideoAiConsole } from './ai-style-panel/VideoAiConsole';
 import { ImagePromptEditor, type ImagePromptHandle } from './ImagePromptEditor';
 import { EXPRESSION_PRESET_OPTIONS, MULTI_VIEW_PRESET_OPTIONS, SCENE_SWAP_MODE_OPTIONS } from './imageTaskOptions';
-import ModelTreeSelector from './ModelTreeSelector';
 import { NodeInputAttachments } from './nodes/WorkflowContentPrimitives';
 import { DEFAULT_RELIGHT_CONFIG, getRelightPresetLabel, normalizeRelightConfig } from './RelightControlWidget';
 import './stylePanelExtensions.css';
@@ -84,6 +70,13 @@ const CAT_LABELS: Record<string, string> = {
   video: '视频',
   audio: '音频',
   midjourney: 'Midjourney',
+};
+
+const ALLOWED_CATS_BY_PRIMARY_MODE: Record<AiPrimaryMode, ReadonlyArray<string>> = {
+  chat: ['chat'],
+  image: ['image', 'midjourney'],
+  video: ['video'],
+  audio: ['audio'],
 };
 
 export default function AiStylePanel() {
@@ -161,67 +154,188 @@ export default function AiStylePanel() {
   const isModelMatch = (m: { value: string; modelId: string }, modelValue: string) =>
     String(m.value) === modelValue || String(m.modelId) === modelValue;
 
-  const determineMode = useCallback(
-    (modelValue: string) => {
-      if (!modelValue) return 'chat';
+  const inferModeFromModel = useCallback(
+    (modelValue: string): AiRuntimeMode | null => {
+      if (!modelValue) return null;
       if ((availableModels.image || []).some((m) => isModelMatch(m, modelValue))) return 'image';
       if ((availableModels.audio || []).some((m) => isModelMatch(m, modelValue))) return 'audio';
       if ((availableModels.video || []).some((m) => isModelMatch(m, modelValue))) return 'video';
       if ((availableModels.chat || []).some((m) => isModelMatch(m, modelValue))) return 'chat';
       if ((availableModels.midjourney || []).some((m) => isModelMatch(m, modelValue))) return 'midjourney';
-      return 'chat';
+      return null;
     },
     [availableModels],
   );
 
-  const seedream = isSeedream55(selectedModel);
-  const imageResolutionOptions = useMemo(
-    () =>
-      resolveImageModelCapabilities(selectedModel).resolutions.map((value) => ({
-        label: value === 'auto' ? (seedream ? '1.5K' : 'auto') : value.toUpperCase(),
-        value,
-      })),
-    [seedream, selectedModel],
+  const runtimeMode = resolveAiRuntimeMode(nodeData, inferModeFromModel);
+  const primaryMode = resolveAiPrimaryMode(nodeData, inferModeFromModel);
+
+  const modelCounts = useMemo<Record<AiPrimaryMode, number>>(
+    () => ({
+      chat: (availableModels.chat || []).length,
+      image: (availableModels.image || []).length + (availableModels.midjourney || []).length,
+      video: (availableModels.video || []).length,
+      audio: (availableModels.audio || []).length,
+    }),
+    [availableModels],
   );
 
-  const currentMode = (nodeData.mode as string) || determineMode(selectedModel);
+  const allModelOptions = useMemo(
+    () => [
+      ...(availableModels.chat || []).map((m) => ({ ...m, _cat: 'chat' as const })),
+      ...(availableModels.image || []).map((m) => ({ ...m, _cat: 'image' as const })),
+      ...(availableModels.audio || []).map((m) => ({ ...m, _cat: 'audio' as const })),
+      ...(availableModels.video || []).map((m) => ({ ...m, _cat: 'video' as const })),
+      ...(availableModels.midjourney || []).map((m) => ({ ...m, _cat: 'midjourney' as const })),
+    ],
+    [availableModels],
+  );
 
-  const handleModelChange = useCallback(
-    (value: string) => {
-      const mode = determineMode(value);
-      if (mode === 'image' && !supportsImageResolution(value, nodeData.imageResolution)) {
-        setData({ model: value, mode, imageResolution: 'auto' });
-        setOpenPopover(null);
-        return;
+  const modelTree = useMemo(() => {
+    if (!primaryMode) return [];
+    const allowedCats = ALLOWED_CATS_BY_PRIMARY_MODE[primaryMode];
+    const allowedSet = new Set(allowedCats);
+    const localConfigs: ApiConfig[] = loadJSON('ai_configs', []);
+    const configLabelMap = new Map(
+      localConfigs.map((c, i) => [c.id, c.name?.trim() || c.base?.trim() || `API 配置 ${i + 1}`]),
+    );
+
+    const configs = new Map<string, { configName: string; cats: Record<string, typeof allModelOptions> }>();
+    for (const m of allModelOptions) {
+      if (!allowedSet.has(m._cat)) continue;
+      const configName = configLabelMap.get(m.configId || '') || m.configName || m.configId || '未命名';
+      const configId = m.configId || '';
+      const config = configs.get(configId) || { configName, cats: {} };
+      let categoryModels = config.cats[m._cat];
+      if (!categoryModels) {
+        categoryModels = [];
+        config.cats[m._cat] = categoryModels;
       }
-      if (mode !== 'video') {
-        setData({ model: value, mode });
-        setOpenPopover(null);
-        return;
+      categoryModels.push(m);
+      configs.set(configId, config);
+    }
+
+    return Array.from(configs, ([configId, entry]) => ({
+      configName: entry.configName,
+      configId,
+      cats: allowedCats
+        .filter((cat) => entry.cats[cat]?.length)
+        .map((cat) => ({ cat, label: CAT_LABELS[cat] || cat, models: entry.cats[cat] })),
+    }));
+  }, [allModelOptions, primaryMode]);
+
+  const modelLabel = useMemo(() => {
+    for (const cfg of modelTree) {
+      for (const cat of cfg.cats) {
+        const found = cat.models.find((m) => m.value === selectedModel || m.modelId === selectedModel);
+        if (found) return found.label;
       }
-      const capabilities = resolveVideoModelCapabilities(value);
-      const patch: Record<string, unknown> = { model: value, mode };
-      if (!supportsVideoDuration(value, Number(nodeData.duration ?? 5))) {
-        patch.duration = capabilities.durations?.[0] ?? 5;
+    }
+    return selectedModel || '选择模型';
+  }, [modelTree, selectedModel]);
+
+  const pickDefaultModelForPrimaryMode = useCallback(
+    (targetMode: AiPrimaryMode): { model: string; runtime: AiRuntimeMode } => {
+      const savedMap =
+        nodeData._modeModels && typeof nodeData._modeModels === 'object' && !Array.isArray(nodeData._modeModels)
+          ? (nodeData._modeModels as Record<string, string>)
+          : {};
+      const allowedCats = new Set(ALLOWED_CATS_BY_PRIMARY_MODE[targetMode]);
+      const candidates = allModelOptions.filter((m) => allowedCats.has(m._cat));
+      const remembered = savedMap[targetMode];
+      if (remembered) {
+        const match = candidates.find((m) => isModelMatch(m, remembered));
+        if (match) {
+          return { model: match.value, runtime: match._cat === 'midjourney' ? 'midjourney' : targetMode };
+        }
       }
-      if (!supportsVideoRatio(value, String(nodeData.ratio ?? 'auto'))) {
-        patch.ratio = 'auto';
+      const first = candidates[0];
+      if (first) {
+        return { model: first.value, runtime: first._cat === 'midjourney' ? 'midjourney' : targetMode };
       }
-      if (!supportsVideoResolution(value, String(nodeData.videoResolution ?? 'auto'))) {
-        patch.videoResolution = 'auto';
+      return { model: '', runtime: targetMode };
+    },
+    [allModelOptions, nodeData._modeModels],
+  );
+
+  const handlePrimaryModeSelect = useCallback(
+    (targetMode: AiPrimaryMode) => {
+      const existingMap =
+        nodeData._modeModels && typeof nodeData._modeModels === 'object' && !Array.isArray(nodeData._modeModels)
+          ? { ...(nodeData._modeModels as Record<string, string>) }
+          : {};
+      if (primaryMode && selectedModel) {
+        existingMap[primaryMode] = selectedModel;
       }
-      if (!capabilities.firstLastFrame && nodeData.firstLastFrame) {
-        patch.firstLastFrame = false;
+      const next = pickDefaultModelForPrimaryMode(targetMode);
+      const patch: Record<string, unknown> = {
+        mode: next.runtime,
+        model: next.model,
+        _modeModels: existingMap,
+      };
+      if (next.runtime === 'image' && next.model && !supportsImageResolution(next.model, nodeData.imageResolution)) {
+        patch.imageResolution = 'auto';
+      }
+      if (next.runtime === 'video' && next.model) {
+        const capabilities = resolveVideoModelCapabilities(next.model);
+        if (!supportsVideoDuration(next.model, Number(nodeData.duration ?? 5))) {
+          patch.duration = capabilities.durations?.[0] ?? 5;
+        }
+        if (!supportsVideoRatio(next.model, String(nodeData.ratio ?? 'auto'))) {
+          patch.ratio = 'auto';
+        }
+        if (!supportsVideoResolution(next.model, String(nodeData.videoResolution ?? 'auto'))) {
+          patch.videoResolution = 'auto';
+        }
+        if (!capabilities.firstLastFrame && nodeData.firstLastFrame) {
+          patch.firstLastFrame = false;
+        }
       }
       setData(patch);
       setOpenPopover(null);
     },
-    [determineMode, nodeData, setData],
+    [nodeData, pickDefaultModelForPrimaryMode, primaryMode, selectedModel, setData],
   );
 
+  const handleModelChange = useCallback(
+    (value: string) => {
+      const inferred = inferModeFromModel(value);
+      const nextMode: AiRuntimeMode = inferred ?? runtimeMode ?? 'chat';
+      const nextPrimary: AiPrimaryMode = nextMode === 'midjourney' ? 'image' : nextMode;
+      const existingMap =
+        nodeData._modeModels && typeof nodeData._modeModels === 'object' && !Array.isArray(nodeData._modeModels)
+          ? { ...(nodeData._modeModels as Record<string, string>) }
+          : {};
+      existingMap[nextPrimary] = value;
+
+      const patch: Record<string, unknown> = { model: value, mode: nextMode, _modeModels: existingMap };
+      if (nextMode === 'image' && !supportsImageResolution(value, nodeData.imageResolution)) {
+        patch.imageResolution = 'auto';
+      } else if (nextMode === 'video') {
+        const capabilities = resolveVideoModelCapabilities(value);
+        if (!supportsVideoDuration(value, Number(nodeData.duration ?? 5))) {
+          patch.duration = capabilities.durations?.[0] ?? 5;
+        }
+        if (!supportsVideoRatio(value, String(nodeData.ratio ?? 'auto'))) {
+          patch.ratio = 'auto';
+        }
+        if (!supportsVideoResolution(value, String(nodeData.videoResolution ?? 'auto'))) {
+          patch.videoResolution = 'auto';
+        }
+        if (!capabilities.firstLastFrame && nodeData.firstLastFrame) {
+          patch.firstLastFrame = false;
+        }
+      }
+      setData(patch);
+      setOpenPopover(null);
+    },
+    [inferModeFromModel, nodeData, runtimeMode, setData],
+  );
+
+  const effectiveModeForInputs = runtimeMode ?? 'chat';
   const rawInputs: InputThumb[] = useMemo(() => {
-    if (!v3Node) return [];
-    const filterResult = filterAiInputSlots(v3Node.id, currentMode, edges, nodes);
+    if (!v3Node || !runtimeMode) return [];
+    const filterResult = filterAiInputSlots(v3Node.id, effectiveModeForInputs, edges, nodes);
     return filterResult.acceptedSlots.map((slot) => {
       const { sourceNode, type: finalType, value } = resolveStylePanelInput(slot, nodes, edges, nodeOutputs);
       const label =
@@ -235,7 +349,7 @@ export default function AiStylePanel() {
 
       return { id: slot.id, type: finalType, label, value, sourceNodeId: slot.sourceNodeId, edgeId: slot.edgeId };
     });
-  }, [v3Node, currentMode, edges, nodes, nodeOutputs]);
+  }, [v3Node, runtimeMode, effectiveModeForInputs, edges, nodes, nodeOutputs]);
 
   const typeGroups = useMemo(() => {
     if (!v3Node) return {} as Record<string, { sourceNodeId: string; sourceNodeLabel: string; items: InputThumb[] }[]>;
@@ -280,56 +394,15 @@ export default function AiStylePanel() {
     return groups;
   }, [rawInputs, nodes, v3Node]);
 
-  const allModelOptions = useMemo(
-    () => [
-      ...(availableModels.chat || []).map((m) => ({ ...m, _cat: 'chat' as const })),
-      ...(availableModels.image || []).map((m) => ({ ...m, _cat: 'image' as const })),
-      ...(availableModels.audio || []).map((m) => ({ ...m, _cat: 'audio' as const })),
-      ...(availableModels.video || []).map((m) => ({ ...m, _cat: 'video' as const })),
-      ...(availableModels.midjourney || []).map((m) => ({ ...m, _cat: 'midjourney' as const })),
-    ],
-    [availableModels],
+  const seedream = isSeedream55(selectedModel);
+  const imageResolutionOptions = useMemo(
+    () =>
+      resolveImageModelCapabilities(selectedModel).resolutions.map((value) => ({
+        label: value === 'auto' ? (seedream ? '1.5K' : 'auto') : value.toUpperCase(),
+        value,
+      })),
+    [seedream, selectedModel],
   );
-
-  const modelTree = useMemo(() => {
-    const localConfigs: ApiConfig[] = loadJSON('ai_configs', []);
-    const configLabelMap = new Map(
-      localConfigs.map((c, i) => [c.id, c.name?.trim() || c.base?.trim() || `API 配置 ${i + 1}`]),
-    );
-
-    const configs = new Map<string, { configName: string; cats: Record<string, typeof allModelOptions> }>();
-    for (const m of allModelOptions) {
-      const configName = configLabelMap.get(m.configId || '') || m.configName || m.configId || '未命名';
-      const configId = m.configId || '';
-      const config = configs.get(configId) || { configName, cats: {} };
-      let categoryModels = config.cats[m._cat];
-      if (!categoryModels) {
-        categoryModels = [];
-        config.cats[m._cat] = categoryModels;
-      }
-      categoryModels.push(m);
-      configs.set(configId, config);
-    }
-    const catOrder = ['chat', 'image', 'video', 'audio', 'midjourney'];
-    return Array.from(configs, ([configId, entry]) => ({
-      configName: entry.configName,
-      configId,
-      cats: catOrder
-        .filter((cat) => entry.cats[cat]?.length)
-        .map((cat) => ({ cat, label: CAT_LABELS[cat] || cat, models: entry.cats[cat] })),
-    }));
-  }, [allModelOptions]);
-
-  const modelLabel = useMemo(() => {
-    for (const cfg of modelTree) {
-      for (const cat of cfg.cats) {
-        const found = cat.models.find((m) => m.value === selectedModel || m.modelId === selectedModel);
-        if (found) return found.label;
-      }
-    }
-    return selectedModel || '选择模型';
-  }, [modelTree, selectedModel]);
-
   const ratioHint = nodeData.ratio && nodeData.ratio !== 'auto' ? String(nodeData.ratio) : undefined;
   const storedImageResolution = String(nodeData.imageResolution ?? nodeData.resolution ?? '')
     .trim()
@@ -377,7 +450,7 @@ export default function AiStylePanel() {
     nodeData.generateAudio === true ? 'on' : nodeData.generateAudio === false ? 'off' : 'default';
   const videoFirstLastFrame = nodeData.firstLastFrame === true;
   const rawVideoInputCounts = useMemo(() => {
-    if (!v3Node || currentMode !== 'video') return { image: 0, video: 0, audio: 0 };
+    if (!v3Node || runtimeMode !== 'video') return { image: 0, video: 0, audio: 0 };
     const expanded = expandAiInputSlots(v3Node.id, edges, nodes);
     const counts = { image: 0, video: 0, audio: 0 };
     for (const slot of expanded) {
@@ -387,7 +460,7 @@ export default function AiStylePanel() {
       else if (resolved.type === 'audio') counts.audio += 1;
     }
     return counts;
-  }, [currentMode, edges, nodeOutputs, nodes, v3Node]);
+  }, [runtimeMode, edges, nodeOutputs, nodes, v3Node]);
   const imageInputCount = rawVideoInputCounts.image;
   const isSeedance25 = resolveSeedanceVersion(selectedModel) === '2.5';
   const videoInputCount = rawVideoInputCounts.video;
@@ -395,7 +468,7 @@ export default function AiStylePanel() {
   const hasAdvancedVideoParams =
     videoCapabilities.watermark || videoCapabilities.generateAudio || videoCapabilities.firstLastFrame;
   const videoParamWarnings = useMemo(() => {
-    if (currentMode !== 'video') return [];
+    if (runtimeMode !== 'video') return [];
     const warnings: string[] = [];
     if (imageInputCount > videoCapabilities.maxReferenceImages) {
       warnings.push(
@@ -438,7 +511,7 @@ export default function AiStylePanel() {
     return warnings;
   }, [
     audioInputCount,
-    currentMode,
+    runtimeMode,
     imageInputCount,
     isSeedance25,
     videoCapabilities,
@@ -623,7 +696,7 @@ export default function AiStylePanel() {
     />
   );
 
-  const activePromptField: 'prompt' | 'systemPrompt' = currentMode === 'chat' ? 'systemPrompt' : 'prompt';
+  const activePromptField: 'prompt' | 'systemPrompt' = runtimeMode === 'chat' ? 'systemPrompt' : 'prompt';
   const activePromptText = String(nodeData[activePromptField] || '');
 
   const orchestrationBlock = (withTopDivider: boolean) => (
@@ -643,7 +716,7 @@ export default function AiStylePanel() {
   const promptToolsButton = (
     <PromptToolsPopover
       nodeId={v3Node.id}
-      currentMode={currentMode}
+      currentMode={runtimeMode || 'chat'}
       activePromptField={activePromptField}
       activePromptText={activePromptText}
       open={openPopover === 'optimize'}
@@ -653,20 +726,33 @@ export default function AiStylePanel() {
     />
   );
 
+  const modeSwitchButton = primaryMode ? (
+    <AiModeSwitchButton
+      activeMode={primaryMode}
+      modelCounts={modelCounts}
+      open={openPopover === 'aiMode'}
+      onToggle={() => setOpenPopover(openPopover === 'aiMode' ? null : 'aiMode')}
+      onSelectMode={handlePrimaryModeSelect}
+    />
+  ) : null;
+
+  const panelAccentColor = getNodeVisualMeta('ai', nodeData).color;
+
   return (
     <WorkflowStylePanelShell
+      accentColor={panelAccentColor}
       dropActive={panelDropActive}
       onDragOver={handlePanelDragOver}
       onDragLeave={handlePanelDragLeave}
       onDrop={handlePanelDrop}
       attachments={
-        rawInputs.length > 0 && (
+        rawInputs.length > 0 ? (
           <NodeInputAttachments
             groups={typeGroups}
             onReorder={handleGroupReorder}
             resolveThumbnail={inferImageThumbnailUrl}
             imageBadgeMode={
-              currentMode === 'video'
+              runtimeMode === 'video'
                 ? videoFirstLastFrame
                   ? 'first-last'
                   : imageInputCount === 1 && videoInputCount === 0 && audioInputCount === 0
@@ -675,563 +761,149 @@ export default function AiStylePanel() {
                 : 'index'
             }
             onInsertImage={
-              currentMode === 'image' || currentMode === 'video' ? (id) => imageEditor.current?.insert(id) : undefined
+              runtimeMode === 'image' || runtimeMode === 'video' ? (id) => imageEditor.current?.insert(id) : undefined
             }
           />
-        )
+        ) : undefined
       }
     >
-      {currentMode === 'chat' && (
-        <TextComposer
-          className="node-text-composer"
-          label="系统提示词"
-          textareaProps={{
-            value: String(nodeData.systemPrompt || ''),
-            onChange: (e) => setData({ systemPrompt: e.target.value }),
-            className: 'nodrag nowheel',
-            placeholder: '系统提示词（如：你是一个有帮助的 AI 助手）',
-            onPointerDown: (e) => e.stopPropagation(),
-          }}
-        >
-          <div className="nodrag ai-parameter-toolbar" aria-label="文本参数" role="group">
-            <StylePanelPopoverButton
-              icon={<Crosshair size={15} />}
-              label="模型"
-              valueHint={modelLabel}
-              open={openPopover === 'model'}
-              onToggle={() => setOpenPopover(openPopover === 'model' ? null : 'model')}
-            >
-              <ModelTreeSelector tree={modelTree} selectedModel={selectedModel} onSelect={handleModelChange} />
-            </StylePanelPopoverButton>
-            <StylePanelPopoverButton
-              icon={<SlidersHorizontal size={15} />}
-              label="工具"
-              valueHint={chatToolsHint}
-              indicator={hasChatToolExtras}
-              open={openPopover === 'chatTools'}
-              onToggle={() => {
-                const opening = openPopover !== 'chatTools';
-                if (opening) {
-                  if (textPreset !== 'chat') setTextPresetExpanded(true);
-                  if (storyBibleIds.length > 0) setStoryBibleExpanded(true);
-                }
-                setOpenPopover(opening ? 'chatTools' : null);
-              }}
-            >
-              <div className="style-panel-popover-tools">
-                <MenuGroup label="检索与场景">
-                  <div className="style-panel-orchestration-group">
-                    <button
-                      type="button"
-                      className="style-panel-inline-toggle"
-                      aria-pressed={webSearchEnabled}
-                      title={webSearchTitle}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        setData({ enableWebSearch: !webSearchEnabled });
-                      }}
-                    >
-                      <span className="story-bible-section__title">
-                        <Globe size={13} aria-hidden="true" />
-                        <span>{webSearchLabel}</span>
-                      </span>
-                      <span className="story-bible-section__meta">
-                        <span className={webSearchEnabled ? 'story-bible-count-badge' : 'style-panel-state-off'}>
-                          {webSearchEnabled ? '已开启' : '关闭'}
-                        </span>
-                      </span>
-                    </button>
+      {!primaryMode && <AiBlankModeMenu modelCounts={modelCounts} onSelectMode={handlePrimaryModeSelect} />}
 
-                    <div className="story-bible-section">
-                      <button
-                        type="button"
-                        className="story-bible-section__trigger"
-                        aria-expanded={textPresetExpanded}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          setTextPresetExpanded((prev) => !prev);
-                        }}
-                      >
-                        <span className="story-bible-section__title">
-                          <span>文本场景预设</span>
-                        </span>
-                        <span className="story-bible-section__meta">
-                          {textPreset !== 'chat' && <span className="story-bible-count-badge">{textPresetLabel}</span>}
-                          <CaretDown
-                            size={12}
-                            aria-hidden="true"
-                            className={
-                              textPresetExpanded ? 'story-bible-section__caret is-open' : 'story-bible-section__caret'
-                            }
-                          />
-                        </span>
-                      </button>
-                      {textPresetExpanded && (
-                        <div className="style-panel-optimizer-list style-panel-collapsible-list">
-                          {TEXT_PRESET_OPTIONS.map((option) => (
-                            <MenuItem
-                              key={option.value}
-                              aria-pressed={textPreset === option.value}
-                              onClick={() => {
-                                setData({ textPreset: option.value });
-                                setOpenPopover(null);
-                              }}
-                            >
-                              <span>{option.label}</span>
-                            </MenuItem>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </MenuGroup>
-                {orchestrationBlock(true)}
-              </div>
-            </StylePanelPopoverButton>
-            {promptToolsButton}
-          </div>
-        </TextComposer>
+      {primaryMode === 'chat' && (
+        <TextAiConsole
+          systemPrompt={String(nodeData.systemPrompt || '')}
+          modeSwitchButton={modeSwitchButton}
+          modelTree={modelTree}
+          selectedModel={selectedModel}
+          modelLabel={modelLabel}
+          webSearchEnabled={webSearchEnabled}
+          webSearchLabel={webSearchLabel}
+          webSearchTitle={webSearchTitle}
+          textPreset={textPreset}
+          textPresetLabel={textPresetLabel}
+          textPresetExpanded={textPresetExpanded}
+          hasChatToolExtras={hasChatToolExtras}
+          chatToolsHint={chatToolsHint}
+          storyBibleCount={storyBibleIds.length}
+          openPopover={openPopover}
+          onSetOpenPopover={setOpenPopover}
+          onToggleTextPresetExpanded={() => setTextPresetExpanded((prev) => !prev)}
+          onExpandStoryBible={() => setStoryBibleExpanded(true)}
+          onSelectModel={handleModelChange}
+          onSetData={setData}
+          orchestrationBlock={orchestrationBlock(true)}
+          promptToolsButton={promptToolsButton}
+        />
       )}
 
-      {currentMode === 'image' && (
-        <div className="text-composer node-text-composer image-prompt">
-          {imagePrompt('输入提示词...')}
-          <div className="nodrag ai-parameter-toolbar" aria-label="图像生成参数" role="group">
-            <StylePanelPopoverButton
-              icon={<Crosshair size={15} />}
-              label="模型"
-              valueHint={modelLabel}
-              open={openPopover === 'model'}
-              onToggle={() => setOpenPopover(openPopover === 'model' ? null : 'model')}
-            >
-              <ModelTreeSelector tree={modelTree} selectedModel={selectedModel} onSelect={handleModelChange} />
-            </StylePanelPopoverButton>
-            <ImageTaskPopover
-              imageTaskMode={imageTaskMode}
-              imageTaskModeHint={imageTaskModeHint}
-              imageTaskModeTitle={imageTaskModeTitle}
-              isAdvancedImageTaskActive={isAdvancedImageTaskActive}
-              advancedImageTasksExpanded={advancedImageTasksExpanded}
-              onToggleAdvancedImageTasks={() => setAdvancedImageTasksExpanded((prev) => !prev)}
-              hasMask={hasMask}
-              transparentBackground={transparentBackground}
-              showTransparentBgToggle={showTransparentBgToggle}
-              upscaleScale={upscaleScale}
-              upscaleMode={upscaleMode}
-              decomposeLayerCount={decomposeLayerCount}
-              relightConfig={relightConfig}
-              multiViewPreset={multiViewPreset}
-              sceneSwapMode={sceneSwapMode}
-              faceEditMode={faceEditMode}
-              expressionPreset={expressionPreset}
-              hasExpressionPreset={Boolean(nodeData.expressionPreset)}
-              open={openPopover === 'imageTaskMode'}
-              onToggle={() => {
-                const opening = openPopover !== 'imageTaskMode';
-                if (opening && isAdvancedImageTaskActive) setAdvancedImageTasksExpanded(true);
-                setOpenPopover(opening ? 'imageTaskMode' : null);
-              }}
-              onClose={() => setOpenPopover(null)}
-              onSelectTaskMode={handleImageTaskModeChange}
-              onToggleTransparentBg={handleToggleTransparentBg}
-              onSetData={setData}
-            />
-            <StylePanelPopoverButton
-              icon={<GridNine size={15} />}
-              label="比例"
-              valueHint={ratioHint || '自动'}
-              open={openPopover === 'ratio'}
-              onToggle={() => setOpenPopover(openPopover === 'ratio' ? null : 'ratio')}
-            >
-              <ParameterChoices
-                label="画面比例"
-                options={RATIO_OPTIONS}
-                value={String(nodeData.ratio || 'auto')}
-                onChange={(ratio) => setData(seedream ? { ratio, width: 0, height: 0 } : { ratio })}
-                showRatio
-              />
-            </StylePanelPopoverButton>
-            <StylePanelPopoverButton
-              icon={<Image size={15} />}
-              label="格式"
-              valueHint={formatHint}
-              open={openPopover === 'format'}
-              onToggle={() => setOpenPopover(openPopover === 'format' ? null : 'format')}
-            >
-              <ParameterChoices
-                label="输出档位"
-                options={imageResolutionOptions}
-                value={imageResolution}
-                onChange={(imageResolution) => setData({ imageResolution })}
-              />
-              {seedream ? (
-                <p className="ai-parameter-note">保留上游返回的文件格式。</p>
-              ) : (
-                <ParameterChoices
-                  label="文件格式"
-                  options={FORMAT_OPTIONS}
-                  value={imageFormat}
-                  onChange={(output_format) => setData({ output_format })}
-                />
-              )}
-            </StylePanelPopoverButton>
-            <StylePanelPopoverButton
-              icon={<SlidersHorizontal size={15} />}
-              label="更多"
-              valueHint={
-                imageBatchCount > 1 ? `${imageBatchCount} 张` : sizeHint !== '自动' ? sizeHint : orchestrationMoreHint
-              }
-              indicator={hasOrchestrationExtras}
-              open={openPopover === 'imageMore'}
-              onToggle={() => {
-                const opening = openPopover !== 'imageMore';
-                if (opening && storyBibleIds.length > 0) setStoryBibleExpanded(true);
-                setOpenPopover(opening ? 'imageMore' : null);
-              }}
-            >
-              <ChoiceGroup
-                label="生成数量"
-                options={IMAGE_BATCH_OPTIONS}
-                value={String(imageBatchCount)}
-                onChange={(value) => setData({ n: Math.max(1, Math.min(8, Number(value) || 1)) })}
-                columns={4}
-              />
-              <MenuGroup label="自定义数量">
-                <ControlField label="1–8 张" inline>
-                  <input
-                    aria-label="生成数量"
-                    type="number"
-                    value={imageBatchCount}
-                    min={1}
-                    max={8}
-                    onChange={(e) => setData({ n: Math.max(1, Math.min(8, Number(e.target.value) || 1)) })}
-                  />
-                </ControlField>
-              </MenuGroup>
-              <MenuGroup label="输出尺寸">
-                <div className="ai-parameter-dimensions">
-                  {(['width', 'height'] as const).map((axis) => (
-                    <ControlField key={axis} label={axis === 'width' ? '宽度（px）' : '高度（px）'}>
-                      <input
-                        type="number"
-                        value={Number(nodeData[axis] || 0) || ''}
-                        min={16}
-                        step={seedream ? 1 : 16}
-                        placeholder="自动"
-                        onChange={(e) => setData({ [axis]: Number(e.target.value) || 0 })}
-                        onBlur={seedream ? undefined : (e) => setData({ [axis]: roundToNearest16(e.target.value) })}
-                      />
-                    </ControlField>
-                  ))}
-                </div>
-                <p className="ai-parameter-note">
-                  {seedream
-                    ? '宽高仅用于换算比例，填写后优先于画面比例。实际尺寸由输出档位决定。'
-                    : '留空使用自动尺寸，输入值会取整为 16 的倍数。'}
-                </p>
-                <MenuItem className="ui-choice-action" onClick={() => setData({ width: 0, height: 0 })}>
-                  恢复自动尺寸
-                </MenuItem>
-              </MenuGroup>
-              {orchestrationBlock(true)}
-            </StylePanelPopoverButton>
-            {promptToolsButton}
-          </div>
-        </div>
+      {primaryMode === 'image' && (
+        <ImageAiConsole
+          nodeId={v3Node.id}
+          nodeLabel={String(nodeData.label || '').trim()}
+          isMidjourney={runtimeMode === 'midjourney'}
+          nodeData={nodeData}
+          promptValue={promptValue}
+          onPromptValueChange={setPromptValue}
+          imagePromptEditor={imagePrompt('输入图像提示词（输入 @ 引用参考图）...')}
+          modeSwitchButton={modeSwitchButton}
+          modelTree={modelTree}
+          selectedModel={selectedModel}
+          modelLabel={modelLabel}
+          seedream={seedream}
+          imageResolutionOptions={imageResolutionOptions}
+          imageResolution={imageResolution}
+          imageFormat={imageFormat}
+          imageBatchCount={imageBatchCount}
+          ratioHint={ratioHint}
+          sizeHint={sizeHint}
+          formatHint={formatHint}
+          imageTaskMode={imageTaskMode}
+          imageTaskModeHint={imageTaskModeHint}
+          imageTaskModeTitle={imageTaskModeTitle}
+          isAdvancedImageTaskActive={isAdvancedImageTaskActive}
+          advancedImageTasksExpanded={advancedImageTasksExpanded}
+          onToggleAdvancedImageTasks={() => setAdvancedImageTasksExpanded((prev) => !prev)}
+          hasMask={hasMask}
+          transparentBackground={transparentBackground}
+          showTransparentBgToggle={showTransparentBgToggle}
+          upscaleScale={upscaleScale}
+          upscaleMode={upscaleMode}
+          decomposeLayerCount={decomposeLayerCount}
+          relightConfig={relightConfig}
+          multiViewPreset={multiViewPreset}
+          sceneSwapMode={sceneSwapMode}
+          faceEditMode={faceEditMode}
+          expressionPreset={expressionPreset}
+          hasExpressionPreset={Boolean(nodeData.expressionPreset)}
+          mjMode={mjMode}
+          mjModeHint={mjModeHint}
+          mjAr={mjAr}
+          hasOrchestrationExtras={hasOrchestrationExtras}
+          orchestrationMoreHint={orchestrationMoreHint}
+          storyBibleCount={storyBibleIds.length}
+          openPopover={openPopover}
+          onSetOpenPopover={setOpenPopover}
+          onExpandAdvancedImageTasks={() => setAdvancedImageTasksExpanded(true)}
+          onExpandStoryBible={() => setStoryBibleExpanded(true)}
+          onSelectModel={handleModelChange}
+          onSelectTaskMode={handleImageTaskModeChange}
+          onToggleTransparentBg={handleToggleTransparentBg}
+          onSetData={setData}
+          orchestrationBlock={orchestrationBlock(true)}
+          promptToolsButton={promptToolsButton}
+        />
       )}
 
-      {currentMode === 'video' && (
-        <div className="text-composer node-text-composer image-prompt">
-          {imagePrompt('输入提示词（描述视频画面和运镜）...')}
-          <div className="nodrag ai-parameter-toolbar" aria-label="视频生成参数" role="group">
-            <StylePanelPopoverButton
-              icon={<Crosshair size={15} />}
-              label="模型"
-              valueHint={modelLabel}
-              open={openPopover === 'model'}
-              onToggle={() => setOpenPopover(openPopover === 'model' ? null : 'model')}
-            >
-              <ModelTreeSelector tree={modelTree} selectedModel={selectedModel} onSelect={handleModelChange} />
-            </StylePanelPopoverButton>
-            <StylePanelPopoverButton
-              icon={<Clock size={15} />}
-              label="时长"
-              valueHint={durationHint}
-              open={openPopover === 'duration'}
-              onToggle={() => setOpenPopover(openPopover === 'duration' ? null : 'duration')}
-            >
-              <ParameterChoices
-                label="视频时长"
-                options={videoDurationOptions}
-                value={videoDuration}
-                onChange={(duration) => setData({ duration: Number(duration) })}
-              />
-            </StylePanelPopoverButton>
-            <StylePanelPopoverButton
-              icon={<GridNine size={15} />}
-              label="比例"
-              valueHint={videoRatio === 'auto' ? '自动' : videoRatio}
-              indicator={videoParamWarnings.length > 0}
-              title={videoParamWarnings.length > 0 ? videoParamWarnings.join('；') : '画面比例'}
-              open={openPopover === 'ratio'}
-              onToggle={() => setOpenPopover(openPopover === 'ratio' ? null : 'ratio')}
-            >
-              <ParameterChoices
-                label="画面比例"
-                options={videoRatioOptions}
-                value={videoRatio}
-                onChange={(ratio) => setData({ ratio })}
-                showRatio
-              />
-              {videoParamWarnings.length > 0 && (
-                <div className="style-panel-task-section" role="status">
-                  {videoParamWarnings.map((warning) => (
-                    <p
-                      key={warning}
-                      className="workflow-video-param-hint"
-                      style={{ margin: 0, color: 'var(--color-warning)' }}
-                    >
-                      {warning}
-                    </p>
-                  ))}
-                </div>
-              )}
-            </StylePanelPopoverButton>
-            {videoCapabilities.resolutions.length > 0 && (
-              <StylePanelPopoverButton
-                icon={<Ruler size={15} />}
-                label="分辨率"
-                valueHint={videoResolutionHint}
-                open={openPopover === 'resolution'}
-                onToggle={() => setOpenPopover(openPopover === 'resolution' ? null : 'resolution')}
-              >
-                <ParameterChoices
-                  label="视频分辨率"
-                  options={videoResolutionOptions}
-                  value={videoResolution}
-                  onChange={(resolution) => setData({ videoResolution: resolution })}
-                />
-              </StylePanelPopoverButton>
-            )}
-            <StylePanelPopoverButton
-              icon={<SlidersHorizontal size={15} />}
-              label="更多"
-              valueHint={orchestrationMoreHint}
-              indicator={hasOrchestrationExtras}
-              open={openPopover === 'advanced'}
-              onToggle={() => {
-                const opening = openPopover !== 'advanced';
-                if (opening && storyBibleIds.length > 0) setStoryBibleExpanded(true);
-                setOpenPopover(opening ? 'advanced' : null);
-              }}
-            >
-              {videoCapabilities.firstLastFrame && (
-                <ChoiceGroup
-                  label="首尾帧"
-                  options={[
-                    { label: '关闭', value: 'off' },
-                    { label: '开启', value: 'on' },
-                  ]}
-                  value={videoFirstLastFrame ? 'on' : 'off'}
-                  onChange={(value) => setData({ firstLastFrame: value === 'on' })}
-                />
-              )}
-              {videoCapabilities.watermark && (
-                <ChoiceGroup
-                  label="水印"
-                  options={[
-                    { label: '默认', value: 'default' },
-                    { label: '开启', value: 'on' },
-                    { label: '关闭', value: 'off' },
-                  ]}
-                  value={videoWatermark}
-                  onChange={(value) => setData({ watermark: value === 'default' ? undefined : value === 'on' })}
-                />
-              )}
-              {videoCapabilities.generateAudio && (
-                <ChoiceGroup
-                  label="生成音频"
-                  options={[
-                    { label: '默认', value: 'default' },
-                    { label: '开启', value: 'on' },
-                    { label: '关闭', value: 'off' },
-                  ]}
-                  value={videoGenerateAudio}
-                  onChange={(value) => setData({ generateAudio: value === 'default' ? undefined : value === 'on' })}
-                />
-              )}
-              <div className="style-panel-popover-tools">{orchestrationBlock(hasAdvancedVideoParams)}</div>
-            </StylePanelPopoverButton>
-            {promptToolsButton}
-          </div>
-        </div>
+      {primaryMode === 'video' && (
+        <VideoAiConsole
+          videoPromptEditor={imagePrompt('输入提示词（描述视频画面与运镜）...')}
+          modeSwitchButton={modeSwitchButton}
+          modelTree={modelTree}
+          selectedModel={selectedModel}
+          modelLabel={modelLabel}
+          videoDurationOptions={videoDurationOptions}
+          videoDuration={videoDuration}
+          durationHint={durationHint}
+          videoRatioOptions={videoRatioOptions}
+          videoRatio={videoRatio}
+          videoResolutionOptions={videoResolutionOptions}
+          videoResolution={videoResolution}
+          videoResolutionHint={videoResolutionHint}
+          hasResolutions={videoCapabilities.resolutions.length > 0}
+          videoFirstLastFrame={videoFirstLastFrame}
+          videoWatermark={videoWatermark}
+          videoGenerateAudio={videoGenerateAudio}
+          supportsFirstLastFrame={videoCapabilities.firstLastFrame}
+          supportsWatermark={videoCapabilities.watermark}
+          supportsGenerateAudio={videoCapabilities.generateAudio}
+          videoParamWarnings={videoParamWarnings}
+          hasOrchestrationExtras={hasOrchestrationExtras}
+          orchestrationMoreHint={orchestrationMoreHint}
+          storyBibleCount={storyBibleIds.length}
+          openPopover={openPopover}
+          onSetOpenPopover={setOpenPopover}
+          onExpandStoryBible={() => setStoryBibleExpanded(true)}
+          onSelectModel={handleModelChange}
+          onSetData={setData}
+          orchestrationBlock={orchestrationBlock(hasAdvancedVideoParams)}
+          promptToolsButton={promptToolsButton}
+        />
       )}
 
-      {currentMode === 'audio' && (
-        <TextComposer
-          className="node-text-composer"
-          label="合成文本"
-          textareaProps={{
-            'aria-label': '合成文本',
-            value: promptValue,
-            onChange: (event) => {
-              setPromptValue(event.target.value);
-              setData({ prompt: event.target.value, promptImageRefs: undefined });
-            },
-            className: 'nodrag nowheel',
-            placeholder: '输入要合成的文本，或连接上游文本节点',
-            onPointerDown: (event) => event.stopPropagation(),
-          }}
-        >
-          <div className="nodrag ai-parameter-toolbar" aria-label="语音合成参数" role="group">
-            <StylePanelPopoverButton
-              icon={<Crosshair size={15} />}
-              label="模型"
-              valueHint={modelLabel}
-              open={openPopover === 'model'}
-              onToggle={() => setOpenPopover(openPopover === 'model' ? null : 'model')}
-            >
-              <ModelTreeSelector tree={modelTree} selectedModel={selectedModel} onSelect={handleModelChange} />
-            </StylePanelPopoverButton>
-            <StylePanelPopoverButton
-              icon={<SpeakerHigh size={15} />}
-              label="音色"
-              valueHint={String(nodeData.voice || 'alloy')}
-              open={openPopover === 'voice'}
-              onToggle={() => setOpenPopover(openPopover === 'voice' ? null : 'voice')}
-            >
-              <ControlField label="音色标识">
-                <input
-                  className="nodrag"
-                  value={String(nodeData.voice ?? '')}
-                  placeholder="alloy"
-                  onChange={(event) => setData({ voice: event.target.value })}
-                />
-              </ControlField>
-            </StylePanelPopoverButton>
-          </div>
-        </TextComposer>
-      )}
-
-      {currentMode === 'midjourney' && (
-        <TextComposer
-          className="node-text-composer"
-          label="生成提示词"
-          textareaProps={{
-            value: promptValue,
-            onChange: (e) => {
-              setPromptValue(e.target.value);
-              setData({ prompt: e.target.value, promptImageRefs: undefined });
-            },
-            className: 'nodrag nowheel',
-            placeholder: '输入提示词...',
-            onPointerDown: (e) => e.stopPropagation(),
-          }}
-        >
-          <div className="nodrag ai-parameter-toolbar" aria-label="Midjourney 参数" role="group">
-            <StylePanelPopoverButton
-              icon={<Crosshair size={15} />}
-              label="模型"
-              valueHint={modelLabel}
-              open={openPopover === 'model'}
-              onToggle={() => setOpenPopover(openPopover === 'model' ? null : 'model')}
-            >
-              <ModelTreeSelector tree={modelTree} selectedModel={selectedModel} onSelect={handleModelChange} />
-            </StylePanelPopoverButton>
-            <StylePanelPopoverButton
-              icon={<Gauge size={15} />}
-              label="模式"
-              valueHint={mjModeHint}
-              open={openPopover === 'mjMode'}
-              onToggle={() => setOpenPopover(openPopover === 'mjMode' ? null : 'mjMode')}
-            >
-              <ParameterChoices
-                label="生成模式"
-                options={MIDJOURNEY_MODE_OPTIONS}
-                value={mjMode}
-                onChange={(mjMode) => setData({ mjMode })}
-              />
-            </StylePanelPopoverButton>
-            <StylePanelPopoverButton
-              icon={<Ruler size={15} />}
-              label="比例"
-              valueHint={mjAr}
-              open={openPopover === 'mjAr'}
-              onToggle={() => setOpenPopover(openPopover === 'mjAr' ? null : 'mjAr')}
-            >
-              <ParameterChoices
-                label="画面比例"
-                options={MIDJOURNEY_RATIO_OPTIONS}
-                value={mjAr}
-                onChange={(mjAr) => setData({ mjAr })}
-                showRatio
-              />
-            </StylePanelPopoverButton>
-            <StylePanelPopoverButton
-              icon={<SlidersHorizontal size={15} />}
-              label="参数"
-              open={openPopover === 'mjParams'}
-              onToggle={() => setOpenPopover(openPopover === 'mjParams' ? null : 'mjParams')}
-            >
-              <ParameterChoices
-                label="版本 (--v)"
-                options={MIDJOURNEY_VERSION_OPTIONS}
-                value={String(nodeData.mjVersion || '')}
-                onChange={(mjVersion) => setData({ mjVersion: mjVersion || undefined })}
-              />
-              <MenuGroup label="生成参数">
-                <div className="ai-parameter-dimensions">
-                  <ControlField label="种子 (--seed)">
-                    <input
-                      type="number"
-                      value={String(nodeData.mjSeed ?? '')}
-                      placeholder="随机"
-                      onChange={(e) => setData({ mjSeed: e.target.value ? Number(e.target.value) : undefined })}
-                    />
-                  </ControlField>
-                  <ControlField label="风格化 (--s)">
-                    <input
-                      type="number"
-                      min={0}
-                      max={1000}
-                      value={String(nodeData.mjStylize ?? '')}
-                      placeholder="100"
-                      onChange={(e) =>
-                        setData({
-                          mjStylize: e.target.value ? Math.max(0, Math.min(1000, Number(e.target.value))) : undefined,
-                        })
-                      }
-                    />
-                  </ControlField>
-                </div>
-                <div className="ai-parameter-dimensions">
-                  <ControlField label="混乱度 (--c)">
-                    <input
-                      type="number"
-                      min={0}
-                      max={100}
-                      value={String(nodeData.mjChaos ?? '')}
-                      placeholder="0"
-                      onChange={(e) =>
-                        setData({
-                          mjChaos: e.target.value ? Math.max(0, Math.min(100, Number(e.target.value))) : undefined,
-                        })
-                      }
-                    />
-                  </ControlField>
-                  <ControlField label="排除 (--no)">
-                    <input
-                      type="text"
-                      value={String(nodeData.mjNo || '')}
-                      placeholder="text, watermark"
-                      onChange={(e) => setData({ mjNo: e.target.value })}
-                    />
-                  </ControlField>
-                </div>
-              </MenuGroup>
-            </StylePanelPopoverButton>
-          </div>
-        </TextComposer>
+      {primaryMode === 'audio' && (
+        <AudioAiConsole
+          promptValue={promptValue}
+          onPromptValueChange={setPromptValue}
+          voice={String(nodeData.voice ?? '')}
+          modeSwitchButton={modeSwitchButton}
+          modelTree={modelTree}
+          selectedModel={selectedModel}
+          modelLabel={modelLabel}
+          openPopover={openPopover}
+          onSetOpenPopover={setOpenPopover}
+          onSelectModel={handleModelChange}
+          onSetData={setData}
+        />
       )}
     </WorkflowStylePanelShell>
   );

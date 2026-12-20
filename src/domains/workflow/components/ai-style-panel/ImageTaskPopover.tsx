@@ -1,5 +1,9 @@
-import { CaretDown, MagicWand, X } from '@phosphor-icons/react';
-import type { RelightConfig } from '@/domains/workflow/lib/nodeExtensionActions';
+import { CaretDown, MagicWand, PaintBrush, X } from '@phosphor-icons/react';
+import {
+  OPEN_CANVAS_STUDIO_EVENT,
+  type OpenCanvasStudioDetail,
+  type RelightConfig,
+} from '@/domains/workflow/lib/nodeExtensionActions';
 import { ChoiceGroup, MenuGroup, MenuItem } from '@/ui/MenuPrimitives';
 import {
   DECOMPOSE_LAYER_OPTIONS,
@@ -11,9 +15,16 @@ import {
 } from '../imageTaskOptions';
 import { RelightControlWidget } from '../RelightControlWidget';
 import { StylePanelPopoverButton } from '../WorkflowStylePanelShell';
-import { ADVANCED_IMAGE_TASK_MODE_OPTIONS, FACE_EDIT_MODE_OPTIONS, PRIMARY_IMAGE_TASK_MODE_OPTIONS } from './constants';
+import {
+  ADVANCED_IMAGE_TASK_MODE_OPTIONS,
+  FACE_EDIT_MODE_OPTIONS,
+  PRIMARY_IMAGE_TASK_MODE_OPTIONS,
+  STUDIO_ONLY_IMAGE_TASK_MODE_SET,
+} from './constants';
 
 export function ImageTaskPopover({
+  nodeId,
+  nodeLabel,
   imageTaskMode,
   imageTaskModeHint,
   imageTaskModeTitle,
@@ -39,6 +50,8 @@ export function ImageTaskPopover({
   onToggleTransparentBg,
   onSetData,
 }: {
+  nodeId: string;
+  nodeLabel: string;
   imageTaskMode: string;
   imageTaskModeHint: string;
   imageTaskModeTitle: string;
@@ -74,6 +87,43 @@ export function ImageTaskPopover({
       open={open}
       onToggle={onToggle}
     >
+      {STUDIO_ONLY_IMAGE_TASK_MODE_SET.has(imageTaskMode) && (
+        <div className="style-panel-studio-task-banner">
+          <div className="style-panel-studio-task-banner__info">
+            <PaintBrush size={13} weight="bold" aria-hidden="true" />
+            <span>由图像工作室驱动：{imageTaskModeTitle}</span>
+          </div>
+          <div className="style-panel-studio-task-banner__actions">
+            <button
+              type="button"
+              className="style-panel-primary-btn"
+              onClick={() => {
+                onClose();
+                const detail: OpenCanvasStudioDetail = {
+                  nodeId,
+                  nodeLabel: nodeLabel || imageTaskModeTitle,
+                  initialStudioTab: imageTaskMode === 'outpaint' ? 'outpaint' : 'inpaint',
+                  initialInpaintTaskMode: imageTaskMode === 'erase' ? 'erase' : 'inpaint',
+                };
+                window.dispatchEvent(new CustomEvent<OpenCanvasStudioDetail>(OPEN_CANVAS_STUDIO_EVENT, { detail }));
+              }}
+            >
+              编辑蒙版
+            </button>
+            <button
+              type="button"
+              className="style-panel-secondary-btn"
+              onClick={() => {
+                onSetData({ imageTaskMode: 'generate', mask: undefined });
+                onClose();
+              }}
+            >
+              切回生图
+            </button>
+          </div>
+        </div>
+      )}
+
       <MenuGroup label="常用图像任务">
         <div className="style-panel-task-grid">
           {PRIMARY_IMAGE_TASK_MODE_OPTIONS.map((option) => (
@@ -88,6 +138,9 @@ export function ImageTaskPopover({
             </button>
           ))}
         </div>
+        <p className="ai-parameter-note" style={{ marginTop: 6 }}>
+          局部重绘、智能消除与自由扩图请从图片卡片或预览点击「画板」发起。
+        </p>
       </MenuGroup>
 
       <div className="style-panel-task-section">

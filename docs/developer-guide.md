@@ -1,6 +1,6 @@
 # SueLr Studio Developer Guide
 
-> Current architecture baseline: 2026-12-19.
+> Current architecture baseline: 2026-12-20.
 
 ## Overview
 
@@ -24,8 +24,9 @@ The current architecture goal is clear ownership:
 Frontend large surfaces are decomposed into focused submodules while keeping thin orchestration entrypoints:
 
 - `src/domains/image-studio/NodeCanvasEditorModal.tsx` composes `src/domains/image-studio/node-canvas/` (dedicated image & color grading studio domain)
-- `src/domains/workflow/components/AiStylePanel.tsx` composes `src/domains/workflow/components/ai-style-panel/`
-- `src/domains/workflow/components/IoStylePanel.tsx` delegates PDF/document parsing and attachment sorting to `src/domains/workflow/lib/ioDocumentParsing.ts`
+- `src/domains/workflow/lib/nodeModality.ts` owns canonical `IO`/`AI` 4-modality typing (`text`/`image`/`video`/`audio`), visual palette resolution, legacy mixed-IO detection, and `selectedOutputIndices` subset helpers (paired with backend `collectInputs` filtering in `backend/src/engine/executor-helpers.ts`)
+- `src/domains/workflow/components/AiStylePanel.tsx` composes `src/domains/workflow/components/ai-style-panel/` (`AiModePicker`, `TextAiConsole`, `ImageAiConsole`, `VideoAiConsole`, `AudioAiConsole`, `ImageTaskPopover`, `PromptToolsPopover`, `OrchestrationControls`)
+- `src/domains/workflow/components/IoStylePanel.tsx` composes `src/domains/workflow/components/io-style-panel/IoMediaConsole.tsx` and delegates PDF/document parsing and attachment sorting to `src/domains/workflow/lib/ioDocumentParsing.ts`
 - `src/domains/agent/AgentPanel.tsx` composes `src/domains/agent/agentPanelModel.ts` and `src/domains/agent/AgentMessageCards.tsx`
 - `src/domains/workflow/components/AssetLibraryModal.tsx` composes `src/domains/workflow/components/asset-library/`
 - `src/features/settings/components/SettingsPanel.tsx` composes `src/features/settings/components/settings-panel/`

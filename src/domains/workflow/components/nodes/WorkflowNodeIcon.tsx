@@ -1,4 +1,15 @@
-import { Cpu, Cube, SpeakerHigh } from '@phosphor-icons/react';
+import {
+  ChatCircleText,
+  Cpu,
+  Cube,
+  FilmSlate,
+  FilmStrip,
+  Image,
+  Sparkle,
+  SpeakerHigh,
+  TextT,
+  Waveform,
+} from '@phosphor-icons/react';
 
 function IoIcon({ size }: { size: number }) {
   return (
@@ -44,7 +55,21 @@ export function WorkflowNodeIcon({ name, size }: { name?: string; size: number }
       return <GroupIcon size={size} />;
     case 'bot':
       return <Cpu size={size} aria-hidden="true" />;
+    case 'text':
+      return <TextT size={size} weight="bold" aria-hidden="true" />;
+    case 'image':
+      return <Image size={size} aria-hidden="true" />;
+    case 'video':
+      return <FilmStrip size={size} aria-hidden="true" />;
     case 'audio':
+      return <Waveform size={size} aria-hidden="true" />;
+    case 'ai-text':
+      return <ChatCircleText size={size} aria-hidden="true" />;
+    case 'ai-image':
+      return <Sparkle size={size} weight="fill" aria-hidden="true" />;
+    case 'ai-video':
+      return <FilmSlate size={size} aria-hidden="true" />;
+    case 'ai-audio':
       return <SpeakerHigh size={size} aria-hidden="true" />;
     default:
       return <Cube size={size} aria-hidden="true" />;

@@ -18,7 +18,66 @@
   min-height: 0;
   flex: 1;
   flex-direction: column;
-  padding: var(--ui-space-1);
+  padding: 0;
+  border-radius: calc(var(--node-card-radius) - 1px);
+  overflow: hidden;
+}
+
+.flow-node-v2__body {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  flex-direction: column;
+  padding: 0;
+}
+
+/* Minimalist integrated node identity header */
+.node-v2-card-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px 0 10px;
+  flex-shrink: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--node-card-line) 70%, transparent);
+  background: transparent;
+  user-select: none;
+}
+
+.node-v2-card-header__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--node-color);
+}
+
+.node-v2-card-header__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--node-card-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  letter-spacing: -0.01em;
+}
+
+.node-v2-card-header__meta {
+  flex-shrink: 0;
+  max-width: 112px;
+  color: var(--node-card-faint);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .node-v2-secondary-button {
@@ -428,4 +487,336 @@
 
 .ai-web-sources__chip:hover {
   border-color: var(--color-accent);
+}
+
+/* Untyped AI blank guide inside card */
+.node-v2-untyped-guide {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  text-align: center;
+  padding: 12px;
+}
+
+.node-v2-untyped-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 2px;
+}
+
+.node-v2-untyped-icons > span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  border: 1px solid var(--node-card-line);
+  background: var(--node-card-panel);
+}
+
+.node-v2-untyped-icons > span[data-kind="text"] {
+  color: #3b82f6;
+}
+
+.node-v2-untyped-icons > span[data-kind="image"] {
+  color: #8b5cf6;
+}
+
+.node-v2-untyped-icons > span[data-kind="video"] {
+  color: #f59e0b;
+}
+
+.node-v2-untyped-icons > span[data-kind="audio"] {
+  color: #10b981;
+}
+
+.node-v2-untyped-title {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--node-card-ink);
+}
+
+.node-v2-untyped-hint {
+  margin: 0;
+  font-size: 11px;
+  color: var(--node-card-faint);
+}
+
+/* Multi-output selection checkboxes & grid cells */
+.ai-image-grid__cell {
+  position: relative;
+  min-height: 64px;
+  height: 100%;
+  transition: opacity 140ms ease;
+}
+
+.ai-image-grid__cell[data-subset-dim="true"] {
+  opacity: 0.48;
+}
+
+.ai-image-grid__cell[data-output-selected="true"][data-subset-dim] .ai-image-grid__item {
+  border-color: var(--node-color, var(--color-accent));
+}
+
+.ai-output-select-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  z-index: 3;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.82);
+  background: rgba(15, 23, 42, 0.56);
+  color: rgba(255, 255, 255, 0.72);
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity 140ms ease,
+    background-color 140ms ease,
+    border-color 140ms ease,
+    transform 140ms ease;
+}
+
+.ai-image-grid__cell:hover .ai-output-select-dot,
+.workflow-ai-output-item:hover .ai-output-select-dot,
+.ai-output-select-dot[data-manual="true"] {
+  opacity: 1;
+}
+
+.ai-output-select-dot[data-manual="true"][data-selected="true"] {
+  background: var(--node-color, var(--color-accent));
+  border-color: #ffffff;
+  color: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+}
+
+.ai-output-select-dot--single {
+  top: 8px;
+  right: 8px;
+  width: 22px;
+  height: 22px;
+}
+
+.ai-gallery-pill__text-btn {
+  height: 20px;
+  padding: 0 6px;
+  border: none;
+  border-radius: var(--ui-radius-pill);
+  background: color-mix(in srgb, var(--node-color, var(--color-accent)) 18%, transparent);
+  color: var(--node-card-ink);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ai-gallery-pill__text-btn:hover {
+  background: color-mix(in srgb, var(--node-color, var(--color-accent)) 30%, transparent);
+}
+
+/* Studio mask/outpaint origin badge */
+.ai-studio-origin-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--ui-radius-pill);
+  border: 1px solid color-mix(in srgb, var(--node-color, var(--color-accent)) 36%, var(--node-card-line));
+  background: var(--workflow-node-badge-surface);
+  color: var(--node-card-ink);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  backdrop-filter: blur(8px);
+  cursor: pointer;
+}
+
+.ai-studio-origin-badge:hover {
+  border-color: var(--node-color, var(--color-accent));
+}
+
+/* Full-bleed single image IO & refined audio/text/mixed cards */
+.io-content-surface {
+  position: relative;
+}
+
+.workflow-io-single-image {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.workflow-io-single-image .workflow-image-preview {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.workflow-io-single-image .workflow-image-preview img,
+.workflow-ai-output-item--fill .workflow-image-preview img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.workflow-io-single-image:hover .workflow-io-item-drag-handle {
+  opacity: 1;
+}
+
+.workflow-thumbnail-list--pure {
+  padding: 6px;
+  gap: 6px;
+}
+
+.workflow-io-floating-sketch {
+  position: absolute;
+  bottom: 8px;
+  right: 8px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--ui-radius-pill);
+  border: 1px solid var(--node-card-line);
+  background: var(--workflow-node-badge-surface);
+  color: var(--node-card-ink);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  backdrop-filter: blur(8px);
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity 140ms ease,
+    border-color 140ms ease;
+}
+
+.io-content-surface:hover .workflow-io-floating-sketch,
+.flow-node-v2--selected .workflow-io-floating-sketch {
+  opacity: 1;
+}
+
+.workflow-io-floating-sketch:hover {
+  border-color: var(--node-color, var(--color-accent));
+}
+
+.workflow-audio-card {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 10px;
+  border-radius: calc(var(--node-card-radius) - 6px);
+  border: 1px solid color-mix(in srgb, var(--node-color) 18%, var(--node-card-line));
+  background: color-mix(in srgb, var(--node-color) 6%, var(--node-card-panel));
+  box-sizing: border-box;
+}
+
+.workflow-audio-card__hero {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.workflow-audio-card__icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--node-color);
+  background: color-mix(in srgb, var(--node-color) 14%, transparent);
+}
+
+.workflow-audio-card__meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+
+.workflow-audio-card__meta strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--node-card-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.workflow-audio-card__meta span {
+  font-size: 10.5px;
+  color: var(--node-card-muted);
+  white-space: nowrap;
+}
+
+.workflow-text-preview--editorial {
+  font-size: 12.5px;
+  line-height: 1.62;
+  padding: 10px 11px;
+  mask-image: linear-gradient(180deg, #000 0%, #000 84%, transparent 100%);
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 84%, transparent 100%);
+}
+
+.workflow-io-mixed-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: var(--ui-radius-small);
+  background: color-mix(in srgb, var(--color-warning, #f59e0b) 12%, var(--node-card-panel));
+  border: 1px solid color-mix(in srgb, var(--color-warning, #f59e0b) 28%, var(--node-card-line));
+  font-size: 10.5px;
+  color: var(--node-card-ink);
+  flex-shrink: 0;
+}
+
+.workflow-io-mixed-banner__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--ui-radius-pill);
+  border: 1px solid var(--node-card-line-strong);
+  background: var(--node-card-field);
+  color: var(--node-card-ink);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.workflow-io-mixed-banner__btn:hover {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
 }

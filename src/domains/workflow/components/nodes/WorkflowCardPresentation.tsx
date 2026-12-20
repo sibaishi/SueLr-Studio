@@ -9,6 +9,7 @@ import './node-v2.css';
 /** The current AI/IO structure, shared by the editor and the isolated catalogue. */
 export function WorkflowCardPresentation({
   toolbar,
+  header,
   resizer,
   children,
   warning,
@@ -21,6 +22,7 @@ export function WorkflowCardPresentation({
   ...props
 }: Omit<ComponentProps<typeof WorkflowNodeSurface>, 'variant' | 'warning'> & {
   toolbar: ReactNode;
+  header?: ReactNode;
   resizer?: ReactNode;
   warning?: string;
   error?: string;
@@ -59,7 +61,10 @@ export function WorkflowCardPresentation({
         isConnectable={isConnectable}
         style={{ right: -6, top: '50%', transform: 'translateY(-50%)' }}
       />
-      <div className="flow-node-v2__frame">{children}</div>
+      <div className="flow-node-v2__frame">
+        {header}
+        <div className="flow-node-v2__body">{children}</div>
+      </div>
     </WorkflowNodeSurface>
   );
 }

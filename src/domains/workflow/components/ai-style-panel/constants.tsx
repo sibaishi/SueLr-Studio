@@ -4,14 +4,17 @@ import { ChoiceGroup } from '@/ui/MenuPrimitives';
 
 export const PRIMARY_IMAGE_TASK_MODE_OPTIONS = [
   { label: '文生 / 图生图', shortLabel: '生图', value: 'generate' },
-  { label: '局部重绘', shortLabel: '重绘', value: 'inpaint' },
-  { label: '自由扩图', shortLabel: '扩图', value: 'outpaint' },
   { label: '高清放大', shortLabel: '放大', value: 'upscale' },
   { label: '智能抠图', shortLabel: '抠图', value: 'remove-bg' },
 ] as const;
 
-export const ADVANCED_IMAGE_TASK_MODE_OPTIONS = [
+export const STUDIO_ONLY_IMAGE_TASK_MODE_OPTIONS = [
+  { label: '局部重绘', shortLabel: '重绘', value: 'inpaint' },
   { label: '智能消除', shortLabel: '消除', value: 'erase' },
+  { label: '自由扩图', shortLabel: '扩图', value: 'outpaint' },
+] as const;
+
+export const ADVANCED_IMAGE_TASK_MODE_OPTIONS = [
   { label: 'AI 重打光', shortLabel: '打光', value: 'relight' },
   { label: '拆分图层', shortLabel: '拆层', value: 'decompose' },
   { label: '多视角 / 三视图', shortLabel: '视角', value: 'multi-view' },
@@ -21,8 +24,13 @@ export const ADVANCED_IMAGE_TASK_MODE_OPTIONS = [
 
 export const IMAGE_TASK_MODE_OPTIONS = [
   ...PRIMARY_IMAGE_TASK_MODE_OPTIONS,
+  ...STUDIO_ONLY_IMAGE_TASK_MODE_OPTIONS,
   ...ADVANCED_IMAGE_TASK_MODE_OPTIONS,
 ] as const;
+
+export const STUDIO_ONLY_IMAGE_TASK_MODE_SET = new Set<string>(
+  STUDIO_ONLY_IMAGE_TASK_MODE_OPTIONS.map((option) => option.value),
+);
 
 export const ADVANCED_IMAGE_TASK_MODE_SET = new Set<string>(
   ADVANCED_IMAGE_TASK_MODE_OPTIONS.map((option) => option.value),

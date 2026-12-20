@@ -151,6 +151,22 @@ function resolveLegacyOutputAlias(sourceOutput: Record<string, unknown> | undefi
   return undefined;
 }
 
+function applyAiSelectedOutputFilter(value: unknown, sourceNode: WorkflowNode | undefined): unknown {
+  if (sourceNode?.type !== 'ai' || !Array.isArray(value) || value.length <= 1) return value;
+  const raw = sourceNode.data?.selectedOutputIndices;
+  if (!Array.isArray(raw) || raw.length === 0) return value;
+  const indices = Array.from(
+    new Set(
+      raw
+        .map((entry) => (typeof entry === 'number' ? Math.trunc(entry) : Number.NaN))
+        .filter((index) => Number.isInteger(index) && index >= 0 && index < value.length),
+    ),
+  ).sort((a, b) => a - b);
+  if (indices.length === 0 || indices.length >= value.length) return value;
+  const subset = indices.map((index) => value[index]);
+  return subset.length === 1 ? subset[0] : subset;
+}
+
 export function collectInputs(
   node: WorkflowNode,
   edges: WorkflowEdge[],
@@ -172,19 +188,15 @@ export function collectInputs(
     .forEach((edge) => {
       const sourceOutput = outputs[edge.source];
       if (sourceOutput) {
+        const sourceNode = nodes?.find((n) => n.id === edge.source);
         const sourceHandle = edge.sourceHandle || '';
         const targetHandle = edge.targetHandle || '';
         const directValue = sourceOutput[sourceHandle];
-        const value = directValue !== undefined ? directValue : resolveLegacyOutputAlias(sourceOutput, sourceHandle);
+        const rawValue = directValue !== undefined ? directValue : resolveLegacyOutputAlias(sourceOutput, sourceHandle);
+        const value = applyAiSelectedOutputFilter(rawValue, sourceNode);
         if (value !== undefined) {
           if (bindImages && targetHandle === 'input') {
-            imageIds.push(
-              inputImageIds(
-                String(edge.id || ''),
-                nodes?.find((n) => n.id === edge.source),
-                value,
-              ),
-            );
+            imageIds.push(inputImageIds(String(edge.id || ''), sourceNode, value));
           }
           const collectedValues = collected[targetHandle] || [];
           collectedValues.push(value);

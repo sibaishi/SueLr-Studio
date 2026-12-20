@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { imageTransport, proxyAwareFetch } from '../src/platform/http/proxy-aware-fetch.ts';
 
 import { executeWorkflow } from '../src/engine/executor.ts';
+import { collectInputs } from '../src/engine/executor-helpers.ts';
 import { NODE_EXECUTORS } from '../src/engine/nodes/index.ts';
 import { WORKFLOW_SSE_EVENTS } from '../src/platform/logging/workflow-events.ts';
 import { createWorkflowRunLogger } from '../src/platform/logging/workflow-run-logger.ts';
@@ -1131,4 +1132,31 @@ test('ai -> io pipeline does not double-save generated outputs to disk', async (
     }
     fs.rmSync(storageRoot, { recursive: true, force: true });
   }
+});
+
+test('collectInputs passes all AI array outputs by default and narrows when selectedOutputIndices is set', () => {
+  const nodes = [
+    { id: 'ai-src', type: 'ai', data: { mode: 'image' } },
+    { id: 'ai-dst', type: 'ai', data: { mode: 'image', prompt: 'combine' } },
+  ];
+  const edges = [
+    { id: 'e1', source: 'ai-src', sourceHandle: 'result', target: 'ai-dst', targetHandle: 'input' },
+  ];
+  const outputs = {
+    'ai-src': { result: ['img1.png', 'img2.png', 'img3.png', 'img4.png'] },
+  };
+
+  // Default: full automation passthrough
+  const fullInputs = collectInputs(nodes[1], edges, outputs, nodes);
+  assert.deepEqual(fullInputs.input, ['img1.png', 'img2.png', 'img3.png', 'img4.png']);
+
+  // Manual multi-selection subset
+  nodes[0].data.selectedOutputIndices = [2, 0];
+  const subsetInputs = collectInputs(nodes[1], edges, outputs, nodes);
+  assert.deepEqual(subsetInputs.input, ['img1.png', 'img3.png']);
+
+  // Single selection unwraps cleanly
+  nodes[0].data.selectedOutputIndices = [1];
+  const singleInputs = collectInputs(nodes[1], edges, outputs, nodes);
+  assert.equal(singleInputs.input, 'img2.png');
 });

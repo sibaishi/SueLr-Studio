@@ -1,5 +1,6 @@
 import { ArrowDown, CornersOut } from '@phosphor-icons/react';
 import {
+  type CSSProperties,
   createContext,
   type DragEventHandler,
   type ReactNode,
@@ -33,6 +34,8 @@ export function WorkflowStylePanelShell({
   attachments,
   children,
   initialHeight = STYLE_PANEL_MIN_HEIGHT,
+  compact = false,
+  accentColor,
   dropActive = false,
   onDragOver,
   onDragLeave,
@@ -41,6 +44,8 @@ export function WorkflowStylePanelShell({
   attachments?: ReactNode;
   children: ReactNode;
   initialHeight?: number;
+  compact?: boolean;
+  accentColor?: string;
   dropActive?: boolean;
   onDragOver?: DragEventHandler<HTMLDivElement>;
   onDragLeave?: DragEventHandler<HTMLDivElement>;
@@ -105,32 +110,48 @@ export function WorkflowStylePanelShell({
       root.dataset.stylePanelFloating = 'true';
     } else {
       delete root.dataset.stylePanelFloating;
-      root.style.setProperty('--workflow-style-panel-height', `${height}px`);
+      root.style.setProperty('--workflow-style-panel-height', `${compact ? 104 : height}px`);
     }
     return () => {
       delete root.dataset.stylePanelFloating;
       root.style.removeProperty('--workflow-style-panel-height');
     };
-  }, [floating, height]);
+  }, [compact, floating, height]);
+
+  const accentVars: CSSProperties | undefined = accentColor
+    ? ({
+        '--t-blue': accentColor,
+        '--color-accent': accentColor,
+        '--ui-focus-color': accentColor,
+        '--panel-accent': accentColor,
+      } as CSSProperties)
+    : undefined;
+  const shellStyle: CSSProperties | undefined = floating
+    ? { ...floatingStyle, ...accentVars }
+    : compact
+      ? accentVars
+      : { height, ...accentVars };
 
   return (
     <GlassSurface
       ref={assignPanelRef}
-      className={`workflow-style-panel-shell${floating ? ' workflow-style-panel-shell--floating' : ''}${dropActive ? ' workflow-style-panel-shell--drop-active' : ''}`}
-      style={floating ? floatingStyle : { height }}
+      className={`workflow-style-panel-shell${floating ? ' workflow-style-panel-shell--floating' : ''}${compact && !floating ? ' workflow-style-panel-shell--compact' : ''}${dropActive ? ' workflow-style-panel-shell--drop-active' : ''}`}
+      style={shellStyle}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
-      <div
-        data-style-panel-resize-handle
-        title={floating ? '拖动移动面板' : '拖动调整高度'}
-        onPointerDown={floating && windowState ? (event) => windowState.begin(event) : handleDragStart}
-        onPointerMove={floating ? windowState?.move : undefined}
-        onPointerUp={floating ? windowState?.end : undefined}
-        onPointerCancel={floating ? windowState?.end : undefined}
-        onLostPointerCapture={floating ? windowState?.end : undefined}
-      />
+      {(!compact || floating) && (
+        <div
+          data-style-panel-resize-handle
+          title={floating ? '拖动移动面板' : '拖动调整高度'}
+          onPointerDown={floating && windowState ? (event) => windowState.begin(event) : handleDragStart}
+          onPointerMove={floating ? windowState?.move : undefined}
+          onPointerUp={floating ? windowState?.end : undefined}
+          onPointerCancel={floating ? windowState?.end : undefined}
+          onLostPointerCapture={floating ? windowState?.end : undefined}
+        />
+      )}
       {(attachments || windowState) && (
         <div
           className={`workflow-style-panel-shell__header${floating ? ' workflow-style-panel-shell__header--draggable' : ''}`}

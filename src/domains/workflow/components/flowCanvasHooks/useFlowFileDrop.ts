@@ -10,6 +10,7 @@ import {
   insertIoNodeFile,
   readIoNodeFiles,
 } from '@/domains/workflow/lib/ioNodeFiles';
+import { type NodeContentKind, resolveIoKind } from '@/domains/workflow/lib/nodeModality';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import { isNodeLockedWithAncestors } from '@/domains/workflow/lib/store/editorShared';
 import { ASSET_DRAG_MIME, type DraggedLibraryAsset } from '../asset-library/assetDrag';
@@ -163,14 +164,16 @@ export function useFlowFileDrop({ store, reactFlow, closeContextMenu }: UseFlowF
       if (acceptedFiles.length === 0) return;
 
       const dropTarget = getTopNodeAtPosition(store.nodes as FlowNodeType[], position);
-      const targetNodeId =
-        isStartIoNode(dropTarget, store.edges) && dropTarget
-          ? dropTarget.id
-          : store.addNode('io', getCenteredPosition('io', position), buildDefaultData('io'));
+      const existingIoTarget = isStartIoNode(dropTarget, store.edges) && dropTarget ? dropTarget : undefined;
+      const targetAiNode = dropTarget?.type === 'ai' ? dropTarget : undefined;
 
       void (async () => {
         const textParts: string[] = [];
-        const mediaFiles: DroppedMediaFile[] = [];
+        const mediaByKind: Record<'image' | 'video' | 'audio', DroppedMediaFile[]> = {
+          image: [],
+          video: [],
+          audio: [],
+        };
         const thumbnails: Record<number, string> = {};
         for (const file of acceptedFiles) {
           if (isTextFile(file)) {
@@ -179,44 +182,112 @@ export function useFlowFileDrop({ store, reactFlow, closeContextMenu }: UseFlowF
             continue;
           }
 
-          const kind = getFileKind(file);
+          const kind = getFileKind(file) as 'image' | 'video' | 'audio';
           const base64 = await readFileAsDataUrl(file);
           const id = fileRawStore.add(file, file.name, base64);
           const displayName = fallbackFileName(file, kind, id);
 
-          // Generate thumbnail for images (aligned with IoStylePanel)
           if (kind === 'image') {
             const thumb = await createThumbnailFromBlob(file).catch(() => '');
             if (thumb) thumbnails[id] = thumb;
           }
 
-          mediaFiles.push({ file, id, kind, name: displayName });
+          mediaByKind[kind].push({ file, id, kind, name: displayName });
         }
 
+        const presentKinds: NodeContentKind[] = [];
+        if (textParts.length > 0) presentKinds.push('text');
+        for (const k of ['image', 'video', 'audio'] as const) {
+          if (mediaByKind[k].length > 0) presentKinds.push(k);
+        }
+        if (presentKinds.length === 0) return;
+
         const latestState = useWorkflowStore.getState();
-        const node = latestState.nodes.find((item) => item.id === targetNodeId);
-        const currentData = (node?.data || {}) as Record<string, unknown>;
-        const currentText = String(currentData.text || '');
-        if (!node) return;
-        const currentFiles = readIoNodeFiles(currentData);
-        const addedFiles = mediaFiles.map((file, index) => ({
-          index: currentFiles.length + index,
-          id: file.id,
-          kind: file.kind,
-          name: file.name,
-          content: '',
-          src: fileRawStore.getObjectUrl(file.id) || '',
-          thumbnail: thumbnails[file.id],
-        }));
+        const existingNode = existingIoTarget
+          ? latestState.nodes.find((item) => item.id === existingIoTarget.id && item.type === 'io')
+          : undefined;
+        const existingKind = existingNode ? resolveIoKind(existingNode.data as Record<string, unknown>) : null;
+        const basePosition = targetAiNode
+          ? computeAiReferenceIoPosition(latestState.nodes as FlowNodeType[], targetAiNode)
+          : getCenteredPosition('io', position);
 
-        latestState.updateNodeData(targetNodeId, {
-          text: [...(currentText ? [currentText] : []), ...textParts].join('\n'),
-          ...(addedFiles.length ? buildIoFilePatch([...currentFiles, ...addedFiles]) : {}),
-        });
-        latestState.selectNode(targetNodeId);
+        let lastSelectedId: string | null = null;
+        let siblingIndex = 0;
 
-        for (const mediaFile of mediaFiles) {
-          uploadDroppedMediaFile(mediaFile);
+        for (const kind of presentKinds) {
+          const canReuseExisting = Boolean(existingNode) && (existingKind === null || existingKind === kind);
+          if (canReuseExisting && existingNode) {
+            const currentData = (existingNode.data || {}) as Record<string, unknown>;
+            if (kind === 'text') {
+              const currentText = String(currentData.text || '');
+              useWorkflowStore.getState().updateNodeData(existingNode.id, {
+                ioKind: 'text',
+                text: [...(currentText ? [currentText] : []), ...textParts].join('\n'),
+              });
+            } else {
+              const currentFiles = readIoNodeFiles(currentData);
+              const addedFiles = mediaByKind[kind].map((file, index) => ({
+                index: currentFiles.length + index,
+                id: file.id,
+                kind: file.kind,
+                name: file.name,
+                content: '',
+                src: fileRawStore.getObjectUrl(file.id) || '',
+                thumbnail: thumbnails[file.id],
+              }));
+              useWorkflowStore.getState().updateNodeData(existingNode.id, {
+                ioKind: kind,
+                ...buildIoFilePatch([...currentFiles, ...addedFiles]),
+              });
+            }
+            lastSelectedId = existingNode.id;
+            continue;
+          }
+
+          const nodePos = {
+            x: Math.round(basePosition.x),
+            y: Math.round(basePosition.y + siblingIndex * 320),
+          };
+          siblingIndex += 1;
+
+          const currentStore = useWorkflowStore.getState();
+          let createdId: string;
+          if (kind === 'text') {
+            createdId = currentStore.addNode('io', nodePos, {
+              ...buildDefaultData('io'),
+              ioKind: 'text',
+              text: textParts.join('\n'),
+            });
+          } else {
+            const addedFiles = mediaByKind[kind].map((file, index) => ({
+              index,
+              id: file.id,
+              kind: file.kind,
+              name: file.name,
+              content: '',
+              src: fileRawStore.getObjectUrl(file.id) || '',
+              thumbnail: thumbnails[file.id],
+            }));
+            createdId = currentStore.addNode('io', nodePos, {
+              ...buildDefaultData('io'),
+              ioKind: kind,
+              ...buildIoFilePatch(addedFiles),
+            });
+          }
+          if (targetAiNode && createdId) {
+            useWorkflowStore.getState().addEdge(createdId, 'result', targetAiNode.id, 'input');
+          }
+          lastSelectedId = createdId;
+        }
+
+        if (lastSelectedId) {
+          useWorkflowStore.getState().selectNode(lastSelectedId);
+        }
+
+        for (const kind of ['image', 'video', 'audio'] as const) {
+          for (const mediaFile of mediaByKind[kind]) {
+            uploadDroppedMediaFile(mediaFile);
+          }
         }
       })();
     },
@@ -423,6 +494,7 @@ export function useFlowFileDrop({ store, reactFlow, closeContextMenu }: UseFlowF
                     const ioPosition = computeAiReferenceIoPosition(latest.nodes as FlowNodeType[], latestTarget);
                     const createdId = latest.addNode('io', ioPosition, {
                       ...buildDefaultData('io'),
+                      ioKind: 'text',
                       text: textContent,
                     });
                     if (createdId) {
@@ -430,15 +502,31 @@ export function useFlowFileDrop({ store, reactFlow, closeContextMenu }: UseFlowF
                       selectSingleNode(useWorkflowStore.getState(), createdId);
                     }
                   } else if (latestEditableIo) {
-                    const currentText =
-                      typeof latestEditableIo.data?.text === 'string' ? latestEditableIo.data.text : '';
-                    latest.updateNodeData(latestEditableIo.id, {
-                      text: [currentText, textContent].filter(Boolean).join('\n'),
-                    });
-                    selectSingleNode(useWorkflowStore.getState(), latestEditableIo.id);
+                    const editableKind = resolveIoKind(latestEditableIo.data as Record<string, unknown>);
+                    if (editableKind === null || editableKind === 'text') {
+                      const currentText =
+                        typeof latestEditableIo.data?.text === 'string' ? latestEditableIo.data.text : '';
+                      latest.updateNodeData(latestEditableIo.id, {
+                        ioKind: 'text',
+                        text: [currentText, textContent].filter(Boolean).join('\n'),
+                      });
+                      selectSingleNode(useWorkflowStore.getState(), latestEditableIo.id);
+                    } else {
+                      const siblingPos = {
+                        x: Math.round(latestEditableIo.position.x),
+                        y: Math.round(latestEditableIo.position.y + 320),
+                      };
+                      const createdId = latest.addNode('io', siblingPos, {
+                        ...buildDefaultData('io'),
+                        ioKind: 'text',
+                        text: textContent,
+                      });
+                      if (createdId) selectSingleNode(useWorkflowStore.getState(), createdId);
+                    }
                   } else {
                     const createdId = latest.addNode('io', getCenteredPosition('io', position), {
                       ...buildDefaultData('io'),
+                      ioKind: 'text',
                       text: textContent,
                     });
                     if (createdId) selectSingleNode(useWorkflowStore.getState(), createdId);
@@ -462,16 +550,35 @@ export function useFlowFileDrop({ store, reactFlow, closeContextMenu }: UseFlowF
             };
             if (dropTarget?.type === 'ai') {
               const ioPosition = computeAiReferenceIoPosition(state.nodes as FlowNodeType[], dropTarget);
-              const createdId = state.addNode('io', ioPosition, buildIoFilePatch([newFile]));
+              const createdId = state.addNode('io', ioPosition, {
+                ioKind: kind,
+                ...buildIoFilePatch([newFile]),
+              });
               if (createdId) {
                 state.addEdge(createdId, 'result', dropTarget.id, 'input');
                 selectSingleNode(useWorkflowStore.getState(), createdId);
               }
             } else if (editableIo) {
-              state.updateNodeData(editableIo.id, insertIoNodeFile(editableIo.data, newFile));
-              selectSingleNode(useWorkflowStore.getState(), editableIo.id);
+              const editableKind = resolveIoKind(editableIo.data as Record<string, unknown>);
+              if (editableKind === null || editableKind === kind) {
+                state.updateNodeData(editableIo.id, {
+                  ioKind: kind,
+                  ...insertIoNodeFile(editableIo.data, newFile),
+                });
+                selectSingleNode(useWorkflowStore.getState(), editableIo.id);
+              } else {
+                const siblingPos = { x: Math.round(editableIo.position.x), y: Math.round(editableIo.position.y + 320) };
+                const createdId = state.addNode('io', siblingPos, {
+                  ioKind: kind,
+                  ...buildIoFilePatch([newFile]),
+                });
+                if (createdId) selectSingleNode(useWorkflowStore.getState(), createdId);
+              }
             } else {
-              const createdId = state.addNode('io', getCenteredPosition('io', position), buildIoFilePatch([newFile]));
+              const createdId = state.addNode('io', getCenteredPosition('io', position), {
+                ioKind: kind,
+                ...buildIoFilePatch([newFile]),
+              });
               if (createdId) selectSingleNode(useWorkflowStore.getState(), createdId);
             }
           }

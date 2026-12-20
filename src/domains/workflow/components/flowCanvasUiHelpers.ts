@@ -2,6 +2,7 @@ import type { Edge, Node as FlowNodeType } from '@xyflow/react';
 import type { CSSProperties, MouseEvent as ReactMouseEvent } from 'react';
 import { getExpandedNodeOutputs, getNodeDef } from '@/domains/workflow/lib/constants';
 import { parseGroupHandleId } from '@/domains/workflow/lib/groupPorts';
+import { getNodeVisualMeta } from '@/domains/workflow/lib/nodeModality';
 import { WORKFLOW_PORT_TYPE_COLORS } from '@/shared/workflow/port-visuals';
 import { getNodeRenderRect } from './flowCanvasClipboard';
 import {
@@ -65,7 +66,12 @@ function canNodeBridgeEdge(node: FlowNodeType, edge: Edge, nodeMap: Map<string, 
 }
 
 export function getEdgeDataTypeColor(edge: Edge, nodeMap: Map<string, FlowNodeType>) {
-  const sourceType = getOutputType(nodeMap.get(edge.source), edge.sourceHandle);
+  const sourceNode = nodeMap.get(edge.source);
+  if (sourceNode && (sourceNode.type === 'ai' || sourceNode.type === 'io')) {
+    const meta = getNodeVisualMeta(sourceNode.type, sourceNode.data as Record<string, unknown>);
+    if (meta.kind) return meta.color;
+  }
+  const sourceType = getOutputType(sourceNode, edge.sourceHandle);
   const targetType = getInputType(nodeMap.get(edge.target), edge.targetHandle);
   return (
     WORKFLOW_PORT_TYPE_COLORS[sourceType || ''] || WORKFLOW_PORT_TYPE_COLORS[targetType || ''] || 'var(--color-accent)'

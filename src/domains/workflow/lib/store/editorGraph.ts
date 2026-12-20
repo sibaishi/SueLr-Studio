@@ -376,11 +376,13 @@ export function createWorkflowGraphEditorActions(
       }
 
       const remaining = files.filter((file) => file !== item);
+      const sourceHasText = Boolean(String((source.data as Record<string, unknown> | undefined)?.text || '').trim());
+      const clearKindIfEmpty = remaining.length === 0 && !sourceHasText ? { ioKind: undefined } : {};
       if (edit.type === 'transfer') {
         if (edit.targetNodeId === nodeId) return;
         const target = findEditableIoNode(edit.targetNodeId, nodes, edges);
         if (!target) return;
-        const sourceData = buildIoFilePatch(remaining);
+        const sourceData = { ...buildIoFilePatch(remaining), ...clearKindIfEmpty };
         const targetData = insertIoNodeFile(target.data, item, edit.before);
         const updatedNodes = nodes.map((node) => {
           const patch = node === source ? sourceData : node === target ? targetData : undefined;
@@ -396,7 +398,7 @@ export function createWorkflowGraphEditorActions(
         return;
       }
 
-      const data = buildIoFilePatch(remaining);
+      const data = { ...buildIoFilePatch(remaining), ...clearKindIfEmpty };
       if (edit.type === 'remove') {
         state.updateNodeData(nodeId, data);
         return;

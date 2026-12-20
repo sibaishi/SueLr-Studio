@@ -145,7 +145,13 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 18%, transparent);
   transition:
     transform var(--transition-fast),
-    box-shadow var(--transition-fast);
+    box-shadow var(--transition-fast),
+    background-color var(--transition-fast);
+}
+
+.workflow-node-shell[data-selected="true"] .react-flow__handle {
+  background-color: var(--node-color, var(--color-accent)) !important;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--node-color, var(--color-accent)) 28%, transparent);
 }
 
 .react-flow__handle::after {
@@ -229,14 +235,13 @@
   corner-shape: var(--ui-corner-shape);
 }
 .workflow-node-shell:hover {
-  box-shadow:
-    0 0 12px 4px var(--node-tint),
-    var(--node-card-shadow-lift);
+  border-color: var(--node-card-line-strong);
+  box-shadow: var(--node-card-shadow-lift);
 }
 .workflow-node-shell[data-selected="true"] {
-  border-color: color-mix(in srgb, var(--node-color) 74%, var(--node-card-line));
+  border-color: color-mix(in srgb, var(--node-color) 68%, var(--node-card-line));
   box-shadow:
-    0 0 0 2px var(--node-tint-strong),
+    0 0 0 2.5px color-mix(in srgb, var(--node-color) 16%, transparent),
     var(--node-card-shadow-lift);
 }
 .workflow-node-shell[data-locked="true"]:where(:not([data-selected="true"])) {
@@ -462,27 +467,19 @@
 .workflow-content-frame {
   flex: 1;
   min-height: 0;
-  margin: var(--ui-space-2);
-  border-radius: var(--ui-radius-control);
-  corner-shape: var(--ui-corner-shape);
-  background: var(--node-card-bg-soft);
-  border: 1px solid var(--node-card-line);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  margin: 0;
+  border-radius: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
   overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
   position: relative;
   transition:
-    background 200ms ease,
-    border-color 200ms ease;
-}
-
-.workflow-node-shell[data-selected="true"] .workflow-content-frame {
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 0 0 2px color-mix(in srgb, var(--node-color) 22%, transparent);
-  border-color: color-mix(in srgb, var(--node-color) 32%, var(--node-card-line));
+    background 160ms ease,
+    border-color 160ms ease;
 }
 
 .workflow-content-surface[data-io-image-drop-append] .workflow-content-frame {
@@ -759,43 +756,90 @@
   outline-offset: 2px;
 }
 
-/* Direct IO node thumbnail "画板" edit button & populated sketch action (loaded eagerly with nodes) */
-.workflow-io-thumbnail .workflow-io-thumbnail-board {
+/* Direct IO node thumbnail & single-image "画板" edit button */
+.workflow-io-thumbnail .workflow-io-thumbnail-board,
+.workflow-io-single-image .workflow-io-thumbnail-board {
   position: absolute;
-  inset-block-end: 2px;
-  inset-inline-start: 2px;
+  inset-block-end: 8px;
+  inset-inline-start: 8px;
+  z-index: 4;
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  height: 18px;
-  padding: 0 5px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  border-radius: var(--ui-radius-detail);
-  background: rgba(15, 16, 20, 0.8);
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: var(--ui-radius-pill);
+  background: rgba(14, 16, 22, 0.78);
   color: #ffffff;
-  font-size: 10px;
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 500;
   line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  backdrop-filter: blur(8px);
   cursor: pointer;
   opacity: 0;
   pointer-events: none;
   transition:
-    opacity 120ms ease,
-    background-color 120ms ease;
+    opacity 140ms ease,
+    background-color 140ms ease;
+}
+
+.workflow-io-thumbnail .workflow-io-thumbnail-board {
+  inset-block-end: 4px;
+  inset-inline-start: 4px;
+  height: 20px;
+  padding: 0 6px;
+  font-size: 10px;
 }
 
 .workflow-io-thumbnail:hover .workflow-io-thumbnail-board,
-.workflow-io-thumbnail:focus-within .workflow-io-thumbnail-board {
+.workflow-io-thumbnail:focus-within .workflow-io-thumbnail-board,
+.workflow-io-single-image:hover .workflow-io-thumbnail-board,
+.workflow-io-single-image:focus-within .workflow-io-thumbnail-board {
   opacity: 1;
   pointer-events: auto;
 }
 
-.workflow-io-thumbnail .workflow-io-thumbnail-board:hover {
-  background: rgba(15, 16, 20, 0.96);
+.workflow-io-thumbnail .workflow-io-thumbnail-board:hover,
+.workflow-io-single-image .workflow-io-thumbnail-board:hover {
+  background: rgba(14, 16, 22, 0.94);
+}
+
+.workflow-io-single-image .workflow-io-thumbnail-remove {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 4;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: rgba(14, 16, 22, 0.76);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  opacity: 0;
+  pointer-events: none;
+  backdrop-filter: blur(8px);
+  transition:
+    opacity 140ms ease,
+    background-color 140ms ease;
+}
+
+.workflow-io-single-image:hover .workflow-io-thumbnail-remove,
+.workflow-io-single-image:focus-within .workflow-io-thumbnail-remove {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.workflow-io-single-image .workflow-io-thumbnail-remove:hover {
+  background: rgba(20, 22, 30, 0.96);
 }
 
 @media (hover: none) {
-  .workflow-io-thumbnail .workflow-io-thumbnail-board {
+  .workflow-io-thumbnail .workflow-io-thumbnail-board,
+  .workflow-io-single-image .workflow-io-thumbnail-board,
+  .workflow-io-single-image .workflow-io-thumbnail-remove {
     opacity: 1;
     pointer-events: auto;
   }

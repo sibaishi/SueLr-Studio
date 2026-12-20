@@ -2,21 +2,36 @@ import {
   ArrowsOutSimple,
   CaretLeft,
   CaretRight,
+  ChatCircleText,
+  Check,
   DotsSixVertical,
+  Export,
   FilmSlate,
   Globe,
   Image,
+  PaintBrush,
   Palette,
   Robot,
+  Sparkle,
   SpeakerHigh,
   Square,
   SquaresFour,
   Stack,
+  Waveform,
 } from '@phosphor-icons/react';
 import type { CSSProperties, DragEvent } from 'react';
 import { useState } from 'react';
 import { ImagePreviewModal } from '@/domains/workflow/components/ImagePreviewModal';
-import { OPEN_CANVAS_STUDIO_EVENT, type OpenCanvasStudioDetail } from '@/domains/workflow/lib/nodeExtensionActions';
+import {
+  deriveLinkedIoNode,
+  OPEN_CANVAS_STUDIO_EVENT,
+  type OpenCanvasStudioDetail,
+} from '@/domains/workflow/lib/nodeExtensionActions';
+import {
+  normalizeSelectedOutputIndices,
+  resolveAiRuntimeMode,
+  selectOutputSubset,
+} from '@/domains/workflow/lib/nodeModality';
 import { type NodeOutputVersion, useWorkflowStore } from '@/domains/workflow/lib/store';
 import type { ParamDef } from '@/domains/workflow/lib/types';
 import { endIoImageDrag, type IoDraggedMediaKind, startIoImageDrag } from '../../io/ioImageDrag';
@@ -39,6 +54,12 @@ interface AiContentProps {
 }
 
 const EMPTY_VERSIONS: NodeOutputVersion[] = [];
+
+const STUDIO_TASK_LABELS: Record<string, string> = {
+  inpaint: '局部重绘',
+  erase: '智能消除',
+  outpaint: '自由扩图',
+};
 
 function parseProgressPercent(message: string): number | null {
   const match = message.match(/(\d{1,3})%/);
@@ -107,6 +128,7 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
   const outputs = useWorkflowStore((s) => (nodeId ? s.nodeOutputs[nodeId] : undefined));
   const versions = useWorkflowStore((s) => (nodeId ? s.nodeOutputHistory[nodeId] : undefined) ?? EMPTY_VERSIONS);
   const selectNodeOutputVersion = useWorkflowStore((s) => s.selectNodeOutputVersion);
+  const updateNodeData = useWorkflowStore((s) => s.updateNodeData);
   const execStatus = useWorkflowStore((s) => (nodeId ? s.nodeExecStatus[nodeId] : undefined));
   const latestNodeLog = useWorkflowStore((s) => {
     if (!nodeId) return '';
@@ -118,6 +140,7 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
   });
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
+  const [activeVideoIndex, setActiveVideoIndex] = useState(0);
   const [imageViewMode, setImageViewMode] = useState<'single' | 'grid'>('single');
   const [fullscreenText, setFullscreenText] = useState<string | null>(null);
   const [fullscreenVideo, setFullscreenVideo] = useState<string | null>(null);
@@ -141,12 +164,40 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
     setDraggingOutputKey(null);
   };
 
-  const mode = (data.mode as string) || 'chat';
+  const mode = resolveAiRuntimeMode(data);
   const isRunning = execStatus === 'running';
   const progress = (fallback: string) => <NodeRunProgress message={latestNodeLog || fallback} />;
   const versionChips = (
     <AiVersionChips nodeId={nodeId} versions={versions} activeOutputs={outputs} onSelect={selectNodeOutputVersion} />
   );
+
+  // Untyped blank AI node state
+  if (!mode) {
+    return (
+      <NodeContentSurface className="ai-content-surface ai-content-surface--untyped" style={outerStyle}>
+        <NodeContentFrame layout="empty">
+          <div className="node-v2-untyped-guide">
+            <div className="node-v2-untyped-icons" aria-hidden="true">
+              <span data-kind="text">
+                <ChatCircleText size={15} />
+              </span>
+              <span data-kind="image">
+                <Sparkle size={15} weight="fill" />
+              </span>
+              <span data-kind="video">
+                <FilmSlate size={15} />
+              </span>
+              <span data-kind="audio">
+                <SpeakerHigh size={15} />
+              </span>
+            </div>
+            <p className="node-v2-untyped-title">选择 AI 能力模式</p>
+            <p className="node-v2-untyped-hint">选中节点后在下方控制台点选类型</p>
+          </div>
+        </NodeContentFrame>
+      </NodeContentSurface>
+    );
+  }
 
   if (mode === 'image' || mode === 'midjourney') {
     const outputImages: string[] = [];
@@ -157,6 +208,25 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
     }
     const hasImage = outputImages.length > 0;
     const hasMultipleImages = outputImages.length > 1;
+    const selectedSubset = normalizeSelectedOutputIndices(data.selectedOutputIndices, outputImages.length);
+    const selectedSet = selectedSubset ? new Set(selectedSubset) : null;
+    const isSubsetActive = Boolean(selectedSet);
+
+    const toggleOutputIndex = (index: number) => {
+      if (!nodeId || outputImages.length <= 1) return;
+      if (!selectedSet) {
+        updateNodeData(nodeId, { selectedOutputIndices: [index] });
+        return;
+      }
+      const next = new Set(selectedSet);
+      if (next.has(index)) next.delete(index);
+      else next.add(index);
+      const sorted = Array.from(next).sort((a, b) => a - b);
+      updateNodeData(nodeId, {
+        selectedOutputIndices: sorted.length === 0 || sorted.length >= outputImages.length ? undefined : sorted,
+      });
+    };
+
     const outputMeta =
       outputs?.meta && typeof outputs.meta === 'object' && !Array.isArray(outputs.meta)
         ? (outputs.meta as Record<string, unknown>)
@@ -169,34 +239,76 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
     const safeImageIndex = hasImage ? Math.min(activeImageIndex, outputImages.length - 1) : 0;
     const EmptyIcon = mode === 'midjourney' ? Palette : Image;
     const activePreviewSrc = previewIndex !== null ? outputImages[previewIndex] : null;
+    const imageTaskMode = typeof data.imageTaskMode === 'string' ? data.imageTaskMode : 'generate';
+    const hasMask = typeof data.mask === 'string' && data.mask.trim().length > 0;
+    const studioTaskLabel = STUDIO_TASK_LABELS[imageTaskMode];
+    const showStudioBadge = Boolean(studioTaskLabel || hasMask);
+
     return (
       <NodeContentSurface className="ai-content-surface" style={{ ...outerStyle, overflow: 'hidden' }}>
         <NodeContentFrame>
           {hasImage ? (
             hasMultipleImages && imageViewMode === 'grid' ? (
-              <div className="ai-image-grid nodrag nopan nowheel" role="list" aria-label="多图结果网格">
-                {outputImages.map((src, index) => (
-                  <button
-                    key={`${src}-${index}`}
-                    type="button"
-                    draggable={Boolean(nodeId)}
-                    data-dragging={draggingOutputKey === `img-${index}` || undefined}
-                    className="ai-image-grid__item workflow-ai-output-item"
-                    data-active={index === safeImageIndex || undefined}
-                    title={`点击全屏查看第 ${index + 1} 张图片，或拖动到画布/IO 节点`}
-                    aria-label={`全屏查看第 ${index + 1} 张生成图片`}
-                    onDragStart={(event) => startOutputDrag(event, `img-${index}`, src, 'image')}
-                    onDragEnd={resetOutputDrag}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      setActiveImageIndex(index);
-                      setPreviewIndex(index);
-                    }}
-                  >
-                    <img src={src} alt={`生成图片 ${index + 1}`} draggable={false} />
-                    <span className="ai-image-grid__index">{index + 1}</span>
-                  </button>
-                ))}
+              <div
+                className="ai-image-grid nodrag nopan nowheel"
+                data-subset-active={isSubsetActive || undefined}
+                role="list"
+                aria-label="多图结果网格"
+              >
+                {outputImages.map((src, index) => {
+                  const isOutputSelected = !selectedSet || selectedSet.has(index);
+                  return (
+                    <div
+                      key={`${src}-${index}`}
+                      className="ai-image-grid__cell"
+                      data-output-selected={isOutputSelected || undefined}
+                      data-subset-dim={isSubsetActive && !isOutputSelected ? 'true' : undefined}
+                    >
+                      <button
+                        type="button"
+                        draggable={Boolean(nodeId)}
+                        data-dragging={draggingOutputKey === `img-${index}` || undefined}
+                        className="ai-image-grid__item workflow-ai-output-item"
+                        data-active={index === safeImageIndex || undefined}
+                        title={`点击全屏查看第 ${index + 1} 张图片，或拖动到画布/IO 节点`}
+                        aria-label={`全屏查看第 ${index + 1} 张生成图片`}
+                        onDragStart={(event) => startOutputDrag(event, `img-${index}`, src, 'image')}
+                        onDragEnd={resetOutputDrag}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setActiveImageIndex(index);
+                          setPreviewIndex(index);
+                        }}
+                      >
+                        <img src={src} alt={`生成图片 ${index + 1}`} draggable={false} />
+                        <span className="ai-image-grid__index">{index + 1}</span>
+                      </button>
+                      {nodeId && (
+                        <button
+                          type="button"
+                          className="ai-output-select-dot nodrag nopan"
+                          data-selected={isOutputSelected || undefined}
+                          data-manual={isSubsetActive || undefined}
+                          aria-pressed={isSubsetActive ? isOutputSelected : false}
+                          title={
+                            isSubsetActive
+                              ? isOutputSelected
+                                ? `已选向下游传递第 ${index + 1} 张（点击取消）`
+                                : `点击勾选第 ${index + 1} 张向下游传递`
+                              : `当前全部输出；点击仅选第 ${index + 1} 张向下游传递`
+                          }
+                          aria-label={`选择第 ${index + 1} 张向下游输出`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            toggleOutputIndex(index);
+                          }}
+                        >
+                          <Check size={10} weight="bold" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             ) : (
               // biome-ignore lint/a11y/noStaticElementInteractions: Draggable wrapper enables dragging generated images onto canvas or IO nodes.
@@ -214,6 +326,29 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
                   alt={hasMultipleImages ? `生成图片 ${safeImageIndex + 1}` : '生成图片'}
                   onPreview={() => setPreviewIndex(safeImageIndex)}
                 />
+                {nodeId && hasMultipleImages && (
+                  <button
+                    type="button"
+                    className="ai-output-select-dot ai-output-select-dot--single nodrag nopan"
+                    data-selected={!selectedSet || selectedSet.has(safeImageIndex) || undefined}
+                    data-manual={isSubsetActive || undefined}
+                    aria-pressed={isSubsetActive ? selectedSet?.has(safeImageIndex) : false}
+                    title={
+                      isSubsetActive
+                        ? selectedSet?.has(safeImageIndex)
+                          ? '已选向下游传递（点击取消）'
+                          : '点击勾选向下游传递'
+                        : '当前全部输出；点击仅选此张向下游传递'
+                    }
+                    aria-label="选择当前图片向下游输出"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      toggleOutputIndex(safeImageIndex);
+                    }}
+                  >
+                    <Check size={10} weight="bold" aria-hidden="true" />
+                  </button>
+                )}
                 {nodeId && (
                   <span className="workflow-io-item-drag-handle" aria-hidden="true" title="拖动到画布或 IO 节点">
                     <DotsSixVertical size={11} weight="bold" />
@@ -224,10 +359,36 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
           ) : isRunning ? (
             progress('正在生成图片...')
           ) : (
-            <NodeEmptyState icon={<EmptyIcon size={32} weight="light" />}>待生成</NodeEmptyState>
+            <NodeEmptyState icon={<EmptyIcon size={30} weight="light" />}>
+              {studioTaskLabel ? `${studioTaskLabel} · 待生成` : '待生成'}
+            </NodeEmptyState>
           )}
         </NodeContentFrame>
+
+        {showStudioBadge && nodeId && (
+          <button
+            type="button"
+            className="ai-studio-origin-badge nodrag nopan"
+            title="点击回到图像工作室编辑蒙版或扩图画幅"
+            onClick={(event) => {
+              event.stopPropagation();
+              const detail: OpenCanvasStudioDetail = {
+                nodeId,
+                initialStudioTab: imageTaskMode === 'outpaint' ? 'outpaint' : 'inpaint',
+                initialInpaintTaskMode: imageTaskMode === 'erase' ? 'erase' : 'inpaint',
+                src: outputImages[safeImageIndex] || undefined,
+                nodeLabel: String(data.label || '').trim() || studioTaskLabel || '画板编辑',
+              };
+              window.dispatchEvent(new CustomEvent<OpenCanvasStudioDetail>(OPEN_CANVAS_STUDIO_EVENT, { detail }));
+            }}
+          >
+            <PaintBrush size={11} weight="bold" aria-hidden="true" />
+            <span>{studioTaskLabel || '局部蒙版'}</span>
+          </button>
+        )}
+
         {versionChips}
+
         {hasMultipleImages && (
           <div className="ai-gallery-pill nodrag nopan" role="group" aria-label="切换多图结果">
             <button
@@ -244,7 +405,7 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
               <CaretLeft size={12} weight="bold" />
             </button>
             <span className="ai-gallery-pill__count">
-              {safeImageIndex + 1} / {outputImages.length}
+              {safeImageIndex + 1}/{outputImages.length}
             </span>
             <button
               type="button"
@@ -265,8 +426,8 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
               className="ai-gallery-pill__btn"
               data-active={imageViewMode === 'grid' || undefined}
               aria-pressed={imageViewMode === 'grid'}
-              title={imageViewMode === 'grid' ? '切换为单图视图' : '切换为 2×2 网格视图'}
-              aria-label={imageViewMode === 'grid' ? '切换为单图视图' : '切换为 2×2 网格视图'}
+              title={imageViewMode === 'grid' ? '切换为单图视图' : '切换为网格视图'}
+              aria-label={imageViewMode === 'grid' ? '切换为单图视图' : '切换为网格视图'}
               onClick={(event) => {
                 event.stopPropagation();
                 setImageViewMode((current) => (current === 'grid' ? 'single' : 'grid'));
@@ -274,6 +435,37 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
             >
               {imageViewMode === 'grid' ? <Square size={12} weight="bold" /> : <SquaresFour size={13} weight="bold" />}
             </button>
+            {isSubsetActive && nodeId && (
+              <>
+                <span className="ai-gallery-pill__divider" aria-hidden="true" />
+                <button
+                  type="button"
+                  className="ai-gallery-pill__text-btn"
+                  title="点击恢复全部结果自动向下游传递"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    updateNodeData(nodeId, { selectedOutputIndices: undefined });
+                  }}
+                >
+                  全部
+                </button>
+                <button
+                  type="button"
+                  className="ai-gallery-pill__btn"
+                  title={`拆出已选 ${selectedSubset?.length ?? 0} 张为独立图片节点`}
+                  aria-label="拆出已选图片为独立节点"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    const picked = selectOutputSubset(outputImages, data.selectedOutputIndices);
+                    if (picked.length > 0) {
+                      deriveLinkedIoNode(nodeId, { label: '已选图片', imageUrls: picked });
+                    }
+                  }}
+                >
+                  <Export size={12} weight="bold" />
+                </button>
+              </>
+            )}
             {nodeId && (
               <>
                 <span className="ai-gallery-pill__divider" aria-hidden="true" />
@@ -288,7 +480,7 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
                     const detail: OpenCanvasStudioDetail = {
                       nodeId,
                       initialStudioTab: 'draw',
-                      initialLayers: outputImages.map((src, index) => ({
+                      initialLayers: selectOutputSubset(outputImages, data.selectedOutputIndices).map((src, index) => ({
                         src,
                         name: layerLabels[index] || `图层 ${index + 1}`,
                       })),
@@ -318,18 +510,28 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
 
   if (mode === 'audio') {
     const audioUrl = typeof outputs?.result === 'string' ? outputs.result : '';
+    const voiceLabel = String(data.voice || 'alloy').trim() || 'alloy';
     return (
       <NodeContentSurface className="ai-content-surface" style={outerStyle}>
-        <NodeContentFrame>
+        <NodeContentFrame layout="empty">
           {audioUrl ? (
             // biome-ignore lint/a11y/noStaticElementInteractions: Draggable wrapper enables dragging generated audio onto canvas or IO nodes.
             <div
-              className="workflow-ai-output-item workflow-ai-output-item--media nodrag nopan"
+              className="workflow-ai-output-item workflow-audio-card nodrag nopan"
               draggable={Boolean(nodeId)}
               data-dragging={draggingOutputKey === 'audio' || undefined}
               onDragStart={(event) => startOutputDrag(event, 'audio', audioUrl, 'audio')}
               onDragEnd={resetOutputDrag}
             >
+              <div className="workflow-audio-card__hero">
+                <span className="workflow-audio-card__icon" aria-hidden="true">
+                  <Waveform size={22} weight="duotone" />
+                </span>
+                <span className="workflow-audio-card__meta">
+                  <strong>语音产物</strong>
+                  <span>音色 · {voiceLabel}</span>
+                </span>
+              </div>
               <NodeMediaPreview kind="audio" src={audioUrl} />
               {nodeId && (
                 <span className="workflow-io-item-drag-handle" aria-hidden="true" title="拖动到画布或 IO 节点">
@@ -340,7 +542,7 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
           ) : isRunning ? (
             progress('正在合成语音...')
           ) : (
-            <NodeEmptyState icon={<SpeakerHigh size={32} />}>待合成</NodeEmptyState>
+            <NodeEmptyState icon={<SpeakerHigh size={30} weight="light" />}>待合成 · {voiceLabel}</NodeEmptyState>
           )}
         </NodeContentFrame>
         {versionChips}
@@ -349,12 +551,16 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
   }
 
   if (mode === 'video') {
-    const videoUrl =
-      typeof (outputs as Record<string, unknown>)?.result === 'string'
-        ? ((outputs as Record<string, unknown>).result as string)
-        : typeof outputs?.video === 'string'
-          ? outputs.video
-          : null;
+    const outputVideos: string[] = [];
+    if (outputs) {
+      const raw = (outputs as Record<string, unknown>).result ?? outputs.videos ?? outputs.video;
+      if (Array.isArray(raw)) outputVideos.push(...raw.filter((x): x is string => typeof x === 'string' && Boolean(x)));
+      else if (typeof raw === 'string' && raw) outputVideos.push(raw);
+    }
+    const safeVideoIndex = outputVideos.length > 0 ? Math.min(activeVideoIndex, outputVideos.length - 1) : 0;
+    const videoUrl = outputVideos[safeVideoIndex] || null;
+    const hasMultipleVideos = outputVideos.length > 1;
+
     return (
       <NodeContentSurface className="ai-content-surface" style={{ ...outerStyle, overflow: 'hidden' }}>
         <NodeContentFrame>
@@ -363,8 +569,8 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
             <div
               className="workflow-ai-output-item workflow-ai-output-item--fill nodrag nopan"
               draggable={Boolean(nodeId)}
-              data-dragging={draggingOutputKey === 'video' || undefined}
-              onDragStart={(event) => startOutputDrag(event, 'video', videoUrl, 'video')}
+              data-dragging={draggingOutputKey === `video-${safeVideoIndex}` || undefined}
+              onDragStart={(event) => startOutputDrag(event, `video-${safeVideoIndex}`, videoUrl, 'video')}
               onDragEnd={resetOutputDrag}
             >
               <NodeMediaPreview kind="video" src={videoUrl} fill />
@@ -392,10 +598,41 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
           ) : isRunning ? (
             progress('正在生成视频，等待供应商返回进度...')
           ) : (
-            <NodeEmptyState icon={<FilmSlate size={32} weight="light" />}>待生成</NodeEmptyState>
+            <NodeEmptyState icon={<FilmSlate size={30} weight="light" />}>待生成</NodeEmptyState>
           )}
         </NodeContentFrame>
         {versionChips}
+        {hasMultipleVideos && (
+          <div className="ai-gallery-pill nodrag nopan" role="group" aria-label="切换视频结果">
+            <button
+              type="button"
+              className="ai-gallery-pill__btn"
+              title="上一个视频"
+              aria-label="上一个视频"
+              onClick={(event) => {
+                event.stopPropagation();
+                setActiveVideoIndex((safeVideoIndex - 1 + outputVideos.length) % outputVideos.length);
+              }}
+            >
+              <CaretLeft size={12} weight="bold" />
+            </button>
+            <span className="ai-gallery-pill__count">
+              {safeVideoIndex + 1}/{outputVideos.length}
+            </span>
+            <button
+              type="button"
+              className="ai-gallery-pill__btn"
+              title="下一个视频"
+              aria-label="下一个视频"
+              onClick={(event) => {
+                event.stopPropagation();
+                setActiveVideoIndex((safeVideoIndex + 1) % outputVideos.length);
+              }}
+            >
+              <CaretRight size={12} weight="bold" />
+            </button>
+          </div>
+        )}
         {fullscreenVideo && (
           <ImagePreviewModal
             src=""
@@ -408,7 +645,7 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
     );
   }
 
-  // chat (default)
+  // chat (default typed text AI)
   const response =
     typeof (outputs as Record<string, unknown>)?.result === 'string'
       ? ((outputs as Record<string, unknown>).result as string)
@@ -438,6 +675,7 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
     response && webSearchSources.length > 0
       ? `${response}\n\n---\n**联网引用来源**\n${webSearchSources.map((s, idx) => `${idx + 1}. [${s.title}](${s.url})`).join('\n')}`
       : response;
+
   return (
     <NodeContentSurface className="ai-content-surface" style={{ ...outerStyle, overflow: 'hidden' }}>
       <NodeContentFrame layout="text">
@@ -451,6 +689,7 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
             onDragEnd={resetOutputDrag}
           >
             <NodeTextPreview
+              className="workflow-text-preview--editorial"
               title="双击或按 Enter 全屏查看，也可拖动到画布/IO 节点"
               onPreview={() => setFullscreenText(fullscreenWithSources)}
             >
@@ -486,7 +725,7 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
         ) : isRunning ? (
           progress('正在生成回复...')
         ) : (
-          <NodeEmptyState icon={<Robot size={32} weight="light" />}>待生成</NodeEmptyState>
+          <NodeEmptyState icon={<Robot size={30} weight="light" />}>待生成</NodeEmptyState>
         )}
       </NodeContentFrame>
       {versionChips}

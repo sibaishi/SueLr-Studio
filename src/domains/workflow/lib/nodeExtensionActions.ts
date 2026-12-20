@@ -5,6 +5,7 @@ import { getNodeDef } from '@/domains/workflow/lib/constants';
 import { getEffectiveNodeSize } from '@/domains/workflow/lib/groupLayout';
 import { imageFileNameFromUrl } from '@/domains/workflow/lib/ioImageFiles';
 import { buildIoFilePatch, classifyIoValue, readIoNodeFiles } from '@/domains/workflow/lib/ioNodeFiles';
+import { selectOutputSubset } from '@/domains/workflow/lib/nodeModality';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
 
 export const OPEN_CANVAS_STUDIO_EVENT = 'workflow:open-canvas-studio';
@@ -213,33 +214,37 @@ export function collectNodeMedia(
     const mode = String(data.mode || 'chat');
     if (mode === 'image' || mode === 'midjourney') {
       const raw = output?.result ?? output?.images;
-      for (const item of collectStrings(raw)) {
-        const trimmed = item.trim();
-        if (!trimmed) continue;
-        const kind = classifyMediaString(trimmed);
-        if (kind === 'image' || trimmed.startsWith('/api/')) {
-          pushUnique(buckets.images, trimmed);
-        }
+      const allImages = collectStrings(raw)
+        .map((item) => item.trim())
+        .filter(
+          (trimmed) => Boolean(trimmed) && (classifyMediaString(trimmed) === 'image' || trimmed.startsWith('/api/')),
+        );
+      for (const trimmed of selectOutputSubset(allImages, data.selectedOutputIndices)) {
+        pushUnique(buckets.images, trimmed);
       }
     } else if (mode === 'audio') {
       const raw = output?.result ?? output?.audio ?? output?.audios;
-      for (const item of collectStrings(raw)) {
-        const trimmed = item.trim();
-        if (!trimmed) continue;
-        const kind = classifyMediaString(trimmed);
-        if (kind === 'audio' || trimmed.startsWith('/api/') || /^https?:\/\//i.test(trimmed)) {
-          pushUnique(buckets.audios, trimmed);
-        }
+      const allAudios = collectStrings(raw)
+        .map((item) => item.trim())
+        .filter(
+          (trimmed) =>
+            Boolean(trimmed) &&
+            (classifyMediaString(trimmed) === 'audio' || trimmed.startsWith('/api/') || /^https?:\/\//i.test(trimmed)),
+        );
+      for (const trimmed of selectOutputSubset(allAudios, data.selectedOutputIndices)) {
+        pushUnique(buckets.audios, trimmed);
       }
     } else if (mode === 'video') {
       const raw = output?.result ?? output?.video ?? output?.videos;
-      for (const item of collectStrings(raw)) {
-        const trimmed = item.trim();
-        if (!trimmed) continue;
-        const kind = classifyMediaString(trimmed);
-        if (kind === 'video' || trimmed.startsWith('/api/') || /^https?:\/\//i.test(trimmed)) {
-          pushUnique(buckets.videos, trimmed);
-        }
+      const allVideos = collectStrings(raw)
+        .map((item) => item.trim())
+        .filter(
+          (trimmed) =>
+            Boolean(trimmed) &&
+            (classifyMediaString(trimmed) === 'video' || trimmed.startsWith('/api/') || /^https?:\/\//i.test(trimmed)),
+        );
+      for (const trimmed of selectOutputSubset(allVideos, data.selectedOutputIndices)) {
+        pushUnique(buckets.videos, trimmed);
       }
     } else if (mode === 'chat') {
       const raw = output?.result ?? output?.response;
@@ -320,13 +325,17 @@ export function collectNodeMedia(
 }
 
 export function pickPreferredModelForMode(
-  mode: 'image' | 'chat' | 'video',
+  mode: 'image' | 'chat' | 'video' | 'audio',
   options?: { preferDecompose?: boolean; preferredModel?: string },
 ): string {
   const state = useWorkflowStore.getState();
-  const bucket = state.availableModels?.[mode] || [];
+  const primaryBucket = state.availableModels?.[mode] || [];
+  const bucket = mode === 'image' ? [...primaryBucket, ...(state.availableModels?.midjourney || [])] : primaryBucket;
   const configuredFallback = (state.projectModels || [])
-    .filter((model) => model.configured && model.enabled && model.type === mode)
+    .filter(
+      (model) =>
+        model.configured && model.enabled && (model.type === mode || (mode === 'image' && model.type === 'midjourney')),
+    )
     .map((model) => ({ value: model.modelId, modelId: model.modelId }));
 
   const candidates = bucket.length > 0 ? bucket : configuredFallback;
@@ -374,6 +383,7 @@ export function deriveLinkedIoNode(sourceNodeId: string, options: DeriveLinkedIo
   const trimmedText = typeof options.text === 'string' ? options.text.trim() : '';
   if (trimmedText) {
     data.text = trimmedText;
+    data.ioKind = 'text';
   }
 
   const imageUrls = (options.imageUrls || []).map((url) => String(url || '').trim()).filter(Boolean);
@@ -388,6 +398,7 @@ export function deriveLinkedIoNode(sourceNodeId: string, options: DeriveLinkedIo
       })),
     );
     Object.assign(data, filePatch);
+    if (!trimmedText) data.ioKind = 'image';
   }
 
   const newNodeId = store.addNode('io', position, data);
@@ -401,6 +412,90 @@ export function deriveLinkedIoNode(sourceNodeId: string, options: DeriveLinkedIo
   }
 
   return newNodeId;
+}
+
+/**
+ * Split a legacy mixed IO node (containing multiple distinct content types) into pure typed IO nodes,
+ * preserving outgoing connections so existing workflows keep running cleanly.
+ */
+export function splitMixedIoNode(nodeId: string): string[] {
+  const store = useWorkflowStore.getState();
+  const node = store.nodes.find((item) => item.id === nodeId && item.type === 'io');
+  if (!node) return [];
+  const data = (node.data || {}) as Record<string, unknown>;
+  const text = typeof data.text === 'string' ? data.text.trim() : '';
+  const files = readIoNodeFiles(data).filter((file) => !Array.isArray(file.content) && file.src.trim());
+
+  const byKind = new Map<'text' | 'image' | 'video' | 'audio', typeof files>();
+  for (const file of files) {
+    const kind =
+      file.kind === 'image' || file.kind === 'video' || file.kind === 'audio'
+        ? file.kind
+        : (classifyIoValue(file.src) as 'text' | 'image' | 'video' | 'audio');
+    const bucket = byKind.get(kind) ?? [];
+    bucket.push(file);
+    byKind.set(kind, bucket);
+  }
+
+  const parts: Array<{ kind: 'text' | 'image' | 'video' | 'audio'; patch: Record<string, unknown> }> = [];
+  if (text) {
+    parts.push({
+      kind: 'text',
+      patch: {
+        ioKind: 'text',
+        text,
+        content: [],
+        _fileIds: [],
+        _fileKinds: [],
+        _fileNames: [],
+        _fileOrder: [],
+        _thumbnails: {},
+      },
+    });
+  }
+  for (const kind of ['image', 'video', 'audio'] as const) {
+    const group = byKind.get(kind);
+    if (!group?.length) continue;
+    parts.push({
+      kind,
+      patch: {
+        ioKind: kind,
+        text: '',
+        ...buildIoFilePatch(group),
+      },
+    });
+  }
+  if (parts.length <= 1) return [];
+
+  const outgoingEdges = store.edges.filter((edge) => edge.source === nodeId);
+  const [first, ...rest] = parts;
+  store.updateNodeData(nodeId, first.patch);
+
+  const createdIds: string[] = [nodeId];
+  const baseSize = getEffectiveNodeSize(node);
+  rest.forEach((part, idx) => {
+    const nextStore = useWorkflowStore.getState();
+    const newId = nextStore.addNode(
+      'io',
+      {
+        x: Math.round(node.position.x),
+        y: Math.round(node.position.y + (idx + 1) * (baseSize.height + 28)),
+      },
+      {
+        ...buildDefaultData('io'),
+        ...part.patch,
+      },
+    );
+    createdIds.push(newId);
+    for (const edge of outgoingEdges) {
+      useWorkflowStore
+        .getState()
+        .addEdge(newId, edge.sourceHandle || 'result', edge.target, edge.targetHandle || 'input');
+    }
+  });
+
+  selectSingleNode(nodeId);
+  return createdIds;
 }
 
 export function deriveLinkedAiNode(sourceNodeId: string, options: DeriveLinkedAiOptions): string | null {

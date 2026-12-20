@@ -1,5 +1,6 @@
 import type { Edge, Node } from '@xyflow/react';
 import { fileRawStore } from '@/domains/workflow/components/nodes/io/fileRawStore';
+import { selectOutputSubset } from '@/domains/workflow/lib/nodeModality';
 import type { AiInputSlot } from '@/domains/workflow/lib/store/helpers';
 
 export type ResolvedStylePanelInput = {
@@ -54,12 +55,15 @@ function resolveStandardValue(
   }
 
   if (!outputs) return '';
-  const handleValues = collectStringValues(outputs[handle]);
+  const rawHandleValues = collectStringValues(outputs[handle]);
+  const handleValues =
+    slot.sourceNodeType === 'ai' ? selectOutputSubset(rawHandleValues, data.selectedOutputIndices) : rawHandleValues;
   if (slot.type === 'image' && handleValues.length > 0) return handleValues[0];
   if (handleValues.length > 0) return handleValues[handleValues.length - 1];
 
   for (const value of Object.values(outputs)) {
-    const values = collectStringValues(value);
+    const rawValues = collectStringValues(value);
+    const values = slot.sourceNodeType === 'ai' ? selectOutputSubset(rawValues, data.selectedOutputIndices) : rawValues;
     if (values.length > 0) return values[0];
   }
   return '';

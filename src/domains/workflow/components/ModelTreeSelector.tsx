@@ -76,12 +76,17 @@ export default function ModelTreeSelector({
     return categories.length ? [{ ...channel, cats: categories }] : [];
   });
 
+  const hasMultipleCategories = matchingChannels.some((channel) => channel.cats.length > 1);
   const activeChannel =
     matchingChannels.find((channel) => channel.configId === channelId) ??
-    (search ? matchingChannels[0] : matchingChannels.length === 1 ? matchingChannels[0] : undefined);
+    (search ? matchingChannels[0] : matchingChannels.length === 1 ? matchingChannels[0] : matchingChannels[0]);
   const activeCategory =
     activeChannel?.cats.find((category) => category.cat === categoryId) ??
-    (search ? activeChannel?.cats[0] : activeChannel?.cats.length === 1 ? activeChannel.cats[0] : undefined);
+    (search || !hasMultipleCategories
+      ? activeChannel?.cats[0]
+      : activeChannel?.cats.length === 1
+        ? activeChannel.cats[0]
+        : undefined);
 
   if (!tree.length) {
     return (
@@ -139,7 +144,7 @@ export default function ModelTreeSelector({
               </MenuItem>
             ))}
           </MenuGroup>
-          {activeChannel && (
+          {activeChannel && hasMultipleCategories && (
             <MenuGroup
               className="ai-model-column"
               bodyClassName="ai-model-column-items nowheel"

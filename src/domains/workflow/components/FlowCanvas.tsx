@@ -23,6 +23,14 @@ import {
   enforceGroupLayout,
   pushRootNodeOutsideGroupAreas,
 } from '@/domains/workflow/lib/groupLayout';
+import { splitMixedIoNode } from '@/domains/workflow/lib/nodeExtensionActions';
+import {
+  AI_PRIMARY_MODE_OPTIONS,
+  type AiPrimaryMode,
+  getNodeVisualMeta,
+  resolveAiPrimaryMode,
+  resolveIoKind,
+} from '@/domains/workflow/lib/nodeModality';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import { isNodeLockedWithAncestors } from '@/domains/workflow/lib/store/editorShared';
 import { useWorkflowCanvasStore } from '@/domains/workflow/lib/store/selectors';
@@ -696,6 +704,63 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
     [ctxMenu.closeContextMenu, contextNodeIds, store],
   );
 
+  const switchContextAiMode = useCallback(
+    (targetMode: AiPrimaryMode) => {
+      const nodeId = ctxMenu.contextMenu?.nodeId;
+      if (!nodeId) return;
+      const state = useWorkflowStore.getState();
+      const targetNode = state.nodes.find((n) => n.id === nodeId && n.type === 'ai');
+      if (!targetNode) return;
+      const data = (targetNode.data || {}) as Record<string, unknown>;
+      const prevPrimary = resolveAiPrimaryMode(data);
+      const savedMap =
+        data._modeModels && typeof data._modeModels === 'object' && !Array.isArray(data._modeModels)
+          ? { ...(data._modeModels as Record<string, string>) }
+          : {};
+      if (prevPrimary && typeof data.model === 'string' && data.model.trim()) {
+        savedMap[prevPrimary] = data.model.trim();
+      }
+      const bucket =
+        targetMode === 'image'
+          ? [...(state.availableModels.image || []), ...(state.availableModels.midjourney || [])]
+          : state.availableModels[targetMode] || [];
+      const remembered = savedMap[targetMode];
+      const matched =
+        (remembered && bucket.find((m) => m.value === remembered || m.modelId === remembered)) || bucket[0];
+      const isMj = matched && (state.availableModels.midjourney || []).some((m) => m.value === matched.value);
+      store.updateNodeData(nodeId, {
+        mode: isMj ? 'midjourney' : targetMode,
+        model: matched?.value || '',
+        _modeModels: savedMap,
+      });
+      ctxMenu.closeContextMenu();
+    },
+    [ctxMenu, store],
+  );
+
+  const resetContextIoKind = useCallback(() => {
+    const nodeId = ctxMenu.contextMenu?.nodeId;
+    if (!nodeId) return;
+    store.updateNodeData(nodeId, {
+      ioKind: undefined,
+      text: '',
+      content: [],
+      _fileIds: [],
+      _fileKinds: [],
+      _fileNames: [],
+      _fileOrder: [],
+      _thumbnails: {},
+    });
+    ctxMenu.closeContextMenu();
+  }, [ctxMenu, store]);
+
+  const splitContextMixedIo = useCallback(() => {
+    const nodeId = ctxMenu.contextMenu?.nodeId;
+    if (!nodeId) return;
+    splitMixedIoNode(nodeId);
+    ctxMenu.closeContextMenu();
+  }, [ctxMenu]);
+
   const resetContextNodeSize = useCallback(() => {
     if (!ctxMenu.contextMenu?.nodeId) return;
     store.resetNodeSize(ctxMenu.contextMenu.nodeId);
@@ -847,7 +912,10 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
     });
   }, [ctxMenu.contextMenu, store.nodes, store.edges]);
 
-  const miniMapNodeColor = useCallback((node: { type?: string | null }) => {
+  const miniMapNodeColor = useCallback((node: { type?: string | null; data?: Record<string, unknown> }) => {
+    if (node.type === 'ai' || node.type === 'io') {
+      return getNodeVisualMeta(node.type, node.data).color;
+    }
     return FLOW_NODE_COLORS[node.type || ''] || '#8E8E93';
   }, []);
 
@@ -1043,6 +1111,46 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
                     }
                   />
                 )}
+                {contextNodes.length === 1 &&
+                  contextNodes[0]?.type === 'ai' &&
+                  (() => {
+                    const activeMode = resolveAiPrimaryMode(contextNodes[0].data as Record<string, unknown>);
+                    return (
+                      <>
+                        <div
+                          role="separator"
+                          style={{ height: 1, background: 'var(--color-border)', margin: '2px 4px' }}
+                        />
+                        {AI_PRIMARY_MODE_OPTIONS.filter((opt) => opt.mode !== activeMode).map((opt) => (
+                          <ContextMenuButton
+                            key={opt.mode}
+                            label={`切换为${opt.shortLabel} AI`}
+                            onClick={() => switchContextAiMode(opt.mode)}
+                          />
+                        ))}
+                      </>
+                    );
+                  })()}
+                {contextNodes.length === 1 &&
+                  contextNodes[0]?.type === 'io' &&
+                  !store.edges.some((edge) => edge.target === contextNodes[0]?.id) &&
+                  (() => {
+                    const ioKind = resolveIoKind(contextNodes[0].data as Record<string, unknown>);
+                    if (!ioKind) return null;
+                    return (
+                      <>
+                        <div
+                          role="separator"
+                          style={{ height: 1, background: 'var(--color-border)', margin: '2px 4px' }}
+                        />
+                        {ioKind === 'mixed' ? (
+                          <ContextMenuButton label="按类型拆分节点" onClick={splitContextMixedIo} />
+                        ) : (
+                          <ContextMenuButton label="重置节点类型" onClick={resetContextIoKind} />
+                        )}
+                      </>
+                    );
+                  })()}
                 {hasSingleGroupContextNode && <ContextMenuButton label="解组" onClick={ungroupContextNodes} />}
                 {hasSingleChildContextNode && (
                   <ContextMenuButton label="从组释放" onClick={releaseContextNodesFromGroup} />

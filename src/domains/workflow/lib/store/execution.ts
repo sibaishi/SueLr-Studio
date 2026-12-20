@@ -124,6 +124,9 @@ const RUN_TO_NODE_BLOCKED_TYPES = new Set<string>();
 const MAX_NODE_OUTPUT_HISTORY = 8;
 const TRANSIENT_SIGNATURE_DATA_KEYS = new Set([
   '_thumbnails',
+  '_modeModels',
+  'selectedOutputIndices',
+  'ioKind',
   'selected',
   'measured',
   'width',
@@ -239,15 +242,23 @@ export function computeNodeExecutionSignatures(nodes: Node[], edges: Edge[]): Re
     const node = nodeById.get(nodeId);
     if (!node) continue;
     const incomingSpecs = (incomingEdgesByTarget.get(nodeId) || [])
-      .map((edge) => ({
-        source: edge.source,
-        sourceHandle: edge.sourceHandle ?? '',
-        targetHandle: edge.targetHandle ?? '',
-        upstreamSignature: signatures[edge.source] ?? '',
-      }))
+      .map((edge) => {
+        const sourceNode = nodeById.get(edge.source);
+        const sourceSelection =
+          sourceNode?.type === 'ai' && Array.isArray(sourceNode.data?.selectedOutputIndices)
+            ? sourceNode.data.selectedOutputIndices
+            : null;
+        return {
+          source: edge.source,
+          sourceHandle: edge.sourceHandle ?? '',
+          targetHandle: edge.targetHandle ?? '',
+          upstreamSignature: signatures[edge.source] ?? '',
+          upstreamSelection: sourceSelection,
+        };
+      })
       .sort((a, b) => {
-        const keyA = `${a.source}|${a.sourceHandle}|${a.targetHandle}|${a.upstreamSignature}`;
-        const keyB = `${b.source}|${b.sourceHandle}|${b.targetHandle}|${b.upstreamSignature}`;
+        const keyA = `${a.source}|${a.sourceHandle}|${a.targetHandle}|${a.upstreamSignature}|${JSON.stringify(a.upstreamSelection)}`;
+        const keyB = `${b.source}|${b.sourceHandle}|${b.targetHandle}|${b.upstreamSignature}|${JSON.stringify(b.upstreamSelection)}`;
         return keyA.localeCompare(keyB);
       });
 
@@ -373,6 +384,7 @@ function buildIoOutputMetadata(result: unknown): {
   _fileKinds: string[];
   _fileIds: number[];
   _fileNames: string[];
+  ioKind?: 'text' | 'image' | 'video' | 'audio';
 } {
   const empty = {
     content: [],
@@ -385,10 +397,16 @@ function buildIoOutputMetadata(result: unknown): {
   if (typeof result === 'string') {
     if (isTransientIoOutput(result)) return empty;
     if (/^(https?:\/\/|\/api\/)/.test(result)) {
-      const kind = classifyOutputUrl(result);
-      return { ...empty, content: [result], _fileKinds: [kind], _fileNames: [deriveFileName(result, kind, 0)] };
+      const kind = classifyOutputUrl(result) as 'image' | 'video' | 'audio';
+      return {
+        ...empty,
+        content: [result],
+        _fileKinds: [kind],
+        _fileNames: [deriveFileName(result, kind, 0)],
+        ioKind: kind,
+      };
     }
-    return { ...empty, text: result };
+    return { ...empty, text: result, ...(result.trim() ? { ioKind: 'text' as const } : {}) };
   }
 
   if (Array.isArray(result)) {
@@ -419,12 +437,18 @@ function buildIoOutputMetadata(result: unknown): {
     };
     flatten(result);
 
+    const uniqueKinds = new Set<string>(fileKinds);
+    if (textParts.length > 0) uniqueKinds.add('text');
+    const inferredIoKind =
+      uniqueKinds.size === 1 ? (Array.from(uniqueKinds)[0] as 'text' | 'image' | 'video' | 'audio') : undefined;
+
     return {
       content: files,
       text: textParts.join('\n'),
       _fileKinds: fileKinds,
       _fileIds: [],
       _fileNames: fileNames,
+      ...(inferredIoKind ? { ioKind: inferredIoKind } : {}),
     };
   }
 
@@ -543,6 +567,10 @@ export function createWorkflowExecutionActions(
         }
       }
       if (state.workflowRuntimeConfigs.length === 0) continue;
+      if (!mode && !node.data.model) {
+        nodeWarnings[node.id] = '请先在控制台选择 AI 节点类型与模型。';
+        continue;
+      }
       const model = typeof node.data.model === 'string' ? node.data.model.trim() : '';
       const separator = model.indexOf('::');
       const config = separator > 0 ? configs.find((item) => item.id === model.slice(0, separator)) : undefined;
@@ -556,7 +584,12 @@ export function createWorkflowExecutionActions(
         const projectModel = normalizeProjectModels(config.projectModels).find(
           (item) => item.modelId === model.slice(separator + 2),
         );
-        if (!projectModel?.configured || projectModel.type !== (node.data.mode || 'chat')) {
+        const expectedMode = node.data.mode || 'chat';
+        const modeCompatible =
+          projectModel?.type === expectedMode ||
+          (expectedMode === 'image' && projectModel?.type === 'midjourney') ||
+          (expectedMode === 'midjourney' && projectModel?.type === 'image');
+        if (!projectModel?.configured || !modeCompatible) {
           nodeWarnings[node.id] = '所选模型不可用或能力不匹配，请检查项目模型设置。';
         }
       }
@@ -1022,21 +1055,27 @@ export function createWorkflowExecutionActions(
                   },
                 ].slice(-MAX_NODE_OUTPUT_HISTORY),
               };
+          const isCompletedAiNode = AI_RESULT_NODE_TYPES.has(
+            currentDoc.nodes.find((node) => node.id === data.nodeId)?.type || '',
+          );
+          const shouldClearAiSelection = !isCached && isCompletedAiNode;
           return {
             executionMessage: isCached ? `${nodeLabel} 命中缓存` : `${nodeLabel} 执行完成`,
-            nodes: persistIoOutput
-              ? currentDoc.nodes.map((node) =>
-                  node.id === data.nodeId
-                    ? {
-                        ...node,
-                        data: {
-                          ...node.data,
-                          ...(persistIoOutput ? buildIoOutputMetadata(sanitizedOutputs.result) : {}),
-                        },
-                      }
-                    : node,
-                )
-              : currentDoc.nodes,
+            nodes:
+              persistIoOutput || shouldClearAiSelection
+                ? currentDoc.nodes.map((node) =>
+                    node.id === data.nodeId
+                      ? {
+                          ...node,
+                          data: {
+                            ...node.data,
+                            ...(persistIoOutput ? buildIoOutputMetadata(sanitizedOutputs.result) : {}),
+                            ...(shouldClearAiSelection ? { selectedOutputIndices: undefined } : {}),
+                          },
+                        }
+                      : node,
+                  )
+                : currentDoc.nodes,
             hasUnsavedChanges: persistIoOutput ? true : currentDoc.hasUnsavedChanges,
             nodeExecStatus: {
               ...currentDoc.nodeExecStatus,

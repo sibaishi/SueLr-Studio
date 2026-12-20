@@ -1,10 +1,15 @@
 import {
+  ArrowsOutSimple,
   BracketsCurly,
+  CornersOut,
   GitBranch,
   GitMerge,
   GridNine,
   ListBullets,
   Microphone,
+  PaintBrush,
+  Scissors,
+  SlidersHorizontal,
   SpinnerGap,
   Stack,
   X,
@@ -32,6 +37,7 @@ import {
   pickPreferredModelForMode,
   splitTextToDownstreamIoNodes,
 } from '@/domains/workflow/lib/nodeExtensionActions';
+import { getNodeVisualMeta } from '@/domains/workflow/lib/nodeModality';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import { GlassSurface } from '@/ui/GlassSurface';
 import './NodeQuickActionBar.css';
@@ -224,12 +230,64 @@ export default function NodeQuickActionBar() {
   const isMultiTextSelection = selectedNodes.length >= 2 && multiTextEntries.length >= 2;
   const isMultiSelection = isMultiImageSelection || isMultiTextSelection;
 
+  const hasImages = media.images.length > 0;
+  const primaryImage = media.images[0] || '';
   const hasTexts = media.texts.length > 0;
   const hasAudioOrVideo = media.audios.length > 0 || media.videos.length > 0;
   const primaryAudioOrVideo = media.audios[0] || media.videos[0] || '';
   const combinedText = useMemo(() => media.texts.join('\n\n').trim(), [media.texts]);
   const storyboardShots = useMemo(() => (combinedText ? parseStoryboardShots(combinedText) : []), [combinedText]);
   const canExpandStoryboard = storyboardShots.length >= 2;
+
+  const openSingleImageStudio = useCallback(
+    (tab: StudioTab) => {
+      if (!selectedNodeId || !primaryImage) return;
+      setStudioSession({
+        nodeId: selectedNodeId,
+        src: primaryImage,
+        initialStudioTab: tab,
+        initialInpaintTaskMode: 'inpaint',
+        nodeLabel: getNodeDisplayLabel(selectedNode),
+      });
+    },
+    [primaryImage, selectedNode, selectedNodeId],
+  );
+
+  const deriveSingleImageEnhancement = useCallback(
+    async (kind: 'upscale' | 'remove-bg') => {
+      if (!selectedNodeId || !primaryImage || isBusy || isExecuting) return;
+      const preset =
+        kind === 'upscale'
+          ? {
+              label: 'AI 放大',
+              mode: 'image' as const,
+              imageTaskMode: 'upscale' as const,
+              upscaleScale: '2x',
+              upscaleMode: 'faithful',
+            }
+          : {
+              label: '智能抠图',
+              mode: 'image' as const,
+              imageTaskMode: 'remove-bg' as const,
+              background: 'transparent',
+              output_format: 'png',
+            };
+      const store = useWorkflowStore.getState();
+      const source = findEditableIoNode(selectedNodeId, store.nodes, store.edges);
+      const files = source ? readIoNodeFiles(source.data) : [];
+      let referenceId = selectedNodeId;
+      if (
+        selectedNode?.type === 'io' &&
+        (!source || source.data.text || files.length !== 1 || files[0].src !== primaryImage)
+      ) {
+        const reference = await resolveWorkflowMediaUrl(primaryImage);
+        const id = deriveLinkedIoNode(selectedNodeId, { label: '参考图', imageUrls: [reference], select: false });
+        if (id) referenceId = id;
+      }
+      deriveLinkedAiNode(referenceId, { ...preset, autoRun: true });
+    },
+    [isBusy, isExecuting, primaryImage, selectedNode?.type, selectedNodeId],
+  );
 
   const pickRightmostMultiAnchorId = useCallback((): string | null => {
     if (multiImageEntries.length === 0) return null;
@@ -454,7 +512,12 @@ export default function NodeQuickActionBar() {
     [studioSession],
   );
 
-  const showSingleBar = Boolean(selectedNode && (hasTexts || hasAudioOrVideo));
+  const quickBarAccent = useMemo(() => {
+    if (!selectedNode || (selectedNode.type !== 'ai' && selectedNode.type !== 'io')) return undefined;
+    return getNodeVisualMeta(selectedNode.type, selectedNode.data as Record<string, unknown>).color;
+  }, [selectedNode]);
+
+  const showSingleBar = Boolean(selectedNode && (hasImages || hasTexts || hasAudioOrVideo));
   const showBar = showSingleBar || isMultiSelection;
   if (!showBar && !studioSession) {
     return null;
@@ -468,6 +531,14 @@ export default function NodeQuickActionBar() {
           className="node-quick-action-bar-anchor"
           data-multi-select={isMultiSelection || undefined}
           data-testid="node-quick-action-bar"
+          style={
+            quickBarAccent
+              ? ({
+                  '--color-accent': quickBarAccent,
+                  '--t-blue': quickBarAccent,
+                } as React.CSSProperties)
+              : undefined
+          }
         >
           {toast && (
             <GlassSurface
@@ -555,6 +626,67 @@ export default function NodeQuickActionBar() {
                   <span>模板连入 AI</span>
                 </button>
               </div>
+            )}
+
+            {showSingleBar && hasImages && (
+              <div className="node-quick-action-bar__group" role="group" aria-label="图片快捷操作">
+                <button
+                  type="button"
+                  className="node-quick-action-bar__btn"
+                  data-accent="true"
+                  disabled={isBusy}
+                  onClick={() => openSingleImageStudio('color')}
+                  title="在图像工作室打开进行调色与精修"
+                >
+                  <SlidersHorizontal size={13} weight="bold" aria-hidden="true" />
+                  <span>调色</span>
+                </button>
+                <button
+                  type="button"
+                  className="node-quick-action-bar__btn"
+                  disabled={isBusy}
+                  onClick={() => openSingleImageStudio('inpaint')}
+                  title="在图像工作室涂抹蒙版进行局部重绘或智能消除"
+                >
+                  <PaintBrush size={13} weight="bold" aria-hidden="true" />
+                  <span>重绘</span>
+                </button>
+                <button
+                  type="button"
+                  className="node-quick-action-bar__btn"
+                  disabled={isBusy}
+                  onClick={() => openSingleImageStudio('outpaint')}
+                  title="在图像工作室扩展画幅进行自由扩图"
+                >
+                  <CornersOut size={13} weight="bold" aria-hidden="true" />
+                  <span>扩图</span>
+                </button>
+                <span className="node-quick-action-bar__divider" aria-hidden="true" />
+                <button
+                  type="button"
+                  className="node-quick-action-bar__btn"
+                  disabled={isBusy || isExecuting}
+                  onClick={() => void deriveSingleImageEnhancement('upscale')}
+                  title="一键派生下游 2x 高清放大节点并运行"
+                >
+                  <ArrowsOutSimple size={13} weight="bold" aria-hidden="true" />
+                  <span>放大</span>
+                </button>
+                <button
+                  type="button"
+                  className="node-quick-action-bar__btn"
+                  disabled={isBusy || isExecuting}
+                  onClick={() => void deriveSingleImageEnhancement('remove-bg')}
+                  title="一键派生下游智能抠图节点并运行"
+                >
+                  <Scissors size={13} weight="bold" aria-hidden="true" />
+                  <span>抠图</span>
+                </button>
+              </div>
+            )}
+
+            {showSingleBar && hasImages && (hasTexts || hasAudioOrVideo) && (
+              <span className="node-quick-action-bar__divider" aria-hidden="true" />
             )}
 
             {showSingleBar && hasTexts && (

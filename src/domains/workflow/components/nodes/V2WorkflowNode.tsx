@@ -2,6 +2,13 @@ import { NodeResizer, useUpdateNodeInternals } from '@xyflow/react';
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getNodeDef, getNodeDefaultSize } from '@/domains/workflow/lib/constants';
 import { formatDurationSeconds } from '@/domains/workflow/lib/executionFormat';
+import { resolveWorkflowConnections } from '@/domains/workflow/lib/executionGraph';
+import { readIoNodeFiles } from '@/domains/workflow/lib/ioNodeFiles';
+import {
+  getNodeVisualMeta,
+  normalizeSelectedOutputIndices,
+  resolveAiRuntimeMode,
+} from '@/domains/workflow/lib/nodeModality';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import { isNodeLockedWithAncestors } from '@/domains/workflow/lib/store/editorShared';
 import { NodeContent } from './NodeContent';
@@ -23,6 +30,39 @@ interface V2WorkflowNodeShellProps extends V2WorkflowNodeProps {
   fallbackColor: string;
 }
 
+const IMAGE_TASK_SHORT_BADGE: Record<string, string> = {
+  inpaint: '重绘',
+  erase: '消除',
+  outpaint: '扩图',
+  upscale: '放大',
+  'remove-bg': '抠图',
+  relight: '打光',
+  decompose: '拆层',
+  'multi-view': '视角',
+  'scene-swap': '换景',
+  'face-edit': '人脸',
+};
+
+function resolveIconName(type: 'ai' | 'io', kind: string | null): string {
+  if (!kind || kind === 'mixed') return type === 'ai' ? 'bot' : 'layers';
+  return type === 'ai' ? `ai-${kind}` : kind;
+}
+
+function formatCompactCharCount(length: number): string {
+  if (length >= 1000) return `${(length / 1000).toFixed(1)}k 字`;
+  return `${length} 字`;
+}
+
+function extractModelShortName(rawModel: unknown): string {
+  if (typeof rawModel !== 'string') return '';
+  const trimmed = rawModel.trim();
+  if (!trimmed) return '';
+  const separator = trimmed.indexOf('::');
+  const bare = separator >= 0 ? trimmed.slice(separator + 2) : trimmed;
+  const slash = bare.lastIndexOf('/');
+  return slash >= 0 ? bare.slice(slash + 1) : bare;
+}
+
 export function V2WorkflowNodeShell({
   id,
   data,
@@ -42,6 +82,13 @@ export function V2WorkflowNodeShell({
   const parentId = useWorkflowStore(
     (state) => (state.nodes.find((node) => node.id === id) as { parentId?: string } | undefined)?.parentId,
   );
+  const hasUpstream = useWorkflowStore((state) =>
+    type === 'io'
+      ? resolveWorkflowConnections(state.nodes, state.edges).some(
+          (edge) => edge.target === id && (edge.targetHandle === 'input' || !edge.targetHandle),
+        )
+      : false,
+  );
   const updateNodeData = useWorkflowStore((state) => state.updateNodeData);
   const setNodeSize = useWorkflowStore((state) => state.setNodeSize);
   const snapToGridEnabled = useWorkflowStore((state) => state.snapToGridEnabled);
@@ -56,7 +103,10 @@ export function V2WorkflowNodeShell({
   const isError = execStatus === 'error';
   const warningMessage = typeof data.warning === 'string' ? data.warning : '';
   const hasWarning = !isError && Boolean(warningMessage);
-  const defaultLabel = def?.label || fallbackLabel;
+
+  const visualMeta = useMemo(() => getNodeVisualMeta(type, data), [type, data]);
+  const iconName = resolveIconName(type, visualMeta.kind);
+  const defaultLabel = visualMeta.defaultLabel || def?.label || fallbackLabel;
   const customLabel = typeof data.label === 'string' ? data.label : '';
   const displayLabel = customLabel || defaultLabel;
   const [isEditingLabel, setIsEditingLabel] = useState(false);
@@ -64,6 +114,44 @@ export function V2WorkflowNodeShell({
   const labelInputRef = useRef<HTMLInputElement>(null);
   const labelButtonRef = useRef<HTMLButtonElement>(null);
   const restoreLabelFocusRef = useRef(false);
+
+  const headerMetaBadge = useMemo(() => {
+    if (type === 'ai') {
+      const runtimeMode = resolveAiRuntimeMode(data);
+      if (!runtimeMode) return '待选型';
+      const rawResult = (nodeOutputs as Record<string, unknown> | undefined)?.result ?? nodeOutputs?.images;
+      if (Array.isArray(rawResult) && rawResult.length > 1) {
+        const subset = normalizeSelectedOutputIndices(data.selectedOutputIndices, rawResult.length);
+        if (subset) return `传 ${subset.length}/${rawResult.length}`;
+      }
+      if (runtimeMode === 'image') {
+        const task = typeof data.imageTaskMode === 'string' ? data.imageTaskMode : 'generate';
+        if (task !== 'generate' && IMAGE_TASK_SHORT_BADGE[task]) {
+          return IMAGE_TASK_SHORT_BADGE[task];
+        }
+      }
+      if (data.batchMode === true) return '批量';
+      const modelShort = extractModelShortName(data.model);
+      if (modelShort) return modelShort;
+      return visualMeta.typeBadge;
+    }
+
+    if (hasUpstream) return '上游';
+    if (visualMeta.kind === 'mixed') return '混合';
+    if (visualMeta.kind === 'text') {
+      const len = String(data.text || '').trim().length;
+      return len > 0 ? formatCompactCharCount(len) : '文本';
+    }
+    if (visualMeta.kind === 'image' || visualMeta.kind === 'video' || visualMeta.kind === 'audio') {
+      const count = readIoNodeFiles(data).filter((file) => !Array.isArray(file.content) && file.src.trim()).length;
+      if (count > 0) {
+        const unit = visualMeta.kind === 'image' ? '张' : visualMeta.kind === 'video' ? '段' : '条';
+        return `${count} ${unit}`;
+      }
+      return visualMeta.typeBadge;
+    }
+    return '待输入';
+  }, [data, hasUpstream, nodeOutputs, type, visualMeta.kind, visualMeta.typeBadge]);
 
   const startEditing = useCallback(
     (event: React.MouseEvent) => {
@@ -109,13 +197,15 @@ export function V2WorkflowNodeShell({
 
   useEffect(() => {
     updateNodeInternals(id);
-  }, [id, isLocked, parentId, type, data.mode, updateNodeInternals]);
+  }, [id, isLocked, parentId, type, data.mode, data.ioKind, updateNodeInternals]);
 
   if (!def) return null;
 
-  const nodeColor = def.color || fallbackColor;
+  const nodeColor = visualMeta.color || def.color || fallbackColor;
   const className = [
     'flow-node-v2 group',
+    `flow-node-v2--${type}`,
+    visualMeta.kind ? `flow-node-v2--kind-${visualMeta.kind}` : 'flow-node-v2--untyped',
     selected ? 'flow-node-v2--selected' : '',
     isError ? 'flow-node-v2--error' : '',
     hasWarning ? 'flow-node-v2--warning' : '',
@@ -128,7 +218,7 @@ export function V2WorkflowNodeShell({
 
   return (
     <WorkflowCardPresentation
-      color={def.color}
+      color={nodeColor}
       isConnectable={isConnectable}
       status={execStatus}
       warning={hasWarning ? warningMessage : undefined}
@@ -148,6 +238,19 @@ export function V2WorkflowNodeShell({
           boxSizing: 'border-box',
           position: 'relative',
         } as CSSProperties
+      }
+      header={
+        <div className="node-v2-card-header" data-node-role={type} data-kind={visualMeta.kind ?? 'untyped'}>
+          <span className="node-v2-card-header__badge" aria-hidden="true">
+            <WorkflowNodeIcon name={iconName} size={13} />
+          </span>
+          <span className="node-v2-card-header__title" title={displayLabel}>
+            {displayLabel}
+          </span>
+          <span className="node-v2-card-header__meta" title={headerMetaBadge}>
+            {headerMetaBadge}
+          </span>
+        </div>
       }
       toolbar={
         <WorkflowCardToolbar
@@ -187,7 +290,7 @@ export function V2WorkflowNodeShell({
               title="点击重命名"
             >
               <span className="node-v2-appendix-type-icon" style={{ color: nodeColor }}>
-                <WorkflowNodeIcon name={def.icon} size={14} />
+                <WorkflowNodeIcon name={iconName} size={14} />
               </span>
               <span className="node-v2-appendix-label-text">{displayLabel}</span>
             </button>
