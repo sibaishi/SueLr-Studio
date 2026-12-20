@@ -81,23 +81,29 @@ jobs:
             os: macos-latest
             electron_arch: arm64
             backend_install_flags: ""
-            builder_args: "--mac --arm64 --publish never"
+            builder_args: "--mac dmg zip --arm64 --publish never"
+            sharp_pkg: "sharp-darwin-arm64"
+            unpacked_dir: "release/mac-arm64/SueLr Studio.app/Contents/Resources/app.asar.unpacked"
             artifact_paths: |
-              release/*.dmg
-              release/*.zip
+              release/*-arm64.dmg
+              release/*-arm64.zip
           - id: mac-x64
             os: macos-latest
             electron_arch: x64
             backend_install_flags: "--os=darwin --cpu=x64"
-            builder_args: "--mac --x64 --publish never"
+            builder_args: "--mac dmg zip --x64 --publish never"
+            sharp_pkg: "sharp-darwin-x64"
+            unpacked_dir: "release/mac/SueLr Studio.app/Contents/Resources/app.asar.unpacked"
             artifact_paths: |
-              release/*.dmg
-              release/*.zip
+              release/*-x64.dmg
+              release/*-x64.zip
           - id: win-x64
             os: windows-latest
             electron_arch: x64
             backend_install_flags: ""
             builder_args: "--win --x64 --publish never"
+            sharp_pkg: "sharp-win32-x64"
+            unpacked_dir: "release/win-unpacked/resources/app.asar.unpacked"
             artifact_paths: |
               release/*.exe
           - id: linux-x64
@@ -105,6 +111,8 @@ jobs:
             electron_arch: x64
             backend_install_flags: ""
             builder_args: "--linux --x64 --publish never"
+            sharp_pkg: "sharp-linux-x64"
+            unpacked_dir: "release/linux-unpacked/resources/app.asar.unpacked"
             artifact_paths: |
               release/*.AppImage
               release/*.deb
@@ -142,6 +150,17 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: npx electron-builder ${{ matrix.builder_args }}
+
+      - name: Verify native sharp runtime for ${{ matrix.id }}
+        shell: bash
+        run: |
+          SHARP_DIR="${{ matrix.unpacked_dir }}/backend/node_modules/@img/${{ matrix.sharp_pkg }}"
+          if [[ ! -d "$SHARP_DIR" ]]; then
+            echo "Missing expected native sharp runtime: $SHARP_DIR" >&2
+            ls -la "${{ matrix.unpacked_dir }}/backend/node_modules/@img" || true
+            exit 1
+          fi
+          echo "Verified native sharp runtime: $SHARP_DIR"
 
       - name: Upload built artifacts (${{ matrix.id }})
         uses: actions/upload-artifact@v4
