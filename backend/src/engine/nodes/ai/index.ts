@@ -1,3 +1,4 @@
+import { activePromptFields, referenceIds } from '../../../../../src/shared/workflow/prompt-images.ts';
 import { resolveRuntimeApiConfig } from '../../helpers/apiConfig.ts';
 import type { NodeInputs, ProgressCallback, RuntimeApiConfig, WorkflowNode } from '../types.ts';
 import { executeAudioMode } from './audio.ts';
@@ -5,18 +6,13 @@ import { executeChatMode } from './chat.ts';
 import { classifyByValue } from './helpers.ts';
 import { executeImageMode } from './image.ts';
 import { executeMidjourneyMode } from './midjourney.ts';
-import { renderImageReferences } from './prompt-images.ts';
+import { createTextInterpolator, type PromptTemplateVariable, renderPromptReferences } from './prompt-images.ts';
 import { executeVideoMode } from './video.ts';
 
-export interface PromptTemplateVariable {
-  index: number;
-  label: string;
-  value: string;
-}
+export type { PromptTemplateVariable } from './prompt-images.ts';
 
 export type BatchPromptSeparator = 'auto' | 'line' | 'blank-line' | 'json';
 
-const TEMPLATE_TOKEN_RE = /\{\{\s*([^{}]+?)\s*\}\}/g;
 const MAX_BATCH_ITEMS = 12;
 const VALID_BATCH_SEPARATORS = new Set<BatchPromptSeparator>(['auto', 'line', 'blank-line', 'json']);
 
@@ -178,48 +174,8 @@ export function interpolatePromptTemplates(
   template: string,
   variables: PromptTemplateVariable[],
 ): { prompt: string; usedTemplate: boolean } {
-  const rawTemplate = String(template ?? '');
-  if (!rawTemplate?.includes('{{') || !Array.isArray(variables) || variables.length === 0) {
-    return { prompt: rawTemplate, usedTemplate: false };
-  }
-
-  const byIndex = new Map<string, string>();
-  const byExactLabel = new Map<string, string>();
-  const byLowerLabel = new Map<string, string>();
-
-  for (const variable of variables) {
-    if (!variable) continue;
-    const value = String(variable.value ?? '');
-    byIndex.set(String(variable.index), value);
-    const label = String(variable.label ?? '').trim();
-    if (label) {
-      if (!byExactLabel.has(label)) byExactLabel.set(label, value);
-      const lower = label.toLowerCase();
-      if (!byLowerLabel.has(lower)) byLowerLabel.set(lower, value);
-    }
-  }
-
-  let usedTemplate = false;
-  const prompt = rawTemplate.replace(TEMPLATE_TOKEN_RE, (match, rawKey: string) => {
-    const key = rawKey.trim();
-    if (!key) return match;
-    if (byIndex.has(key)) {
-      usedTemplate = true;
-      return byIndex.get(key) ?? '';
-    }
-    if (byExactLabel.has(key)) {
-      usedTemplate = true;
-      return byExactLabel.get(key) ?? '';
-    }
-    const lowerKey = key.toLowerCase();
-    if (byLowerLabel.has(lowerKey)) {
-      usedTemplate = true;
-      return byLowerLabel.get(lowerKey) ?? '';
-    }
-    return match;
-  });
-
-  return { prompt, usedTemplate };
+  const { interpolate, usedTexts } = createTextInterpolator(variables);
+  return { prompt: interpolate(template), usedTemplate: usedTexts.size > 0 };
 }
 
 export async function execute(
@@ -274,7 +230,7 @@ export async function execute(
 
   // Build edge index → edge ID mapping, then per-type ordered indices
   const edgeIdToIdx = new Map(edgeIds.map((id, i) => [id, i]));
-  const nodeData = (node.data || {}) as Record<string, unknown>;
+  const nodeData = { ...node.data };
   const inputOrder = nodeData.inputOrder as Record<string, string[]> | undefined;
 
   function getOrderedEdgeIndices(type: string): number[] {
@@ -290,13 +246,16 @@ export async function execute(
   }
 
   // Process per-type with independent edge ordering
-  let prompt = '';
+  const ids = referenceIds();
   const textVariables: PromptTemplateVariable[] = [];
   const images: unknown[] = [];
-  const imageIds: string[] = [];
+
   const videos: unknown[] = [];
   const audios: unknown[] = [];
   const inputImageIds = Array.isArray(inputs._inputImageIds) ? inputs._inputImageIds : [];
+  const inputVideoIds = Array.isArray(inputs._inputVideoIds) ? inputs._inputVideoIds : [];
+  const inputAudioIds = Array.isArray(inputs._inputAudioIds) ? inputs._inputAudioIds : [];
+  const inputTypes = Array.isArray(inputs._inputTypes) ? inputs._inputTypes : [];
   const inputLabels = Array.isArray((inputs as Record<string, unknown>)._inputLabels)
     ? ((inputs as Record<string, unknown>)._inputLabels as unknown[])
     : [];
@@ -307,14 +266,15 @@ export async function execute(
 
   for (const idx of getOrderedEdgeIndices('text')) {
     const edgeId = edgeIds[idx] || '';
-    const edgeLabel = String(inputLabels[idx] ?? nodeInputLabels[edgeId] ?? '').trim();
-    for (const t of edgeItems[idx].texts) {
+    const edgeLabel = String(inputLabels[idx] || nodeInputLabels[edgeId] || '').trim();
+    for (const [i, t] of edgeItems[idx].texts.entries()) {
+      const id = inputTypes[idx] === 'io' ? `${edgeId}/text` : edgeId;
+      ids.text.push(i === 0 && id ? id : `text:${idx}:${i}`);
       textVariables.push({
         index: textVariables.length + 1,
         label: edgeLabel,
         value: t,
       });
-      prompt = prompt ? `${prompt}\n${t}` : t;
     }
   }
   for (const idx of getOrderedEdgeIndices('image')) {
@@ -323,42 +283,44 @@ export async function execute(
       if (images.length >= 30) break;
       images.push(img);
       const rawId = edgeImageIds[i];
-      imageIds.push(typeof rawId === 'string' ? rawId : ((i === 0 ? edgeIds[idx] : '') ?? ''));
+      ids.image.push(typeof rawId === 'string' ? rawId : ((i === 0 ? edgeIds[idx] : '') ?? ''));
     }
   }
   for (const idx of getOrderedEdgeIndices('video')) {
-    for (const vid of edgeItems[idx].videos) {
-      if (videos.length < 10) videos.push(vid);
+    const edgeIdsForType = inputVideoIds[idx];
+    for (const [i, vid] of edgeItems[idx].videos.entries()) {
+      if (videos.length >= 10) break;
+      videos.push(vid);
+      ids.video.push(edgeIdsForType?.[i] ?? (i === 0 ? edgeIds[idx] || '' : ''));
     }
   }
   for (const idx of getOrderedEdgeIndices('audio')) {
-    for (const aud of edgeItems[idx].audios) {
-      if (audios.length < 10) audios.push(aud);
+    const edgeIdsForType = inputAudioIds[idx];
+    for (const [i, aud] of edgeItems[idx].audios.entries()) {
+      if (audios.length >= 10) break;
+      audios.push(aud);
+      ids.audio.push(edgeIdsForType?.[i] ?? (i === 0 ? edgeIds[idx] || '' : ''));
     }
   }
 
   const mode = String(nodeData.mode || 'chat');
 
+  const fields = activePromptFields(nodeData);
+  const system = fields.includes('systemPrompt')
+    ? renderPromptReferences(nodeData, 'systemPrompt', ids, textVariables)
+    : undefined;
+  if (system) nodeData.systemPrompt = system.prompt;
+  let prompt = textVariables
+    .filter((v) => !system?.usedTexts.has(v.index))
+    .map((v) => v.value)
+    .join('\n');
+  // Multi-text chat nodes used to store a numbered join in the hidden prompt field.
+  const autoJoin = system?.usedTexts.size && /^\s*(?:\{\{\d+\}\}\s*)+$/.test(String(nodeData.prompt || ''));
   const rendered =
-    mode === 'image' || mode === 'video'
-      ? renderImageReferences(nodeData, imageIds, {
-          hasReferenceVideoOrAudio: videos.length > 0 || audios.length > 0,
-        })
-      : null;
-  const manualPromptRaw = (rendered?.prompt ?? String(nodeData.prompt ?? '')).trim();
-  if (manualPromptRaw) {
-    const interpolated =
-      textVariables.length > 0
-        ? interpolatePromptTemplates(manualPromptRaw, textVariables)
-        : { prompt: manualPromptRaw, usedTemplate: false };
-    if (interpolated.usedTemplate) {
-      prompt = interpolated.prompt;
-    } else if (['image', 'video', 'audio'].includes(mode)) {
-      prompt = prompt ? `${prompt}\n${manualPromptRaw}` : manualPromptRaw;
-    } else if (!prompt) {
-      prompt = manualPromptRaw;
-    }
-  }
+    fields.includes('prompt') && !autoJoin ? renderPromptReferences(nodeData, 'prompt', ids, textVariables) : undefined;
+  const manual = rendered?.prompt.trim();
+  if (rendered?.usedTexts.size) prompt = rendered.prompt.trim();
+  else if (manual && (!prompt || mode !== 'chat')) prompt = prompt ? `${prompt}\n${manual}` : manual;
 
   const storyBibleContext = String(nodeData.storyBibleContext || '').trim();
   const batchEnabled = Boolean(nodeData.batchMode);

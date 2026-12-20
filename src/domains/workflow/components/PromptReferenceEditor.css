@@ -13,11 +13,11 @@
   overflow-y: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  padding: var(--ui-space-2) var(--ui-space-3) var(--ui-space-2);
+  padding: var(--ui-space-3);
   outline: none;
   color: var(--color-text-primary);
   font-size: 13px;
-  line-height: 1.65;
+  line-height: 1.6;
   cursor: text;
 }
 .image-prompt-input[data-empty]::before {
@@ -41,6 +41,25 @@
   margin: 0 2px;
   cursor: pointer;
 }
+.image-prompt-chip:not(:has(img)) {
+  padding-inline: 6px;
+}
+.image-prompt-chip[data-name]::after {
+  content: attr(data-name);
+  font-weight: 500;
+  max-width: 10em;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border-left: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+  padding-left: 5px;
+}
+:is(.image-prompt-chip, .reference-option-icon)[data-kind="video"] {
+  color: var(--t-orange, #c57800);
+}
+:is(.image-prompt-chip, .reference-option-icon)[data-kind="audio"] {
+  color: var(--t-green, #15986c);
+}
 .image-prompt-chip:hover {
   box-shadow: inset 0 0 0 1px currentColor;
 }
@@ -50,7 +69,7 @@
   border-radius: 5px;
   object-fit: cover;
 }
-.image-prompt-chip[data-invalid] {
+.image-prompt-chip[data-kind][data-invalid] {
   color: var(--t-red);
   padding-left: 6px;
 }
@@ -59,18 +78,37 @@
 }
 .image-prompt-preview,
 .image-prompt-menu {
-  background: var(--node-card-bg, var(--color-bg-primary));
+  background: var(--lg-glass);
   border: 1px solid var(--overlay-border);
   border-radius: var(--ui-radius-control);
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.25);
 }
 .image-prompt-preview {
   position: fixed;
-  pointer-events: none;
   z-index: 9999;
-  width: 200px;
-  height: 200px;
+  width: min(260px, 95vw);
+  max-height: 200px;
+  padding: 10px;
+  font-size: 12px;
+  color: var(--color-text-primary);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.image-prompt-preview:is([data-kind="text"], [data-kind="image"]) {
+  pointer-events: none;
+}
+.image-prompt-preview :is(img, video, audio) {
+  display: block;
+  width: 100%;
+  max-height: 140px;
   object-fit: contain;
+  margin-bottom: 6px;
+}
+.image-prompt-preview p {
+  white-space: pre-wrap;
+  margin: 5px 0 0;
+  line-height: 1.6;
+  color: var(--color-text-secondary);
 }
 .image-prompt-menu {
   position: absolute;
@@ -78,7 +116,7 @@
   left: 0;
   z-index: 5;
   padding: 5px;
-  width: min(260px, 100%);
+  width: min(340px, 100%);
   max-height: min(230px, 34vh);
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -100,19 +138,42 @@
 .image-prompt-menu button:hover {
   background: color-mix(in srgb, var(--color-accent) 16%, transparent);
 }
-.image-prompt-menu img,
-.image-prompt-menu span {
-  width: 30px;
-  height: 30px;
-  object-fit: cover;
+.reference-option-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 32px;
+  height: 32px;
   border-radius: var(--ui-radius-small);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: var(--color-accent);
+  overflow: hidden;
 }
-.image-prompt-menu small {
-  margin-left: auto;
-  color: var(--color-text-secondary);
+.reference-option-icon img {
+  width: 32px;
+  height: 32px;
+  object-fit: cover;
+}
+.reference-option-body {
+  text-align: left;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.reference-option-body strong {
+  font-weight: 500;
+}
+.reference-option-body > * {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.image-prompt-menu code,
+.image-prompt-menu small {
+  color: var(--color-text-secondary);
+  font-size: 11px;
+}
+.image-prompt-menu code {
+  margin-left: auto;
 }
 .image-prompt-attachment {
   position: relative;

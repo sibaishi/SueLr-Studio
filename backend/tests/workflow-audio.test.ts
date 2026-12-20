@@ -56,3 +56,18 @@ test('AI V3 routes speech synthesis to the selected config and IO saves an audio
     ['audio'],
   );
 });
+
+test('speech expands an explicit text mention once and ignores an inactive chat draft', async (t) => {
+  const adapter = getProviderAdapter();
+  const request = t.mock.method(adapter, 'jsonRequest', async (options: Parameters<typeof adapter.jsonRequest>[0]) => {
+    assert.equal((options.body as { input: string }).input, '播报天气预报。');
+    return new Response(Buffer.from('ID3\x04\x00\x00\x00\x00\x00\x00'), { headers: { 'content-type': 'audio/mpeg' } });
+  });
+  await executeAi(
+    { data: { model: 'test-tts', mode: 'audio', prompt: '播报@text1。', systemPrompt: '@image2' } },
+    { input: '天气预报', _inputEdgeIds: ['e'] },
+    { apiKey: 'mock', baseUrl: 'https://example.com', projectModels: [{ modelId: 'test-tts', type: 'audio' }] },
+    undefined,
+  );
+  assert.equal(request.mock.callCount(), 1);
+});

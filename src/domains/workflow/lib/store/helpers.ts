@@ -321,6 +321,7 @@ const AI_MODE_INPUT_LIMITS: Record<string, Record<string, number>> = {
   chat: { text: Number.POSITIVE_INFINITY, image: 9 },
   image: { text: Number.POSITIVE_INFINITY, image: 9 },
   audio: { text: Number.POSITIVE_INFINITY },
+  midjourney: { text: Number.POSITIVE_INFINITY },
   video: { text: Number.POSITIVE_INFINITY, image: 2, video: 1, audio: 1 },
 };
 
@@ -439,12 +440,13 @@ export function expandAiInputSlots(nodeId: string, edges: Edge[], nodes: Node[])
           }
           // Classify media URL
           let slotType: AiInputSlot['type'] | null = null;
-          if (s.startsWith('data:video/') || /\.(mp4|webm|mov)(\?|$)/i.test(s)) slotType = 'video';
-          else if (s.startsWith('data:audio/') || /\.(mp3|wav|ogg)(\?|$)/i.test(s)) slotType = 'audio';
+          if (s.startsWith('data:video/') || /\.(mp4|webm|mov|m4v|avi|mkv)([?#]|$)/i.test(s)) slotType = 'video';
+          else if (s.startsWith('data:audio/') || /\.(mp3|wav|ogg|oga|aac|flac|m4a)([?#]|$)/i.test(s))
+            slotType = 'audio';
           else slotType = 'image';
           if (!slotType) continue;
           slots.push({
-            id: slotType === 'image' ? legacyImageId(edge.id, s) : `${edge.id}/f_fallback_${contentIdx}`,
+            id: legacyImageId(edge.id, s),
             edgeId: edge.id,
             type: slotType,
             sourceNodeId: src.id,

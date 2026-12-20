@@ -58,7 +58,12 @@ function resolveStandardValue(
   const rawHandleValues = collectStringValues(outputs[handle]);
   const handleValues =
     slot.sourceNodeType === 'ai' ? selectOutputSubset(rawHandleValues, data.selectedOutputIndices) : rawHandleValues;
-  if (slot.type === 'image' && handleValues.length > 0) return handleValues[0];
+  // Batch references follow the first selected result. Legacy nested outputs end with the actual payload.
+  const flatBatch =
+    slot.sourceNodeType === 'ai' &&
+    Array.isArray(outputs[handle]) &&
+    outputs[handle].every((item) => typeof item === 'string');
+  if ((slot.type === 'image' || flatBatch) && handleValues.length > 0) return handleValues[0];
   if (handleValues.length > 0) return handleValues[handleValues.length - 1];
 
   for (const value of Object.values(outputs)) {

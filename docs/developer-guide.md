@@ -48,11 +48,11 @@ Repository note:
 
 请求诊断按 Undici 请求对象关联实际协议和发送完成时间，不记录请求头、地址或密钥。Node FormData 在发送前转为配套的 Undici FormData，保留同名文件顺序。只有建连超时可执行连接重试。参数降级需要明确的参数错误，单独的 502 或等待响应时断线不应重发。中断响应及不完整 JSON 中的内联图片须通过文件尾和解码校验，方可交给工作流或 Seedream 图片入口。
 
-## 工作流提示词图片引用
+## 工作流提示词素材引用
 
-`ImagePromptEditor.tsx` 仅用于 AI 图像和视频节点。节点的 `prompt` 保留可复制的纯文本，`promptImageRefs` 按每次出现的位置保存 UTF-16 偏移和输入槽 ID。IO 文件使用连接 ID 与文件 ID，旧版无 ID 的图片使用内容指纹，上游 AI 输出使用连接 ID。复制子图时同步重映射绑定和输入排序。DOM、预览和候选菜单只存在于编辑器内。
+`PromptReferenceEditor.tsx` 在系统提示词、图像和视频提示词、语音合成文本中复用同一个候选菜单和编辑逻辑。`filterAiInputSlots` 决定可用素材和排序。节点的 `prompt`、`systemPrompt` 保存纯文本，`promptRefs`、`systemPromptRefs` 保存每个引用的 UTF-16 偏移、长度和输入槽 ID，兼容旧 `promptImageRefs`。IO 文本使用连接 ID 加 `/text`，文件使用连接 ID 加 `/f文件ID`，无 ID 的旧文件使用内容指纹，上游 AI 输出使用连接 ID。复制子图时同步重映射绑定和输入排序。DOM、预览和候选菜单仅存于组件内。
 
-`src/shared/workflow/prompt-images.ts` 负责读写提示词标记。执行前检查可用输入，运行时通过 IO 的 `_rawImageIds` 和 `collectInputs` 的 `_inputImageIds` 对齐实际图片，按最终顺序展开文字。缺失绑定必须报错。Gemini 与对话式图像接口按需插入图文编号，multipart 保留文件顺序，视频按首帧、尾帧或多图参考解释。仅生成请求使用展开后的文字。
+`src/shared/workflow/prompt-images.ts` 负责标记解析和活动字段选择。前端执行前检查可用输入。请求内的 IO 数据携带 `_rawImageIds`、`_rawVideoIds`、`_rawAudioIds`。`collectInputs` 生成按连接对齐的 `_inputImageIds`、`_inputVideoIds`、`_inputAudioIds` 和来源名称 `_inputLabels`。执行器按类型独立排序，按来源 ID 展开文本或生成媒体编号。已绑定来源缺失时必须报错。只对提示词原文解析一次，保留上游正文中的字面标记。系统提示词消费过的文本不再自动追加，隐藏的生成草稿不参与对话执行。展开结果只用于本次请求。
 
 ## 图生图参考图优化
 
@@ -806,6 +806,7 @@ Updated 2026-11-22 (supersedes the earlier sectional catalogue notes): the multi
 | L2 业务组合层 | 分组底板、折叠标题栏与工具栏 | `WorkflowGroupPresentation.tsx` | 演示画板复用分组展示组件，操作独立演示数据 |
 | L2 业务组合层 | 选中节点的编辑面板容器 | `WorkflowStylePanelShell` | 复用底部位置及尺寸调整交互 |
 | L2 业务组合层 | 新建节点、端口拖出后的节点选择、画布与节点右键菜单 | `CanvasNodeCatalog`、`CanvasContextMenu`（`flowCanvasCatalog.tsx`） | 正式画布共用菜单项、浮层和键盘状态；演示画板复用新建与右键菜单展示，操作本地节点 |
+| L2 业务组合层 | AI 提示词与上游素材引用 | `PromptReferenceEditor`、`NodeInputAttachments` | 共用候选、标签、预览和附件插入逻辑 |
 | L2 业务组合层 | 模型选择器和参数弹层 | `ModelTreeSelector`、`StylePanelPopoverButton` | 复用正式控件；模型列表使用演示数据 |
 | L2 业务组合层 | 图片画板与图层菜单 | `NodeCanvasEditorModal` | 从演示图片预览进入正式画板。弹窗标题、工具项、笔刷滑杆、颜色、图层菜单与保存按钮使用基础控件，专用布局收在同名样式表 |
 | L2 业务组合层 | 图片与文本预览、长文本编辑 | `ImagePreviewModal`、`LongTextEditorModal` | 预览工具使用共用按钮；文本预览和全屏编辑复用 `TextComposer`，保留分片和输入法处理 |

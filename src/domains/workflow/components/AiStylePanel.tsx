@@ -47,9 +47,9 @@ import { PromptToolsPopover } from './ai-style-panel/PromptToolsPopover';
 import { TextAiConsole } from './ai-style-panel/TextAiConsole';
 import { useAiPanelDrop } from './ai-style-panel/useAiPanelDrop';
 import { VideoAiConsole } from './ai-style-panel/VideoAiConsole';
-import { ImagePromptEditor, type ImagePromptHandle } from './ImagePromptEditor';
 import { EXPRESSION_PRESET_OPTIONS, MULTI_VIEW_PRESET_OPTIONS, SCENE_SWAP_MODE_OPTIONS } from './imageTaskOptions';
 import { NodeInputAttachments } from './nodes/WorkflowContentPrimitives';
+import { type PromptEditorHandle, PromptReferenceEditor } from './PromptReferenceEditor';
 import { DEFAULT_RELIGHT_CONFIG, getRelightPresetLabel, normalizeRelightConfig } from './RelightControlWidget';
 import './stylePanelExtensions.css';
 
@@ -109,8 +109,7 @@ export default function AiStylePanel() {
   }, [v3Node?.id]);
 
   const typeGroupsRef = useRef<Record<string, { items: InputThumb[]; sourceNodeId: string }[]>>({});
-  const imageEditor = useRef<ImagePromptHandle>(null);
-  const [promptValue, setPromptValue] = useState('');
+  const promptEditor = useRef<PromptEditorHandle>(null);
 
   const nodeData = (v3Node?.data || {}) as Record<string, unknown>;
 
@@ -144,10 +143,6 @@ export default function AiStylePanel() {
     },
     [v3Node, setData],
   );
-
-  useEffect(() => {
-    setPromptValue(String(nodeData.prompt || ''));
-  }, [v3Node?.id, nodeData.prompt]);
 
   const selectedModel = v3Node ? String(((v3Node.data || {}) as Record<string, unknown>).model || '') : '';
 
@@ -338,14 +333,18 @@ export default function AiStylePanel() {
     const filterResult = filterAiInputSlots(v3Node.id, effectiveModeForInputs, edges, nodes);
     return filterResult.acceptedSlots.map((slot) => {
       const { sourceNode, type: finalType, value } = resolveStylePanelInput(slot, nodes, edges, nodeOutputs);
+      const fileNames = sourceNode?.data._fileNames;
+      const fileName = Array.isArray(fileNames) && slot.fileIdx !== undefined ? fileNames[slot.fileIdx] : undefined;
       const label =
-        finalType === 'text' && slot.sourceNodeType === 'io'
-          ? '文本'
-          : slot.sourceNodeType === 'io'
-            ? `文件${(slot.fileIdx ?? 0) + 1}`
-            : finalType !== 'text'
-              ? TYPE_LABEL[finalType] || finalType
-              : sourceNode?.type || '?';
+        typeof fileName === 'string' && fileName
+          ? fileName
+          : finalType === 'text' && slot.sourceNodeType === 'io'
+            ? '文本'
+            : slot.sourceNodeType === 'io'
+              ? `文件${(slot.fileIdx ?? 0) + 1}`
+              : finalType !== 'text'
+                ? TYPE_LABEL[finalType] || finalType
+                : sourceNode?.type || '?';
 
       return { id: slot.id, type: finalType, label, value, sourceNodeId: slot.sourceNodeId, edgeId: slot.edgeId };
     });
@@ -681,23 +680,36 @@ export default function AiStylePanel() {
   if (!v3Node) return null;
   typeGroupsRef.current = typeGroups;
 
-  const pictures = (typeGroups.image || []).flatMap((group) =>
-    group.items.map((item) => ({ ...item, label: `${group.sourceNodeLabel} · ${item.label}` })),
+  const activePromptField = runtimeMode === 'chat' ? 'systemPrompt' : 'prompt';
+  const activePromptText = String(nodeData[activePromptField] || '');
+  const refsKey = activePromptField === 'systemPrompt' ? 'systemPromptRefs' : 'promptRefs';
+  const sources = TYPE_ORDER_KEYS.flatMap((type) =>
+    (typeGroups[type] || []).flatMap((group) =>
+      group.items.map((item) => ({
+        ...item,
+        name: group.sourceNodeLabel,
+        label: type === 'text' ? group.sourceNodeLabel : `${group.sourceNodeLabel} · ${item.label}`,
+      })),
+    ),
   );
-  const imagePrompt = (placeholder: string) => (
-    <ImagePromptEditor
-      key={v3Node.id}
-      editorRef={imageEditor}
-      prompt={String(nodeData.prompt || '')}
-      bindings={nodeData.promptImageRefs}
-      pictures={pictures}
-      onChange={setData}
+  const renderEditor = (placeholder: string, label = '生成提示词') => (
+    <PromptReferenceEditor
+      key={v3Node.id + activePromptField}
+      editorRef={promptEditor}
+      label={label}
+      prompt={activePromptText}
+      bindings={nodeData[refsKey] ?? (activePromptField === 'prompt' ? nodeData.promptImageRefs : undefined)}
+      sources={sources}
+      onChange={({ prompt, refs }) =>
+        setData({
+          [activePromptField]: prompt,
+          [refsKey]: refs,
+          ...(activePromptField === 'prompt' ? { promptImageRefs: undefined } : {}),
+        })
+      }
       placeholder={placeholder}
     />
   );
-
-  const activePromptField: 'prompt' | 'systemPrompt' = runtimeMode === 'chat' ? 'systemPrompt' : 'prompt';
-  const activePromptText = String(nodeData[activePromptField] || '');
 
   const orchestrationBlock = (withTopDivider: boolean) => (
     <OrchestrationControls
@@ -760,9 +772,7 @@ export default function AiStylePanel() {
                     : 'index'
                 : 'index'
             }
-            onInsertImage={
-              runtimeMode === 'image' || runtimeMode === 'video' ? (id) => imageEditor.current?.insert(id) : undefined
-            }
+            onInsertReference={(id) => promptEditor.current?.insert(id)}
           />
         ) : undefined
       }
@@ -771,7 +781,7 @@ export default function AiStylePanel() {
 
       {primaryMode === 'chat' && (
         <TextAiConsole
-          systemPrompt={String(nodeData.systemPrompt || '')}
+          promptEditor={renderEditor('输入系统提示词，键入 @ 引用上游素材…', '系统提示词')}
           modeSwitchButton={modeSwitchButton}
           modelTree={modelTree}
           selectedModel={selectedModel}
@@ -802,9 +812,7 @@ export default function AiStylePanel() {
           nodeLabel={String(nodeData.label || '').trim()}
           isMidjourney={runtimeMode === 'midjourney'}
           nodeData={nodeData}
-          promptValue={promptValue}
-          onPromptValueChange={setPromptValue}
-          imagePromptEditor={imagePrompt('输入图像提示词（输入 @ 引用参考图）...')}
+          imagePromptEditor={renderEditor('输入图像提示词，键入 @ 引用上游素材…')}
           modeSwitchButton={modeSwitchButton}
           modelTree={modelTree}
           selectedModel={selectedModel}
@@ -856,7 +864,7 @@ export default function AiStylePanel() {
 
       {primaryMode === 'video' && (
         <VideoAiConsole
-          videoPromptEditor={imagePrompt('输入提示词（描述视频画面与运镜）...')}
+          videoPromptEditor={renderEditor('描述画面与运镜，键入 @ 引用上游素材…')}
           modeSwitchButton={modeSwitchButton}
           modelTree={modelTree}
           selectedModel={selectedModel}
@@ -892,8 +900,7 @@ export default function AiStylePanel() {
 
       {primaryMode === 'audio' && (
         <AudioAiConsole
-          promptValue={promptValue}
-          onPromptValueChange={setPromptValue}
+          promptEditor={renderEditor('输入要合成的内容，键入 @ 引用上游文本…', '合成文本')}
           voice={String(nodeData.voice ?? '')}
           modeSwitchButton={modeSwitchButton}
           modelTree={modelTree}

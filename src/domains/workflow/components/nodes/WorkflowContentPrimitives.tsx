@@ -163,16 +163,18 @@ export function NodeInputAttachments({
   groups,
   onReorder,
   resolveThumbnail,
-  onInsertImage,
+  onInsertReference,
   imageBadgeMode = 'index',
 }: {
   groups: Record<string, NodeAttachmentGroup[]>;
   onReorder: (type: string, from: number, to: number) => void;
   resolveThumbnail: (value: string) => string;
-  onInsertImage?: (id: string) => void;
+  onInsertReference?: (id: string) => void;
   imageBadgeMode?: 'index' | 'first-only' | 'first-last';
 }) {
-  const images = (groups.image || []).flatMap((group) => group.items);
+  const itemsByType = Object.fromEntries(
+    Object.entries(groups).map(([type, list]) => [type, list.flatMap((group) => group.items)]),
+  );
   const [dragged, setDragged] = useState<{ type: string; index: number } | null>(null);
   const [over, setOver] = useState<number | null>(null);
   const reset = () => {
@@ -222,16 +224,16 @@ export function NodeInputAttachments({
                     src={type === 'image' ? resolveThumbnail(item.value) || item.value : item.value}
                   />
                 );
-                if (!onInsertImage || type !== 'image') return thumbnail;
-                const number = images.indexOf(item) + 1;
+                if (!onInsertReference) return thumbnail;
+                const number = itemsByType[type].indexOf(item) + 1;
                 const badgeText =
-                  imageBadgeMode === 'first-last'
+                  type === 'image' && imageBadgeMode === 'first-last'
                     ? number === 1
                       ? '首帧'
                       : number === 2
                         ? '尾帧'
                         : String(number)
-                    : imageBadgeMode === 'first-only' && number === 1
+                    : type === 'image' && imageBadgeMode === 'first-only' && number === 1
                       ? '首帧'
                       : String(number);
                 return (
@@ -241,13 +243,13 @@ export function NodeInputAttachments({
                     draggable={false}
                     className="image-prompt-attachment"
                     data-number={badgeText}
-                    aria-label={`插入 @image${number}`}
+                    aria-label={`插入 @${type}${number}`}
                     title={
                       badgeText === '首帧' || badgeText === '尾帧'
-                        ? `${badgeText} · 点击插入 @image${number}`
-                        : `插入 @image${number}`
+                        ? `${badgeText} · 点击插入 @${type}${number}`
+                        : `插入 @${type}${number}`
                     }
-                    onClick={() => onInsertImage(item.id)}
+                    onClick={() => onInsertReference(item.id)}
                   >
                     {thumbnail}
                   </button>

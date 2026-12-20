@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
-import { addTextInputNode, addWorkflowNode, clearLocalState } from './helpers/studio-helpers';
+import { addTextInputNode, clearLocalState } from './helpers/studio-helpers';
 
 test('Arc keeps canvas settings per conversation and persists conversation deletion', async ({ page }) => {
   await clearLocalState(page);
@@ -227,10 +227,20 @@ test('Arc floating window resizes from all edges and corners', async ({ page }) 
 
 test('Arc, IO and AI use matching text input styling without a glow or resize grip', async ({ page }) => {
   await clearLocalState(page);
-  await page.getByTestId('workflow-new').click();
-  await addWorkflowNode(page, 'io');
-  await addWorkflowNode(page, 'ai');
-  await page.getByTestId('workflow-auto-arrange').click();
+  await page.getByTestId('workflow-import-file').setInputFiles({
+    name: 'composer.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({
+      id: 'composer', name: 'composer', version: 1, createdAt: Date.now(), updatedAt: Date.now(),
+      nodes: [
+        { id: 'src', type: 'io', position: { x: 0, y: 0 }, data: { text: '示例' } },
+        { id: 'dst', type: 'ai', position: { x: 540, y: 0 }, data: { mode: 'chat', model: 'demo-chat' } },
+      ],
+      edges: [], settings: {},
+    })),
+  });
+  await page.getByRole('dialog', { name: '工作流导入结果' }).getByRole('button', { name: '关闭', exact: true }).click();
+  await page.getByRole('button', { name: 'composer，未保存', exact: true }).click();
   await page.getByRole('button', { name: 'Fit View' }).click();
 
   async function readComposer(field: import('@playwright/test').Locator) {
@@ -254,12 +264,12 @@ test('Arc, IO and AI use matching text input styling without a glow or resize gr
 
   for (const theme of ['dark', 'light']) {
     await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme);
-    await page.locator('.react-flow__node').filter({ hasText: 'IO' }).last().click();
-    const io = await readComposer(page.getByPlaceholder('输入文本内容...'));
+    await page.locator('.react-flow__node-io').click();
+    const io = await readComposer(page.getByPlaceholder('输入文本内容'));
     expect(io).toMatchObject({ resize: 'none', shadow: 'none', outline: 'none' });
     await page.locator('.react-flow__pane').click({ position: { x: 20, y: 110 } });
     await page.locator('.react-flow__node-ai').last().click();
-    const ai = await readComposer(page.locator('.node-text-composer textarea'));
+    const ai = await readComposer(page.locator('.node-text-composer [role=textbox]'));
     expect(ai).toEqual(io);
     await page.getByTestId('workflow-toggle-agent').click();
     const arc = await readComposer(page.getByTestId('workflow-agent-panel').getByRole('textbox', { name: '消息' }));

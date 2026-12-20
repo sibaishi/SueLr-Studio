@@ -1,5 +1,4 @@
 import {
-  BracketsCurly,
   CaretDown,
   FileText,
   Globe,
@@ -32,7 +31,6 @@ import { splitMixedIoNode } from '@/domains/workflow/lib/nodeExtensionActions';
 import { getNodeVisualMeta, type NodeContentKind, resolveIoKind } from '@/domains/workflow/lib/nodeModality';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import { expandAiInputSlots, type InputOrderMap, readInputOrder } from '@/domains/workflow/lib/store/helpers';
-import { MenuGroup, MenuItem } from '@/ui/MenuPrimitives';
 import { TextComposer } from '@/ui/TextComposer';
 import { addIoFiles } from '../lib/addIoFiles';
 import {
@@ -100,16 +98,14 @@ export default function IoStylePanel() {
 
   const [srcDraggedIdx, setSrcDraggedIdx] = useState<number | null>(null);
   const [srcDragOverIdx, setSrcDragOverIdx] = useState<number | null>(null);
-  const [openPopover, setOpenPopover] = useState<'url' | 'vars' | null>(null);
+  const [openPopover, setOpenPopover] = useState<'url' | null>(null);
   const [urlInput, setUrlInput] = useState('');
   const [fetchingUrl, setFetchingUrl] = useState(false);
   const [urlError, setUrlError] = useState<string | null>(null);
   const [docNotice, setDocNotice] = useState<string | null>(null);
-  const [copiedToken, setCopiedToken] = useState<string | null>(null);
   const [isSketchOpen, setIsSketchOpen] = useState(false);
   const typeGroupsRef = useRef<typeof inputGroups>({});
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const urlAbortRef = useRef<AbortController | null>(null);
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -117,7 +113,6 @@ export default function IoStylePanel() {
     setOpenPopover(null);
     setUrlError(null);
     setDocNotice(null);
-    setCopiedToken(null);
     setIsSketchOpen(false);
     urlAbortRef.current?.abort();
     urlAbortRef.current = null;
@@ -696,86 +691,6 @@ export default function IoStylePanel() {
     }
   }, [fetchingUrl, selectedNodeId, updateNodeData, urlInput]);
 
-  const upstreamTextVars = useMemo(() => {
-    const groups = inputGroups.text || [];
-    const vars: Array<{ token: string; description: string }> = [];
-    const seenTokens = new Set<string>();
-    groups.forEach((group, idx) => {
-      const indexToken = `{{${idx + 1}}}`;
-      if (!seenTokens.has(indexToken)) {
-        seenTokens.add(indexToken);
-        vars.push({ token: indexToken, description: `第 ${idx + 1} 项 · ${group.sourceNodeLabel}` });
-      }
-      const cleanLabel = group.sourceNodeLabel.trim();
-      if (cleanLabel) {
-        const namedToken = `{{${cleanLabel}}}`;
-        if (!seenTokens.has(namedToken)) {
-          seenTokens.add(namedToken);
-          vars.push({ token: namedToken, description: `按节点名引用 · ${cleanLabel}` });
-        }
-      }
-    });
-    return vars;
-  }, [inputGroups.text]);
-
-  const templateQuickVars = useMemo(() => {
-    if (upstreamTextVars.length > 0) return upstreamTextVars;
-    const vars: Array<{ token: string; description: string }> = [
-      { token: '{{1}}', description: '第 1 项上游文本' },
-      { token: '{{2}}', description: '第 2 项上游文本' },
-    ];
-    const seen = new Set(vars.map((v) => v.token));
-    for (const node of nodes) {
-      if (node.id === selectedNodeId || (node.type !== 'io' && node.type !== 'ai')) continue;
-      const label = typeof node.data?.label === 'string' ? node.data.label.trim() : '';
-      if (!label) continue;
-      const token = `{{${label}}}`;
-      if (!seen.has(token)) {
-        seen.add(token);
-        vars.push({ token, description: `引用节点 · ${label}` });
-      }
-      if (vars.length >= 6) break;
-    }
-    return vars;
-  }, [nodes, selectedNodeId, upstreamTextVars]);
-
-  const insertTemplateToken = useCallback(
-    (token: string) => {
-      const textarea = textareaRef.current;
-      const prev = textValueRef.current;
-      let nextText: string;
-      let nextCaret: number;
-      if (textarea) {
-        const start = textarea.selectionStart ?? prev.length;
-        const end = textarea.selectionEnd ?? start;
-        nextText = `${prev.slice(0, start)}${token}${prev.slice(end)}`;
-        nextCaret = start + token.length;
-      } else {
-        nextText = `${prev}${token}`;
-        nextCaret = nextText.length;
-      }
-      setTextValue(nextText);
-      textValueRef.current = nextText;
-      setData({ ioKind: 'text', text: nextText });
-      setOpenPopover(null);
-      requestAnimationFrame(() => {
-        const el = textareaRef.current;
-        if (!el) return;
-        el.focus();
-        el.setSelectionRange(nextCaret, nextCaret);
-      });
-    },
-    [setData],
-  );
-
-  const copyTemplateToken = useCallback((token: string) => {
-    void navigator.clipboard?.writeText(token).catch(() => {});
-    setCopiedToken(token);
-    setTimeout(() => {
-      setCopiedToken((current) => (current === token ? null : current));
-    }, 1400);
-  }, []);
-
   if (!ioNode) return null;
 
   const ioKind = resolveIoKind(
@@ -972,7 +887,6 @@ export default function IoStylePanel() {
             className="node-text-composer"
             label={ioKind === 'text' ? '文本内容' : 'IO 输入内容'}
             textareaProps={{
-              ref: textareaRef,
               className: 'nodrag nowheel',
               value: textValue,
               onChange: (e) => {
@@ -1088,29 +1002,6 @@ export default function IoStylePanel() {
                     )}
                   </div>
                 </StylePanelPopoverButton>
-
-                {upstreamTextVars.length > 0 && (
-                  <StylePanelPopoverButton
-                    icon={<BracketsCurly size={14} />}
-                    label="变量"
-                    title="插入模板变量"
-                    open={openPopover === 'vars'}
-                    onToggle={() => setOpenPopover(openPopover === 'vars' ? null : 'vars')}
-                  >
-                    <div className="style-panel-popover-compact">
-                      <MenuGroup label="插入模板变量">
-                        <div className="style-panel-optimizer-list">
-                          {templateQuickVars.map((item) => (
-                            <MenuItem key={item.token} onClick={() => insertTemplateToken(item.token)}>
-                              <span className="style-panel-var-token">{item.token}</span>
-                              <span className="style-panel-optimizer-hint">{item.description}</span>
-                            </MenuItem>
-                          ))}
-                        </div>
-                      </MenuGroup>
-                    </div>
-                  </StylePanelPopoverButton>
-                )}
               </div>
             )}
           </TextComposer>
@@ -1120,30 +1011,6 @@ export default function IoStylePanel() {
         {hasUpstream && (
           <div className="style-panel-upstream-bar nodrag">
             <span>上游 {rawInputs.length} 项数据，自动承接中</span>
-            {upstreamTextVars.length > 0 && (
-              <StylePanelPopoverButton
-                icon={<BracketsCurly size={15} />}
-                label="{{变量}}"
-                valueHint={copiedToken ? '已复制' : undefined}
-                open={openPopover === 'vars'}
-                onToggle={() => setOpenPopover(openPopover === 'vars' ? null : 'vars')}
-              >
-                <div className="style-panel-popover-compact">
-                  <MenuGroup label="点击复制上游文本变量">
-                    <div className="style-panel-optimizer-list">
-                      {upstreamTextVars.map((item) => (
-                        <MenuItem key={item.token} onClick={() => copyTemplateToken(item.token)}>
-                          <span className="style-panel-var-token">{item.token}</span>
-                          <span className="style-panel-optimizer-hint">
-                            {copiedToken === item.token ? '已复制' : item.description}
-                          </span>
-                        </MenuItem>
-                      ))}
-                    </div>
-                  </MenuGroup>
-                </div>
-              </StylePanelPopoverButton>
-            )}
           </div>
         )}
       </WorkflowStylePanelShell>

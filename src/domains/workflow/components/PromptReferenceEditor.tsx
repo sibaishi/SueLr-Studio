@@ -1,14 +1,22 @@
 import { type Ref, useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { type ImageBinding, imageMentions } from '@/shared/workflow/prompt-images';
+import {
+  type PromptBinding,
+  promptMentions,
+  type ReferenceType,
+  referenceIds,
+  referenceLabels,
+} from '@/shared/workflow/prompt-images';
+import { MediaPlayer } from '@/ui/MediaPlayer';
+import { VideoThumbnail } from '@/ui/VideoThumbnail';
 import { inferImageThumbnailUrl } from './nodes/NodeMedia';
-import './ImagePromptEditor.css';
+import './PromptReferenceEditor.css';
 
-type Picture = { id: string; value: string; label: string };
-type Draft = { prompt: string; promptImageRefs: ImageBinding[] };
+type Source = { type: ReferenceType; name: string; id: string; value: string; label: string };
+type Draft = { prompt: string; refs: PromptBinding[] };
 type Span = { start: number; end: number };
 type Menu = Span & { query: string; active: number };
-export type ImagePromptHandle = { insert: (id: string) => void };
+export type PromptEditorHandle = { insert: (id: string) => void };
 
 function selection(root: HTMLElement): Span {
   const sel = window.getSelection();
@@ -42,34 +50,36 @@ function placeCaret(root: HTMLElement, position: number) {
 // Only text and non-editable mention spans are persisted. Never read or paste HTML.
 function readDraft(root: HTMLElement): Draft {
   let prompt = '';
-  const promptImageRefs: ImageBinding[] = [];
+  const refs: PromptBinding[] = [];
   for (const child of root.childNodes) {
-    if (child instanceof HTMLElement && child.dataset.imageId !== undefined) {
-      promptImageRefs.push({ offset: prompt.length, id: child.dataset.imageId, length: child.textContent?.length });
+    if (child instanceof HTMLElement && child.dataset.referenceId !== undefined) {
+      refs.push({ offset: prompt.length, id: child.dataset.referenceId, length: child.textContent?.length });
     }
     prompt += child.textContent || '';
   }
-  return { prompt, promptImageRefs };
+  return { prompt, refs };
 }
 
 function chipAt(target: EventTarget) {
-  return target instanceof Element ? target.closest<HTMLElement>('[data-image-id]') : null;
+  return target instanceof Element ? target.closest<HTMLElement>('[data-reference-id]') : null;
 }
 
-export function ImagePromptEditor({
+export function PromptReferenceEditor({
   editorRef,
   prompt,
   bindings,
-  pictures,
+  sources,
   onChange,
   placeholder,
+  label,
 }: {
-  editorRef: Ref<ImagePromptHandle>;
+  editorRef: Ref<PromptEditorHandle>;
   prompt: string;
   bindings: unknown;
-  pictures: Picture[];
+  sources: Source[];
   onChange: (draft: Draft) => void;
   placeholder: string;
+  label: string;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const caret = useRef<number | null>(null);
@@ -78,13 +88,26 @@ export function ImagePromptEditor({
   const undo = useRef<Draft[]>([]);
   const redo = useRef<Draft[]>([]);
   const [menu, setMenu] = useState<Menu | null>(null);
-  const [preview, setPreview] = useState<{ src: string; x: number; y: number } | null>(null);
+  const [preview, setPreview] = useState<{ item: Source; x: number; y: number; above: boolean } | null>(null);
+  const closeTimer = useRef<number | undefined>(undefined);
+  const cancelClose = () => window.clearTimeout(closeTimer.current);
+  const closeSoon = () => {
+    cancelClose();
+    closeTimer.current = window.setTimeout(() => setPreview(null), 220);
+  };
+  useLayoutEffect(() => () => window.clearTimeout(closeTimer.current), []);
   const listId = useId();
-  const ids = pictures.map((p) => p.id);
-  const mentions = imageMentions(prompt, bindings, ids);
-  const options = pictures
-    .map((picture, i) => ({ ...picture, token: `@image${i + 1}` }))
-    .filter(({ token }) => token.startsWith(`@${menu?.query || ''}`));
+  const ids = referenceIds(sources);
+  const mentions = promptMentions(prompt, bindings, ids);
+  const byId = new Map(sources.map((item) => [item.id, item]));
+  const all = sources.map((item) => ({ ...item, token: `@${item.type}${ids[item.type].indexOf(item.id) + 1}` }));
+  const options = all.filter(
+    ({ token, label, type }) =>
+      !menu?.query ||
+      token.startsWith(`@${menu.query}`) ||
+      label.toLowerCase().includes(menu.query) ||
+      referenceLabels[type].includes(menu.query),
+  );
   const visible = menu && options.length > 0;
   const active = menu && menu.active < options.length ? menu.active : 0;
 
@@ -92,19 +115,22 @@ export function ImagePromptEditor({
     const root = rootRef.current;
     if (!root || composing.current) return;
     const current = readDraft(root);
-    const chips = root.querySelectorAll<HTMLElement>('[data-image-id]');
+    const chips = root.querySelectorAll<HTMLElement>('[data-reference-id]');
     const displayed = mentions.filter(({ offset }) => !(menu?.start === offset && menu.query && options.length > 1));
     const unchanged =
       current.prompt === prompt &&
       chips.length === displayed.length &&
       displayed.every((mention, i) => {
-        const { id, number, offset, token } = mention;
-        const value = pictures[number - 1]?.value || '';
+        const { id, number, offset, token, type } = mention;
+        const source = number ? byId.get(id) : undefined;
+        const value = type === 'image' ? source?.value || '' : '';
         return (
-          current.promptImageRefs[i]?.offset === offset &&
-          chips[i].dataset.imageId === id &&
+          current.refs[i]?.offset === offset &&
+          chips[i].dataset.referenceId === id &&
+          chips[i].dataset.kind === type &&
+          chips[i].dataset.name === (type === 'text' ? source?.name : undefined) &&
           Boolean(chips[i].dataset.invalid) === !number &&
-          chips[i].textContent === (number ? `@image${number}` : token) &&
+          chips[i].textContent === (number ? `@${type}${number}` : token) &&
           (chips[i].querySelector('img')?.getAttribute('src') || '') === (inferImageThumbnailUrl(value) || value)
         );
       });
@@ -112,24 +138,27 @@ export function ImagePromptEditor({
     if (!unchanged || root.querySelector('br,div')) {
       const fragment = document.createDocumentFragment();
       let cursor = 0;
-      for (const { offset, token, id, number } of displayed) {
+      for (const { offset, token, id, number, type } of displayed) {
         fragment.append(prompt.slice(cursor, offset));
         const chip = document.createElement('span');
         chip.contentEditable = 'false';
-        chip.dataset.imageId = id;
+        chip.dataset.referenceId = id;
         chip.className = 'image-prompt-chip';
-        const picture = pictures[number - 1];
-        if (picture?.value) {
+        chip.dataset.kind = type;
+        const source = number ? byId.get(id) : undefined;
+        if (type === 'image') chip.dataset.imageId = id;
+        if (type === 'text' && source) chip.dataset.name = source.name;
+        if (type === 'image' && source?.value) {
           const img = document.createElement('img');
           img.alt = '';
           img.decoding = 'async';
           img.draggable = false;
-          img.src = inferImageThumbnailUrl(picture.value) || picture.value;
+          img.src = inferImageThumbnailUrl(source.value) || source.value;
           chip.append(img);
         }
         if (!number) chip.dataset.invalid = 'true';
-        chip.append(number ? `@image${number}` : token);
-        chip.title = number ? '点击替换参考图' : '引用已失效，请替换或删除';
+        chip.append(number ? `@${type}${number}` : token);
+        chip.setAttribute('aria-label', source ? `${source.label}，点击替换` : '引用已失效，请替换或删除');
         fragment.append(chip);
         cursor = offset + token.length;
       }
@@ -150,15 +179,15 @@ export function ImagePromptEditor({
   }, [visible, active, listId]);
 
   function snapshot(): Draft {
-    return { prompt, promptImageRefs: mentions.map(({ offset, id, length }) => ({ offset, id, length })) };
+    return { prompt, refs: mentions.map(({ offset, id, length }) => ({ offset, id, length })) };
   }
 
   function save(draft: Draft) {
     undo.current.push(snapshot());
     if (undo.current.length > 100) undo.current.shift();
     redo.current = [];
-    const refs = imageMentions(draft.prompt, draft.promptImageRefs, ids);
-    onChange({ prompt: draft.prompt, promptImageRefs: refs.map(({ offset, id, length }) => ({ offset, id, length })) });
+    const refs = promptMentions(draft.prompt, draft.refs, ids);
+    onChange({ prompt: draft.prompt, refs: refs.map(({ offset, id, length }) => ({ offset, id, length })) });
   }
 
   function input() {
@@ -166,14 +195,14 @@ export function ImagePromptEditor({
     if (!root || composing.current) return;
     const draft = readDraft(root);
     const { end } = selection(root);
-    const lastChip = draft.promptImageRefs.filter(({ offset }) => offset < end).at(-1);
+    const lastChip = draft.refs.filter(({ offset }) => offset < end).at(-1);
     const afterChip = lastChip ? lastChip.offset + (lastChip.length ?? 0) : 0;
-    const match = draft.prompt.slice(afterChip, end).match(/(?<![\w.+-])[@＠](i(?:m(?:a(?:g(?:e\d*)?)?)?)?)?$/i);
+    const match = draft.prompt.slice(afterChip, end).match(/(?<![\w.+-])[@＠]([\p{L}\p{N}_-]*)$/u);
     const query = match?.[1]?.toLowerCase() || '';
-    const exact = /^image\d+$/.test(query);
+    const exact = /^(text|image|video|audio)\d+$/.test(query);
     if (exact && match?.[0].startsWith('＠'))
       draft.prompt = `${draft.prompt.slice(0, end - match[0].length)}@${draft.prompt.slice(end - match[0].length + 1)}`;
-    const ambiguous = pictures.filter((_, i) => `image${i + 1}`.startsWith(query)).length > 1;
+    const ambiguous = all.filter((item) => item.token.startsWith(`@${query}`)).length > 1;
     setMenu(match && (!exact || ambiguous) ? { start: end - match[0].length, end, query, active: 0 } : null);
     save(draft);
   }
@@ -181,20 +210,20 @@ export function ImagePromptEditor({
   function replace({ start, end }: Span, text: string, id?: string) {
     if (!rootRef.current) return;
     const draft = readDraft(rootRef.current);
-    const refs = draft.promptImageRefs
+    const refs = draft.refs
       .filter((ref) => ref.offset < start || ref.offset >= end)
       .map((ref) => (ref.offset < end ? ref : { ...ref, offset: ref.offset + text.length - (end - start) }));
     if (id) refs.push({ offset: start, id, length: text.length });
     caret.current = start + text.length;
     setMenu(null);
     setPreview(null);
-    save({ prompt: draft.prompt.slice(0, start) + text + draft.prompt.slice(end), promptImageRefs: refs });
+    save({ prompt: draft.prompt.slice(0, start) + text + draft.prompt.slice(end), refs });
   }
 
   function insert(id: string) {
-    const index = ids.indexOf(id);
-    if (index >= 0 && rootRef.current)
-      replace(menu ?? attachmentSelection.current ?? selection(rootRef.current), `@image${index + 1}`, id);
+    const item = all.find((source) => source.id === id);
+    if (item && rootRef.current)
+      replace(menu ?? attachmentSelection.current ?? selection(rootRef.current), item.token, id);
   }
   useImperativeHandle(editorRef, () => ({ insert }));
 
@@ -207,13 +236,13 @@ export function ImagePromptEditor({
         suppressContentEditableWarning
         role="textbox"
         tabIndex={0}
-        aria-label="生成提示词"
+        aria-label={label}
         aria-multiline="true"
         aria-autocomplete="list"
         aria-controls={visible ? listId : undefined}
         aria-activedescendant={visible ? `${listId}-${active}` : undefined}
         aria-invalid={mentions.some((m) => !m.number) || undefined}
-        data-placeholder={pictures.length ? '输入提示词，键入 @ 引用参考图…' : placeholder}
+        data-placeholder={placeholder}
         data-empty={!prompt || undefined}
         onCompositionStart={() => {
           composing.current = true;
@@ -233,7 +262,8 @@ export function ImagePromptEditor({
             attachmentSelection.current = menu ?? selection(event.currentTarget);
           }
           setMenu(null);
-          setPreview(null);
+          if (!(event.relatedTarget instanceof Element && event.relatedTarget.closest('.image-prompt-preview')))
+            closeSoon();
         }}
         onPaste={(event) => {
           event.preventDefault();
@@ -242,7 +272,8 @@ export function ImagePromptEditor({
         }}
         onDrop={(event) => {
           event.preventDefault();
-          event.stopPropagation();
+          if (event.dataTransfer.types.includes('text/plain') && !event.dataTransfer.types.includes('Files'))
+            event.stopPropagation();
         }}
         onPointerDown={(event) => {
           event.stopPropagation();
@@ -262,16 +293,20 @@ export function ImagePromptEditor({
         }}
         onPointerOver={(event) => {
           const chip = chipAt(event.target);
-          const src = pictures.find((p) => p.id === chip?.dataset.imageId)?.value;
-          if (!chip || !src || menu) return;
+          const item = byId.get(chip?.dataset.referenceId || '');
+          if (!chip || !item || menu) return;
           const rect = chip.getBoundingClientRect();
+          const panelTop = chip.closest('.workflow-style-panel-shell')?.getBoundingClientRect().top ?? rect.top;
+          const top = panelTop > 218 ? panelTop : rect.top;
+          cancelClose();
           setPreview({
-            src,
-            x: Math.max(8, Math.min(window.innerWidth - 208, rect.left)),
-            y: Math.max(8, rect.top - 210),
+            item,
+            x: Math.max(8, Math.min(window.innerWidth - 268, rect.left)),
+            above: top > 218,
+            y: top > 218 ? top - 8 : rect.bottom + 8,
           });
         }}
-        onPointerOut={() => setPreview(null)}
+        onPointerOut={closeSoon}
         onKeyDown={(event) => {
           event.stopPropagation();
           if (composing.current || event.nativeEvent.isComposing) return;
@@ -331,7 +366,7 @@ export function ImagePromptEditor({
             replace(pos, '\n');
           } else if ((key === 'Backspace' || key === 'Delete') && pos.start === pos.end) {
             const draft = readDraft(root);
-            for (const { offset, length } of draft.promptImageRefs) {
+            for (const { offset, length } of draft.refs) {
               const end = offset + (length ?? 0);
               if ((key === 'Backspace' ? end : offset) === pos.start) {
                 event.preventDefault();
@@ -343,8 +378,8 @@ export function ImagePromptEditor({
         }}
       />
       {visible && (
-        <div id={listId} className="image-prompt-menu nowheel" role="listbox" tabIndex={-1} aria-label="选择参考图">
-          {options.map(({ id, value, label, token }, i) => (
+        <div id={listId} className="image-prompt-menu nowheel" role="listbox" tabIndex={-1} aria-label="选择上游素材">
+          {options.map(({ id, type, value, label, token }, i) => (
             <button
               type="button"
               key={id}
@@ -354,26 +389,45 @@ export function ImagePromptEditor({
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => insert(id)}
             >
-              {value ? (
-                <img alt="" decoding="async" loading="lazy" src={inferImageThumbnailUrl(value) || value} />
-              ) : (
-                <span>图</span>
-              )}
-              {token}
-              <small>{label}</small>
+              <span className="reference-option-icon" data-kind={type}>
+                {type === 'image' && value ? (
+                  <img alt="" decoding="async" loading="lazy" src={inferImageThumbnailUrl(value) || value} />
+                ) : type === 'video' && value ? (
+                  <VideoThumbnail src={value} fallback="视" />
+                ) : (
+                  { text: '文', image: '图', video: '视', audio: '音' }[type]
+                )}
+              </span>
+              <span className="reference-option-body">
+                <strong>{label}</strong>
+                {type === 'text' && <small>{value.trim().slice(0, 80) || '运行时读取上游输出'}</small>}
+              </span>
+              <code>{token}</code>
             </button>
           ))}
         </div>
       )}
       {preview &&
         createPortal(
-          <img
+          <div
             className="image-prompt-preview"
-            alt="参考图预览"
-            decoding="async"
-            src={preview.src}
-            style={{ left: preview.x, top: preview.y }}
-          />,
+            data-kind={preview.item.type}
+            onPointerEnter={cancelClose}
+            onPointerLeave={closeSoon}
+            style={{ left: preview.x, top: preview.y, transform: preview.above ? 'translateY(-100%)' : undefined }}
+          >
+            {preview.item.type === 'image' && preview.item.value && (
+              <img alt="参考图预览" decoding="async" src={preview.item.value} />
+            )}
+            {preview.item.type === 'video' && preview.item.value && (
+              <MediaPlayer kind="video" aria-label="参考视频预览" muted preload="metadata" src={preview.item.value} />
+            )}
+            {preview.item.type === 'audio' && preview.item.value && (
+              <MediaPlayer kind="audio" aria-label="参考音频试听" preload="none" src={preview.item.value} />
+            )}
+            <strong>{preview.item.label}</strong>
+            {preview.item.type === 'text' && <p>{preview.item.value.slice(0, 300) || '运行时读取上游输出'}</p>}
+          </div>,
           document.body,
         )}
     </>

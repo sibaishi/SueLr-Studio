@@ -339,15 +339,6 @@
   cursor: not-allowed;
 }
 
-.style-panel-var-token {
-  padding: 1px 6px;
-  border-radius: var(--ui-radius-detail);
-  background: color-mix(in srgb, var(--t-blue) 12%, var(--t-card));
-  color: var(--t-blue);
-  font-family: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
-}
-
 .style-panel-upstream-bar {
   display: flex;
   align-items: center;

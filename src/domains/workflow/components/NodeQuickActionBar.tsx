@@ -1,6 +1,6 @@
 import {
   ArrowsOutSimple,
-  BracketsCurly,
+  At,
   CornersOut,
   GitBranch,
   GitMerge,
@@ -408,7 +408,7 @@ export default function NodeQuickActionBar() {
       },
     );
     if (newId) {
-      showToast({ tone: 'success', message: `已将 ${multiTextEntries.length} 个文本节点按模板连入 AI 节点` }, 2800);
+      showToast({ tone: 'success', message: `已在新 AI 节点中引用 ${multiTextEntries.length} 段文本` }, 2800);
     }
   }, [isBusy, multiTextEntries, showToast]);
 
@@ -620,10 +620,10 @@ export default function NodeQuickActionBar() {
                   data-accent="true"
                   disabled={isBusy || isExecuting}
                   onClick={handleMultiDeriveMergedAi}
-                  title="将所选文本节点按 {{1}}、{{2}} 模板变量连入新的 AI 节点"
+                  title="新建 AI 节点，按从上到下的顺序用 @ 引用所选文本"
                 >
-                  <BracketsCurly size={13} weight="bold" aria-hidden="true" />
-                  <span>模板连入 AI</span>
+                  <At size={13} weight="bold" aria-hidden="true" />
+                  <span>引用到 AI</span>
                 </button>
               </div>
             )}

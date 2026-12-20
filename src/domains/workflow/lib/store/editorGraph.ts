@@ -346,9 +346,18 @@ export function createWorkflowGraphEditorActions(
     updateNodeData: (nodeId, data) => {
       set((state) => {
         const changedNode = state.nodes.find((n) => n.id === nodeId);
+        // A plain-text rewrite (for example, prompt optimization) invalidates old character offsets.
+        const cleared: Record<string, undefined> = {};
+        if (changedNode?.type === 'ai') {
+          if ('prompt' in data && !('promptRefs' in data) && !('promptImageRefs' in data)) {
+            cleared.promptRefs = undefined;
+            cleared.promptImageRefs = undefined;
+          }
+          if ('systemPrompt' in data && !('systemPromptRefs' in data)) cleared.systemPromptRefs = undefined;
+        }
         const ownUpdates = changedNode?.type === 'io' ? extractOwnUpdates(data) : {};
         const updatedNodes = state.nodes.map((node) =>
-          node.id === nodeId ? { ...node, data: { ...node.data, ...data, ...ownUpdates } } : node,
+          node.id === nodeId ? { ...node, data: { ...node.data, ...cleared, ...data, ...ownUpdates } } : node,
         );
         const withPropagation =
           changedNode?.type === 'io' ? propagateIoData(updatedNodes, state.edges, nodeId) : updatedNodes;

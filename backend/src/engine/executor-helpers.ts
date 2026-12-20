@@ -1,6 +1,7 @@
+import { activePromptFields } from '../../../src/shared/workflow/prompt-images.ts';
 import { WORKFLOW_SSE_EVENTS } from '../platform/logging/workflow-events.ts';
 import { getNodeTypeLabel } from './contracts/node-registry.ts';
-import { inputImageIds } from './nodes/ai/prompt-images.ts';
+import { inputMediaIds } from './nodes/ai/prompt-images.ts';
 import type { WorkflowNode } from './nodes/types.ts';
 
 type WorkflowEdge = {
@@ -179,10 +180,15 @@ export function collectInputs(
     : null;
   const collectedTypes: Record<string, string[]> = {};
   const collectedEdgeIds: Record<string, string[]> = {};
-  const nodeMode = typeof node.data?.mode === 'string' ? node.data.mode : '';
-  const nodePrompt = typeof node.data?.prompt === 'string' ? node.data.prompt : '';
-  const bindImages = node.type === 'ai' && ['image', 'video'].includes(nodeMode) && /@image\d/i.test(nodePrompt);
-  const imageIds: string[][] = [];
+  const isAi = node.type === 'ai';
+  const prompts = isAi
+    ? activePromptFields(node.data ?? {})
+        .map((field) => node.data?.[field])
+        .join('\n')
+    : '';
+  const labels: string[] = [];
+  const media = (['image', 'video', 'audio'] as const).filter((type) => new RegExp(`@${type}\\d`, 'i').test(prompts));
+  const mediaIds: Record<string, string[][]> = { image: [], video: [], audio: [] };
   edges
     .filter((edge) => edge.target === node.id)
     .forEach((edge) => {
@@ -195,8 +201,16 @@ export function collectInputs(
         const rawValue = directValue !== undefined ? directValue : resolveLegacyOutputAlias(sourceOutput, sourceHandle);
         const value = applyAiSelectedOutputFilter(rawValue, sourceNode);
         if (value !== undefined) {
-          if (bindImages && targetHandle === 'input') {
-            imageIds.push(inputImageIds(String(edge.id || ''), sourceNode, value));
+          if (isAi && targetHandle === 'input') {
+            labels.push(
+              String(
+                sourceNode?.data?.label ||
+                  sourceNode?.data?.title ||
+                  (sourceNode?.type && prompts.includes('{{') ? getNodeTypeLabel(sourceNode.type) : ''),
+              ),
+            );
+            for (const type of media)
+              mediaIds[type].push(inputMediaIds(String(edge.id || ''), sourceNode, value, type));
           }
           const collectedValues = collected[targetHandle] || [];
           collectedValues.push(value);
@@ -215,7 +229,9 @@ export function collectInputs(
   const result: Record<string, unknown> = Object.fromEntries(
     Object.entries(collected).map(([key, values]) => [key, values.length === 1 ? values[0] : values]),
   );
-  if (bindImages) result._inputImageIds = imageIds;
+  if (labels.some(Boolean)) result._inputLabels = labels;
+  for (const type of media)
+    result[{ image: '_inputImageIds', video: '_inputVideoIds', audio: '_inputAudioIds' }[type]] = mediaIds[type];
   if (typeMap) {
     for (const [handle, types] of Object.entries(collectedTypes)) {
       if (collected[handle].length > 0) {

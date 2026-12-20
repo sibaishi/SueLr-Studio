@@ -1,7 +1,6 @@
 import { Crosshair, SpeakerHigh } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
 import { ControlField } from '@/ui/MenuPrimitives';
-import { TextComposer } from '@/ui/TextComposer';
 import ModelTreeSelector from '../ModelTreeSelector';
 import { StylePanelPopoverButton } from '../WorkflowStylePanelShell';
 
@@ -12,8 +11,7 @@ type ModelTreeChannel = {
 };
 
 export function AudioAiConsole({
-  promptValue,
-  onPromptValueChange,
+  promptEditor,
   voice,
   modeSwitchButton,
   modelTree,
@@ -24,8 +22,7 @@ export function AudioAiConsole({
   onSelectModel,
   onSetData,
 }: {
-  promptValue: string;
-  onPromptValueChange: (value: string) => void;
+  promptEditor: ReactNode;
   voice: string;
   modeSwitchButton: ReactNode;
   modelTree: ModelTreeChannel[];
@@ -37,21 +34,8 @@ export function AudioAiConsole({
   onSetData: (patch: Record<string, unknown>) => void;
 }) {
   return (
-    <TextComposer
-      className="node-text-composer"
-      label="合成文本"
-      textareaProps={{
-        'aria-label': '合成文本',
-        value: promptValue,
-        onChange: (event) => {
-          onPromptValueChange(event.target.value);
-          onSetData({ prompt: event.target.value, promptImageRefs: undefined });
-        },
-        className: 'nodrag nowheel',
-        placeholder: '输入要合成的文本，或连接上游文本节点...',
-        onPointerDown: (event) => event.stopPropagation(),
-      }}
-    >
+    <div className="text-composer node-text-composer image-prompt">
+      {promptEditor}
       <div className="nodrag ai-parameter-toolbar" aria-label="语音合成参数" role="group">
         {modeSwitchButton}
         <StylePanelPopoverButton
@@ -80,6 +64,6 @@ export function AudioAiConsole({
           </ControlField>
         </StylePanelPopoverButton>
       </div>
-    </TextComposer>
+    </div>
   );
 }

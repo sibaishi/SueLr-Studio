@@ -64,6 +64,35 @@ describe('workflow store execution actions', () => {
     }
   });
 
+  it('orders mixed media ids in the request and checks system references before submission', async () => {
+    const nodes = [
+      { id: 'ref', type: 'io', position: { x: 0, y: 0 }, data: {
+        text: '说明', content: ['/api/files/a.mp4', '/api/files/b.mp3', '/api/files/c.mp4'],
+        _fileIds: [1, 2, 3], _fileKinds: ['video', 'audio', 'video'], _fileOrder: [3, 2, 1],
+      } },
+      { id: 'ai', type: 'ai', position: { x: 100, y: 0 }, data: {
+        mode: 'video', model: 'seedance-2.5', prompt: '@text1@video2@audio1',
+        systemPrompt: '@text1', systemPromptRefs: [{ offset: 0, id: 'lost/text' }],
+      } },
+      { id: 'out', type: 'io', position: { x: 200, y: 0 }, data: {} },
+    ];
+    const edges = [
+      { id: 'a', source: 'ref', sourceHandle: 'result', target: 'ai', targetHandle: 'input' },
+      { id: 'b', source: 'ai', sourceHandle: 'result', target: 'out', targetHandle: 'input' },
+    ];
+    const video = createWorkflowStoreHarness({ nodes, edges });
+    await createWorkflowExecutionActions(video.set, video.get).executeWorkflow();
+    const [, payload] = vi.mocked(api.executeWorkflow).mock.calls[0];
+    expect(payload?.nodes?.[0]).toMatchObject({ data: { _rawVideoIds: [3, 1], _rawAudioIds: [2] } });
+    expect(nodes[0].data).not.toHaveProperty('_rawVideoIds');
+    const chat = createWorkflowStoreHarness({
+      nodes: nodes.map((n) => n.id === 'ai' ? { ...n, data: { ...n.data, mode: 'chat', prompt: '' } } : n), edges,
+    });
+    await createWorkflowExecutionActions(chat.set, chat.get).executeWorkflow();
+    expect(chat.getState().nodeWarnings.ai).toContain('@text1 已失效');
+    expect(api.executeWorkflow).toHaveBeenCalledTimes(1);
+  });
+
   it('blocks a missing image binding before executing even if another file occupies its former slot', async () => {
     const harness = createWorkflowStoreHarness({
       nodes: [

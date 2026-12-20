@@ -32,7 +32,13 @@ import type {
   WorkflowStoreSet,
 } from '@/domains/workflow/lib/store/types';
 import { notifyWorkflowComplete } from '@/shared/providers/notification';
-import { imageMentions } from '@/shared/workflow/prompt-images';
+import {
+  activePromptFields,
+  missingReference,
+  promptBindings,
+  promptMentions,
+  referenceIds,
+} from '@/shared/workflow/prompt-images';
 
 type WorkflowStoreExecutionActions = Pick<
   WorkflowState,
@@ -556,13 +562,21 @@ export function createWorkflowExecutionActions(
     const hasCredentials = configs.some((config) => config.apiKeySet || config.apiKey?.trim());
     for (const node of executableGraph.nodes) {
       if (node.type !== 'ai') continue;
-      const { mode, prompt, promptImageRefs } = node.data;
-      if ((mode === 'image' || mode === 'video') && typeof prompt === 'string' && /@image\d/i.test(prompt)) {
-        const slots = filterAiInputSlots(node.id, mode, executableGraph.edges, executableGraph.nodes).acceptedSlots;
-        const ids = slots.filter((slot) => slot.type === 'image').map((slot) => slot.id);
-        const missing = imageMentions(prompt, promptImageRefs, ids).find((mention) => !mention.number);
+      const { mode } = node.data;
+      const fields = activePromptFields(node.data);
+      if (fields.some((field) => /@(text|image|video|audio)\d/i.test(String(node.data[field] || '')))) {
+        const slots = filterAiInputSlots(
+          node.id,
+          String(mode || 'chat'),
+          executableGraph.edges,
+          executableGraph.nodes,
+        ).acceptedSlots;
+        const ids = referenceIds(slots);
+        const missing = fields
+          .flatMap((field) => promptMentions(String(node.data[field] || ''), promptBindings(node.data, field), ids))
+          .find((m) => !m.number);
         if (missing) {
-          nodeWarnings[node.id] = `参考图引用 ${missing.token} 已失效，请重新选择图片或删除标签。`;
+          nodeWarnings[node.id] = missingReference(missing);
           continue;
         }
       }
@@ -720,10 +734,11 @@ export function createWorkflowExecutionActions(
       }
 
       const rawFiles: string[] = [];
-      const rawImageIds: number[] = [];
+      const rawIds = { image: [] as number[], video: [] as number[], audio: [] as number[] };
       const appendFile = (value: string, fid: number) => {
         rawFiles.push(value);
-        if (classifyIoValue(value) === 'image') rawImageIds.push(fid);
+        const kind = classifyIoValue(value);
+        if (kind !== 'text') rawIds[kind].push(fid);
       };
       if (fileIds?.length) {
         const fileOrder: number[] = (nd._fileOrder as number[]) || [];
@@ -763,7 +778,9 @@ export function createWorkflowExecutionActions(
           );
         }
         nd._rawContent = combined.length === 1 ? combined[0] : combined;
-        nd._rawImageIds = rawImageIds;
+        nd._rawImageIds = rawIds.image;
+        nd._rawVideoIds = rawIds.video;
+        nd._rawAudioIds = rawIds.audio;
       }
 
       // ── Passthrough IO: assemble _rawContent from upstream nodes in per-type order ──
@@ -780,7 +797,6 @@ export function createWorkflowExecutionActions(
           const assembledTexts: string[] = [];
           const assembledTextTypes: string[] = [];
           const assembledFiles: string[] = [...rawFiles];
-          const assembledImageIds = [...rawImageIds];
           const assembledFileTypes: string[] = rawFiles.map(() => 'io');
 
           for (const type of typeOrderKeys) {
@@ -837,7 +853,7 @@ export function createWorkflowExecutionActions(
                   const value = await resolveIoExecutionMedia(upContent[idx], fid);
                   if (!value) continue;
                   assembledFiles.push(value);
-                  if (type === 'image') assembledImageIds.push(fid);
+                  rawIds[type].push(fid);
                   assembledFileTypes.push(upType);
                 }
               }
@@ -858,7 +874,9 @@ export function createWorkflowExecutionActions(
           if (combined.length > 0) {
             nd._rawContent = combined.length === 1 ? combined[0] : combined;
             nd._rawContentSourceTypes = combinedTypes;
-            nd._rawImageIds = assembledImageIds;
+            nd._rawImageIds = rawIds.image;
+            nd._rawVideoIds = rawIds.video;
+            nd._rawAudioIds = rawIds.audio;
           }
         }
       }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { imageMentions } from '@/shared/workflow/prompt-images';
+import { refreshImageBindings, remapImageBindings } from '@/domains/workflow/lib/promptImageBindings';
 import { buildWorkflowPayload, filterAiInputSlots, normalizeNodes } from '@/domains/workflow/lib/store/helpers';
-import { remapImageBindings } from '@/domains/workflow/lib/promptImageBindings';
+import { imageMentions, promptMentions, referenceIds } from '@/shared/workflow/prompt-images';
 
 const nodes = [
   {
@@ -55,5 +55,46 @@ describe('prompt image references', () => {
     const ids = Array.from({ length: 10 }, (_, i) => `key-${i}`);
     expect(imageMentions('@image10，@image1', [], ids).map((m) => m.number)).toEqual([10, 1]);
     expect(imageMentions('@image1', [{ offset: 0, id: 'missing' }], ids)[0].number).toBe(0);
+  });
+});
+
+describe('multimodal prompt references', () => {
+  it('reorders text and media independently, preserving system prompt identities when copied', () => {
+    const source = {
+      ...nodes[0],
+      data: { text: '稿件', _fileIds: [2, 3, 4], _fileKinds: ['video', 'video', 'audio'], _fileOrder: [3, 2, 4] },
+    };
+    const other = { ...source, id: 'other', data: { text: '风格' } };
+    const target = {
+      ...nodes[1],
+      data: {
+        mode: 'video',
+        model: 'seedance-2.5',
+        inputOrder: { text: ['b', 'a'] },
+        prompt: '@text1@video1@audio1',
+        promptRefs: [
+          { offset: 0, id: 'a/text' },
+          { offset: 6, id: 'a/f2' },
+          { offset: 13, id: 'a/f4' },
+        ],
+        systemPrompt: '依据@text2',
+        systemPromptRefs: [{ offset: 2, id: 'b/text' }],
+      },
+    };
+    const connections = [...edges, { ...edges[0], id: 'b', source: 'other' }];
+    const refreshed = refreshImageBindings([source, other, target], connections);
+    expect(refreshed[2].data.prompt).toBe('@text2@video2@audio1');
+    expect(refreshed[2].data.systemPrompt).toBe('依据@text1');
+    const copied = remapImageBindings(
+      refreshed,
+      new Map([
+        ['a', 'x'],
+        ['b', 'y'],
+      ]),
+    );
+    expect(copied[2].data.promptRefs).toMatchObject([{ id: 'x/text' }, { id: 'x/f2' }, { id: 'x/f4' }]);
+    expect(copied[2].data.systemPromptRefs).toMatchObject([{ id: 'y/text' }]);
+    const ids = referenceIds(filterAiInputSlots('ai', 'chat', edges, refreshed).acceptedSlots);
+    expect(promptMentions('依据@text1', refreshed[2].data.systemPromptRefs, ids)[0].number).toBe(0);
   });
 });

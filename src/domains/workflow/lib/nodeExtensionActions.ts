@@ -7,6 +7,8 @@ import { imageFileNameFromUrl } from '@/domains/workflow/lib/ioImageFiles';
 import { buildIoFilePatch, classifyIoValue, readIoNodeFiles } from '@/domains/workflow/lib/ioNodeFiles';
 import { selectOutputSubset } from '@/domains/workflow/lib/nodeModality';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
+import { filterAiInputSlots } from '@/domains/workflow/lib/store/helpers';
+import type { PromptBinding } from '@/shared/workflow/prompt-images';
 
 export const OPEN_CANVAS_STUDIO_EVENT = 'workflow:open-canvas-studio';
 
@@ -1091,13 +1093,11 @@ export function deriveMergedAiNode(
 
   const mode = options?.mode ?? 'chat';
   const model = options?.model?.trim() || pickPreferredModelForMode(mode);
-  const templatePrompt = sortedNodes.map((_, index) => `{{${index + 1}}}`).join('\n');
 
   const data: Record<string, unknown> = {
     ...buildDefaultData('ai'),
     mode,
     label: options?.label?.trim() || '多文本融合',
-    prompt: templatePrompt,
     ...(model ? { model } : {}),
   };
 
@@ -1109,6 +1109,21 @@ export function deriveMergedAiNode(
     latestStore.addEdge(sourceNode.id, outputHandle, newNodeId, 'input');
   }
 
+  const connected = useWorkflowStore.getState();
+  const { acceptedSlots } = filterAiInputSlots(newNodeId, mode, connected.edges, connected.nodes);
+  let prompt = '';
+  const refs: PromptBinding[] = [];
+  for (const slot of acceptedSlots) {
+    if (slot.type !== 'text') continue;
+    if (prompt) prompt += '\n';
+    const token = `@text${refs.length + 1}`;
+    refs.push({ offset: prompt.length, id: slot.id, length: token.length });
+    prompt += token;
+  }
+  connected.updateNodeData(
+    newNodeId,
+    mode === 'chat' ? { systemPrompt: prompt, systemPromptRefs: refs } : { prompt, promptRefs: refs },
+  );
   selectSingleNode(newNodeId);
   return newNodeId;
 }

@@ -13,7 +13,6 @@ export async function executeMidjourneyMode(
   sendProgress: ProgressCallback,
 ) {
   const model = String(runtimeConfig.model || nodeData.model || 'Midjourney').trim();
-  const basePrompt = [prompt, String(nodeData.prompt || '').trim()].filter(Boolean).join('\n');
 
   // 参数拼接到 prompt 末尾，Midjourney 靠 --param value 语法控制
   const paramParts: string[] = [];
@@ -24,7 +23,7 @@ export async function executeMidjourneyMode(
   if (nodeData.mjChaos != null && nodeData.mjChaos !== '') paramParts.push(`--chaos ${nodeData.mjChaos}`);
   if (nodeData.mjNo) paramParts.push(`--no ${nodeData.mjNo}`);
 
-  const midjourneyPrompt = [basePrompt, ...paramParts].filter(Boolean).join(' ');
+  const midjourneyPrompt = [prompt, ...paramParts].filter(Boolean).join(' ');
 
   const result = await executeMidjourneyImagine(
     {

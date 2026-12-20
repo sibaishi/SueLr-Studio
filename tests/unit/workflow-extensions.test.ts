@@ -525,7 +525,7 @@ describe('expandVariationsToCanvas, mergeTextNodesToIoNode, and deriveMergedAiNo
     expect(state.edges.filter((edge) => edge.target === mergedId)).toHaveLength(0);
   });
 
-  it('derives a merged AI node with {{1}}..{{N}} template and wires every selected source node', () => {
+  it('binds every selected text source in the new AI system prompt', () => {
     const mergedAiId = deriveMergedAiNode(['txt_bottom', 'ai_mid', 'txt_top'], {
       mode: 'chat',
       label: '多文本模板融合',
@@ -538,12 +538,17 @@ describe('expandVariationsToCanvas, mergeTextNodesToIoNode, and deriveMergedAiNo
     expect(aiNode?.data).toMatchObject({
       mode: 'chat',
       label: '多文本模板融合',
-      prompt: '{{1}}\n{{2}}\n{{3}}',
+      systemPrompt: '@text1\n@text2\n@text3',
       model: 'cfg::gpt-5',
     });
 
     const incoming = state.edges.filter((edge) => edge.target === mergedAiId && edge.targetHandle === 'input');
     expect(incoming).toHaveLength(3);
+    expect(aiNode?.data.systemPromptRefs).toEqual([
+      { offset: 0, id: `${incoming[0].id}/text`, length: 6 },
+      { offset: 7, id: incoming[1].id, length: 6 },
+      { offset: 14, id: `${incoming[2].id}/text`, length: 6 },
+    ]);
     expect(incoming.map((edge) => edge.source)).toEqual(['txt_top', 'ai_mid', 'txt_bottom']);
     expect(incoming.every((edge) => edge.sourceHandle === 'result')).toBe(true);
   });

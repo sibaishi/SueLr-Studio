@@ -1,7 +1,6 @@
 import { CaretDown, Crosshair, Globe, SlidersHorizontal } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
 import { MenuGroup, MenuItem } from '@/ui/MenuPrimitives';
-import { TextComposer } from '@/ui/TextComposer';
 import ModelTreeSelector from '../ModelTreeSelector';
 import { StylePanelPopoverButton } from '../WorkflowStylePanelShell';
 import { TEXT_PRESET_OPTIONS } from './constants';
@@ -13,7 +12,7 @@ type ModelTreeChannel = {
 };
 
 export function TextAiConsole({
-  systemPrompt,
+  promptEditor,
   modeSwitchButton,
   modelTree,
   selectedModel,
@@ -36,7 +35,7 @@ export function TextAiConsole({
   orchestrationBlock,
   promptToolsButton,
 }: {
-  systemPrompt: string;
+  promptEditor: ReactNode;
   modeSwitchButton: ReactNode;
   modelTree: ModelTreeChannel[];
   selectedModel: string;
@@ -60,17 +59,8 @@ export function TextAiConsole({
   promptToolsButton: ReactNode;
 }) {
   return (
-    <TextComposer
-      className="node-text-composer"
-      label="系统提示词"
-      textareaProps={{
-        value: systemPrompt,
-        onChange: (e) => onSetData({ systemPrompt: e.target.value }),
-        className: 'nodrag nowheel',
-        placeholder: '输入指令或系统提示词（支持 {{1}} / {{节点名}} 引用上游文本）...',
-        onPointerDown: (e) => e.stopPropagation(),
-      }}
-    >
+    <div className="text-composer node-text-composer image-prompt">
+      {promptEditor}
       <div className="nodrag ai-parameter-toolbar" aria-label="文本参数" role="group">
         {modeSwitchButton}
         <StylePanelPopoverButton
@@ -170,6 +160,6 @@ export function TextAiConsole({
         <span className="ai-parameter-toolbar__spacer" aria-hidden="true" />
         {promptToolsButton}
       </div>
-    </TextComposer>
+    </div>
   );
 }

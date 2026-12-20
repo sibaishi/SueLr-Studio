@@ -2,7 +2,6 @@ import { Crosshair, Gauge, GridNine, Image, Ruler, SlidersHorizontal } from '@ph
 import type { ReactNode } from 'react';
 import type { RelightConfig } from '@/domains/workflow/lib/nodeExtensionActions';
 import { ChoiceGroup, ControlField, MenuGroup, MenuItem } from '@/ui/MenuPrimitives';
-import { TextComposer } from '@/ui/TextComposer';
 import ModelTreeSelector from '../ModelTreeSelector';
 import { StylePanelPopoverButton } from '../WorkflowStylePanelShell';
 import {
@@ -28,8 +27,6 @@ export function ImageAiConsole({
   nodeLabel,
   isMidjourney,
   nodeData,
-  promptValue,
-  onPromptValueChange,
   imagePromptEditor,
   modeSwitchButton,
   modelTree,
@@ -82,8 +79,6 @@ export function ImageAiConsole({
   nodeLabel: string;
   isMidjourney: boolean;
   nodeData: Record<string, unknown>;
-  promptValue: string;
-  onPromptValueChange: (value: string) => void;
   imagePromptEditor: ReactNode;
   modeSwitchButton: ReactNode;
   modelTree: ModelTreeChannel[];
@@ -135,20 +130,8 @@ export function ImageAiConsole({
   // Midjourney models live natively inside the Image modality
   if (isMidjourney) {
     return (
-      <TextComposer
-        className="node-text-composer"
-        label="生成提示词"
-        textareaProps={{
-          value: promptValue,
-          onChange: (e) => {
-            onPromptValueChange(e.target.value);
-            onSetData({ prompt: e.target.value, promptImageRefs: undefined });
-          },
-          className: 'nodrag nowheel',
-          placeholder: '输入 Midjourney 提示词...',
-          onPointerDown: (e) => e.stopPropagation(),
-        }}
-      >
+      <div className="text-composer node-text-composer image-prompt">
+        {imagePromptEditor}
         <div className="nodrag ai-parameter-toolbar" aria-label="Midjourney 参数" role="group">
           {modeSwitchButton}
           <StylePanelPopoverButton
@@ -255,7 +238,7 @@ export function ImageAiConsole({
           <span className="ai-parameter-toolbar__spacer" aria-hidden="true" />
           {promptToolsButton}
         </div>
-      </TextComposer>
+      </div>
     );
   }
 
