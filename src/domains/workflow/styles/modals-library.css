@@ -181,7 +181,11 @@
 }
 
 .workflow-library-modal__card {
-  flex: 0 0 148px;
+  flex: 0 0 164px;
+  width: 164px;
+  max-width: 164px;
+  min-width: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   border-radius: var(--ui-radius-surface);
@@ -199,7 +203,9 @@
 }
 
 .workflow-library-modal__card-name {
+  flex: 1 1 auto;
   min-width: 0;
+  max-width: 100%;
   border: 0;
   background: transparent;
   color: inherit;

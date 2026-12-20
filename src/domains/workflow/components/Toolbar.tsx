@@ -89,7 +89,7 @@ export default function Toolbar({
               type="button"
               className="workflow-toolbar__title workflow-toolbar__title--editable"
               onClick={startEditing}
-              title="点击编辑工作流名称"
+              title={`${workflowName || '未命名工作流'}（点击编辑名称）`}
             >
               {workflowName || '未命名工作流'}
             </button>

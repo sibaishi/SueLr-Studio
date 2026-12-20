@@ -789,13 +789,16 @@
 }
 
 .workflow-toolbar__title {
+  display: block;
+  max-width: 100%;
   margin-top: var(--ui-space-1);
   font-size: 15px;
   font-weight: 700;
   color: var(--color-text-primary);
-  white-space: normal;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   line-height: 1.25;
-  overflow-wrap: anywhere;
 }
 
 .workflow-toolbar__title--editable {

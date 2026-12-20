@@ -251,17 +251,22 @@ export default function WorkflowLibraryModal({
                       <button
                         type="button"
                         className="workflow-library-modal__card-name"
+                        title={workflow.name || '未命名工作流'}
                         onClick={() => onOpenWorkflow(workflow.id)}
                       >
                         {workflow.name || '未命名工作流'}
                       </button>
                     )}
                     {isActive && (
-                      <Badge compact accent="var(--color-accent)">
+                      <Badge compact accent="var(--color-accent)" style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>
                         当前
                       </Badge>
                     )}
-                    {isOpen && !isActive && <Badge compact>已打开</Badge>}
+                    {isOpen && !isActive && (
+                      <Badge compact style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>
+                        已打开
+                      </Badge>
+                    )}
                   </div>
 
                   <div
