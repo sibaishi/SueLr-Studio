@@ -16,10 +16,9 @@ import { ImageSizeLabel } from '@/domains/workflow/components/ImageSizeLabel';
 import { loadWorkflowImage } from '@/domains/workflow/lib/browserImage';
 import { IconButton } from '@/ui/CanvasPrimitives';
 import { Button } from '@/ui/FormPrimitives';
-import { GlassHost } from '@/ui/GlassSurface';
 import { MediaPlayer } from '@/ui/MediaPlayer';
 import { ModalSurface } from '@/ui/ModalSurface';
-import { TextComposer } from '@/ui/TextComposer';
+import { TextWorkspace } from '@/ui/TextWorkspace';
 import { ImagePreviewTools } from './ImagePreviewTools';
 import {
   isolateWorkflowModalKey,
@@ -107,7 +106,6 @@ export function ImagePreviewModal({
 
   const [activeIndex, setActiveIndex] = useState(resolvedInitialIndex);
   const [copyStatus, setCopyStatus] = useState('');
-  const [textCopyStatus, setTextCopyStatus] = useState('');
   const [localText, setLocalText] = useState(textContent || '');
 
   // Sync localText from external textContent changes (from textarea below)
@@ -337,25 +335,6 @@ export function ImagePreviewModal({
     [publishEditedBlob],
   );
 
-  const handleCopyText = useCallback(async () => {
-    if (!textContent) return;
-    try {
-      await navigator.clipboard.writeText(textContent);
-      setTextCopyStatus('已复制');
-    } catch {
-      setTextCopyStatus('复制失败');
-    }
-    setTimeout(() => setTextCopyStatus(''), 2000);
-  }, [textContent]);
-
-  const textStats = useMemo(() => {
-    const t = localText || '';
-    const chars = [...t].length;
-    const lines = t ? t.split(/\n/).length : 0;
-    const paragraphs = t ? t.split(/\n\n/).filter((p) => p.trim()).length : 0;
-    return { chars, lines, paragraphs };
-  }, [localText]);
-
   if (typeof document === 'undefined') return null;
 
   return createPortal(
@@ -425,42 +404,15 @@ export function ImagePreviewModal({
         </>
       ) : textContent != null ? (
         <div className="workflow-image-preview-modal__text-viewer">
-          <GlassHost as="div" className="workflow-image-preview-modal__text-card">
-            <div className="workflow-image-preview-modal__text-toolbar">
-              <span className="workflow-image-preview-modal__text-mode">{onTextChange ? '编辑中' : '文本'}</span>
-              {title && <span className="workflow-image-preview-modal__text-title">{title}</span>}
-              <span className="workflow-image-preview-modal__text-stats">
-                {textStats.chars} 字符　{textStats.lines} 行　{textStats.paragraphs} 段
-              </span>
-              <div style={{ flex: 1, minWidth: 12 }} />
-              {renderTextActions?.()}
-              <IconButton
-                compact
-                icon={<Copy size={14} />}
-                label="复制文本"
-                title={textCopyStatus || '复制文本'}
-                className="ui-foreground-surface workflow-image-preview-modal__icon-button"
-                disabled={!!textCopyStatus}
-                onClick={handleCopyText}
-              />
-              <IconButton
-                compact
-                icon={<X size={16} />}
-                label={closeLabel}
-                className="ui-foreground-surface workflow-image-preview-modal__icon-button"
-                onClick={onClose}
-              />
-            </div>
-            {onTextChange ? (
-              <TextComposer
-                label={title || '编辑文本'}
-                className="workflow-image-preview-modal__text-editor"
-                textareaProps={{ value: localText, onChange: (event) => handleTextChange(event.target.value) }}
-              />
-            ) : (
-              <pre className="workflow-image-preview-modal__text-content">{localText}</pre>
-            )}
-          </GlassHost>
+          <TextWorkspace
+            title={title}
+            value={localText}
+            editable={Boolean(onTextChange)}
+            onChange={onTextChange ? handleTextChange : undefined}
+            renderExtraActions={renderTextActions}
+            closeLabel={closeLabel}
+            onClose={onClose}
+          />
         </div>
       ) : (
         <>

@@ -5,61 +5,11 @@
 .long-text-editor-modal__dialog {
   display: flex;
   flex-direction: column;
-}
-
-.long-text-editor-modal__header {
-  padding: var(--ui-space-4);
-  border-bottom: 1px solid var(--color-border);
-}
-
-.long-text-editor-modal__textarea {
-  flex: 1;
-  margin: var(--ui-space-3);
-}
-
-.long-text-editor-modal__segments {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  flex-direction: column;
-  gap: var(--ui-space-3);
-  overflow: auto;
-  padding: var(--ui-space-5);
-  background: var(--color-bg-primary);
-  outline: none;
-}
-
-.long-text-editor-modal__segment {
-  border: 1px solid var(--color-border);
-  border-radius: var(--ui-radius-control);
-  corner-shape: var(--ui-corner-shape);
-  background: var(--color-bg-secondary);
   overflow: hidden;
+  padding: 0;
 }
 
-.long-text-editor-modal__segment-title {
-  display: block;
-  padding: var(--ui-space-2) var(--ui-space-3);
-  border-bottom: 1px solid var(--color-border);
-  color: var(--color-text-secondary);
-  font-size: 12px;
-  font-weight: 740;
-}
-
-.long-text-editor-modal__segment-composer {
-  margin: var(--ui-space-1) var(--ui-space-2) var(--ui-space-2);
-}
-
-.long-text-editor-modal__segment-composer > textarea {
-  min-height: 96px;
-  overflow: hidden;
-}
-
-.long-text-editor-modal__meta {
-  flex-shrink: 0;
-  padding: var(--ui-space-3) var(--ui-space-5);
-  border-top: 1px solid var(--color-border);
-  color: var(--color-text-tertiary);
-  font-size: 11px;
-  text-align: right;
+.long-text-editor-modal__workspace {
+  border: 0;
+  border-radius: inherit;
 }

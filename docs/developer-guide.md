@@ -132,7 +132,8 @@ The former `ai-parameters.css` and `file-source.css` have been removed. The agen
 - `SearchInput` 共用于画布模型选择、设置模型库、资产库、工作流库和弧光 Skills。搜索、筛选和分页状态由调用方维护。
 - 模型库的渠道、类型和模型行使用 `MenuItem`，批量操作与资产库使用相同的按钮、复选和反馈元件。工作流卡片的重命名、复制和删除复用图标按钮，封面上的按钮与媒体预览共用浮层样式。
 - `ModalSurface` 的工作区规格负责共享外框。设置、库和媒体编辑器可在自己的样式表中调整布局，工作流媒体编辑器继续保留专用键盘隔离。`DialogPrimitives.tsx` 提供标题、关闭按钮和底部操作区，资产库、工作流库、导入导出、错误提示与确认弹窗共用。
-- `MediaPlayer.tsx` 统一节点、资产、结果、参考图旁的音视频和弧光播放器。使用原生控制条。长文本窗口由其组件加载单一领域样式表。
+- `MediaPlayer.tsx` 统一节点、资产、结果、参考图旁的音视频和弧光播放器。使用原生控制条。
+- `TextWorkspace.tsx`、`MarkdownDocument.tsx` 与 `textWorkspaceUtils.ts`（搭配 `text-workspace.css`）构成共享的 L3 全屏文本查看/编辑工作区，支持 GFM Markdown 渲染、目录大纲、文本内查找、多语言语法高亮及 HTML/SVG 沙箱预览、JSON 树形预览、CSV/TSV 表格预览和分屏实时编辑；`ImagePreviewModal` 文本模式与 `LongTextEditorModal` 共用该组件并继续保持各自的 `ModalSurface` 键盘隔离和分片/IME 语义。
 - `FeedbackPrimitives.tsx` 提供状态反馈和错误卡，已接入应用启动失败、渲染异常与 Toast。各类反馈按语义色适配主题。设置诊断日志、工作流日志和运行历史共用状态徽标。
 - 开发模式的 `/?view=studio-components` 用正式组件展示表单、滑杆、可编辑和只读文本、菜单、反馈和工作区弹窗，具备本地交互和深浅主题。画布组件库的资产库、工作流库和导入导出入口可打开正式弹窗。资产库通过数据源接口加载示例资产，收藏、分类、导入和回填作用于演示数据。工作流库使用示例记录，导入创建本地示例草稿，导出记录所选选项。
 
@@ -810,7 +811,7 @@ Updated 2026-11-22 (supersedes the earlier sectional catalogue notes): the multi
 | L2 业务组合层 | AI 提示词与上游素材引用 | `PromptReferenceEditor`、`NodeInputAttachments` | 共用候选、标签、预览和附件插入逻辑 |
 | L2 业务组合层 | 模型选择器和参数弹层 | `ModelTreeSelector`、`StylePanelPopoverButton` | 复用正式控件；模型列表使用演示数据 |
 | L2 业务组合层 | 图片画板与图层菜单 | `NodeCanvasEditorModal` | 从演示图片预览进入正式画板。弹窗标题、工具项、笔刷滑杆、颜色、图层菜单与保存按钮使用基础控件，专用布局收在同名样式表 |
-| L2 业务组合层 | 图片与文本预览、长文本编辑 | `ImagePreviewModal`、`LongTextEditorModal` | 预览工具使用共用按钮；文本预览和全屏编辑复用 `TextComposer`，保留分片和输入法处理 |
+| L2 业务组合层 | 图片与文本预览、长文本编辑 | `ImagePreviewModal`、`LongTextEditorModal` | 预览工具使用共用按钮；文本查看与全屏编辑共用 `TextWorkspace`（内含 `MarkdownDocument` 与 `TextComposer`），支持 Markdown 分屏预览、代码块高亮与交互预览，并保留分片和输入法处理 |
 | L2 业务组合层 | 当次提示词、参考、参数及操作反馈 | `ResultGenerationDetails.tsx` | 正式结果与演示共用；三段内容分别提供复制、回填、复用 |
 | L2 业务流程层 | 参数复用、参考回填 | `generationActions.ts`、`generationReuse.ts` | 使用现有画布操作；检查模型启用及节点锁定，不自动执行 |
 | L3 数据契约层 | 当次生成记录及参数白名单 | `src/shared/types/generation.ts` | 前后端共用；不包含渠道凭证 |

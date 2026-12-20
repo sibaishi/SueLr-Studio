@@ -1,9 +1,8 @@
-import { DialogCloseButton, DialogHeader } from '@/ui/DialogPrimitives';
-import { TextComposer } from '@/ui/TextComposer';
 import './long-text-editor.css';
-import { useEffect, useRef } from 'react';
+import { useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { ModalSurface } from '@/ui/ModalSurface';
+import { TextWorkspace } from '@/ui/TextWorkspace';
 import {
   isolateWorkflowModalKey,
   stopWorkflowModalEvent,
@@ -28,7 +27,7 @@ export function LongTextEditorModal({
   title,
   value,
   segments,
-  placeholder = '粘贴/输入文本...',
+  placeholder = '粘贴/输入文本（支持 Markdown 与代码块预览）...',
   onChange,
   onSegmentsChange,
   onClose,
@@ -38,17 +37,8 @@ export function LongTextEditorModal({
 }: LongTextEditorModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
-  const segmentRefs = useRef<Array<HTMLTextAreaElement | null>>([]);
 
-  useWorkflowModalIsolation(dialogRef, () => editorRef.current ?? segmentRefs.current[0]);
-
-  useEffect(() => {
-    segmentRefs.current.forEach((textarea) => {
-      if (!textarea) return;
-      textarea.style.height = 'auto';
-      textarea.style.height = `${textarea.scrollHeight}px`;
-    });
-  }, [segments]);
+  useWorkflowModalIsolation(dialogRef, () => (readOnly ? dialogRef.current : (editorRef.current ?? dialogRef.current)));
 
   return createPortal(
     <ModalSurface
@@ -80,68 +70,21 @@ export function LongTextEditorModal({
         },
       }}
     >
-      <DialogHeader
-        className="long-text-editor-modal__header"
+      <TextWorkspace
         title={title}
-        actions={<DialogCloseButton label={readOnly ? '关闭全屏查看' : '关闭全屏编辑'} onClick={onClose} />}
+        value={value}
+        segments={segments}
+        placeholder={placeholder}
+        editable={!readOnly}
+        onChange={readOnly ? undefined : onChange}
+        onSegmentsChange={readOnly ? undefined : onSegmentsChange}
+        onCompositionStart={onCompositionStart}
+        onCompositionEnd={onCompositionEnd}
+        closeLabel={readOnly ? '关闭全屏查看' : '关闭全屏编辑'}
+        onClose={onClose}
+        editorRef={editorRef}
+        className="long-text-editor-modal__workspace"
       />
-      {segments ? (
-        <div className="long-text-editor-modal__segments">
-          {segments.map((segment, index) => (
-            <section key={`segment-${index + 1}`} className="long-text-editor-modal__segment">
-              <label className="long-text-editor-modal__segment-title" htmlFor={`segment-editor-${index + 1}`}>
-                片段 {index + 1}
-              </label>
-              <TextComposer
-                label={`片段 ${index + 1}`}
-                className="long-text-editor-modal__segment-composer"
-                textareaProps={{
-                  id: `segment-editor-${index + 1}`,
-                  ref: (element) => {
-                    segmentRefs.current[index] = element;
-                  },
-                  value: segment,
-                  placeholder: '输入片段内容...',
-                  readOnly: readOnly || !onSegmentsChange,
-                  onChange: (event) => {
-                    const nextSegments = [...segments];
-                    nextSegments[index] = event.target.value;
-                    event.currentTarget.style.height = 'auto';
-                    event.currentTarget.style.height = `${event.currentTarget.scrollHeight}px`;
-                    onSegmentsChange?.(nextSegments);
-                  },
-                  onCompositionStart,
-                  onCompositionEnd: (event) => {
-                    const nextSegments = [...segments];
-                    nextSegments[index] = event.currentTarget.value;
-                    onSegmentsChange?.(nextSegments);
-                    onCompositionEnd?.(event.currentTarget.value);
-                  },
-                }}
-              />
-            </section>
-          ))}
-        </div>
-      ) : (
-        <TextComposer
-          label={title}
-          className="long-text-editor-modal__textarea"
-          textareaProps={{
-            ref: editorRef,
-            value,
-            placeholder,
-            readOnly,
-            onChange: (event) => onChange(event.target.value),
-            onCompositionStart,
-            onCompositionEnd: (event) => onCompositionEnd?.(event.currentTarget.value),
-          }}
-        />
-      )}
-      <div className="long-text-editor-modal__meta">
-        {segments
-          ? `${segments.length} 段 · ${segments.reduce((total, segment) => total + segment.length, 0)} 字符`
-          : `${value ? value.split(/\r\n|\r|\n/).length : 0} 行 · ${value.length} 字符`}
-      </div>
     </ModalSurface>,
     document.body,
   );
