@@ -1,7 +1,8 @@
 import { Robot, Stack } from '@phosphor-icons/react';
-import { type Node, type NodeProps, useReactFlow } from '@xyflow/react';
-import { createContext, useContext } from 'react';
+import { type Node, type NodeProps, useReactFlow, useStore } from '@xyflow/react';
+import { createContext, useContext, useRef } from 'react';
 import { getNodeDef } from '@/domains/workflow/lib/constants';
+import { resolveGroupColor, resolveGroupColorId } from '@/domains/workflow/lib/groupLayout';
 import { WorkflowCardPresentation, WorkflowCardToolbar } from './nodes/WorkflowCardPresentation';
 import {
   NodeContentFrame,
@@ -11,7 +12,12 @@ import {
   NodeMediaPreview,
   NodeTextPreview,
 } from './nodes/WorkflowContentPrimitives';
-import { WorkflowGroupHeader, WorkflowGroupSurface, WorkflowNodeFrame } from './nodes/WorkflowGroupPresentation';
+import {
+  WorkflowGroupHeader,
+  WorkflowGroupSurface,
+  WorkflowGroupToolbar,
+  WorkflowNodeFrame,
+} from './nodes/WorkflowGroupPresentation';
 import { WorkflowNodeIcon } from './nodes/WorkflowNodeIcon';
 import type { WorkflowNodeVisualState } from './nodes/WorkflowNodePrimitives';
 
@@ -38,28 +44,56 @@ export const GalleryActions = createContext({
 function GalleryNodeView({ id, data, selected, isConnectable }: NodeProps<GalleryNode>) {
   const { updateNodeData } = useReactFlow<GalleryNode>();
   const actions = useContext(GalleryActions);
+  const titleRef = useRef<HTMLInputElement>(null);
+  const childCount = useStore((state) =>
+    data.kind === 'group' ? state.nodes.filter((node) => node.parentId === id).length : 0,
+  );
   const def = getNodeDef(data.kind);
   if (!def) return null;
   const toggleLock = () => updateNodeData(id, { locked: !data.locked });
-  if (data.kind === 'group')
+  const toggleDisabled = () => updateNodeData(id, { disabled: !data.disabled });
+  if (data.kind === 'group') {
+    const colorId = resolveGroupColorId(data);
     return (
       <WorkflowGroupSurface
-        color={def.color}
+        color={resolveGroupColor(data)}
+        tinted={colorId !== 'neutral'}
+        disabled={data.disabled}
         collapsed={data.collapsed}
         selected={selected}
         locked={data.locked}
         style={{ width: '100%', height: '100%' }}
       >
+        {selected && (
+          <WorkflowGroupToolbar
+            title={data.title}
+            icon={def.icon}
+            colorId={colorId}
+            onColor={(groupColor) => updateNodeData(id, { groupColor })}
+            onRename={() => {
+              titleRef.current?.focus();
+              titleRef.current?.select();
+            }}
+            disabled={data.disabled}
+            locked={data.locked}
+            onToggleLocked={toggleLock}
+            onToggleDisabled={toggleDisabled}
+          />
+        )}
         <WorkflowNodeFrame>
           <WorkflowGroupHeader
             icon={def.icon}
             collapsed={Boolean(data.collapsed)}
             locked={Boolean(data.locked)}
+            childCount={childCount}
+            statusLabel={data.disabled ? '已禁用' : undefined}
+            statusTone={data.disabled ? 'disabled' : undefined}
             directlyLocked={Boolean(data.locked)}
             onToggleLocked={toggleLock}
             onToggleCollapsed={() => actions.collapse(id)}
             title={
               <input
+                ref={titleRef}
                 className="flow-node__title-input nodrag"
                 aria-label="节点组名称"
                 value={data.title}
@@ -71,6 +105,7 @@ function GalleryNodeView({ id, data, selected, isConnectable }: NodeProps<Galler
         </WorkflowNodeFrame>
       </WorkflowGroupSurface>
     );
+  }
   return (
     <WorkflowCardPresentation
       color={def.color}
@@ -87,7 +122,7 @@ function GalleryNodeView({ id, data, selected, isConnectable }: NodeProps<Galler
         <WorkflowCardToolbar
           disabled={data.disabled}
           locked={data.locked}
-          onToggleDisabled={() => updateNodeData(id, { disabled: !data.disabled })}
+          onToggleDisabled={toggleDisabled}
           onToggleLocked={toggleLock}
           onDuplicate={() => actions.duplicate(id)}
           onExecute={() => {

@@ -1,18 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import type { Node } from '@xyflow/react';
+import { GROUP_CONTENT_INSET_X, getGroupTopInset } from '@/domains/workflow/lib/groupLayout';
 import { autoArrangeNodes, isNodeLockedWithAncestors, normalizeEditorNodes } from '@/domains/workflow/lib/store/editorShared';
 
 describe('workflow store shared editor helpers', () => {
   it('clamps only children outside group bounds without resizing the group', () => {
     const nodes: Node[] = [
       { id: 'group', type: 'group', position: { x: 0, y: 0 }, width: 840, height: 700, data: {} },
-      { id: 'near', type: 'io', parentId: 'group', position: { x: 5, y: 60 }, data: {} },
+      { id: 'near', type: 'io', parentId: 'group', position: { x: 5, y: 40 }, data: {} },
       { id: 'inside', type: 'io', parentId: 'group', position: { x: 360, y: 300 }, data: {} },
     ];
 
     const [group, near, inside] = normalizeEditorNodes(nodes, []);
     expect(group).toMatchObject({ width: 840, height: 700 });
-    expect(near.position).toEqual({ x: 12, y: 79 });
+    expect(near.position).toEqual({ x: GROUP_CONTENT_INSET_X, y: getGroupTopInset() });
     expect(inside).toBe(nodes[2]);
   });
 

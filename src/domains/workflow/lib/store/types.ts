@@ -1,5 +1,7 @@
 import type { Edge, EdgeChange, Node, NodeChange } from '@xyflow/react';
 import type { WorkflowListItem } from '@/domains/workflow/lib/api/workflows';
+import type { AutoArrangeOptions, NodeAlignAction } from '@/domains/workflow/lib/canvasLayout';
+import type { GroupColorId } from '@/domains/workflow/lib/groupLayout';
 import type { GroupPort, GroupPortSide } from '@/domains/workflow/lib/groupPorts';
 import type { IoFileReference, IoImageEdit } from '@/domains/workflow/lib/ioNodeFiles';
 import type {
@@ -178,8 +180,12 @@ export interface WorkflowState {
   removeEdge: (edgeId: string) => void;
   selectNode: (nodeId: string | null) => void;
   duplicateNodes: (nodeIds: string[]) => string[];
-  autoArrangeWorkflow: () => void;
+  autoArrangeWorkflow: (options?: AutoArrangeOptions) => void;
+  alignSelectedNodes: (action: NodeAlignAction, nodeIds?: string[]) => void;
   createNodeGroup: (nodeIds: string[]) => string | null;
+  adoptNodesIntoGroup: (nodeIds: string[], groupId: string) => void;
+  fitGroupToContent: (groupId: string) => void;
+  setGroupColor: (groupId: string, colorId: GroupColorId) => void;
   patchNodeOutput: (nodeId: string, patch: Record<string, unknown>) => void;
   toggleGroupCollapsed: (groupId: string, collapsed?: boolean) => void;
   updateGroupPort: (groupId: string, side: GroupPortSide, portId: string, patch: Partial<GroupPort>) => void;

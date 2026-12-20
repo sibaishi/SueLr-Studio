@@ -1,9 +1,17 @@
 import { Command, Gear, GridNine, Monitor, Moon, Plus, Sun } from '@phosphor-icons/react';
+import { useEffect, useRef, useState } from 'react';
 import { THEME_LABELS } from '@/app/theme/constants';
 import { ArcIcon } from '@/domains/agent/ArcIcon';
+import type {
+  CanvasArrangePreferences,
+  CanvasArrangeScope,
+  CanvasLayoutMode,
+  NodeAlignAction,
+} from '@/domains/workflow/lib/canvasLayout';
 import type { ThemeMode } from '@/shared/types';
 import { IconButton as FloatingToolbarButton } from '@/ui/CanvasPrimitives';
 import { GlassBackdrop, GlassSurface } from '@/ui/GlassSurface';
+import ArrangeLayoutPopover from './ArrangeLayoutPopover';
 import { ArrangeNodesIcon, ResultsSidebarIcon } from './CanvasToolIcons';
 
 const THEME_ICONS = { dark: Moon, light: Sun, system: Monitor };
@@ -19,7 +27,12 @@ interface FloatingToolbarProps {
   agentOpen: boolean;
   onToggleSnapToGrid?: () => void;
   snapToGridEnabled?: boolean;
-  onAutoArrange?: () => void;
+  selectedNodeCount?: number;
+  hasNodes?: boolean;
+  arrangePreferences?: CanvasArrangePreferences;
+  onAutoArrange?: (mode?: CanvasLayoutMode, scope?: CanvasArrangeScope) => void;
+  onAlignNodes?: (action: NodeAlignAction) => void;
+  onToggleFitViewAfterArrange?: (enabled: boolean) => void;
 }
 
 export default function FloatingToolbar({
@@ -33,11 +46,30 @@ export default function FloatingToolbar({
   agentOpen,
   onToggleSnapToGrid,
   snapToGridEnabled,
+  selectedNodeCount = 0,
+  hasNodes = false,
+  arrangePreferences,
   onAutoArrange,
+  onAlignNodes,
+  onToggleFitViewAfterArrange,
 }: FloatingToolbarProps) {
   const ThemeIcon = THEME_ICONS[themeMode];
+  const [arrangeOpen, setArrangeOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!arrangeOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+        setArrangeOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', handlePointerDown);
+    return () => window.removeEventListener('pointerdown', handlePointerDown);
+  }, [arrangeOpen]);
+
   return (
-    <div className="workflow-floating-tools">
+    <div ref={containerRef} className="workflow-floating-tools">
       <button
         type="button"
         className="workflow-agent-launcher ui-floating-surface ui-glass-host"
@@ -75,8 +107,16 @@ export default function FloatingToolbar({
         />
         <FloatingToolbarButton
           icon={<ArrangeNodesIcon />}
-          label="自动整理"
-          onClick={onAutoArrange}
+          label="整理布局"
+          title="整理画布布局与对齐"
+          onClick={() => {
+            if (arrangePreferences && onAlignNodes && onToggleFitViewAfterArrange) {
+              setArrangeOpen((prev) => !prev);
+            } else {
+              onAutoArrange?.();
+            }
+          }}
+          pressed={arrangeOpen}
           testId="workflow-auto-arrange"
         />
         <FloatingToolbarButton
@@ -99,6 +139,18 @@ export default function FloatingToolbar({
           testId="workflow-toggle-theme"
         />
       </GlassSurface>
+      {arrangePreferences && onAlignNodes && onToggleFitViewAfterArrange && (
+        <ArrangeLayoutPopover
+          open={arrangeOpen}
+          selectedCount={selectedNodeCount}
+          hasNodes={hasNodes}
+          preferences={arrangePreferences}
+          onSelectMode={(mode, scope) => onAutoArrange?.(mode, scope)}
+          onAlignNodes={onAlignNodes}
+          onToggleFitView={onToggleFitViewAfterArrange}
+          onClose={() => setArrangeOpen(false)}
+        />
+      )}
     </div>
   );
 }

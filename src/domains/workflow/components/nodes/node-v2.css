@@ -172,6 +172,20 @@
 }
 
 /* Appendix bar — unified button container */
+/* A toolbar below the first row of a group shares that side with the execution badge. */
+.workflow-toolbar--bottom ~ .workflow-status-appendix {
+  --appendix-gap: calc(40px + 2 * var(--ui-space-2));
+}
+
+.workflow-toolbar--top,
+.workflow-toolbar--bottom {
+  z-index: 5;
+}
+
+.workflow-selection-count {
+  padding-inline: var(--ui-space-3);
+}
+
 .node-v2-appendix-bar {
   display: flex;
   align-items: center;
@@ -214,6 +228,10 @@
   text-overflow: ellipsis;
 }
 
+.flow-node--group .node-v2-appendix-label-text {
+  max-width: 112px;
+}
+
 .node-v2-appendix-label-input {
   height: 24px;
   padding: 0 var(--ui-space-2);
@@ -254,7 +272,7 @@
 
 .node-v2-appendix-btn:hover {
   color: var(--node-card-ink);
-  background: var(--node-card-panel);
+  background: color-mix(in srgb, var(--node-card-ink) 7%, transparent);
 }
 
 .node-v2-appendix-btn--primary {

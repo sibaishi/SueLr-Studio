@@ -1,6 +1,7 @@
-import { Copy, LockOpen, LockSimple, Play, Prohibit } from '@phosphor-icons/react';
+import { LockOpen, LockSimple } from '@phosphor-icons/react';
 import { Handle, NodeResizer, Position, useUpdateNodeInternals } from '@xyflow/react';
-import { type CSSProperties, memo, useEffect, useMemo, useState } from 'react';
+import { type CSSProperties, memo, useEffect, useMemo, useRef, useState } from 'react';
+import { loadCanvasArrangePreferences } from '@/domains/workflow/lib/canvasLayout';
 import {
   GRID_SIZE,
   getExpandedNodeOutputs,
@@ -18,17 +19,26 @@ import {
   GROUP_EXPANDED_LAYOUT,
   getCollapsedGroupNodeSize,
   getEffectiveNodeSize,
+  resolveGroupColor,
+  resolveGroupColorId,
 } from '@/domains/workflow/lib/groupLayout';
+import { collectDescendantNodeIds } from '@/domains/workflow/lib/groupPorts';
+import { getNodeVisualMeta } from '@/domains/workflow/lib/nodeModality';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import { isNodeLockedWithAncestors } from '@/domains/workflow/lib/store/editorShared';
 import type { PortDef } from '@/domains/workflow/lib/types';
 import { NodeAppendix } from '@/shared/ui/NodeAppendix';
-import { GlassSurface } from '@/ui/GlassSurface';
 import { COLLAPSED_GROUP_INPUT_ANCHOR, COLLAPSED_GROUP_OUTPUT_ANCHOR } from '../flowCanvasRenderModel';
 import { NodeContent } from './NodeContent';
 import { InputPort, OutputPort } from './NodePorts';
 import { useBufferedStringField } from './useBufferedStringField';
-import { WorkflowGroupHeader, WorkflowGroupSurface, WorkflowNodeFrame } from './WorkflowGroupPresentation';
+import { WorkflowCardToolbar } from './WorkflowCardPresentation';
+import {
+  WorkflowGroupHeader,
+  WorkflowGroupSurface,
+  WorkflowGroupToolbar,
+  WorkflowNodeFrame,
+} from './WorkflowGroupPresentation';
 import { WorkflowNodeIcon } from './WorkflowNodeIcon';
 import { WorkflowNodeHeader, WorkflowNodeStatus, WorkflowNodeSurface } from './WorkflowNodePrimitives';
 import './node.css';
@@ -67,13 +77,22 @@ function FlowNodeContent({
   const setNodeSize = useWorkflowStore((s) => s.setNodeSize);
   const snapToGridEnabled = useWorkflowStore((s) => s.snapToGridEnabled);
   const toggleNodesLocked = useWorkflowStore((s) => s.toggleNodesLocked);
+  const toggleNodesDisabled = useWorkflowStore((s) => s.toggleNodesDisabled);
   const duplicateNode = useWorkflowStore((s) => s.duplicateNode);
+  const duplicateNodes = useWorkflowStore((s) => s.duplicateNodes);
+  const ungroupNodes = useWorkflowStore((s) => s.ungroupNodes);
+  const autoArrangeWorkflow = useWorkflowStore((s) => s.autoArrangeWorkflow);
+  const fitGroupToContent = useWorkflowStore((s) => s.fitGroupToContent);
+  const setGroupColor = useWorkflowStore((s) => s.setGroupColor);
   const executeWorkflowToNode = useWorkflowStore((s) => s.executeWorkflowToNode);
   const updateNodeInternals = useUpdateNodeInternals();
 
   const isMergeNode = def.maxInputs !== undefined;
   const isGroupNode = type === 'group';
   const isCollapsed = isGroupNode && Boolean(data.collapsed);
+  const isDropTarget = isGroupNode && Boolean(data.isDropTarget);
+  const groupColorId = isGroupNode ? resolveGroupColorId(data) : 'neutral';
+  const effectiveColor = isGroupNode ? resolveGroupColor(data) : def.color;
   const collapsedGroupSize = isCollapsed ? getCollapsedGroupNodeSize({ data }) : null;
   const inputCount = isMergeNode ? (data.inputCount as number) || 1 : 0;
   const outputCount = def.maxOutputs ? getNodeOutputCount(type, data) : 1;
@@ -119,6 +138,76 @@ function FlowNodeContent({
         GRID_SIZE,
     );
   });
+
+  const groupNodes = useWorkflowStore((s) => (isGroupNode ? s.nodes : null));
+  const groupExecStatus = useWorkflowStore((s) => (isGroupNode ? s.nodeExecStatus : null));
+  const groupMeta = useMemo(() => {
+    if (!groupNodes || !groupExecStatus) return null;
+    const descendantIds = collectDescendantNodeIds(groupNodes, id);
+    const directChildren = groupNodes.filter((node) => node.parentId === id);
+    let requiredW = minSize.w;
+    let requiredH = minSize.h;
+    for (const child of directChildren) {
+      const childSize = getEffectiveNodeSize(child);
+      requiredW = Math.max(
+        requiredW,
+        Math.ceil((child.position.x + childSize.width + GROUP_CONTENT_INSET_X) / GRID_SIZE) * GRID_SIZE,
+      );
+      requiredH = Math.max(
+        requiredH,
+        Math.ceil((child.position.y + childSize.height + GROUP_CONTENT_INSET_BOTTOM) / GRID_SIZE) * GRID_SIZE,
+      );
+    }
+
+    const descendantNodes = groupNodes.filter((node) => node.type !== 'group' && descendantIds.has(node.id));
+
+    const modalityMap = new Map<string, number>();
+    let runningCount = 0;
+    let errorCount = 0;
+    let successCount = 0;
+    let disabledCount = 0;
+
+    for (const child of descendantNodes) {
+      const childStatus = groupExecStatus[child.id] || 'idle';
+      if (child.data?.disabled) disabledCount++;
+      if (childStatus === 'running') runningCount++;
+      else if (childStatus === 'error') errorCount++;
+      else if (childStatus === 'success') successCount++;
+
+      if (child.type === 'ai' || child.type === 'io') {
+        const visual = getNodeVisualMeta(child.type, child.data as Record<string, unknown>);
+        modalityMap.set(visual.typeBadge, (modalityMap.get(visual.typeBadge) ?? 0) + 1);
+      }
+    }
+
+    let statusLabel: string | undefined;
+    let statusTone: 'idle' | 'running' | 'success' | 'error' | 'disabled' = 'idle';
+    if (runningCount > 0) {
+      statusLabel = `运行中 ${runningCount}`;
+      statusTone = 'running';
+    } else if (errorCount > 0) {
+      statusLabel = `异常 ${errorCount}`;
+      statusTone = 'error';
+    } else if (descendantNodes.length > 0 && disabledCount === descendantNodes.length) {
+      statusLabel = '已禁用';
+      statusTone = 'disabled';
+    } else if (descendantNodes.length > 0 && successCount === descendantNodes.length) {
+      statusLabel = '已完成';
+      statusTone = 'success';
+    }
+
+    return {
+      childCount: descendantNodes.length,
+      requiredW,
+      requiredH,
+      summary: [
+        `组内包含 ${descendantNodes.length} 个节点`,
+        ...Array.from(modalityMap, ([label, count]) => `${label} ${count}`),
+      ].join('\n'),
+      statusLabel,
+      statusTone,
+    };
+  }, [groupNodes, groupExecStatus, id, minSize.w, minSize.h]);
   const connectedInputKey = useWorkflowStore((s) => {
     const handles: string[] = [];
     for (const edge of s.edges) {
@@ -190,7 +279,7 @@ function FlowNodeContent({
     .join(' ');
   const groupLayout = isCollapsed ? GROUP_COLLAPSED_LAYOUT : GROUP_EXPANDED_LAYOUT;
   const nodeStyle = {
-    '--node-color': def.color,
+    '--node-color': effectiveColor,
     ...(isGroupNode
       ? {
           '--group-padding': `${groupLayout.padding}px`,
@@ -198,16 +287,26 @@ function FlowNodeContent({
         }
       : {}),
   } as CSSProperties;
+  const groupTitleRef = useRef<HTMLInputElement>(null);
   const groupTitleField = useBufferedStringField(String((data.title as string) || '节点组'), (nextValue) => {
     updateNodeData(id, { title: nextValue });
   });
+
+  const handleArrangeInsideGroup = () => {
+    const prefs = loadCanvasArrangePreferences();
+    autoArrangeWorkflow({
+      mode: prefs.mode,
+      scope: 'selected',
+      selectedNodeIds: [id],
+    });
+  };
 
   const NodeSurface = isGroupNode ? WorkflowGroupSurface : WorkflowNodeSurface;
 
   return (
     <NodeSurface
-      color={def.color}
-      {...(isGroupNode ? { collapsed: isCollapsed } : {})}
+      color={effectiveColor}
+      {...(isGroupNode ? { collapsed: isCollapsed, tinted: groupColorId !== 'neutral', dropTarget: isDropTarget } : {})}
       status={execStatus}
       warning={hasWarning}
       disabled={isDisabled}
@@ -227,6 +326,11 @@ function FlowNodeContent({
         position: 'relative',
       }}
     >
+      {isDropTarget && (
+        <div className="flow-group__drop-pill" aria-hidden="true">
+          松手加入此组
+        </div>
+      )}
       {isCollapsed && data.showCollapsedInputAnchor === true && (
         <Handle
           id={COLLAPSED_GROUP_INPUT_ANCHOR}
@@ -249,64 +353,42 @@ function FlowNodeContent({
           style={{ right: -6 }}
         />
       )}
+      {selected && isGroupNode && (
+        <WorkflowGroupToolbar
+          colorId={groupColorId}
+          onColor={(color) => setGroupColor(id, color)}
+          title={groupTitleField.value || '节点组'}
+          icon={def.icon}
+          onRename={() => {
+            groupTitleRef.current?.focus();
+            groupTitleRef.current?.select();
+          }}
+          disabled={isDisabled}
+          locked={isLocked}
+          onToggleLocked={() => toggleNodesLocked([id], !isDirectlyLocked)}
+          onToggleDisabled={() => toggleNodesDisabled([id], !isDisabled)}
+          onDuplicate={() => duplicateNodes([id])}
+          onArrange={
+            !isCollapsed && !isLocked && (groupMeta?.childCount ?? 0) >= 2 ? handleArrangeInsideGroup : undefined
+          }
+          onFit={!isCollapsed && !isLocked && groupMeta?.childCount ? () => fitGroupToContent(id) : undefined}
+          onUngroup={() => ungroupNodes([id])}
+        />
+      )}
       {!isGroupNode && (
         <>
-          <NodeAppendix position="top">
-            <GlassSurface className="menu-surface">
-              <div className="menu-group flow-node__toolbar-actions">
-                <button
-                  type="button"
-                  className="flow-node__toolbar-action"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    updateNodeData(id, { disabled: !isDisabled });
-                  }}
-                  title={isDisabled ? '启用' : '禁用'}
-                  aria-label={isDisabled ? '启用' : '禁用'}
-                >
-                  <Prohibit size={15} style={{ color: isDisabled ? 'var(--t-red)' : undefined }} />
-                </button>
-                <button
-                  type="button"
-                  className="flow-node__toolbar-action"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    toggleNodesLocked([id], !isDirectlyLocked);
-                  }}
-                  title={isLocked ? '解锁' : '锁定'}
-                  aria-label={isLocked ? '解锁' : '锁定'}
-                >
-                  {isLocked ? <LockSimple size={15} /> : <LockOpen size={15} />}
-                </button>
-                <button
-                  type="button"
-                  className="flow-node__toolbar-action"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    duplicateNode(id);
-                  }}
-                  title="复制"
-                  aria-label="复制"
-                >
-                  <Copy size={15} />
-                </button>
-                <button
-                  type="button"
-                  className="flow-node__toolbar-action"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    executeWorkflowToNode(id);
-                  }}
-                  title="执行到此节点"
-                  aria-label="执行到此节点"
-                >
-                  <Play size={15} />
-                </button>
-              </div>
-            </GlassSurface>
-          </NodeAppendix>
+          {selected && (
+            <WorkflowCardToolbar
+              disabled={isDisabled}
+              locked={isLocked}
+              onToggleDisabled={() => updateNodeData(id, { disabled: !isDisabled })}
+              onToggleLocked={() => toggleNodesLocked([id], !isDirectlyLocked)}
+              onDuplicate={() => duplicateNode(id)}
+              onExecute={() => executeWorkflowToNode(id)}
+            />
+          )}
           {(isDisabled || hasWarning || execStatus !== 'idle') && (
-            <NodeAppendix position="bottom" showOnHover={false}>
+            <NodeAppendix position="bottom" className="workflow-status-appendix">
               <WorkflowNodeStatus
                 status={execStatus}
                 disabled={isDisabled}
@@ -320,17 +402,19 @@ function FlowNodeContent({
       )}
       <NodeResizer
         isVisible={selected && !isLocked && !isCollapsed}
-        minWidth={minSize.w}
-        minHeight={minSize.h}
+        minWidth={isGroupNode && groupMeta ? groupMeta.requiredW : minSize.w}
+        minHeight={isGroupNode && groupMeta ? groupMeta.requiredH : minSize.h}
         maxWidth={resizeMaxWidth}
         maxHeight={resizeMaxHeight}
         onResizeEnd={(_, params) => {
           if (!snapToGridEnabled) return;
           const x = Math.round(params.x / GRID_SIZE) * GRID_SIZE;
           const y = Math.round(params.y / GRID_SIZE) * GRID_SIZE;
+          const effectiveMinW = isGroupNode && groupMeta ? groupMeta.requiredW : minSize.w;
+          const effectiveMinH = isGroupNode && groupMeta ? groupMeta.requiredH : minSize.h;
           setNodeSize(id, {
-            width: Math.max(minSize.w, Math.round(params.width / GRID_SIZE) * GRID_SIZE),
-            height: Math.max(minSize.h, Math.round(params.height / GRID_SIZE) * GRID_SIZE),
+            width: Math.max(effectiveMinW, Math.round(params.width / GRID_SIZE) * GRID_SIZE),
+            height: Math.max(effectiveMinH, Math.round(params.height / GRID_SIZE) * GRID_SIZE),
           });
           useWorkflowStore.setState((state) => ({
             nodes: enforceGroupLayout(
@@ -340,16 +424,16 @@ function FlowNodeContent({
           }));
         }}
         lineStyle={{
-          borderColor: def.color,
+          borderColor: effectiveColor,
           borderWidth: 1,
           borderStyle: 'dashed',
-          opacity: 0.3,
+          opacity: 0.35,
         }}
         handleStyle={{
           width: 14,
           height: 14,
           borderRadius: 'var(--ui-radius-small)',
-          backgroundColor: def.color,
+          backgroundColor: effectiveColor,
           border: '2px solid var(--color-bg-primary)',
           boxShadow: '0 1px 4px rgba(0,0,0,0.3)',
         }}
@@ -361,10 +445,16 @@ function FlowNodeContent({
             collapsed={isCollapsed}
             locked={isLocked}
             directlyLocked={isDirectlyLocked}
+            childCount={groupMeta?.childCount ?? 0}
+            summary={groupMeta?.summary}
+            statusLabel={isDisabled ? '已禁用' : isCollapsed ? groupMeta?.statusLabel : undefined}
+            statusTone={isDisabled ? 'disabled' : groupMeta?.statusTone}
             onToggleLocked={() => toggleNodesLocked([id], !isDirectlyLocked)}
             onToggleCollapsed={() => toggleGroupCollapsed(id)}
             title={
               <input
+                ref={groupTitleRef}
+                title={groupTitleField.value}
                 value={groupTitleField.value}
                 onChange={(event) => groupTitleField.onChange(event.target.value)}
                 className="flow-node__title-input nodrag"

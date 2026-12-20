@@ -1,9 +1,9 @@
-import { Copy, LockOpen, LockSimple, Play, Prohibit } from '@phosphor-icons/react';
+import { Play } from '@phosphor-icons/react';
 import { Position } from '@xyflow/react';
 import type { ComponentProps, ReactNode } from 'react';
 import { NodeAppendix } from '@/shared/ui/NodeAppendix';
-import { GlassSurface } from '@/ui/GlassSurface';
 import { WorkflowNodeHandle, WorkflowNodeStatus, WorkflowNodeSurface } from './WorkflowNodePrimitives';
+import { selectionActions, WorkflowNodeToolbar } from './WorkflowNodeToolbar';
 import './node-v2.css';
 
 /** The current AI/IO structure, shared by the editor and the isolated catalogue. */
@@ -38,9 +38,9 @@ export function WorkflowCardPresentation({
       warning={Boolean(warning) && status !== 'error'}
       className={`flow-node-v2 group ${className}`}
     >
-      {toolbar}
+      {props.selected && toolbar}
       {(disabled || warning || status !== 'idle') && (
-        <NodeAppendix position="bottom" showOnHover={false}>
+        <NodeAppendix position="bottom" className="workflow-status-appendix">
           <WorkflowNodeStatus status={status} disabled={disabled} warning={warning} error={error} duration={duration} />
         </NodeAppendix>
       )}
@@ -78,7 +78,7 @@ export function WorkflowCardToolbar({
   onDuplicate,
   onExecute,
 }: {
-  children: ReactNode;
+  children?: ReactNode;
   disabled?: boolean;
   locked?: boolean;
   onToggleDisabled: () => void;
@@ -86,42 +86,15 @@ export function WorkflowCardToolbar({
   onDuplicate: () => void;
   onExecute: () => void;
 }) {
-  const actions = [
-    {
-      label: disabled ? '启用' : '禁用',
-      icon: <Prohibit size={15} style={{ color: disabled ? 'var(--node-state-error)' : undefined }} />,
-      run: onToggleDisabled,
-    },
-    {
-      label: locked ? '解锁' : '锁定',
-      icon: locked ? <LockSimple size={15} /> : <LockOpen size={15} />,
-      run: onToggleLocked,
-    },
-    { label: '复制', icon: <Copy size={15} />, run: onDuplicate },
-    { label: '执行到此节点', icon: <Play size={15} />, run: onExecute, primary: true },
-  ];
   return (
-    <NodeAppendix position="top">
-      <GlassSurface className="node-v2-appendix-bar">
-        {children}
-        {actions.map((action) => (
-          <div key={action.label} style={{ display: 'contents' }}>
-            <div className="node-v2-appendix-divider" />
-            <button
-              type="button"
-              className={`node-v2-appendix-btn${action.primary ? ' node-v2-appendix-btn--primary' : ''}`}
-              title={action.label}
-              aria-label={action.label}
-              onClick={(event) => {
-                event.stopPropagation();
-                action.run();
-              }}
-            >
-              {action.icon}
-            </button>
-          </div>
-        ))}
-      </GlassSurface>
-    </NodeAppendix>
+    <WorkflowNodeToolbar
+      label="节点操作"
+      actions={[
+        ...selectionActions({ disabled, locked, onToggleDisabled, onToggleLocked, onDuplicate }),
+        { label: '执行到此节点', icon: <Play size={15} />, run: onExecute, primary: true },
+      ]}
+    >
+      {children}
+    </WorkflowNodeToolbar>
   );
 }

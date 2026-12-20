@@ -2,17 +2,54 @@ import type { Node } from '@xyflow/react';
 import { GRID_SIZE, getNodeDefaultSize } from '@/domains/workflow/lib/constants';
 
 export const GROUP_SAFE_MARGIN = GRID_SIZE;
-export const GROUP_HEADER_HEIGHT = GRID_SIZE * 2;
-export const GROUP_CONTENT_INSET_X = 12;
-export const GROUP_CONTENT_INSET_BOTTOM = 12;
+export const GROUP_HEADER_HEIGHT = 44;
+export const GROUP_CONTENT_INSET_X = 20;
+export const GROUP_CONTENT_INSET_BOTTOM = 20;
+const GROUP_TOP_GAP = 12;
 const GROUP_BORDER = 1;
 
 export const GROUP_EXPANDED_LAYOUT = { padding: 10, gap: 8 };
-export const GROUP_COLLAPSED_LAYOUT = { padding: 8, gap: 6 };
+export const GROUP_COLLAPSED_LAYOUT = { padding: 5, gap: 0 };
 const GROUP_EXCLUSION_MARGIN = GROUP_SAFE_MARGIN;
+
+export type GroupColorId = 'neutral' | 'blue' | 'purple' | 'amber' | 'emerald' | 'rose';
+
+export interface GroupColorPreset {
+  id: GroupColorId;
+  label: string;
+  color: string;
+}
+
+export const GROUP_COLOR_PRESETS: GroupColorPreset[] = [
+  { id: 'neutral', label: '默认', color: '#8E8E93' },
+  { id: 'blue', label: '蓝 · 文本', color: '#3B82F6' },
+  { id: 'purple', label: '紫 · 图像', color: '#8B5CF6' },
+  { id: 'amber', label: '琥珀 · 视频', color: '#F59E0B' },
+  { id: 'emerald', label: '翠绿 · 音频', color: '#10B981' },
+  { id: 'rose', label: '玫红 · 质检', color: '#EC4899' },
+];
+
+export function resolveGroupColorId(data?: Record<string, unknown>): GroupColorId {
+  const raw = typeof data?.groupColor === 'string' ? data.groupColor : '';
+  const found = GROUP_COLOR_PRESETS.find((preset) => preset.id === raw);
+  return found ? found.id : 'neutral';
+}
+
+export function resolveGroupColor(data?: Record<string, unknown>): string {
+  const id = resolveGroupColorId(data);
+  return GROUP_COLOR_PRESETS.find((preset) => preset.id === id)?.color ?? GROUP_COLOR_PRESETS[0].color;
+}
 
 function snapValue(value: number) {
   return Math.round(value / GRID_SIZE) * GRID_SIZE;
+}
+
+function snapDownToGrid(value: number) {
+  return Math.floor(value / GRID_SIZE) * GRID_SIZE;
+}
+
+function snapUpToGrid(value: number) {
+  return Math.ceil(value / GRID_SIZE) * GRID_SIZE;
 }
 
 function clamp(value: number, min: number, max: number) {
@@ -26,9 +63,22 @@ export function getEffectiveNodeSize(node: Node) {
 
   const inputCount = typeof node.data?.inputCount === 'number' ? node.data.inputCount : 1;
   const minSize = getNodeDefaultSize(node.type || '', inputCount);
+  const measuredWidth =
+    node.type !== 'group' && typeof node.measured?.width === 'number' && Number.isFinite(node.measured.width)
+      ? node.measured.width
+      : undefined;
+  const measuredHeight =
+    node.type !== 'group' && typeof node.measured?.height === 'number' && Number.isFinite(node.measured.height)
+      ? node.measured.height
+      : undefined;
+  const explicitWidth = typeof node.width === 'number' && Number.isFinite(node.width) ? node.width : undefined;
+  const explicitHeight = typeof node.height === 'number' && Number.isFinite(node.height) ? node.height : undefined;
+  const width = measuredWidth ?? explicitWidth ?? minSize.w;
+  const height = measuredHeight ?? explicitHeight ?? minSize.h;
+
   return {
-    width: typeof node.width === 'number' ? Math.max(node.width, minSize.w) : minSize.w,
-    height: typeof node.height === 'number' ? Math.max(node.height, minSize.h) : minSize.h,
+    width: Math.max(width, minSize.w),
+    height: Math.max(height, minSize.h),
   };
 }
 
@@ -43,14 +93,196 @@ export function getGroupContentBounds(groupNode: Node, childNode?: Node) {
 }
 
 export function getGroupTopInset(_groupNode?: Pick<Node, 'data'>) {
-  return GROUP_BORDER + GROUP_EXPANDED_LAYOUT.padding + GROUP_HEADER_HEIGHT + GROUP_CONTENT_INSET_X;
+  return GROUP_BORDER + GROUP_EXPANDED_LAYOUT.padding + GROUP_HEADER_HEIGHT + GROUP_TOP_GAP;
 }
 
 export function getCollapsedGroupNodeSize(_node: Pick<Node, 'data'>) {
   return {
-    width: GRID_SIZE * 12,
+    width: GRID_SIZE * 13,
     height: GROUP_HEADER_HEIGHT + 2 * (GROUP_COLLAPSED_LAYOUT.padding + GROUP_BORDER),
   };
+}
+
+/**
+ * Find the expanded, unlocked group that contains the center of a dragged root non-group node.
+ */
+export function findDropTargetGroup(draggedNode: Node, nodes: Node[]): string | null {
+  const parentId = (draggedNode as Node & { parentId?: string }).parentId;
+  if (parentId || draggedNode.type === 'group') return null;
+
+  const draggedSize = getEffectiveNodeSize(draggedNode);
+  const centerX = draggedNode.position.x + draggedSize.width / 2;
+  const centerY = draggedNode.position.y + draggedSize.height / 2;
+
+  let bestMatch: { id: string; area: number } | null = null;
+  for (const candidate of nodes) {
+    if (candidate.type !== 'group' || candidate.id === draggedNode.id) continue;
+    if (candidate.data?.collapsed || candidate.data?.locked) continue;
+
+    const size = getEffectiveNodeSize(candidate);
+    const inside =
+      centerX >= candidate.position.x &&
+      centerX <= candidate.position.x + size.width &&
+      centerY >= candidate.position.y &&
+      centerY <= candidate.position.y + size.height;
+    if (!inside) continue;
+
+    const area = size.width * size.height;
+    if (!bestMatch || area < bestMatch.area) {
+      bestMatch = { id: candidate.id, area };
+    }
+  }
+
+  return bestMatch?.id ?? null;
+}
+
+/**
+ * Adopt root non-group nodes into an expanded, unlocked target group.
+ * Expands the group only if the current frame cannot comfortably hold the adopted node(s).
+ */
+export function adoptNodesIntoGroupList(nodes: Node[], nodeIds: string[], groupId: string): Node[] {
+  const targetGroup = nodes.find((node) => node.id === groupId && node.type === 'group');
+  if (!targetGroup || targetGroup.data?.collapsed || targetGroup.data?.locked) return nodes;
+
+  const adoptSet = new Set(
+    nodeIds.filter((id) => {
+      const candidate = nodes.find((node) => node.id === id);
+      if (!candidate || candidate.type === 'group' || candidate.id === groupId) return false;
+      const candidateParent = (candidate as Node & { parentId?: string }).parentId;
+      return !candidateParent && !candidate.data?.locked;
+    }),
+  );
+  if (adoptSet.size === 0) return nodes;
+
+  const topInset = getGroupTopInset(targetGroup);
+  const currentGroupSize = getEffectiveNodeSize(targetGroup);
+  let nextGroupWidth = currentGroupSize.width;
+  let nextGroupHeight = currentGroupSize.height;
+
+  // Pre-compute required size if the dropped node(s) are wider/taller than the group safe area.
+  const tentativeRelativePositions = new Map<string, { x: number; y: number }>();
+  for (const node of nodes) {
+    if (!adoptSet.has(node.id)) continue;
+    const nodeSize = getEffectiveNodeSize(node);
+    const relX = Math.max(GROUP_CONTENT_INSET_X, snapValue(node.position.x - targetGroup.position.x));
+    const relY = Math.max(topInset, snapValue(node.position.y - targetGroup.position.y));
+    tentativeRelativePositions.set(node.id, { x: relX, y: relY });
+
+    const minRequiredW = GROUP_CONTENT_INSET_X * 2 + nodeSize.width;
+    const minRequiredH = topInset + GROUP_CONTENT_INSET_BOTTOM + nodeSize.height;
+    if (nextGroupWidth < minRequiredW) {
+      nextGroupWidth = snapUpToGrid(minRequiredW);
+    }
+    if (nextGroupHeight < minRequiredH) {
+      nextGroupHeight = snapUpToGrid(minRequiredH);
+    }
+  }
+
+  const resizedGroup: Node = {
+    ...targetGroup,
+    width: nextGroupWidth,
+    height: nextGroupHeight,
+  };
+
+  const nextNodes = nodes.map((node) => {
+    if (node.id === groupId) return resizedGroup;
+    if (!adoptSet.has(node.id)) return node;
+
+    const rel = tentativeRelativePositions.get(node.id) ?? { x: GROUP_CONTENT_INSET_X, y: topInset };
+    const bounds = getGroupContentBounds(resizedGroup, node);
+    const clampedPos = {
+      x: clamp(rel.x, bounds.minX, bounds.maxX),
+      y: clamp(rel.y, bounds.minY, bounds.maxY),
+    };
+
+    return constrainChildNodeToGroupContent(
+      {
+        ...node,
+        position: clampedPos,
+        parentId: groupId,
+        extent: 'parent',
+      } as Node,
+      resizedGroup,
+    );
+  });
+
+  return enforceGroupLayout(nextNodes);
+}
+
+/**
+ * Shrink or expand an unlocked expanded group snugly around its direct children
+ * while keeping children visually anchored at the same absolute canvas positions.
+ */
+export function fitGroupNodeToChildren(nodes: Node[], groupId: string): Node[] {
+  const groupNode = nodes.find((node) => node.id === groupId && node.type === 'group');
+  if (!groupNode || groupNode.data?.collapsed || groupNode.data?.locked) return nodes;
+
+  const children = nodes.filter((node) => (node as Node & { parentId?: string }).parentId === groupId);
+  const minSize = getNodeDefaultSize('group');
+  const topInset = getGroupTopInset(groupNode);
+
+  if (children.length === 0) {
+    return nodes.map((node) =>
+      node.id === groupId
+        ? {
+            ...node,
+            width: minSize.w,
+            height: minSize.h,
+          }
+        : node,
+    );
+  }
+
+  let minAbsX = Number.POSITIVE_INFINITY;
+  let minAbsY = Number.POSITIVE_INFINITY;
+  let maxAbsX = Number.NEGATIVE_INFINITY;
+  let maxAbsY = Number.NEGATIVE_INFINITY;
+
+  for (const child of children) {
+    const size = getEffectiveNodeSize(child);
+    const absX = groupNode.position.x + child.position.x;
+    const absY = groupNode.position.y + child.position.y;
+    minAbsX = Math.min(minAbsX, absX);
+    minAbsY = Math.min(minAbsY, absY);
+    maxAbsX = Math.max(maxAbsX, absX + size.width);
+    maxAbsY = Math.max(maxAbsY, absY + size.height);
+  }
+
+  const nextGroupX = snapDownToGrid(minAbsX - GROUP_CONTENT_INSET_X);
+  const nextGroupY = snapDownToGrid(minAbsY - topInset);
+  const deltaX = nextGroupX - groupNode.position.x;
+  const deltaY = nextGroupY - groupNode.position.y;
+
+  const contentRight = maxAbsX - nextGroupX;
+  const contentBottom = maxAbsY - nextGroupY;
+  const nextWidth = Math.max(minSize.w, snapUpToGrid(contentRight + GROUP_CONTENT_INSET_X));
+  const nextHeight = Math.max(minSize.h, snapUpToGrid(contentBottom + GROUP_CONTENT_INSET_BOTTOM));
+
+  const updatedGroup: Node = {
+    ...groupNode,
+    position: { x: nextGroupX, y: nextGroupY },
+    width: nextWidth,
+    height: nextHeight,
+  };
+
+  const nextNodes = nodes.map((node) => {
+    if (node.id === groupId) return updatedGroup;
+    if ((node as Node & { parentId?: string }).parentId === groupId) {
+      return constrainChildNodeToGroupContent(
+        {
+          ...node,
+          position: {
+            x: node.position.x - deltaX,
+            y: node.position.y - deltaY,
+          },
+        },
+        updatedGroup,
+      );
+    }
+    return node;
+  });
+
+  return enforceGroupLayout(nextNodes);
 }
 
 export function constrainGroupChildPositions(nodes: Node[]): Node[] {

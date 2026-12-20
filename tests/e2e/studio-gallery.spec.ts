@@ -21,6 +21,20 @@ test('canvas component gallery includes new-node and context menus in light them
   await expect(gallery.getByRole('group', { name: '画布右键菜单' }).getByRole('button', { name: '粘贴节点' })).toBeDisabled();
 });
 
+test('gallery group controls share the selection toolbar and compact layout', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto('/?view=canvas-components');
+  const group = page.locator('.flow-node--group');
+  await group.locator('.flow-node__icon').click();
+  await expect(page.locator('.node-v2-appendix-bar')).toHaveCount(1);
+  await group.getByRole('button', { name: '节点组颜色' }).click();
+  await group.getByTitle('蓝 · 文本').click();
+  await expect(group).toHaveAttribute('data-group-tinted', 'true');
+  await group.getByTitle('折叠节点组').click();
+  await expect(group.locator('.flow-group__count-pill')).toHaveText('3 节点');
+  await expect(group).toHaveCSS('height', '56px');
+});
+
 test('large canvas editor panels leave the canvas and their backdrops unfiltered', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/?view=canvas-components');

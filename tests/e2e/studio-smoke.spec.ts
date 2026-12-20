@@ -162,6 +162,7 @@ test.describe('studio smoke', () => {
 
     const ioNode = page.locator('.react-flow__node').filter({ hasText: 'IO' }).last();
     const aiNode = page.locator('.react-flow__node-ai').last();
+    await aiNode.locator('.node-v2-card-header').click();
     await expect(aiNode.locator('.node-v2-appendix-label-text')).toHaveText('AI');
     await expect(ioNode).toBeVisible();
     await expect(aiNode).toBeVisible();

@@ -18,6 +18,14 @@ import { captureAgentCanvasContext } from '@/domains/workflow/lib/agentCanvasCon
 import { applyAgentCanvasPlan } from '@/domains/workflow/lib/agentCanvasPlan';
 import { deleteWorkflow, duplicateWorkflow, fetchWorkflow, updateWorkflow } from '@/domains/workflow/lib/api';
 import type { LibraryAsset } from '@/domains/workflow/lib/api/assets';
+import {
+  type CanvasArrangePreferences,
+  type CanvasArrangeScope,
+  type CanvasLayoutMode,
+  loadCanvasArrangePreferences,
+  type NodeAlignAction,
+  saveCanvasArrangePreferences,
+} from '@/domains/workflow/lib/canvasLayout';
 import { resolveWorkflowShortcutAction } from '@/domains/workflow/lib/hotkeys';
 import { buildIoFilePatch } from '@/domains/workflow/lib/ioNodeFiles';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
@@ -492,9 +500,59 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
     };
   }, [agentFloating, onOpenStudioSettings]);
 
+  const [arrangePreferences, setArrangePreferences] = useState<CanvasArrangePreferences>(() =>
+    loadCanvasArrangePreferences(),
+  );
+
   const handleOpenNodeCatalog = useCallback(() => {
     window.dispatchEvent(new Event('workflow:open-node-catalog'));
   }, []);
+
+  const handleAutoArrange = useCallback(
+    (mode?: CanvasLayoutMode, scope?: CanvasArrangeScope) => {
+      const nextMode = mode ?? arrangePreferences.mode;
+      if (mode && mode !== arrangePreferences.mode) {
+        const nextPrefs = { ...arrangePreferences, mode };
+        setArrangePreferences(nextPrefs);
+        saveCanvasArrangePreferences(nextPrefs);
+      }
+
+      const selectedIds = useWorkflowStore
+        .getState()
+        .nodes.filter((node) => node.selected)
+        .map((node) => node.id);
+      store.autoArrangeWorkflow({
+        mode: nextMode,
+        scope: scope ?? 'auto',
+        selectedNodeIds: selectedIds,
+      });
+
+      if (arrangePreferences.fitViewAfterArrange) {
+        const fitNodeIds = scope === 'selected' && selectedIds.length >= 2 ? selectedIds : undefined;
+        window.dispatchEvent(
+          new CustomEvent('workflow:fit-view', {
+            detail: { duration: 280, nodeIds: fitNodeIds },
+          }),
+        );
+      }
+    },
+    [arrangePreferences, store],
+  );
+
+  const handleToggleFitViewAfterArrange = useCallback((enabled: boolean) => {
+    setArrangePreferences((prev) => {
+      const next = { ...prev, fitViewAfterArrange: enabled };
+      saveCanvasArrangePreferences(next);
+      return next;
+    });
+  }, []);
+
+  const handleAlignNodes = useCallback(
+    (action: NodeAlignAction) => {
+      store.alignSelectedNodes(action);
+    },
+    [store],
+  );
 
   const handleCloseDocument = useCallback(
     (documentId: string) => {
@@ -640,7 +698,12 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
           agentOpen={agentOpen}
           onToggleSnapToGrid={() => store.setSnapToGridEnabled(!store.snapToGridEnabled)}
           snapToGridEnabled={store.snapToGridEnabled}
-          onAutoArrange={store.autoArrangeWorkflow}
+          selectedNodeCount={store.nodes.filter((node) => node.selected).length}
+          hasNodes={store.nodes.length > 0}
+          arrangePreferences={arrangePreferences}
+          onAutoArrange={handleAutoArrange}
+          onAlignNodes={handleAlignNodes}
+          onToggleFitViewAfterArrange={handleToggleFitViewAfterArrange}
         />
 
         {arcInlineOpen && (
@@ -864,9 +927,9 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
             onSaveWorkflow={() => void handleSave()}
             onOpenWorkflow={(workflowId) => void handleSelectWorkflow(workflowId)}
             onOpenWorkflowLibrary={() => setWorkflowLibraryOpen(true)}
-            onAutoArrange={store.autoArrangeWorkflow}
+            onAutoArrange={() => handleAutoArrange()}
             onFitView={() => {
-              document.querySelector<HTMLButtonElement>('.react-flow__controls-fitview')?.click();
+              window.dispatchEvent(new CustomEvent('workflow:fit-view', { detail: { duration: 240 } }));
             }}
             onToggleResults={handleToggleWorkspaceDrawer}
             onToggleAgent={() => {

@@ -75,6 +75,7 @@ describe('current registered node structures', () => {
       createElement(ReactFlowProvider, {
         children: createElement(WorkflowCardPresentation, {
           color: '#0A84FF',
+          selected: true,
           status: 'error',
           duration: '1.2s',
           error: '演示错误',
@@ -106,6 +107,10 @@ describe('current registered node structures', () => {
         children: createElement(WorkflowNodeFrame, {
           children: createElement(WorkflowGroupHeader, {
             title: '节点组',
+            childCount: 2,
+            summary: '文本 2',
+            statusLabel: '异常 1',
+            statusTone: 'error',
             icon: 'merge',
             collapsed,
             locked: true,
@@ -120,6 +125,10 @@ describe('current registered node structures', () => {
     expect(markup).toContain(`aria-expanded="${!collapsed}"`);
     expect(markup).toContain(collapsed ? '展开节点组' : '折叠节点组');
     expect(markup).toContain('解锁节点');
+    expect(markup).toContain('title="文本 2"');
+    expect(markup).toContain('异常 1');
+    expect(markup).not.toContain('整理组内节点');
+    expect(markup).not.toContain('贴合内容尺寸');
     expect(markup).not.toContain('workflow-node-status');
   });
 });

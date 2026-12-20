@@ -33,6 +33,7 @@ import {
 } from '@/domains/workflow/lib/store/editorGraphGroupEdges';
 import { buildRemovedNodesGraphState } from '@/domains/workflow/lib/store/editorGraphNodeRemoval';
 import {
+  alignSelectedNodesList,
   autoArrangeNodes,
   compactDynamicInputEdges,
   expandNodeActionIds,
@@ -48,6 +49,7 @@ type WorkflowStoreGraphEditorActions = Pick<
   | 'addNode'
   | 'duplicateNode'
   | 'autoArrangeWorkflow'
+  | 'alignSelectedNodes'
   | 'updateNodeData'
   | 'editIoImage'
   | 'toggleGroupCollapsed'
@@ -316,18 +318,29 @@ export function createWorkflowGraphEditorActions(
       return duplicatedNodeId;
     },
 
-    autoArrangeWorkflow: () => {
+    autoArrangeWorkflow: (options) => {
       set((state) => ({
         nodes: normalizeEditorNodes(
-          autoArrangeNodes(
-            state.nodes,
-            state.edges,
-            state.nodes.filter((node) => node.selected).map((node) => node.id),
-          ),
+          autoArrangeNodes(state.nodes, state.edges, {
+            ...options,
+            selectedNodeIds:
+              options?.selectedNodeIds ?? state.nodes.filter((node) => node.selected).map((node) => node.id),
+          }),
           state.edges,
         ),
         hasUnsavedChanges: true,
       }));
+    },
+
+    alignSelectedNodes: (action, nodeIds) => {
+      set((state) => {
+        const targetIds = nodeIds ?? state.nodes.filter((node) => node.selected).map((node) => node.id);
+        if (targetIds.length < 2) return state;
+        return {
+          nodes: normalizeEditorNodes(alignSelectedNodesList(state.nodes, action, targetIds), state.edges),
+          hasUnsavedChanges: true,
+        };
+      });
     },
 
     updateNodeData: (nodeId, data) => {

@@ -312,42 +312,79 @@
 }
 
 .flow-node--group .flow-node__header {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   border: 0;
   border-radius: var(--ui-radius-control);
   corner-shape: var(--ui-corner-shape);
-  padding-inline: var(--ui-space-3);
+  padding-inline: var(--ui-space-2);
+  gap: 6px;
   background: transparent;
   box-shadow: none;
 }
 
 .flow-node--group .flow-node__icon {
-  width: var(--ui-control-compact-size);
-  height: var(--ui-control-compact-size);
+  width: 26px;
+  height: 26px;
   border: 0;
   border-radius: var(--ui-radius-control);
   corner-shape: var(--ui-corner-shape);
-  color: var(--node-card-muted);
+  color: var(--node-color);
+  background: color-mix(in srgb, var(--node-color) 12%, transparent);
+}
+
+.flow-group__meta {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-1);
 }
 
 .flow-node--group .flow-node__title-input {
-  padding: var(--ui-space-1) 0;
+  field-sizing: content;
+  width: auto;
+  max-width: 100%;
+  justify-self: start;
+  padding: var(--ui-space-1) 2px;
+  font-size: 13px;
+  font-weight: 600;
   text-overflow: ellipsis;
+}
+
+.flow-group__count-pill {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  padding: 4px 8px;
+  border-radius: 999px;
+  color: var(--color-text-secondary);
+  background: color-mix(in srgb, var(--node-color) 10%, transparent);
+  white-space: nowrap;
 }
 
 .flow-node--group .flow-node__lock-button,
 .flow-node--group .flow-node__collapse-button {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   border: 0;
   border-radius: var(--ui-radius-control);
   corner-shape: var(--ui-corner-shape);
   background: transparent;
+  color: var(--color-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
 }
 
 .flow-node--group .flow-node__lock-button:hover,
 .flow-node--group .flow-node__collapse-button:hover,
 .flow-node--group .flow-node__lock-button--active {
   background: var(--node-tint);
+  color: var(--node-color);
 }
 
 .flow-node--group :is(.flow-node__title-input, .flow-node__lock-button, .flow-node__collapse-button):focus-visible {
@@ -355,29 +392,108 @@
   outline-offset: 2px;
 }
 
+.flow-group__drop-pill {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--color-accent);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 24%);
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.flow-group__palette {
+  position: relative;
+}
+
+.flow-group__color-swatches {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 12px);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: var(--ui-radius-pill);
+  box-shadow: var(--ui-elevation-md);
+}
+
+.workflow-toolbar--bottom .flow-group__color-swatches {
+  bottom: auto;
+  top: calc(100% + 12px);
+}
+
+.flow-group__palette .flow-group__color-swatch {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+
+.flow-group__color-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  border: 1.5px solid color-mix(in srgb, var(--swatch-color) 70%, transparent);
+  background: var(--swatch-color);
+  cursor: pointer;
+  padding: 0;
+  transition:
+    transform 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.flow-group__color-swatch:hover {
+  transform: scale(1.16);
+}
+
+.flow-group__color-swatch.is-active {
+  box-shadow:
+    0 0 0 2px var(--lg-glass),
+    0 0 0 3.5px var(--swatch-color);
+}
+
+.flow-group__status-pill {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 3px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.flow-group__status-pill--running {
+  color: var(--node-state-running);
+  background: color-mix(in srgb, var(--node-state-running) 14%, transparent);
+}
+
+.flow-group__status-pill--success {
+  color: var(--node-state-success);
+  background: color-mix(in srgb, var(--node-state-success) 14%, transparent);
+}
+
+.flow-group__status-pill--error {
+  color: var(--node-state-error);
+  background: color-mix(in srgb, var(--node-state-error) 14%, transparent);
+}
+
+.flow-group__status-pill--disabled {
+  color: var(--color-text-tertiary);
+  background: color-mix(in srgb, var(--color-border) 60%, transparent);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .flow-node--group {
     transition: none;
   }
-}
-
-.flow-node__toolbar-actions {
-  display: flex;
-  gap: var(--ui-space-1);
-  padding: var(--ui-space-1);
-}
-
-.flow-node__toolbar-action {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  color: var(--color-text-primary);
-  cursor: pointer;
-}
-
-.flow-node__toolbar-action:hover {
-  background: var(--glass-bg-hover);
 }
 
 /* 视频生成中的节点内进度：供应商返回百分比时展示进度条，否则使用不定进度。 */

@@ -81,7 +81,7 @@ Repository note:
 
 2026-12-19 更新（Phase 1–5 架构升级）。共享底板已全面收敛为原生哑光设计系统（Native Matte Design System），移除了 `glisse` 运行时依赖；`src/ui/GlassSurface.tsx` 与 `GlassSurface.css` 直接通过原生语义底色、阴影与连续曲率轮廓渲染浮动表面与内层面板。全站叠放层级统一收敛至 `src/ui/theme.css` 中的语义 `--z-*` 变量（`--z-canvas`、`--z-chrome`、`--z-floating`、`--z-popover`、`--z-modal`、`--z-modal-top`、`--z-confirm`、`--z-toast`、`--z-splash`），取代各组件分散的魔术数字 `z-index`。
 
-2026-12-04 更新。`src/ui/GlassSurface.tsx` 与 `GlassSurface.css` 提供共享实色表面。深浅主题分别定义不透明的底板色和内层色，分组使用独立底色。应用使用原生 DOM 渲染底板与执行按钮。共享样式统一关闭背景滤镜，画布保留常规网格和光晕渲染。装饰层继承宿主的圆角和轮廓，并使用 `pointer-events: none`。节点状态边框、内容底板和按钮布局由各自的领域组件控制。
+2026-12-04 更新。`src/ui/GlassSurface.tsx` 与 `GlassSurface.css` 提供共享实色表面。深浅主题分别定义不透明的底板色和内层色。应用使用原生 DOM 渲染底板与执行按钮。共享样式统一关闭背景滤镜，画布保留常规网格和光晕渲染。装饰层继承宿主的圆角和轮廓，并使用 `pointer-events: none`。节点状态边框、内容底板和按钮布局由各自的领域组件控制。
 
 Updated 2026-11-22: `src/ui/foundations.css` owns the reusable floating-surface and icon-button styles (`ui-floating-surface`, `ui-icon-button`) and their dark/light semantic tokens. It is imported by the workflow stylesheet. New consumers should reuse these foundations instead of declaring per-component blur, border, shadow, hover, active, or disabled colors. The surface uses an inset hairline so borders do not alter layout dimensions. Both themes define their own surface and control colors; the shared default is dark.
 
@@ -297,11 +297,13 @@ Current cleanup and ownership notes:
 - `src/domains/workflow/lib/store/editorGraphRuntimeState.ts`
   - runtime-state cleanup for removed nodes
 - `src/domains/workflow/lib/store/editorGroups.ts`
-  - group creation, ungrouping, collapse state, and group membership operations
+  - group creation, drag-to-adopt (`adoptNodesIntoGroup`), fit-to-content (`fitGroupToContent`), color presets (`setGroupColor`), ungrouping, release, and group membership operations
 - `src/domains/workflow/lib/store/editorSession.ts`
   - transient editor session state such as selection-oriented canvas state
+- `src/domains/workflow/lib/canvasLayout.ts`
+  - pure TypeScript canvas layout & multi-selection alignment engine (`flow` / `compact` / `grid`, ALAP feeder pull-right, multi-pass barycenter crossing reduction, fan-in/fan-out vertical centering, isolated node grid gathering, locked-node collision avoidance, and align/distribute helpers)
 - `src/domains/workflow/lib/store/editorShared.ts`
-  - shared editor helpers for layout, locking, disabling, group movement, and related graph updates
+  - shared editor helpers for locking, disabling, group movement, and related graph updates (re-exports layout actions from `canvasLayout.ts`)
 - `src/domains/workflow/lib/store/execution.ts`
   - run lifecycle and execution status
 - `src/domains/workflow/lib/store/runtimeState.ts`
@@ -784,13 +786,15 @@ Updated 2026-11-22 (supersedes the earlier sectional catalogue notes): the multi
 
 更新日期：2026-11-22。演示画板现已直接使用正式画布的 `Toolbar`、`FloatingToolbar` 和 `StatusBar`，复用它们的位置样式及 `workflow-page` 布局基准。此前演示页单独制作的顶部标签栏、横向工具栏、通栏页头页脚和常驻侧栏已移除。检查面板改为默认收起的悬浮层，展开时不改变 React Flow 画布的尺寸。`StatusBar` 仅接收展示所需的文档字段；正式页面的文档状态和操作仍由原有模块负责。
 
+2026-12-20 更新。普通节点和分组默认共用主题底板，仅自定义组色叠加浅色调。折叠组尺寸由 `groupLayout.ts` 计算，标题栏保持单行，类型统计放在数量提示中。`WorkflowNodeToolbar` 根据 React Flow 的选中与拖动状态控制单选操作栏，首排子节点优先下置，下方受阻且上方可用时移至组框上方。`NodeAppendix` 只负责相对节点定位和偏移。正式画布通过 `FlowCanvas` 挂载唯一的多选操作栏 `WorkflowSelectionToolbar`。
+
 后续每轮画布整理都要更新本表，并在回复中列出本轮涉及的层级和待整理项。层级表及相关说明统一使用中文；组件名和文件路径保留代码原名，方便定位。这里的层级表示组件职责，与节点所属分组、界面遮挡顺序是不同概念。“复用”表示演示页直接使用同一个正式组件，不代表整个应用的所有界面都已完成统一。
 
 | 层级 | 部分 | 负责模块／组件 | 当前状态 |
 | --- | --- | --- | --- |
 | L0 页面层 | 工作室共用组件演示 | `StudioComponentGallery.tsx` | 开发模式中可操作正式表单、搜索、菜单、反馈与工作区弹窗 |
 | L0 页面层 | 演示页入口和演示状态 | `CanvasComponentGallery.tsx` | 仅供开发检查；演示画布状态由本页的 React Flow 管理 |
-| L1 画布基础层 | 节点、连线、选中状态和视口 | `ReactFlow` | 复用画布引擎；使用独立演示数据 |
+| L1 画布基础层 | 节点、连线、选中状态、拖动和视口 | `ReactFlow` | 复用画布引擎；使用独立演示数据 |
 | L1 画布基础层 | 网格和鼠标光效 | `GridDots`、`GridGlow` | 复用正式画布的绘制组件 |
 | L1 画布布局层 | 页面标识、工作流库入口、执行按钮 | `Toolbar` | 复用正式组件及其布局位置 |
 | L1 画布布局层 | 左侧竖向工具栏和弧光入口 | `FloatingToolbar` | 复用正式组件及其布局位置 |
@@ -798,8 +802,8 @@ Updated 2026-11-22 (supersedes the earlier sectional catalogue notes): the multi
 | L1 画布布局层 | 小地图和缩放控件 | `CanvasNavigation` | 复用正式组件；沿用底部避让间距 |
 | L1 画布布局层 | 结果栏与弧光的停靠、浮动及画布避让 | `workflow-flow-area`、`useAgentWindow` | 沿用正式布局；演示的检查工具避让侧栏 |
 | L1 开发检查层 | 检查、重置、主题切换工具 | `CanvasGalleryInspector.tsx` | 已独立提取；通过属性和回调操作演示数据，检查面板默认收起 |
-| L2 业务组合层 | AI 节点、输入输出节点的卡片及工具栏 | `WorkflowCardPresentation`、`WorkflowCardToolbar` | 复用正式节点的展示组件 |
-| L2 业务组合层 | 分组背景、标题栏和框架 | `WorkflowGroupPresentation.tsx` | 复用正式分组的展示组件 |
+| L2 业务组合层 | AI 节点、输入输出节点的卡片及工具栏 | `WorkflowCardPresentation`、`WorkflowCardToolbar` | 卡片与分组共用 `WorkflowNodeToolbar` |
+| L2 业务组合层 | 分组底板、折叠标题栏与工具栏 | `WorkflowGroupPresentation.tsx` | 演示画板复用分组展示组件，操作独立演示数据 |
 | L2 业务组合层 | 选中节点的编辑面板容器 | `WorkflowStylePanelShell` | 复用底部位置及尺寸调整交互 |
 | L2 业务组合层 | 新建节点、端口拖出后的节点选择、画布与节点右键菜单 | `CanvasNodeCatalog`、`CanvasContextMenu`（`flowCanvasCatalog.tsx`） | 正式画布共用菜单项、浮层和键盘状态；演示画板复用新建与右键菜单展示，操作本地节点 |
 | L2 业务组合层 | 模型选择器和参数弹层 | `ModelTreeSelector`、`StylePanelPopoverButton` | 复用正式控件；模型列表使用演示数据 |

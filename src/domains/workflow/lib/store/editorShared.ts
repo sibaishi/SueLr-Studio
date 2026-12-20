@@ -6,7 +6,6 @@ import {
   getNodeDefaultSize,
   NODE_REGISTRY,
 } from '@/domains/workflow/lib/constants';
-import { projectWorkflowToExecutionGraph } from '@/domains/workflow/lib/executionGraph';
 import {
   expandNodeIdsWithDescendants,
   getAbsoluteNodePosition as getAbsolutePosition,
@@ -17,8 +16,6 @@ import {
   enforceGroupLayout,
   GROUP_CONTENT_INSET_BOTTOM,
   GROUP_CONTENT_INSET_X,
-  GROUP_SAFE_MARGIN,
-  getCollapsedGroupNodeSize,
   getEffectiveNodeSize,
   getGroupContentBounds,
   getGroupTopInset,
@@ -26,8 +23,10 @@ import {
 } from '@/domains/workflow/lib/groupLayout';
 import { type GroupPortSide, normalizeGroupPortNodes, updateGroupPortList } from '@/domains/workflow/lib/groupPorts';
 import { remapImageBindings } from '@/domains/workflow/lib/promptImageBindings';
-import { gid, snapValue } from '@/domains/workflow/lib/store/helpers';
+import { gid } from '@/domains/workflow/lib/store/helpers';
 import type { WorkflowState } from '@/domains/workflow/lib/store/types';
+
+export { alignSelectedNodesList, autoArrangeNodes } from '@/domains/workflow/lib/canvasLayout';
 
 export const FORCE_DISABLED_NODE_TYPES = new Set<string>();
 
@@ -45,6 +44,7 @@ export type WorkflowStoreEditorActions = Pick<
   | 'addNode'
   | 'duplicateNode'
   | 'autoArrangeWorkflow'
+  | 'alignSelectedNodes'
   | 'updateNodeData'
   | 'editIoImage'
   | 'setNodeSize'
@@ -60,6 +60,9 @@ export type WorkflowStoreEditorActions = Pick<
   | 'selectNode'
   | 'duplicateNodes'
   | 'createNodeGroup'
+  | 'adoptNodesIntoGroup'
+  | 'fitGroupToContent'
+  | 'setGroupColor'
   | 'toggleGroupCollapsed'
   | 'updateGroupPort'
   | 'ungroupNodes'
@@ -396,397 +399,6 @@ export function ungroupGroupNodes(nodes: Node[], groupIds: string[]) {
 
     return [node];
   });
-}
-
-function getNodeParentId(node: Node) {
-  return (node as Node & { parentId?: string }).parentId;
-}
-
-function buildChildLayerMap(nodes: Node[], edges: Edge[]) {
-  const nodeIds = new Set(nodes.map((node) => node.id));
-  const indegree = new Map<string, number>();
-  const outgoing = new Map<string, string[]>();
-  const layerMap = new Map<string, number>();
-
-  for (const node of nodes) {
-    indegree.set(node.id, 0);
-    outgoing.set(node.id, []);
-  }
-
-  for (const edge of edges) {
-    if (!nodeIds.has(edge.source) || !nodeIds.has(edge.target) || edge.source === edge.target) continue;
-    outgoing.get(edge.source)?.push(edge.target);
-    indegree.set(edge.target, (indegree.get(edge.target) || 0) + 1);
-  }
-
-  const queue = nodes
-    .filter((node) => (indegree.get(node.id) || 0) === 0)
-    .sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x)
-    .map((node) => node.id);
-
-  while (queue.length > 0) {
-    const nodeId = queue.shift();
-    if (!nodeId) continue;
-    const nextLayer = layerMap.get(nodeId) || 0;
-    for (const targetId of outgoing.get(nodeId) || []) {
-      layerMap.set(targetId, Math.max(layerMap.get(targetId) || 0, nextLayer + 1));
-      indegree.set(targetId, (indegree.get(targetId) || 0) - 1);
-      if ((indegree.get(targetId) || 0) <= 0) {
-        queue.push(targetId);
-      }
-    }
-  }
-
-  for (const node of nodes) {
-    if (layerMap.has(node.id)) continue;
-    const incomingLayers = edges
-      .filter((edge) => edge.target === node.id && nodeIds.has(edge.source))
-      .map((edge) => layerMap.get(edge.source) || 0);
-    layerMap.set(node.id, incomingLayers.length > 0 ? Math.max(...incomingLayers) + 1 : 0);
-  }
-
-  return layerMap;
-}
-
-function buildNodeOrderMap(nodes: Node[]) {
-  const orderMap = new Map<string, number>();
-  nodes.forEach((node, index) => {
-    orderMap.set(node.id, index);
-  });
-  return orderMap;
-}
-
-function average(values: number[]) {
-  if (values.length === 0) return null;
-  return values.reduce((sum, value) => sum + value, 0) / values.length;
-}
-
-function getNodesBounds(nodes: Node[]) {
-  return nodes.reduce(
-    (acc, node) => {
-      const size = getEffectiveNodeSize(node);
-      return {
-        minX: Math.min(acc.minX, node.position.x),
-        minY: Math.min(acc.minY, node.position.y),
-        maxX: Math.max(acc.maxX, node.position.x + size.width),
-        maxY: Math.max(acc.maxY, node.position.y + size.height),
-      };
-    },
-    {
-      minX: Number.POSITIVE_INFINITY,
-      minY: Number.POSITIVE_INFINITY,
-      maxX: Number.NEGATIVE_INFINITY,
-      maxY: Number.NEGATIVE_INFINITY,
-    },
-  );
-}
-
-function getBoundsCenter(bounds: ReturnType<typeof getNodesBounds>) {
-  return {
-    x: (bounds.minX + bounds.maxX) / 2,
-    y: (bounds.minY + bounds.maxY) / 2,
-  };
-}
-
-function normalizeZero(value: number) {
-  return Object.is(value, -0) ? 0 : value;
-}
-
-function buildConnectedNodeBlocks(nodes: Node[], edges: Edge[]) {
-  const nodeMap = new Map(nodes.map((node) => [node.id, node]));
-  const adjacency = new Map<string, Set<string>>();
-
-  for (const node of nodes) {
-    adjacency.set(node.id, new Set());
-  }
-
-  for (const edge of edges) {
-    if (!nodeMap.has(edge.source) || !nodeMap.has(edge.target) || edge.source === edge.target) continue;
-    adjacency.get(edge.source)?.add(edge.target);
-    adjacency.get(edge.target)?.add(edge.source);
-  }
-
-  const visited = new Set<string>();
-  const blocks: Node[][] = [];
-
-  const sortedNodes = [...nodes].sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x);
-  for (const node of sortedNodes) {
-    if (visited.has(node.id)) continue;
-
-    const queue = [node.id];
-    const blockIds: string[] = [];
-    visited.add(node.id);
-
-    while (queue.length > 0) {
-      const currentId = queue.shift();
-      if (!currentId) continue;
-      blockIds.push(currentId);
-
-      for (const nextId of adjacency.get(currentId) || []) {
-        if (visited.has(nextId)) continue;
-        visited.add(nextId);
-        queue.push(nextId);
-      }
-    }
-
-    const block = blockIds
-      .map((id) => nodeMap.get(id))
-      .filter((item): item is Node => Boolean(item))
-      .sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x);
-
-    if (block.length > 0) {
-      blocks.push(block);
-    }
-  }
-
-  return blocks;
-}
-
-function getScopeChildNodeId(nodeId: string, nodeMap: Map<string, Node>, parentId?: string): string | null {
-  let current = nodeMap.get(nodeId);
-  while (current) {
-    const currentParentId = getNodeParentId(current);
-    if (currentParentId === parentId) {
-      return current.id;
-    }
-    if (!currentParentId) {
-      return parentId === undefined ? current.id : null;
-    }
-    current = nodeMap.get(currentParentId);
-  }
-  return null;
-}
-
-function buildScopedArrangementEdges(allNodes: Node[], scopeNodes: Node[], edges: Edge[], parentId?: string) {
-  const scopeNodeSet = new Set(scopeNodes.map((node) => node.id));
-  const nodeMap = new Map(allNodes.map((node) => [node.id, node]));
-  const projected = projectWorkflowToExecutionGraph(allNodes, edges);
-  const seen = new Set<string>();
-  const scopedEdges: Edge[] = [];
-
-  for (const edge of projected.edges) {
-    const sourceScopeId = getScopeChildNodeId(edge.source, nodeMap, parentId);
-    const targetScopeId = getScopeChildNodeId(edge.target, nodeMap, parentId);
-    if (!sourceScopeId || !targetScopeId || sourceScopeId === targetScopeId) continue;
-    if (!scopeNodeSet.has(sourceScopeId) || !scopeNodeSet.has(targetScopeId)) continue;
-
-    const key = `${sourceScopeId}->${targetScopeId}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    scopedEdges.push({
-      ...edge,
-      id: `layout_${key}`,
-      source: sourceScopeId,
-      sourceHandle: null,
-      target: targetScopeId,
-      targetHandle: null,
-    });
-  }
-
-  return scopedEdges;
-}
-
-function sortLayerNodesByFlow(
-  layerNodes: Node[],
-  allLayerNodes: Map<number, Node[]>,
-  edges: Edge[],
-  layerMap: Map<string, number>,
-) {
-  const incomingOrder = new Map<string, number[]>();
-  const outgoingOrder = new Map<string, number[]>();
-
-  const previousLayerNodes = new Map<number, Map<string, number>>();
-  const nextLayerNodes = new Map<number, Map<string, number>>();
-
-  for (const [layer, nodes] of allLayerNodes.entries()) {
-    const orderMap = buildNodeOrderMap(nodes);
-    previousLayerNodes.set(layer, orderMap);
-    nextLayerNodes.set(layer, orderMap);
-  }
-
-  for (const edge of edges) {
-    const sourceLayer = layerMap.get(edge.source);
-    const targetLayer = layerMap.get(edge.target);
-    if (sourceLayer === undefined || targetLayer === undefined || sourceLayer === targetLayer) continue;
-
-    const sourceOrder = previousLayerNodes.get(sourceLayer)?.get(edge.source);
-    const targetOrder = nextLayerNodes.get(targetLayer)?.get(edge.target);
-    if (sourceOrder !== undefined) {
-      const current = incomingOrder.get(edge.target) || [];
-      current.push(sourceOrder);
-      incomingOrder.set(edge.target, current);
-    }
-    if (targetOrder !== undefined) {
-      const current = outgoingOrder.get(edge.source) || [];
-      current.push(targetOrder);
-      outgoingOrder.set(edge.source, current);
-    }
-  }
-
-  return [...layerNodes].sort((a, b) => {
-    const aIncoming = average(incomingOrder.get(a.id) || []);
-    const bIncoming = average(incomingOrder.get(b.id) || []);
-    if (aIncoming !== null && bIncoming !== null && aIncoming !== bIncoming) {
-      return aIncoming - bIncoming;
-    }
-
-    const aOutgoing = average(outgoingOrder.get(a.id) || []);
-    const bOutgoing = average(outgoingOrder.get(b.id) || []);
-    if (aOutgoing !== null && bOutgoing !== null && aOutgoing !== bOutgoing) {
-      return aOutgoing - bOutgoing;
-    }
-
-    return a.position.y - b.position.y || a.position.x - b.position.x;
-  });
-}
-
-export function autoArrangeNodes(nodes: Node[], edges: Edge[], selectedNodeIds?: string[]) {
-  const nextNodes = nodes.map((node) => ({
-    ...node,
-    position: { ...node.position },
-    data: node.data ? { ...node.data } : node.data,
-  }));
-  const nodeMap = new Map(nextNodes.map((node) => [node.id, node]));
-  const rootStart = GRID_SIZE * 2;
-  const columnGap = GRID_SIZE * 4;
-  const rowGap = GRID_SIZE * 2;
-  const blockGap = GRID_SIZE * 4;
-  const expandedSelectedIds = selectedNodeIds?.length ? new Set(expandNodeActionIds(nextNodes, selectedNodeIds)) : null;
-
-  const arrangeScope = (parentId?: string) => {
-    const directChildren = nextNodes.filter((node) => getNodeParentId(node) === parentId);
-    if (directChildren.length === 0) return;
-
-    for (const child of directChildren) {
-      if (child.type === 'group') {
-        arrangeScope(child.id);
-      }
-    }
-
-    const targetChildren = expandedSelectedIds
-      ? directChildren.filter((node) => expandedSelectedIds.has(node.id))
-      : directChildren;
-    if (targetChildren.length === 0) return;
-    const movableTargetChildren = targetChildren.filter((node) => !isNodeLockedWithAncestors(node.id, nextNodes));
-
-    const scopedEdges = buildScopedArrangementEdges(nextNodes, targetChildren, edges, parentId);
-
-    const selectedBounds = getNodesBounds(targetChildren);
-    const originalMovableBounds = movableTargetChildren.length > 0 ? getNodesBounds(movableTargetChildren) : null;
-
-    const baseX = Number.isFinite(selectedBounds.minX) ? selectedBounds.minX : parentId ? GROUP_SAFE_MARGIN : rootStart;
-    const groupTopInset = parentId ? getGroupTopInset(nodeMap.get(parentId)) : rootStart;
-    const baseY = Number.isFinite(selectedBounds.minY) ? selectedBounds.minY : groupTopInset;
-
-    const startX = snapValue(parentId ? Math.max(GROUP_SAFE_MARGIN, baseX) : Math.max(rootStart, baseX));
-    let nextBlockY = parentId
-      ? Math.ceil(Math.max(groupTopInset, baseY) / GRID_SIZE) * GRID_SIZE
-      : snapValue(Math.max(rootStart, baseY));
-    const connectedBlocks = buildConnectedNodeBlocks(targetChildren, scopedEdges);
-
-    for (const blockNodes of connectedBlocks) {
-      const blockNodeIds = new Set(blockNodes.map((node) => node.id));
-      const blockEdges = scopedEdges.filter((edge) => blockNodeIds.has(edge.source) && blockNodeIds.has(edge.target));
-      const layerMap = buildChildLayerMap(blockNodes, blockEdges);
-
-      const groupedByLayer = new Map<number, Node[]>();
-      for (const child of blockNodes) {
-        const layer = layerMap.get(child.id) || 0;
-        const current = groupedByLayer.get(layer) || [];
-        current.push(child);
-        groupedByLayer.set(layer, current);
-      }
-
-      const layers = [...groupedByLayer.keys()].sort((a, b) => a - b);
-      const orderedByLayer = new Map<number, Node[]>();
-      for (const layer of layers) {
-        orderedByLayer.set(
-          layer,
-          sortLayerNodesByFlow(groupedByLayer.get(layer) || [], groupedByLayer, blockEdges, layerMap),
-        );
-      }
-
-      let nextX = startX;
-      for (const layer of layers) {
-        const layerNodes = orderedByLayer.get(layer) || [];
-        let nextY = nextBlockY;
-        let maxLayerWidth = 0;
-
-        for (const node of layerNodes) {
-          const movable = !isNodeLockedWithAncestors(node.id, nextNodes);
-          const size = getEffectiveNodeSize(nodeMap.get(node.id) || node);
-          if (movable) {
-            node.position = {
-              x: snapValue(nextX),
-              y: snapValue(nextY),
-            };
-          }
-          maxLayerWidth = Math.max(maxLayerWidth, size.width);
-          nextY = snapValue(nextY + size.height + rowGap);
-        }
-
-        nextX = snapValue(nextX + maxLayerWidth + columnGap);
-      }
-
-      const arrangedBlockBounds = getNodesBounds(blockNodes);
-      nextBlockY = snapValue(arrangedBlockBounds.maxY + blockGap);
-    }
-
-    if (!parentId && originalMovableBounds && movableTargetChildren.length > 0) {
-      const arrangedMovableBounds = getNodesBounds(movableTargetChildren);
-      const originalCenter = getBoundsCenter(originalMovableBounds);
-      const arrangedCenter = getBoundsCenter(arrangedMovableBounds);
-      const deltaX = snapValue(originalCenter.x - arrangedCenter.x);
-      const deltaY = snapValue(originalCenter.y - arrangedCenter.y);
-
-      if (deltaX !== 0 || deltaY !== 0) {
-        for (const node of movableTargetChildren) {
-          node.position = {
-            x: normalizeZero(snapValue(node.position.x + deltaX)),
-            y: normalizeZero(snapValue(node.position.y + deltaY)),
-          };
-        }
-      }
-    }
-
-    if (!parentId) return;
-
-    const groupNode = nodeMap.get(parentId);
-    if (groupNode?.type !== 'group') return;
-
-    if (groupNode.data?.collapsed) {
-      const collapsedSize = getCollapsedGroupNodeSize(groupNode);
-      if (!isNodeLocked(groupNode)) {
-        groupNode.width = collapsedSize.width;
-        groupNode.height = collapsedSize.height;
-      }
-      return;
-    }
-
-    const minSize = getNodeDefaultSize('group');
-    let maxX = GROUP_CONTENT_INSET_X;
-    let maxY = getGroupTopInset(groupNode);
-
-    for (const child of directChildren) {
-      const size = getEffectiveNodeSize(child);
-      maxX = Math.max(maxX, child.position.x + size.width);
-      maxY = Math.max(maxY, child.position.y + size.height);
-    }
-
-    if (!isNodeLocked(groupNode)) {
-      groupNode.width = Math.max(minSize.w, snapUpToGrid(maxX + GROUP_CONTENT_INSET_X));
-      groupNode.height = Math.max(minSize.h, snapUpToGrid(maxY + GROUP_CONTENT_INSET_BOTTOM));
-    }
-  };
-
-  arrangeScope(undefined);
-  return enforceGroupLayout(nextNodes).map((node) => ({
-    ...node,
-    position: {
-      x: normalizeZero(node.position.x),
-      y: normalizeZero(node.position.y),
-    },
-  }));
 }
 
 export const EMPTY_WORKFLOW_SNAPSHOT = {

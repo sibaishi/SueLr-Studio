@@ -10,7 +10,16 @@ import {
   ReactFlowProvider,
   useReactFlow,
 } from '@xyflow/react';
-import { type MouseEvent as ReactMouseEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { loadCanvasArrangePreferences, type NodeAlignAction } from '@/domains/workflow/lib/canvasLayout';
 import {
   GRID_SIZE,
   getExpandedNodeOutputs,
@@ -21,7 +30,12 @@ import {
 import {
   constrainChildNodeToGroupContent,
   enforceGroupLayout,
+  findDropTargetGroup,
+  GROUP_COLOR_PRESETS,
+  type GroupColorId,
   pushRootNodeOutsideGroupAreas,
+  resolveGroupColor,
+  resolveGroupColorId,
 } from '@/domains/workflow/lib/groupLayout';
 import { splitMixedIoNode } from '@/domains/workflow/lib/nodeExtensionActions';
 import {
@@ -36,6 +50,7 @@ import { isNodeLockedWithAncestors } from '@/domains/workflow/lib/store/editorSh
 import { useWorkflowCanvasStore } from '@/domains/workflow/lib/store/selectors';
 import { AnimatedSvgEdge } from '@/shared/ui/AnimatedSvgEdge';
 import { AnimatedSvgSmoothStepEdge } from '@/shared/ui/AnimatedSvgSmoothStepEdge';
+import { NODE_ALIGN_ACTIONS } from './ArrangeLayoutPopover';
 import CanvasNavigation from './CanvasNavigation';
 import { BATCH_OUTPUT_ID, batchOutputNode, planBatchConnection } from './flowBatchConnection';
 import { CanvasContextMenu, CanvasNodeCatalog, ContextMenuButton } from './flowCanvasCatalog';
@@ -59,6 +74,7 @@ import {
 import { GridDots } from './GridDots';
 import { GridGlow } from './GridGlow';
 import NodeQuickActionBar from './NodeQuickActionBar';
+import { WorkflowSelectionToolbar } from './nodes/WorkflowNodeToolbar';
 import { isWorkflowModalOpen } from './workflowModalIsolation';
 import './nodes/nodeAnimations.css';
 
@@ -217,6 +233,7 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
     }
   });
   const [edgeInsertionCandidate, setEdgeInsertionCandidate] = useState<EdgeInsertionCandidate | null>(null);
+  const [dropTargetGroupId, setDropTargetGroupId] = useState<string | null>(null);
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
   const lastPointerFlowPositionRef = useRef<{ x: number; y: number } | null>(null);
   const gridBackdropRef = useRef<GridBackdropController | null>(null);
@@ -347,6 +364,22 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
   }, [ctxMenu, store]);
 
   useEffect(() => {
+    const handleFitViewEvent = (event: Event) => {
+      const detail = (event as CustomEvent<{ duration?: number; nodeIds?: string[] }>).detail;
+      requestAnimationFrame(() => {
+        void reactFlow.fitView({
+          ...FLOW_FIT_VIEW_OPTIONS,
+          duration: detail?.duration ?? 260,
+          ...(detail?.nodeIds?.length ? { nodes: detail.nodeIds.map((id) => ({ id })) } : {}),
+        });
+      });
+    };
+
+    window.addEventListener('workflow:fit-view', handleFitViewEvent);
+    return () => window.removeEventListener('workflow:fit-view', handleFitViewEvent);
+  }, [reactFlow]);
+
+  useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (isWorkflowModalOpen()) return;
       if (isEditableElement(event.target)) return;
@@ -466,6 +499,15 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
     (_, node) => {
       if (isNodeLockedWithAncestors(node.id, store.nodes)) {
         setEdgeInsertionCandidate(null);
+        setDropTargetGroupId((prev) => (prev === null ? prev : null));
+        return;
+      }
+
+      const targetGroup = findDropTargetGroup(node as FlowNodeType, renderNodes);
+      setDropTargetGroupId((prev) => (prev === targetGroup ? prev : targetGroup));
+
+      if (targetGroup) {
+        setEdgeInsertionCandidate(null);
         return;
       }
 
@@ -476,10 +518,30 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
   );
 
   const onNodeDragStop = useCallback<OnNodeDrag>(
-    (_, node) => {
+    (_, node, draggedNodes) => {
+      setDropTargetGroupId(null);
+
       if (isNodeLockedWithAncestors(node.id, store.nodes)) {
         setEdgeInsertionCandidate(null);
         return;
+      }
+
+      const targetGroupId = findDropTargetGroup(node as FlowNodeType, renderNodes);
+      if (targetGroupId) {
+        setEdgeInsertionCandidate(null);
+        const draggedList = draggedNodes?.length ? draggedNodes : [node];
+        const draggedRootIds = draggedList
+          .filter(
+            (item) =>
+              item.type !== 'group' &&
+              !(item as FlowNodeType & { parentId?: string }).parentId &&
+              !isNodeLockedWithAncestors(item.id, store.nodes),
+          )
+          .map((item) => item.id);
+        if (draggedRootIds.length > 0) {
+          store.adoptNodesIntoGroup(draggedRootIds, targetGroupId);
+          return;
+        }
       }
 
       const corrected = pushRootNodeOutsideGroupAreas(node as FlowNodeType, renderNodes);
@@ -609,6 +671,9 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
   const hasSingleGroupContextNode = contextNodes.length === 1 && contextNodes[0]?.type === 'group';
   const hasSingleChildContextNode =
     contextNodes.length === 1 && Boolean((contextNodes[0] as FlowNodeType & { parentId?: string })?.parentId);
+  const hasAnyChildContextNode = contextNodes.some((node) =>
+    Boolean((node as FlowNodeType & { parentId?: string })?.parentId),
+  );
   const canDetachSingleContextNode = contextNodes.length === 1 && contextNodes[0]?.type !== 'group';
   const canRunToSingleContextNode = (() => {
     if (contextNodes.length !== 1) return false;
@@ -768,9 +833,71 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
   }, [ctxMenu.closeContextMenu, ctxMenu.contextMenu?.nodeId, store]);
 
   const autoArrangeFromContext = useCallback(() => {
-    store.autoArrangeWorkflow();
+    const prefs = loadCanvasArrangePreferences();
+    store.autoArrangeWorkflow({ mode: prefs.mode, scope: 'all' });
+    if (prefs.fitViewAfterArrange) {
+      requestAnimationFrame(() => {
+        void reactFlow.fitView({ ...FLOW_FIT_VIEW_OPTIONS, duration: 280 });
+      });
+    }
     ctxMenu.closeContextMenu();
-  }, [ctxMenu.closeContextMenu, store]);
+  }, [ctxMenu.closeContextMenu, reactFlow, store]);
+
+  const arrangeContextSelection = useCallback(() => {
+    if (contextNodeIds.length < 2) return;
+    const prefs = loadCanvasArrangePreferences();
+    store.autoArrangeWorkflow({
+      mode: prefs.mode,
+      scope: 'selected',
+      selectedNodeIds: contextNodeIds,
+    });
+    if (prefs.fitViewAfterArrange) {
+      requestAnimationFrame(() => {
+        void reactFlow.fitView({
+          ...FLOW_FIT_VIEW_OPTIONS,
+          duration: 280,
+          nodes: contextNodeIds.map((id) => ({ id })),
+        });
+      });
+    }
+    ctxMenu.closeContextMenu();
+  }, [contextNodeIds, ctxMenu.closeContextMenu, reactFlow, store]);
+
+  const alignContextNodes = useCallback(
+    (action: NodeAlignAction) => {
+      if (contextNodeIds.length < 2) return;
+      store.alignSelectedNodes(action, contextNodeIds);
+    },
+    [contextNodeIds, store],
+  );
+
+  const arrangeSingleContextGroup = useCallback(() => {
+    const groupId = ctxMenu.contextMenu?.nodeId;
+    if (!groupId) return;
+    const prefs = loadCanvasArrangePreferences();
+    store.autoArrangeWorkflow({
+      mode: prefs.mode,
+      scope: 'selected',
+      selectedNodeIds: [groupId],
+    });
+    ctxMenu.closeContextMenu();
+  }, [ctxMenu, store]);
+
+  const fitSingleContextGroup = useCallback(() => {
+    const groupId = ctxMenu.contextMenu?.nodeId;
+    if (!groupId) return;
+    store.fitGroupToContent(groupId);
+    ctxMenu.closeContextMenu();
+  }, [ctxMenu, store]);
+
+  const setSingleContextGroupColor = useCallback(
+    (colorId: GroupColorId) => {
+      const groupId = ctxMenu.contextMenu?.nodeId;
+      if (!groupId) return;
+      store.setGroupColor(groupId, colorId);
+    },
+    [ctxMenu.contextMenu?.nodeId, store],
+  );
 
   const fitViewFromContext = useCallback(() => {
     void reactFlow.fitView(FLOW_FIT_VIEW_OPTIONS);
@@ -916,13 +1043,21 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
     if (node.type === 'ai' || node.type === 'io') {
       return getNodeVisualMeta(node.type, node.data).color;
     }
+    if (node.type === 'group') {
+      return resolveGroupColor(node.data);
+    }
     return FLOW_NODE_COLORS[node.type || ''] || '#8E8E93';
   }, []);
 
   const displayedNodes = useMemo(() => {
-    const output = batchOutputNode(renderNodes);
-    return output ? [...renderNodes, output] : renderNodes;
-  }, [renderNodes]);
+    const decorated = dropTargetGroupId
+      ? renderNodes.map((item) =>
+          item.id === dropTargetGroupId ? { ...item, data: { ...item.data, isDropTarget: true } } : item,
+        )
+      : renderNodes;
+    const output = batchOutputNode(decorated);
+    return output ? [...decorated, output] : decorated;
+  }, [dropTargetGroupId, renderNodes]);
 
   const defaultEdgeOptions = useMemo(
     () => ({
@@ -1016,6 +1151,9 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
           controllerRef={gridBackdropRef}
         />
         <CanvasNavigation nodeColor={miniMapNodeColor} />
+        {selectedNodeIds.length > 1 && (
+          <WorkflowSelectionToolbar nodes={renderNodes.filter((node) => node.selected && !node.hidden)} />
+        )}
       </ReactFlow>
 
       <NodeQuickActionBar />
@@ -1037,6 +1175,7 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
               <>
                 <ContextMenuButton label="新建 IO 节点" onClick={() => addNodeFromMenu('io')} />
                 <ContextMenuButton label="新建 AI 节点" onClick={() => addNodeFromMenu('ai')} />
+                <ContextMenuButton label="新建节点组" onClick={() => addNodeFromMenu('group')} />
                 <div role="separator" style={{ height: 1, background: 'var(--color-border)', margin: '2px 4px' }} />
                 <ContextMenuButton
                   label="粘贴节点"
@@ -1055,7 +1194,26 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
               </>
             ) : hasMultipleContextNodes ? (
               <>
+                <ContextMenuButton label="整理所选节点" onClick={arrangeContextSelection} />
+                <div className="workflow-context-align-row" role="group" aria-label="对齐与分布">
+                  {NODE_ALIGN_ACTIONS.map((action) => (
+                    <button
+                      key={action.id}
+                      type="button"
+                      className="workflow-context-align-btn"
+                      title={action.label}
+                      aria-label={action.label}
+                      onClick={() => alignContextNodes(action.id)}
+                    >
+                      {action.icon}
+                    </button>
+                  ))}
+                </div>
+                <div role="separator" style={{ height: 1, background: 'var(--color-border)', margin: '2px 4px' }} />
                 {canCreateGroup && <ContextMenuButton label="创建节点组" onClick={createGroupFromContextNodes} />}
+                {hasAnyChildContextNode && (
+                  <ContextMenuButton label="从组释放所选节点" onClick={releaseContextNodesFromGroup} />
+                )}
                 <ContextMenuButton label="复制所选节点" onClick={clipboard.copyContextNodes} />
                 <ContextMenuButton
                   label={allContextNodesDisabled ? '启用所选节点' : '禁用所选节点'}
@@ -1151,7 +1309,41 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
                       </>
                     );
                   })()}
-                {hasSingleGroupContextNode && <ContextMenuButton label="解组" onClick={ungroupContextNodes} />}
+                {hasSingleGroupContextNode && (
+                  <>
+                    <div role="separator" style={{ height: 1, background: 'var(--color-border)', margin: '2px 4px' }} />
+                    <div className="workflow-context-color-row" role="group" aria-label="节点组颜色">
+                      {GROUP_COLOR_PRESETS.map((preset) => {
+                        const activeColor = resolveGroupColorId(
+                          contextNodes[0]?.data as Record<string, unknown> | undefined,
+                        );
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            className={`flow-group__color-swatch${activeColor === preset.id ? ' is-active' : ''}`}
+                            style={{ '--swatch-color': preset.color } as CSSProperties}
+                            title={preset.label}
+                            aria-label={preset.label}
+                            aria-pressed={activeColor === preset.id}
+                            onClick={() => setSingleContextGroupColor(preset.id)}
+                          />
+                        );
+                      })}
+                    </div>
+                    <ContextMenuButton
+                      label="整理组内节点"
+                      onClick={arrangeSingleContextGroup}
+                      disabled={allContextNodesLocked}
+                    />
+                    <ContextMenuButton
+                      label="贴合内容尺寸"
+                      onClick={fitSingleContextGroup}
+                      disabled={allContextNodesLocked}
+                    />
+                    <ContextMenuButton label="解组" onClick={ungroupContextNodes} />
+                  </>
+                )}
                 {hasSingleChildContextNode && (
                   <ContextMenuButton label="从组释放" onClick={releaseContextNodesFromGroup} />
                 )}

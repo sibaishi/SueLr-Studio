@@ -1,6 +1,11 @@
 import type { Edge, Node } from '@xyflow/react';
 import { getAbsoluteNodePosition } from '@/domains/workflow/lib/graphHierarchy';
-import { enforceGroupLayout, pushRootNodeOutsideGroupAreas } from '@/domains/workflow/lib/groupLayout';
+import {
+  adoptNodesIntoGroupList,
+  enforceGroupLayout,
+  fitGroupNodeToChildren,
+  pushRootNodeOutsideGroupAreas,
+} from '@/domains/workflow/lib/groupLayout';
 import { findGroupPort, parseGroupHandleId, pruneGroupPortEdges } from '@/domains/workflow/lib/groupPorts';
 import {
   buildGroupForNodes,
@@ -15,7 +20,14 @@ import type { WorkflowState, WorkflowStoreGet, WorkflowStoreSet } from '@/domain
 
 type WorkflowStoreGroupEditorActions = Pick<
   WorkflowState,
-  'duplicateNodes' | 'createNodeGroup' | 'ungroupNodes' | 'releaseNodesFromGroup' | 'toggleNodesDisabled'
+  | 'duplicateNodes'
+  | 'createNodeGroup'
+  | 'adoptNodesIntoGroup'
+  | 'fitGroupToContent'
+  | 'setGroupColor'
+  | 'ungroupNodes'
+  | 'releaseNodesFromGroup'
+  | 'toggleNodesDisabled'
 >;
 
 function rebuildEdgesForUngroupedGroups(nodes: Node[], edges: Edge[], groupIds: string[]) {
@@ -176,6 +188,48 @@ export function createWorkflowGroupEditorActions(
       }));
 
       return result.groupNode.id;
+    },
+
+    adoptNodesIntoGroup: (nodeIds, groupId) => {
+      if (nodeIds.length === 0) return;
+      const currentNodes = get().nodes;
+      const nextNodes = adoptNodesIntoGroupList(currentNodes, nodeIds, groupId);
+      if (nextNodes === currentNodes) return;
+
+      set((state) => ({
+        nodes: normalizeEditorNodes(nextNodes, state.edges),
+        nodeWarnings: {},
+        workflowWarningMessage: null,
+        hasUnsavedChanges: true,
+      }));
+    },
+
+    fitGroupToContent: (groupId) => {
+      const currentNodes = get().nodes;
+      const nextNodes = fitGroupNodeToChildren(currentNodes, groupId);
+      if (nextNodes === currentNodes) return;
+
+      set((state) => ({
+        nodes: normalizeEditorNodes(nextNodes, state.edges),
+        hasUnsavedChanges: true,
+      }));
+    },
+
+    setGroupColor: (groupId, colorId) => {
+      set((state) => ({
+        nodes: state.nodes.map((node) =>
+          node.id === groupId && node.type === 'group'
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  groupColor: colorId === 'neutral' ? undefined : colorId,
+                },
+              }
+            : node,
+        ),
+        hasUnsavedChanges: true,
+      }));
     },
 
     ungroupNodes: (groupIds) => {
