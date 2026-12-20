@@ -115,7 +115,7 @@ test('Arc retains conversation history with canvas reference off and on', async 
   ]);
   expect(JSON.stringify(relinked.messages.at(-1))).toContain(snapshotMarker);
 
-  await page.getByRole('button', { name: '展开结果栏' }).click();
+  await page.getByRole('button', { name: '展开结果与资产' }).click();
   await page.getByRole('button', { name: '历史', exact: true }).click();
   const history = page.locator('.workflow-results__history-item');
   await expect(history.getByText(runId, { exact: false })).toBeHidden();

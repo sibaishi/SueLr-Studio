@@ -944,17 +944,58 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
       )}
       {images.length > 0 && (
         <div className="workflow-thumbnail-list">
-          {images.map((image, idx) => (
-            <div key={image.key} className="workflow-io-thumbnail nodrag nopan">
-              <NodeImagePreview
-                thumbnail
-                draggable={false}
-                src={image.value}
-                alt={`输入图片 ${idx + 1}`}
-                onPreview={() => setPreviewIdx(idx)}
-              />
-            </div>
-          ))}
+          {images.map((image, idx) => {
+            const canMove = Boolean(canEditSource && image.file);
+            const canDrag = canMove || Boolean(editable && upstreamItems?.length);
+            return (
+              // biome-ignore lint/a11y/noStaticElementInteractions: Thumbnails are a pointer drag-and-reorder surface; editing controls remain buttons.
+              <div
+                key={image.key}
+                className="workflow-io-thumbnail nodrag nopan"
+                draggable={canDrag}
+                data-dragging={draggedImageKey === image.key || undefined}
+                data-io-file-index={canMove ? image.file?.index : undefined}
+                data-drop-target={(canMove && dropTarget === image.file?.index) || undefined}
+                onDragStart={(event) => {
+                  if (!nodeId || !canDrag) return;
+                  event.stopPropagation();
+                  const origin = { documentId: useWorkflowStore.getState().activeDocumentId, nodeId };
+                  startIoImageDrag(
+                    event.dataTransfer,
+                    canMove && image.file
+                      ? { ...origin, type: 'own', file: image.file, kind: 'image' }
+                      : { ...origin, type: 'upstream', src: image.value, kind: 'image' },
+                  );
+                  setDraggedImageKey(image.key);
+                }}
+                onDragEnd={resetImageDrag}
+              >
+                <NodeImagePreview
+                  thumbnail
+                  draggable={false}
+                  src={image.value}
+                  alt={`输入图片 ${idx + 1}`}
+                  onPreview={() => setPreviewIdx(idx)}
+                />
+                {canMove && (
+                  <button
+                    type="button"
+                    className="workflow-attachment-remove workflow-io-thumbnail-remove nodrag nopan"
+                    aria-label={`移除图片 ${idx + 1}`}
+                    title="移除图片"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      if (nodeId && image.file) {
+                        useWorkflowStore.getState().editIoImage(nodeId, image.file, { type: 'remove' });
+                      }
+                    }}
+                  >
+                    <X size={12} weight="bold" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
       {textEntries.map((entry, idx) => (

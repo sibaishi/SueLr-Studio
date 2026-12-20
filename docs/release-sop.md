@@ -49,7 +49,7 @@ This document defines the standard release workflow for SueLr Studio. The active
 
    2026-12-02：Electron 基线为 42（最低 `42.11.18`）。`npm ci` 仅安装 npm 包，`electron:pack` 与 `electron:dist` 通过前置脚本执行 `npm run electron:install`，提前下载本机 Electron 二进制。离线构建前先在联网环境执行该命令；指定下载目标时使用 `ELECTRON_INSTALL_PLATFORM` / `ELECTRON_INSTALL_ARCH`，不再依赖 `ELECTRON_SKIP_BINARY_DOWNLOAD`。跨平台打包的目标二进制仍由 electron-builder 管理。
 
-   macOS 正式包应在具备发布签名身份的环境构建，沿用 electron-builder 的 `CSC_LINK` / `CSC_KEY_PASSWORD` 或本机钥匙串身份配置。Electron 42 的系统通知要求应用签名；发布验收须在已签名的安装包上允许通知，验证工作流完成、失败通知及点击聚焦。未签名本地构建只能验证通知失败不影响执行结果，不能视为通知验收通过。
+   macOS 正式包应在具备发布签名身份的环境构建，沿用 electron-builder 的 `CSC_LINK` / `CSC_KEY_PASSWORD` 或本机钥匙串身份配置。未配置正式签名证书时，`build.afterSign`（`scripts/adhoc-sign-mac.mjs`）会自动对 `.app` 补做完整的 ad-hoc 重签并通过 `codesign --verify --deep --strict`，避免因打包改写 `Info.plist`/资源导致 Apple Silicon 报「已损坏」。Electron 42 的系统通知要求应用签名；发布验收须在已签名的安装包上允许通知，验证工作流完成、失败通知及点击聚焦。未签名本地构建只能验证通知失败不影响执行结果，不能视为通知验收通过。
 
    For local-web:
 

@@ -30,7 +30,7 @@ test.describe('studio smoke', () => {
     await addWorkflowNode(page, 'io');
     await page.getByRole('button', { name: '绘制草图' }).click();
     await page.locator('.node-canvas-editor-modal canvas').click();
-    await page.getByRole('button', { name: '保存到 IO 节点' }).click();
+    await page.getByRole('button', { name: '保存到 IO', exact: true }).click();
     const image = page.locator('.react-flow__node-io .workflow-content-frame img');
     await expect(image).toHaveAttribute('src', /^\/api\/files\//);
     const originalUrl = (await image.getAttribute('src'))!;

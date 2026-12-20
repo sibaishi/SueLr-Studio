@@ -86,11 +86,20 @@
   height: 32px;
 }
 .asset-library__sidebar {
+  display: flex;
+  flex-direction: column;
   width: clamp(140px, 14vw, 200px);
   flex: none;
   min-height: 0;
+  overflow: hidden;
+  padding: 0;
+}
+.asset-library__sidebar-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow: auto;
   padding: var(--ui-space-2);
+  scrollbar-width: thin;
 }
 .asset-library__sidebar h3 {
   color: var(--color-text-secondary);

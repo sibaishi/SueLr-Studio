@@ -135,6 +135,7 @@
   flex-direction: column;
   flex: 1;
   min-height: 0;
+  overflow: hidden;
   padding: var(--ui-space-4) var(--ui-space-5);
   gap: var(--ui-space-4);
 }

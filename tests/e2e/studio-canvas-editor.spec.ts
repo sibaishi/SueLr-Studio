@@ -12,7 +12,7 @@ test('an empty IO node resizes a sketch and saves it as an uploaded image', asyn
 
   await page.getByRole('button', { name: '绘制草图' }).click();
   const editor = page.locator('.node-canvas-editor-modal');
-  const save = editor.getByRole('button', { name: '保存到 IO 节点' });
+  const save = editor.getByRole('button', { name: '保存到 IO', exact: true });
   await expect(save).toBeDisabled();
   const canvas = editor.locator('canvas');
   await canvas.click();
@@ -79,7 +79,8 @@ test('an empty IO node resizes a sketch and saves it as an uploaded image', asyn
     width: element.naturalWidth,
     height: element.naturalHeight,
   }))).toEqual({ width: 900, height: 500 });
-  const pixels = await image.evaluate((element: HTMLImageElement) => {
+  const pixels = await image.evaluate(async (element: HTMLImageElement) => {
+    await element.decode();
     const canvas = document.createElement('canvas');
     canvas.width = element.naturalWidth;
     canvas.height = element.naturalHeight;
@@ -174,11 +175,12 @@ test('an IO image board resizes with transparency and clips drawing to a selecti
   const editor = page.locator('.node-canvas-editor-modal');
   await page.getByRole('button', { name: '绘制草图' }).click();
   await editor.locator('canvas').click();
-  await editor.getByRole('button', { name: '保存到 IO 节点' }).click();
+  await editor.getByRole('button', { name: '保存到 IO', exact: true }).click();
   const image = page.locator('.react-flow__node-io .workflow-content-frame img');
   await expect(image).toHaveAttribute('src', /^\/api\/files\//);
   await image.dblclick();
-  await page.getByRole('button', { name: '画板', exact: true }).click();
+  const preview = page.getByRole('dialog', { name: '查看大图' });
+  await preview.getByRole('button', { name: '画板', exact: true }).click();
 
   const canvas = editor.locator('canvas');
   await editor.getByRole('spinbutton', { name: '高度 (px)' }).fill('1024');
@@ -318,7 +320,7 @@ test('an IO image board resizes with transparency and clips drawing to a selecti
 
   await editor.getByRole('button', { name: '矩形选区', exact: true }).click();
   const outsideBox = (await canvas.boundingBox())!;
-  await page.mouse.move(outsideBox.x - 12, outsideBox.y + outsideBox.height * 0.03);
+  await page.mouse.move(outsideBox.x - 12, outsideBox.y + outsideBox.height * 0.08);
   await page.mouse.down();
   await page.mouse.move(outsideBox.x + outsideBox.width * 0.2, outsideBox.y + outsideBox.height * 0.15);
   await page.mouse.up();
@@ -375,13 +377,13 @@ test('an IO image board resizes with transparency and clips drawing to a selecti
 
   await editor.getByRole('button', { name: '矩形选区', exact: true }).click();
   const mode = editor.getByRole('combobox', { name: '选区模式' });
-  await drag(0.1, 0.035, 0.5, 0.2);
+  await drag(0.1, 0.2, 0.5, 0.035);
   await mode.selectOption('add');
-  await drag(0.6, 0.035, 0.9, 0.2);
+  await drag(0.6, 0.2, 0.9, 0.035);
   await mode.selectOption('subtract');
-  await drag(0.25, 0.035, 0.4, 0.2);
+  await drag(0.25, 0.2, 0.4, 0.035);
   await mode.selectOption('intersect');
-  await drag(0.05, 0.035, 0.8, 0.2);
+  await drag(0.05, 0.2, 0.8, 0.035);
   await editor.getByRole('button', { name: '纯色填充', exact: true }).click();
   await editor.getByRole('button', { name: '填充选区', exact: true }).click();
   for (const x of [120, 340, 520]) expect((await pixel(x, 65))[3]).toBe(128);
@@ -393,7 +395,7 @@ test('an IO image board resizes with transparency and clips drawing to a selecti
   const feather = editor.getByRole('spinbutton', { name: '羽化 (px)' });
   await feather.fill('32');
   await feather.press('Enter');
-  await drag(0.25, 0.03, 0.75, 0.12);
+  await drag(0.25, 0.12, 0.75, 0.03);
   await editor.getByRole('button', { name: '纯色填充', exact: true }).click();
   await editor.getByRole('button', { name: '填充选区', exact: true }).click();
   const featheredAlpha = (await pixel(192, 65))[3];
@@ -403,7 +405,7 @@ test('an IO image board resizes with transparency and clips drawing to a selecti
   await editor.getByRole('button', { name: '撤销', exact: true }).click();
 
   const sourceUrl = await image.first().getAttribute('src');
-  await editor.getByRole('button', { name: '保存图片', exact: true }).click();
+  await editor.getByRole('button', { name: '保存并应用', exact: true }).click();
   await expect(editor).toHaveCount(0);
   await expect.poll(() => image.first().getAttribute('src')).not.toBe(sourceUrl);
   await expect.poll(() => image.first().evaluate((element: HTMLImageElement) => element.naturalHeight)).toBe(1024);
@@ -570,7 +572,7 @@ test('workflow modals isolate input from the workspace and underlying dialogs', 
     clipboardData.items.add(new File(['弹窗键盘测试'], 'keyboard.txt', { type: 'text/plain' }));
     window.dispatchEvent(new ClipboardEvent('paste', { clipboardData }));
   });
-  await image.hover();
+  await page.locator('.react-flow__pane').hover({ position: { x: 180, y: 180 } });
   await pasteTextFile();
   const textSnippet = page.locator('.react-flow__node-io .workflow-content-frame').getByText(/弹窗键盘测试/);
   await textSnippet.dblclick();
@@ -616,7 +618,7 @@ test('image tools use the current preview and AI enhancement runs only after con
   const io = page.locator('.react-flow__node-io');
   await io.click({ position: { x: 24, y: 12 } });
   await expect(io).toHaveClass(/selected/);
-  await expect(page.getByTestId('node-quick-action-bar')).toHaveCount(0);
+  await expect(page.getByTestId('node-quick-action-bar')).toHaveCount(1);
   await io.locator('.workflow-content-frame img').first().dispatchEvent('dblclick');
 
   const storePath = '/src/domains/workflow/lib/store.ts';

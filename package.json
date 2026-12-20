@@ -1,7 +1,7 @@
 {
   "name": "suelr-studio",
   "private": true,
-  "version": "2.1.8",
+  "version": "2.1.9",
   "description": "Local-first multimodal AI studio",
   "author": "SueLr",
   "license": "UNLICENSED",
@@ -91,6 +91,7 @@
     "productName": "SueLr Studio",
     "artifactName": "SueLr-Studio.${ext}",
     "copyright": "Copyright (c) 2026 SueLr",
+    "afterSign": "scripts/adhoc-sign-mac.mjs",
     "directories": {
       "buildResources": "build",
       "output": "release"

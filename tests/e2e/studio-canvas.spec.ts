@@ -104,8 +104,18 @@ test('settings, asset library and menus use solid surfaces in both themes', asyn
     const settings = page.locator('.ui-workspace-dialog__panel');
     await expect(settings.locator(':scope > .ui-glass-backdrop')).toHaveCSS('background-color', theme.frame);
     await expect(settings.locator(':scope > .ui-glass-backdrop')).toHaveCSS('backdrop-filter', 'none');
-    await expect(settings.locator('main.modal-inset-panel > .ui-glass-backdrop')).toHaveCSS('background-color', theme.inset);
-    await expect(settings.locator('main.modal-inset-panel > .ui-glass-backdrop')).toHaveCSS('backdrop-filter', 'none');
+    const settingsMain = settings.locator('main.modal-inset-panel');
+    const settingsBackdrop = settingsMain.locator(':scope > .ui-glass-backdrop');
+    await expect(settingsBackdrop).toHaveCSS('background-color', theme.inset);
+    await expect(settingsBackdrop).toHaveCSS('backdrop-filter', 'none');
+    await settings.getByTestId('settings-module-connection').click();
+    await settings.locator('.settings-panel__main-inner').evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+    });
+    const [mainBox, backdropBox] = await Promise.all([settingsMain.boundingBox(), settingsBackdrop.boundingBox()]);
+    expect(mainBox).toBeTruthy();
+    expect(backdropBox).toBeTruthy();
+    expect(Math.abs(backdropBox!.y + backdropBox!.height - (mainBox!.y + mainBox!.height))).toBeLessThanOrEqual(2);
     await expect(page.locator('.react-flow')).toHaveCSS('filter', 'none');
     await page.keyboard.press('Escape');
     await expect(settings).toBeHidden();

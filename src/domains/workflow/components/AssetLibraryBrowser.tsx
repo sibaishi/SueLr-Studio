@@ -45,68 +45,70 @@ export function AssetSidebar({
   }
   return (
     <GlassHost as="nav" aria-label="资产位置" className="asset-library__sidebar modal-inset-panel">
-      <h3>资料库</h3>
-      <MenuItem aria-pressed={source === 'all' && !favorite && !category} onClick={() => onChange(all)}>
-        <Images />
-        全部资产
-      </MenuItem>
-      <MenuItem aria-pressed={favorite} onClick={() => onChange({ favorite: !favorite })}>
-        <Star weight={favorite ? 'fill' : 'regular'} />
-        仅收藏
-      </MenuItem>
-      <MenuItem
-        aria-pressed={source === 'uploaded'}
-        onClick={() => onChange({ source: source === 'uploaded' ? 'all' : 'uploaded' })}
-      >
-        <HardDrive />
-        上传素材
-      </MenuItem>
-      <MenuItem
-        aria-pressed={source === 'generated'}
-        onClick={() => onChange({ source: source === 'generated' ? 'all' : 'generated' })}
-      >
-        <Sparkle />
-        生成结果
-      </MenuItem>
-      {(categories.length > 0 || category) && (
-        <>
-          <h3>分类</h3>
-          <MenuItem onClick={() => onChange({ category: '' })}>
-            <FolderOpen />
-            全部分类
-          </MenuItem>
-          {[...new Set([...categories, category].filter(Boolean))].map((name) => (
-            <MenuItem
-              key={name}
-              title={name}
-              aria-pressed={category === name}
-              data-drop-target={dropTarget === name || undefined}
-              onDragOver={(event) => {
-                if (!accepts(event)) return;
-                event.preventDefault();
-                event.dataTransfer.dropEffect = 'move';
-                setDropTarget(name);
-              }}
-              onDragLeave={(event) => {
-                if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
-                setDropTarget('');
-              }}
-              onDrop={(event) => {
-                setDropTarget('');
-                if (!accepts(event)) return;
-                event.preventDefault();
-                event.stopPropagation();
-                onDropCategory?.(name);
-              }}
-              onClick={() => onChange({ category: category === name ? '' : name })}
-            >
-              <Folder />
-              <span>{name}</span>
+      <div className="asset-library__sidebar-scroll">
+        <h3>资料库</h3>
+        <MenuItem aria-pressed={source === 'all' && !favorite && !category} onClick={() => onChange(all)}>
+          <Images />
+          全部资产
+        </MenuItem>
+        <MenuItem aria-pressed={favorite} onClick={() => onChange({ favorite: !favorite })}>
+          <Star weight={favorite ? 'fill' : 'regular'} />
+          仅收藏
+        </MenuItem>
+        <MenuItem
+          aria-pressed={source === 'uploaded'}
+          onClick={() => onChange({ source: source === 'uploaded' ? 'all' : 'uploaded' })}
+        >
+          <HardDrive />
+          上传素材
+        </MenuItem>
+        <MenuItem
+          aria-pressed={source === 'generated'}
+          onClick={() => onChange({ source: source === 'generated' ? 'all' : 'generated' })}
+        >
+          <Sparkle />
+          生成结果
+        </MenuItem>
+        {(categories.length > 0 || category) && (
+          <>
+            <h3>分类</h3>
+            <MenuItem onClick={() => onChange({ category: '' })}>
+              <FolderOpen />
+              全部分类
             </MenuItem>
-          ))}
-        </>
-      )}
-      {savedSearches}
+            {[...new Set([...categories, category].filter(Boolean))].map((name) => (
+              <MenuItem
+                key={name}
+                title={name}
+                aria-pressed={category === name}
+                data-drop-target={dropTarget === name || undefined}
+                onDragOver={(event) => {
+                  if (!accepts(event)) return;
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = 'move';
+                  setDropTarget(name);
+                }}
+                onDragLeave={(event) => {
+                  if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+                  setDropTarget('');
+                }}
+                onDrop={(event) => {
+                  setDropTarget('');
+                  if (!accepts(event)) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onDropCategory?.(name);
+                }}
+                onClick={() => onChange({ category: category === name ? '' : name })}
+              >
+                <Folder />
+                <span>{name}</span>
+              </MenuItem>
+            ))}
+          </>
+        )}
+        {savedSearches}
+      </div>
     </GlassHost>
   );
 }

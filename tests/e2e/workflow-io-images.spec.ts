@@ -76,7 +76,7 @@ test('reorders, removes and moves an existing IO image directly from the node ca
 
   // Keep the style panel open to catch metadata getting out of sync after card edits.
   await source.getByText('保留文字').click();
-  await expect(page.getByLabel('IO 文本内容')).toBeVisible();
+  await expect(page.getByLabel('IO 输入内容')).toBeVisible();
   await thumbs.nth(0).dragTo(thumbs.nth(1));
   await expect(thumbs.nth(0)).toHaveAttribute('src', blue);
   await expect(thumbs.nth(1)).toHaveAttribute('src', red);
@@ -87,7 +87,7 @@ test('reorders, removes and moves an existing IO image directly from the node ca
 
   await thumbs.nth(0).dragTo(page.locator('.react-flow__pane'), { targetPosition: { x: 220, y: 160 } });
   const moved = page.locator('.react-flow__node-io:not([data-id="source"])');
-  await expect(moved.locator('.workflow-io-thumbnail img')).toHaveAttribute('src', blue);
+  await expect(moved.locator('.workflow-io-single-image img, .workflow-io-thumbnail img')).toHaveAttribute('src', blue);
   await expect(thumbs).toHaveCount(1);
   await expect(thumbs.first()).toHaveAttribute('src', red);
   await expect(source.getByText('保留文字')).toBeVisible();
@@ -100,7 +100,7 @@ test('dragging a linked IO image onto the canvas keeps the original link', async
   await expect(image).toHaveAttribute('src', red);
   await image.dragTo(page.locator('.react-flow__pane'), { targetPosition: { x: 220, y: 160 } });
   const copied = page.locator('.react-flow__node-io:not([data-id="source"]):not([data-id="output"])');
-  await expectStoredSvg(copied.locator('.workflow-io-thumbnail img'), red);
+  await expectStoredSvg(copied.locator('.workflow-io-single-image img, .workflow-io-thumbnail img'), red);
   await expect(image).toHaveAttribute('src', red);
   await expect(page.locator('.react-flow__edge[data-id="connection"]')).toHaveCount(1);
 });
@@ -111,7 +111,7 @@ test('moves IO images into populated and empty IO nodes and rejects locked targe
   const sourceImages = node('source').locator('.workflow-io-thumbnail img');
   const targetImages = node('target').locator('.workflow-io-thumbnail img');
   await node('target').getByText('目标文本').click();
-  await expect(page.getByLabel('IO 文本内容')).toHaveValue('目标文本');
+  await expect(page.getByLabel('IO 输入内容')).toHaveValue('目标文本');
 
   await sourceImages.first().dragTo(targetImages.first());
   await expect(targetImages).toHaveCount(3);
@@ -130,7 +130,10 @@ test('moves IO images into populated and empty IO nodes and rejects locked targe
   await expect(node('locked').locator('.workflow-io-thumbnail img')).toHaveCount(0);
 
   await sourceImages.first().dragTo(node('empty').getByText('待输入'));
-  await expect(node('empty').locator('.workflow-io-thumbnail img')).toHaveAttribute('src', green);
+  await expect(node('empty').locator('.workflow-io-single-image img, .workflow-io-thumbnail img')).toHaveAttribute(
+    'src',
+    green,
+  );
   await expect(sourceImages).toHaveCount(0);
   await expect(node('source').getByText('保留文字')).toBeVisible();
   await expect(page.locator('.react-flow__node-io')).toHaveCount(4);
@@ -176,14 +179,20 @@ test('an upload that finishes after its image is moved updates the new IO node',
   await uploadStarted;
   const added = page.locator('.react-flow__node-io:not([data-id="source"])');
   const firstId = await added.getAttribute('data-id');
-  const pending = added.locator('.workflow-io-thumbnail img');
+  const pending = added.locator('.workflow-io-single-image img, .workflow-io-thumbnail img');
   await expect(pending).toHaveAttribute('src', /^blob:/);
 
   await pending.dragTo(pane, { targetPosition: { x: 1050, y: 170 } });
   const moved = page.locator(`.react-flow__node-io:not([data-id="source"]):not([data-id="${firstId}"])`);
-  await expect(moved.locator('.workflow-io-thumbnail img')).toHaveAttribute('src', /^blob:/);
+  await expect(moved.locator('.workflow-io-single-image img, .workflow-io-thumbnail img')).toHaveAttribute(
+    'src',
+    /^blob:/,
+  );
   await expect(page.locator(`.react-flow__node[data-id="${firstId}"]`).getByText('待输入')).toBeVisible();
 
   finishUpload();
-  await expect(moved.locator('.workflow-io-thumbnail img')).toHaveAttribute('src', green);
+  await expect(moved.locator('.workflow-io-single-image img, .workflow-io-thumbnail img')).toHaveAttribute(
+    'src',
+    green,
+  );
 });
