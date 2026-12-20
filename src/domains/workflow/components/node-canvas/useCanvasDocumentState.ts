@@ -1,28 +1,37 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { loadWorkflowImage } from '@/domains/workflow/lib/browserImage';
 import { type Marquee, maskSelection } from '../nodeCanvasSelection';
 import type { CanvasRect } from '../nodeCanvasTransform';
 import {
   createClearedLayerPixels,
+  createKeepSelectionLayerPixels,
   createLayer,
   createPixels,
   createResizedActiveLayerPixels,
   exceedsCanvasLimits,
+  flattenLayers,
+  flipDocumentPixels,
+  MASK_LAYER_NAME,
+  mergeLayerDown,
   pushSnapshotHistory,
+  renderDocument,
   resizeCanvasLayers,
   resizeImageLayers,
+  rotateDocument90,
 } from './canvasDocument';
 import { deserializeCanvasProject, loadCanvasProject, type SerializedCanvasLayer } from './canvasProjectStorage';
 import {
   type CanvasDimensions,
   type CanvasLayer,
   type CanvasSnapshot,
+  type InitialCanvasLayer,
   SKETCH_DIMENSIONS,
   type SnapshotHistory,
 } from './types';
 
 interface UseCanvasDocumentStateOptions {
   src?: string;
+  initialLayers?: InitialCanvasLayer[];
   isSketch: boolean;
   selection: Marquee | null;
   setSelection: (selection: Marquee | null) => void;
@@ -33,6 +42,7 @@ interface UseCanvasDocumentStateOptions {
 
 export function useCanvasDocumentState({
   src,
+  initialLayers,
   isSketch,
   selection,
   setSelection,
@@ -46,14 +56,24 @@ export function useCanvasDocumentState({
   const [restoredLayerCount, setRestoredLayerCount] = useState(0);
   const layerCount = useRef(0);
 
+  const hasInitialLayers = Boolean(initialLayers && initialLayers.length > 0);
+  const initialLayersKey = useMemo(
+    () =>
+      initialLayers && initialLayers.length > 0 ? initialLayers.map((l) => `${l.src}|${l.name ?? ''}`).join('\n') : '',
+    [initialLayers],
+  );
+  const initialLayersRef = useRef(initialLayers);
+  initialLayersRef.current = initialLayers;
+
   const initialDimensions = useMemo(() => {
+    if (hasInitialLayers) return null;
     if (isSketch) return SKETCH_DIMENSIONS;
     if (!loadedImage) return null;
     return {
       width: loadedImage.naturalWidth || loadedImage.width,
       height: loadedImage.naturalHeight || loadedImage.height,
     };
-  }, [isSketch, loadedImage]);
+  }, [hasInitialLayers, isSketch, loadedImage]);
 
   const snapshot = history.entries[history.index];
   const dimensions = snapshot ?? initialDimensions;
@@ -64,7 +84,76 @@ export function useCanvasDocumentState({
   const imageDimensions = useMemo(() => (width && height ? { width, height } : null), [width, height]);
 
   useEffect(() => {
-    if (src === undefined) return;
+    if (!initialLayersKey) return;
+    const items = initialLayersRef.current;
+    if (!items || items.length === 0) return;
+    let cancelled = false;
+
+    void Promise.allSettled(
+      items.map(async (item, index) => {
+        const image = await loadWorkflowImage(item.src, { crossOrigin: 'anonymous' });
+        return { image, name: item.name?.trim() || `图层 ${index + 1}` };
+      }),
+    ).then((results) => {
+      if (cancelled) return;
+      const loaded = results
+        .filter(
+          (result): result is PromiseFulfilledResult<{ image: HTMLImageElement; name: string }> =>
+            result.status === 'fulfilled',
+        )
+        .map((result) => result.value);
+
+      if (loaded.length === 0) {
+        setError('初始图层加载失败，请检查图片链接后重试。');
+        return;
+      }
+
+      let canvasWidth = 1;
+      let canvasHeight = 1;
+      for (const { image } of loaded) {
+        canvasWidth = Math.max(canvasWidth, image.naturalWidth || image.width);
+        canvasHeight = Math.max(canvasHeight, image.naturalHeight || image.height);
+      }
+
+      if (exceedsCanvasLimits(canvasWidth, canvasHeight)) {
+        setError('初始图层尺寸超出画板限制，请先缩小图片。');
+        return;
+      }
+
+      const layers: CanvasLayer[] = loaded.map(({ image, name }) => {
+        const imgW = Math.max(1, image.naturalWidth || image.width);
+        const imgH = Math.max(1, image.naturalHeight || image.height);
+        const pixels = createPixels(imgW, imgH);
+        pixels.getContext('2d')?.drawImage(image, 0, 0, imgW, imgH);
+        const layer = createLayer(name, pixels, false);
+        return {
+          ...layer,
+          x: Math.round((canvasWidth - imgW) / 2),
+          y: Math.round((canvasHeight - imgH) / 2),
+        };
+      });
+
+      const initial: CanvasSnapshot = {
+        width: canvasWidth,
+        height: canvasHeight,
+        layers,
+        activeId: layers[layers.length - 1].id,
+      };
+      layerCount.current = layers.length;
+      setError('');
+      setHistory({ entries: [initial], index: 0 });
+      setSavedSnapshot(initial);
+      setSelection(null);
+      setRestoredLayerCount(0);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [initialLayersKey, setError, setSelection]);
+
+  useEffect(() => {
+    if (hasInitialLayers || src === undefined) return;
     let cancelled = false;
 
     void loadWorkflowImage(src, { crossOrigin: 'anonymous' })
@@ -82,7 +171,7 @@ export function useCanvasDocumentState({
     return () => {
       cancelled = true;
     };
-  }, [src, setError]);
+  }, [hasInitialLayers, src, setError]);
 
   useEffect(() => {
     if (!initialDimensions) return;
@@ -176,9 +265,9 @@ export function useCanvasDocumentState({
     };
   }, [initialDimensions, isSketch, loadedImage, setError, setSelection, src]);
 
-  function commit(next: CanvasSnapshot) {
+  const commit = useCallback((next: CanvasSnapshot) => {
     setHistory((current) => pushSnapshotHistory(current, next));
-  }
+  }, []);
 
   function stepHistory(direction: number) {
     setSelection(null);
@@ -273,6 +362,27 @@ export function useCanvasDocumentState({
     updateLayer({ pixels: createClearedLayerPixels(activeLayer, selection) });
   }
 
+  function keepSelectionOnly() {
+    if (!activeLayer || !selection || activeLayer.locked || !activeLayer.visible) return;
+    updateLayer({ pixels: createKeepSelectionLayerPixels(activeLayer, selection) });
+  }
+
+  function flipDocument(axis: 'horizontal' | 'vertical') {
+    if (!snapshot) return;
+    setError('');
+    setSelection(null);
+    setCursorPoint(null);
+    commit(flipDocumentPixels(snapshot, axis));
+  }
+
+  function rotateDocument(direction: 'cw' | 'ccw') {
+    if (!snapshot) return;
+    setError('');
+    setSelection(null);
+    setCursorPoint(null);
+    commit(rotateDocument90(snapshot, direction));
+  }
+
   function resizeCanvas(nextDimensions: CanvasDimensions, anchorX: number, anchorY: number) {
     if (!snapshot || (snapshot.width === nextDimensions.width && snapshot.height === nextDimensions.height)) return;
     const layers = resizeCanvasLayers(snapshot, nextDimensions, anchorX, anchorY);
@@ -332,6 +442,87 @@ export function useCanvasDocumentState({
     if (layers.some((layer, i) => layer !== snapshot.layers[i])) commit({ ...snapshot, layers });
   }
 
+  function mergeDown() {
+    if (!snapshot || !activeLayer || snapshot.layers.length < 2) return;
+    const merged = mergeLayerDown(snapshot.layers, activeLayer.id);
+    if (!merged) {
+      setError('当前图层无法向下合并（已位于最底层或合并尺寸超出限制）。');
+      return;
+    }
+    setError('');
+    commit({ ...snapshot, layers: merged.layers, activeId: merged.activeId });
+  }
+
+  function flattenAllLayers() {
+    if (!snapshot || snapshot.layers.length < 2) return;
+    setError('');
+    commit(flattenLayers(snapshot, isSketch));
+  }
+
+  function applyPixelFilterToActiveLayer(transformCanvas: (source: HTMLCanvasElement) => HTMLCanvasElement): boolean {
+    if (!snapshot || !activeLayer) return false;
+    if (activeLayer.locked) {
+      setError('当前图层已锁定，请先解锁图层或选择「应用到合并画面」。');
+      return false;
+    }
+    setError('');
+    const nextPixels = transformCanvas(activeLayer.pixels);
+    updateLayer({ pixels: nextPixels }, activeLayer.id);
+    return true;
+  }
+
+  function applyPixelFilterToAllLayers(transformCanvas: (source: HTMLCanvasElement) => HTMLCanvasElement): boolean {
+    if (!snapshot) return false;
+    setError('');
+    const merged = createPixels(snapshot.width, snapshot.height);
+    renderDocument(merged, snapshot, isSketch);
+    const graded = transformCanvas(merged);
+    const nextLayer = createLayer('调色合并图层', graded, false);
+    commit({
+      ...snapshot,
+      layers: [nextLayer],
+      activeId: nextLayer.id,
+    });
+    return true;
+  }
+
+  const ensureMaskLayer = useCallback((): string | null => {
+    if (!snapshot) return null;
+    const existing = snapshot.layers.find((layer) => layer.name === MASK_LAYER_NAME);
+    if (existing) {
+      const needsUpdate = !existing.visible || existing.locked || snapshot.activeId !== existing.id;
+      if (needsUpdate) {
+        const nextLayers = snapshot.layers.map((layer) =>
+          layer.id === existing.id ? { ...layer, visible: true, locked: false } : layer,
+        );
+        commit({ ...snapshot, layers: nextLayers, activeId: existing.id });
+      }
+      return existing.id;
+    }
+    const maskLayer: CanvasLayer = {
+      ...createLayer(MASK_LAYER_NAME, createPixels(1, 1), false),
+      opacity: 0.55,
+    };
+    commit({
+      ...snapshot,
+      layers: [...snapshot.layers, maskLayer],
+      activeId: maskLayer.id,
+    });
+    return maskLayer.id;
+  }, [commit, snapshot]);
+
+  const clearMaskLayer = useCallback(() => {
+    if (!snapshot) return;
+    const maskLayer = snapshot.layers.find((layer) => layer.name === MASK_LAYER_NAME);
+    if (!maskLayer) return;
+    commit({
+      ...snapshot,
+      layers: snapshot.layers.map((layer) =>
+        layer.id === maskLayer.id ? { ...layer, pixels: createPixels(1, 1), x: 0, y: 0 } : layer,
+      ),
+    });
+  }, [commit, snapshot]);
+
   return {
     history,
     snapshot,
@@ -349,11 +540,20 @@ export function useCanvasDocumentState({
     duplicateLayer,
     importLayer,
     clearLayer,
+    keepSelectionOnly,
+    flipDocument,
+    rotateDocument,
     resizeCanvas,
     resizeImage,
     resizeActiveLayer,
     cropToSelection,
     activateLayer,
     dropLayer,
+    mergeDown,
+    flattenAllLayers,
+    applyPixelFilterToActiveLayer,
+    applyPixelFilterToAllLayers,
+    ensureMaskLayer,
+    clearMaskLayer,
   };
 }

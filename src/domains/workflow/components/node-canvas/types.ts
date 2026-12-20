@@ -1,9 +1,31 @@
 import type { CanvasPoint, CanvasTransform } from '../nodeCanvasTransform';
 
 export type ToolMode =
-  'brush' | 'eraser' | 'eyedropper' | 'text' | 'selection' | 'fill' | 'gradient' | 'shape' | 'recognize';
+  'brush' | 'eraser' | 'eyedropper' | 'text' | 'selection' | 'magic-wand' | 'fill' | 'gradient' | 'shape' | 'recognize';
 export type ViewMode = 'draw' | 'pan';
 export type SizeMode = 'canvas' | 'image' | 'layer';
+export type StudioTab = 'draw' | 'color' | 'inpaint' | 'outpaint';
+export type CompareMode = 'single' | 'split' | 'side-by-side';
+
+export type InitialCanvasLayer = {
+  src: string;
+  name?: string;
+};
+
+export type AiStudioEditPayload = {
+  taskMode: 'inpaint' | 'erase' | 'outpaint';
+  imageFile: File;
+  maskFile: File;
+  prompt: string;
+  ratio?: string;
+};
+
+export type OutpaintExpand = {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+};
 
 export type BrushPoint = { x: number; y: number; radius: number };
 
@@ -13,13 +35,25 @@ export type TextDraft = {
   text: string;
 };
 
+export type StudioImageChoice = {
+  src: string;
+  label?: string;
+};
+
 export interface NodeCanvasEditorModalProps {
   src?: string;
+  imageChoices?: StudioImageChoice[];
+  initialImageIndex?: number;
+  initialLayers?: InitialCanvasLayer[];
+  initialStudioTab?: StudioTab;
+  initialInpaintTaskMode?: 'inpaint' | 'erase';
   theme?: 'dark' | 'light';
   nodeLabel?: string;
   onClose: () => void;
-  onSavePaint: (file: File) => Promise<void>;
+  onSavePaint: (file: File, activeSrc?: string) => Promise<void>;
+  onSaveAsNewNode?: (file: File) => Promise<void>;
   onExportLayer?: (file: File) => Promise<void>;
+  onRunAiEdit?: (payload: AiStudioEditPayload) => Promise<void>;
 }
 
 export type CanvasDimensions = { width: number; height: number };
@@ -52,6 +86,17 @@ export const BLEND_MODES = [
   ['multiply', '正片叠底'],
   ['screen', '滤色'],
   ['overlay', '叠加'],
+  ['soft-light', '柔光'],
+  ['hard-light', '强光'],
+  ['darken', '变暗'],
+  ['lighten', '变亮'],
+  ['color-dodge', '颜色减淡'],
+  ['color-burn', '颜色加深'],
+  ['difference', '差值'],
+  ['hue', '色相'],
+  ['saturation', '饱和度'],
+  ['color', '颜色'],
+  ['luminosity', '明度'],
 ] as const;
 
 export const SKETCH_DIMENSIONS = { width: 768, height: 768 };

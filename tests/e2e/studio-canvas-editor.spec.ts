@@ -511,7 +511,7 @@ test('workflow modals isolate input from the workspace and underlying dialogs', 
   const editor = page.locator('.node-canvas-editor-modal');
   await page.getByRole('button', { name: '绘制草图' }).click();
   await editor.locator('canvas').click();
-  await editor.getByRole('button', { name: '保存到 IO 节点' }).click();
+  await editor.getByRole('button', { name: '保存到 IO', exact: true }).click();
   const node = page.locator('.react-flow__node-io');
   const image = node.locator('.workflow-content-frame img');
   await expect(image).toHaveAttribute('src', /^\/api\/files\//);
@@ -586,4 +586,94 @@ test('workflow modals isolate input from the workspace and underlying dialogs', 
   await expect(textSnippet).toHaveText('[keyboard.txt] 弹窗键盘测试');
   await previewBackdrop.click({ position: { x: 10, y: 10 } });
   await expect(text).toHaveCount(0);
+});
+
+test('image tools use the current preview and AI enhancement runs only after confirmation', async ({ page }) => {
+  await clearLocalState(page);
+  const sources = ['/api/files/enhance-first.png', '/api/files/enhance-second.png'];
+  await page.route('**/enhance-*.png', (route) =>
+    route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="blue"/></svg>',
+    }),
+  );
+  const workflow = {
+    id: 'wf_preview_enhancement',
+    name: '大图 AI 增强',
+    version: 1,
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+    nodes: [{ id: 'source', type: 'io', position: { x: 0, y: 0 }, data: { content: sources } }],
+    edges: [],
+    settings: {},
+  };
+  await page.getByTestId('workflow-import-file').setInputFiles({
+    name: 'preview-enhancement.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(workflow)),
+  });
+  await page.getByRole('dialog', { name: '工作流导入结果' }).getByRole('button', { name: '关闭' }).click();
+  const io = page.locator('.react-flow__node-io');
+  await io.click({ position: { x: 24, y: 12 } });
+  await expect(io).toHaveClass(/selected/);
+  await expect(page.getByTestId('node-quick-action-bar')).toHaveCount(0);
+  await io.locator('.workflow-content-frame img').first().dispatchEvent('dblclick');
+
+  const storePath = '/src/domains/workflow/lib/store.ts';
+  await page.evaluate(async (modulePath) => {
+    const { useWorkflowStore } = await import(modulePath) as typeof import('../../src/domains/workflow/lib/store');
+    useWorkflowStore.setState((state) => ({
+      availableModels: {
+        ...state.availableModels,
+        image: [{ value: 'test-image', modelId: 'test-image', label: '测试图像模型', configId: '', configName: '' }],
+      },
+      executeWorkflowToNode: async (nodeId) => {
+        document.body.dataset.testExecutedNode = nodeId;
+      },
+    }));
+  }, storePath);
+
+  const preview = page.getByRole('dialog', { name: '查看大图' });
+  const nextImage = preview.getByRole('button', { name: '下一张' });
+  await expect(nextImage).toBeVisible();
+  await nextImage.click();
+  await preview.getByRole('button', { name: '调色', exact: true }).click();
+  const editor = page.locator('.node-canvas-editor-modal');
+  await expect(editor).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(editor).toHaveCount(0);
+
+  const openSettings = async () => {
+    await preview.getByRole('button', { name: 'AI 增强', exact: true }).click();
+    await preview.getByRole('button', { name: '高清放大 2x' }).click();
+  };
+  await openSettings();
+  const settings = page.getByRole('dialog', { name: 'AI 放大设置' });
+  await expect(settings.getByRole('combobox', { name: '放大倍率' })).toHaveValue('2x');
+  await expect(page.locator('body')).not.toHaveAttribute('data-test-executed-node');
+  await expect(page.locator('.react-flow__node')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(settings).toHaveCount(0);
+  await expect(preview.getByRole('button', { name: 'AI 增强', exact: true })).toBeFocused();
+  await expect(page.locator('.react-flow__node')).toHaveCount(1);
+
+  await openSettings();
+  await settings.getByRole('combobox', { name: '放大倍率' }).selectOption('4x');
+  await settings.getByRole('combobox', { name: '放大模式' }).selectOption('creative');
+  await settings.getByRole('textbox', { name: '提示词（可选）' }).fill('保留原图纹理');
+  await settings.getByRole('button', { name: '开始执行' }).click();
+  await expect(preview).toHaveCount(0);
+  const result = await page.evaluate(async (modulePath) => {
+    const { useWorkflowStore } = await import(modulePath) as typeof import('../../src/domains/workflow/lib/store');
+    const { nodes, edges } = useWorkflowStore.getState();
+    const ai = nodes.find((node) => node.type === 'ai');
+    const edge = edges.find((item) => item.target === ai?.id);
+    const reference = nodes.find((node) => node.id === edge?.source);
+    return { ai: ai?.data, reference: reference?.data.content, ran: document.body.dataset.testExecutedNode === ai?.id };
+  }, storePath);
+  expect(result).toMatchObject({
+    ai: { model: 'test-image', upscaleScale: '4x', upscaleMode: 'creative', prompt: '保留原图纹理' },
+    reference: [sources[1]],
+    ran: true,
+  });
 });

@@ -16,8 +16,8 @@ import { GlassSurface } from '@/ui/GlassSurface';
 import { MenuTrigger } from '@/ui/MenuPrimitives';
 import { floatingWindowResizeEdges, type useFloatingWindow } from '@/ui/useFloatingWindow';
 
-export const STYLE_PANEL_MIN_HEIGHT = 152;
-export const STYLE_PANEL_MAX_HEIGHT = 300;
+export const STYLE_PANEL_MIN_HEIGHT = 176;
+export const STYLE_PANEL_MAX_HEIGHT = 320;
 
 type FloatingWindowController = ReturnType<typeof useFloatingWindow>;
 
@@ -99,6 +99,20 @@ export function WorkflowStylePanelShell({
     };
   }, [dragging]);
 
+  useEffect(() => {
+    const root = document.documentElement;
+    if (floating) {
+      root.dataset.stylePanelFloating = 'true';
+    } else {
+      delete root.dataset.stylePanelFloating;
+      root.style.setProperty('--workflow-style-panel-height', `${height}px`);
+    }
+    return () => {
+      delete root.dataset.stylePanelFloating;
+      root.style.removeProperty('--workflow-style-panel-height');
+    };
+  }, [floating, height]);
+
   return (
     <GlassSurface
       ref={assignPanelRef}
@@ -163,6 +177,9 @@ export function StylePanelPopoverButton({
   icon,
   label,
   valueHint,
+  iconOnly = false,
+  indicator = false,
+  title,
   open,
   onToggle,
   children,
@@ -170,6 +187,9 @@ export function StylePanelPopoverButton({
   icon: ReactNode;
   label: string;
   valueHint?: string;
+  iconOnly?: boolean;
+  indicator?: boolean;
+  title?: string;
   open: boolean;
   onToggle: () => void;
   children: ReactNode;
@@ -198,13 +218,13 @@ export function StylePanelPopoverButton({
       const anchorBox = anchor.getBoundingClientRect();
       const roomAbove = Math.max(0, button.top - top - inset);
       const roomBelow = Math.max(0, bottom - button.bottom - inset);
-      const menuHeight = Math.min(400, popover.scrollHeight + popover.offsetHeight - popover.clientHeight);
+      const menuHeight = Math.min(540, popover.scrollHeight + popover.offsetHeight - popover.clientHeight);
       const opensDown = roomBelow >= menuHeight || roomBelow >= roomAbove;
 
       popover.dataset.direction = opensDown ? 'down' : 'up';
       popover.style.top = opensDown ? `${button.bottom - anchorBox.top + inset}px` : 'auto';
       popover.style.bottom = opensDown ? 'auto' : `${anchorBox.bottom - button.top + inset}px`;
-      popover.style.maxHeight = `${Math.min(400, opensDown ? roomBelow : roomAbove)}px`;
+      popover.style.maxHeight = `${Math.min(540, opensDown ? roomBelow : roomAbove)}px`;
       popover.style.maxWidth = `${Math.max(0, right - left)}px`;
       const menuLeft = Math.max(left, Math.min(button.left, right - popover.offsetWidth));
       popover.style.left = `${menuLeft - anchorBox.left}px`;
@@ -246,12 +266,14 @@ export function StylePanelPopoverButton({
       <MenuTrigger
         ref={triggerRef}
         icon={icon}
-        label={label}
-        valueHint={valueHint}
+        label={iconOnly ? '' : label}
+        valueHint={iconOnly ? undefined : valueHint}
+        aria-label={label}
+        title={title || label}
         aria-expanded={open}
         aria-controls={open ? popoverId : undefined}
         onClick={onToggle}
-        className="nodrag"
+        className={`nodrag${iconOnly ? ' style-panel-icon-trigger' : ''}${indicator ? ' style-panel-trigger-indicated' : ''}`}
       />
       {open && (
         <GlassSurface

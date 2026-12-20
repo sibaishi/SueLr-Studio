@@ -183,6 +183,31 @@ const chatBodySchema = plainObjectSchema.pipe(
   }),
 );
 
+const relightConfigObjectSchema = z
+  .object({
+    azimuth: boundedNumberSchema('relightConfig.azimuth', { min: -360, max: 360 }),
+    elevation: boundedNumberSchema('relightConfig.elevation', { min: -90, max: 90 }),
+    colorTemp: boundedNumberSchema('relightConfig.colorTemp', { min: 1500, max: 12000 }),
+    intensity: boundedNumberSchema('relightConfig.intensity', { min: 0, max: 100 }),
+    preset: optionalTrimmedString(64).transform((value) => (value ? value.toLowerCase() : undefined)),
+  })
+  .transform((config) => {
+    const cleaned = Object.fromEntries(Object.entries(config).filter(([, value]) => value !== undefined));
+    return Object.keys(cleaned).length > 0 ? cleaned : undefined;
+  });
+
+const relightConfigSchema = z
+  .unknown()
+  .optional()
+  .superRefine((value, ctx) => {
+    if (value === undefined || value === null) return;
+    if (typeof value !== 'object' || Array.isArray(value)) {
+      ctx.addIssue({ code: 'custom', message: 'relightConfig 必须为对象' });
+    }
+  })
+  .transform((value) => (value === null ? undefined : value))
+  .pipe(relightConfigObjectSchema.optional());
+
 const imageBodySchema = plainObjectSchema
   .transform(
     (body): Record<string, unknown> => ({
@@ -204,6 +229,40 @@ const imageBodySchema = plainObjectSchema
       resolution: optionalEnumSchema('resolution', ['auto', '512px', '1k', '2k', '4k'] as const, true),
       n: boundedNumberSchema('n', { min: 1, max: 10, integer: true }),
       output_format: optionalEnumSchema('output_format', ['png', 'jpeg', 'webp'] as const),
+      imageTaskMode: optionalEnumSchema(
+        'imageTaskMode',
+        [
+          'generate',
+          'inpaint',
+          'erase',
+          'outpaint',
+          'upscale',
+          'decompose',
+          'remove-bg',
+          'relight',
+          'multi-view',
+          'scene-swap',
+          'face-edit',
+        ] as const,
+        true,
+      ),
+      background: optionalEnumSchema('background', ['auto', 'opaque', 'transparent'] as const, true),
+      upscaleMode: optionalEnumSchema('upscaleMode', ['faithful', 'creative'] as const, true),
+      upscaleScale: optionalEnumSchema('upscaleScale', ['2x', '4x'] as const, true),
+      layerCount: boundedNumberSchema('layerCount', { min: 2, max: 6, integer: true }),
+      multiViewPreset: optionalEnumSchema(
+        'multiViewPreset',
+        ['three-view', 'turnaround', 'multi-angle'] as const,
+        true,
+      ),
+      sceneSwapMode: optionalEnumSchema(
+        'sceneSwapMode',
+        ['replace-bg', 'ecommerce-studio', 'virtual-tryon'] as const,
+        true,
+      ),
+      faceEditMode: optionalEnumSchema('faceEditMode', ['face-swap', 'expression'] as const, true),
+      expressionPreset: optionalTrimmedString(120).transform((value) => value || undefined),
+      relightConfig: relightConfigSchema,
       image: optionalUrlArraySchema('image', ['image/']),
       mask: urlOrEmptySchema('mask', ['image/']),
     }),

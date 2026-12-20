@@ -4,6 +4,32 @@ import type { ProjectModel } from '../project-models.ts';
 import { findProjectModel, normalizeProjectModels } from '../project-models.ts';
 import type { LooseRecord } from './shared.ts';
 
+export type ImageTaskMode =
+  | 'generate'
+  | 'inpaint'
+  | 'erase'
+  | 'outpaint'
+  | 'upscale'
+  | 'decompose'
+  | 'remove-bg'
+  | 'relight'
+  | 'multi-view'
+  | 'scene-swap'
+  | 'face-edit';
+export type ImageBackground = 'auto' | 'opaque' | 'transparent';
+export type ImageUpscaleMode = 'faithful' | 'creative';
+export type ImageUpscaleScale = '2x' | '4x';
+export type ImageMultiViewPreset = 'three-view' | 'turnaround' | 'multi-angle';
+export type ImageSceneSwapMode = 'replace-bg' | 'ecommerce-studio' | 'virtual-tryon';
+export type ImageFaceEditMode = 'face-swap' | 'expression';
+export interface ImageRelightConfig {
+  azimuth?: number;
+  elevation?: number;
+  colorTemp?: number;
+  intensity?: number;
+  preset?: string;
+}
+
 export type ImageGenerationRequest = LooseRecord;
 export type ImageRuntimeConfig = LooseRecord;
 export type ImagePayload = LooseRecord & {
@@ -21,6 +47,16 @@ export type ImagePayload = LooseRecord & {
   quality?: string;
   resolution?: string;
   output_format?: string;
+  imageTaskMode?: ImageTaskMode;
+  background?: ImageBackground;
+  upscaleMode?: ImageUpscaleMode;
+  upscaleScale?: ImageUpscaleScale;
+  layerCount?: number;
+  multiViewPreset?: ImageMultiViewPreset;
+  sceneSwapMode?: ImageSceneSwapMode;
+  faceEditMode?: ImageFaceEditMode;
+  expressionPreset?: string;
+  relightConfig?: ImageRelightConfig;
 };
 export type PromptImageSizing = {
   prompt: string;
@@ -50,6 +86,25 @@ const PROMPT_SQUARE_REGEX = /(方图|方形|头像|正方形|square|avatar)/i;
 const ALLOWED_QUALITY = new Set(['low', 'medium', 'high', 'auto']);
 const ALLOWED_FORMAT = new Set(['png', 'jpeg', 'webp']);
 const ALLOWED_IMAGE_RESOLUTION = new Set(['auto', '512px', '1k', '2k', '4k', '8k']);
+const ALLOWED_IMAGE_TASK_MODE = new Set<ImageTaskMode>([
+  'generate',
+  'inpaint',
+  'erase',
+  'outpaint',
+  'upscale',
+  'decompose',
+  'remove-bg',
+  'relight',
+  'multi-view',
+  'scene-swap',
+  'face-edit',
+]);
+const ALLOWED_BACKGROUND = new Set<ImageBackground>(['auto', 'opaque', 'transparent']);
+const ALLOWED_UPSCALE_MODE = new Set<ImageUpscaleMode>(['faithful', 'creative']);
+const ALLOWED_UPSCALE_SCALE = new Set<ImageUpscaleScale>(['2x', '4x']);
+const ALLOWED_MULTI_VIEW_PRESET = new Set<ImageMultiViewPreset>(['three-view', 'turnaround', 'multi-angle']);
+const ALLOWED_SCENE_SWAP_MODE = new Set<ImageSceneSwapMode>(['replace-bg', 'ecommerce-studio', 'virtual-tryon']);
+const ALLOWED_FACE_EDIT_MODE = new Set<ImageFaceEditMode>(['face-swap', 'expression']);
 
 export function cleanText(value: unknown): string {
   return String(value || '').trim();
@@ -151,6 +206,38 @@ export function shouldSendResolutionInBody(_modelId: unknown, resolution: unknow
 function parseInteger(value: unknown): number | null {
   const parsed = Number(value);
   return Number.isInteger(parsed) ? parsed : null;
+}
+
+function parseBoundedRelightNumber(value: unknown, fieldName: string, min: number, max: number): number | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < min || parsed > max) {
+    throw new Error(`relightConfig.${fieldName} 必须在 ${min} 到 ${max} 之间`);
+  }
+  return parsed;
+}
+
+function normalizeRelightConfig(value: unknown): ImageRelightConfig | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('relightConfig 必须为对象');
+  }
+  const raw = value as Record<string, unknown>;
+  const azimuth = parseBoundedRelightNumber(raw.azimuth, 'azimuth', -360, 360);
+  const elevation = parseBoundedRelightNumber(raw.elevation, 'elevation', -90, 90);
+  const colorTemp = parseBoundedRelightNumber(raw.colorTemp, 'colorTemp', 1500, 12000);
+  const intensity = parseBoundedRelightNumber(raw.intensity, 'intensity', 0, 100);
+  const preset = cleanText(raw.preset).slice(0, 64).toLowerCase() || undefined;
+
+  const config: ImageRelightConfig = {
+    ...(azimuth !== undefined ? { azimuth } : {}),
+    ...(elevation !== undefined ? { elevation } : {}),
+    ...(colorTemp !== undefined ? { colorTemp } : {}),
+    ...(intensity !== undefined ? { intensity } : {}),
+    ...(preset ? { preset } : {}),
+  };
+
+  return Object.keys(config).length > 0 ? config : undefined;
 }
 
 function normalizePromptAfterRemovingSizing(text: string): string {
@@ -309,6 +396,17 @@ export function normalizeImageGenerationRequest(request: ImageGenerationRequest 
   );
   const outputFormat = cleanText(request.output_format || request.outputFormat);
   const n = request.n === undefined || request.n === null || request.n === '' ? 1 : parseInteger(request.n);
+  const imageTaskMode = cleanText(request.imageTaskMode).toLowerCase();
+  const background = cleanText(request.background).toLowerCase();
+  const upscaleMode = cleanText(request.upscaleMode).toLowerCase();
+  const upscaleScale = cleanText(request.upscaleScale).toLowerCase();
+  const hasLayerCount = request.layerCount !== undefined && request.layerCount !== null && request.layerCount !== '';
+  const layerCount = hasLayerCount ? parseInteger(request.layerCount) : undefined;
+  const multiViewPreset = cleanText(request.multiViewPreset).toLowerCase();
+  const sceneSwapMode = cleanText(request.sceneSwapMode).toLowerCase();
+  const faceEditMode = cleanText(request.faceEditMode).toLowerCase();
+  const expressionPreset = cleanText(request.expressionPreset).slice(0, 120);
+  const relightConfig = normalizeRelightConfig(request.relightConfig);
 
   if (!prompt) throw new Error('缺少提示词 prompt');
   if (quality && !ALLOWED_QUALITY.has(quality)) throw new Error('quality 仅支持 low、medium、high、auto');
@@ -317,6 +415,30 @@ export function normalizeImageGenerationRequest(request: ImageGenerationRequest 
   }
   if (outputFormat && !ALLOWED_FORMAT.has(outputFormat)) throw new Error('output_format 仅支持 png、jpeg、webp');
   if (n === null || n <= 0) throw new Error('n 必须是正整数');
+  if (imageTaskMode && !ALLOWED_IMAGE_TASK_MODE.has(imageTaskMode as ImageTaskMode)) {
+    throw new Error('imageTaskMode 不在允许范围内');
+  }
+  if (background && !ALLOWED_BACKGROUND.has(background as ImageBackground)) {
+    throw new Error('background 仅支持 auto、opaque、transparent');
+  }
+  if (upscaleMode && !ALLOWED_UPSCALE_MODE.has(upscaleMode as ImageUpscaleMode)) {
+    throw new Error('upscaleMode 仅支持 faithful、creative');
+  }
+  if (upscaleScale && !ALLOWED_UPSCALE_SCALE.has(upscaleScale as ImageUpscaleScale)) {
+    throw new Error('upscaleScale 仅支持 2x、4x');
+  }
+  if (hasLayerCount && (layerCount === null || layerCount === undefined || layerCount < 2 || layerCount > 6)) {
+    throw new Error('layerCount 必须是 2 到 6 之间的整数');
+  }
+  if (multiViewPreset && !ALLOWED_MULTI_VIEW_PRESET.has(multiViewPreset as ImageMultiViewPreset)) {
+    throw new Error('multiViewPreset 仅支持 three-view、turnaround、multi-angle');
+  }
+  if (sceneSwapMode && !ALLOWED_SCENE_SWAP_MODE.has(sceneSwapMode as ImageSceneSwapMode)) {
+    throw new Error('sceneSwapMode 仅支持 replace-bg、ecommerce-studio、virtual-tryon');
+  }
+  if (faceEditMode && !ALLOWED_FACE_EDIT_MODE.has(faceEditMode as ImageFaceEditMode)) {
+    throw new Error('faceEditMode 仅支持 face-swap、expression');
+  }
   validateSize(size);
 
   return {
@@ -332,6 +454,16 @@ export function normalizeImageGenerationRequest(request: ImageGenerationRequest 
     resolution: resolution && resolution !== 'auto' ? resolution : undefined,
     n,
     output_format: outputFormat || undefined,
+    ...(imageTaskMode ? { imageTaskMode: imageTaskMode as ImageTaskMode } : {}),
+    ...(background ? { background: background as ImageBackground } : {}),
+    ...(upscaleMode ? { upscaleMode: upscaleMode as ImageUpscaleMode } : {}),
+    ...(upscaleScale ? { upscaleScale: upscaleScale as ImageUpscaleScale } : {}),
+    ...(layerCount !== undefined && layerCount !== null ? { layerCount } : {}),
+    ...(multiViewPreset ? { multiViewPreset: multiViewPreset as ImageMultiViewPreset } : {}),
+    ...(sceneSwapMode ? { sceneSwapMode: sceneSwapMode as ImageSceneSwapMode } : {}),
+    ...(faceEditMode ? { faceEditMode: faceEditMode as ImageFaceEditMode } : {}),
+    ...(expressionPreset ? { expressionPreset } : {}),
+    ...(relightConfig ? { relightConfig } : {}),
     image: normalizeImageArray(request.image || request.referenceImages || request.reference),
     mask: cleanText(request.mask),
   };

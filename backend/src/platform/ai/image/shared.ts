@@ -360,8 +360,8 @@ export function extractImagesFromResponse(data: unknown): string[] {
     const inlineData = asRecord(record.inlineData || record.inline_data);
     const inlineMime = cleanText(inlineData.mimeType || inlineData.mime_type);
     const inlineBase64 = cleanText(inlineData.data);
-    if (inlineMime.startsWith('image/') && inlineBase64) {
-      pushImage(inlineBase64, inlineMime, true);
+    if (inlineMime.toLowerCase().startsWith('image/') && inlineBase64) {
+      pushImage(inlineBase64, inlineMime.toLowerCase(), true);
     }
 
     for (const [nestedKey, nestedValue] of Object.entries(record)) {
@@ -400,23 +400,28 @@ export function extractImagesFromResponse(data: unknown): string[] {
     }
   }
 
-  if (Array.isArray(dataRecord.candidates)) {
-    for (const candidate of dataRecord.candidates) {
+  const candidates = Array.isArray(dataRecord.candidates)
+    ? dataRecord.candidates
+    : Array.isArray(payload.candidates)
+      ? payload.candidates
+      : [];
+  if (candidates.length > 0) {
+    for (const candidate of candidates) {
       const contentRecord = asRecord(asRecord(candidate).content);
       const parts = Array.isArray(contentRecord.parts) ? contentRecord.parts : [];
       for (const part of parts) {
         const partRecord = asRecord(part);
         const inlineData = asRecord(partRecord.inlineData);
-        const mimeType = cleanText(inlineData.mimeType);
+        const mimeType = cleanText(inlineData.mimeType || inlineData.mime_type);
         const base64 = cleanText(inlineData.data);
-        if (mimeType.startsWith('image/') && base64) {
-          pushImage(base64, mimeType, true);
+        if (mimeType.toLowerCase().startsWith('image/') && base64) {
+          pushImage(base64, mimeType.toLowerCase(), true);
         }
         const snakeInlineData = asRecord(partRecord.inline_data);
-        const snakeMimeType = cleanText(snakeInlineData.mime_type);
+        const snakeMimeType = cleanText(snakeInlineData.mime_type || snakeInlineData.mimeType);
         const snakeBase64 = cleanText(snakeInlineData.data);
-        if (snakeMimeType.startsWith('image/') && snakeBase64) {
-          pushImage(snakeBase64, snakeMimeType, true);
+        if (snakeMimeType.toLowerCase().startsWith('image/') && snakeBase64) {
+          pushImage(snakeBase64, snakeMimeType.toLowerCase(), true);
         }
       }
     }

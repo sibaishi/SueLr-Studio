@@ -1,5 +1,20 @@
-import { Check, CircleHalf } from '@phosphor-icons/react';
 import {
+  ArrowClockwise,
+  ArrowCounterClockwise,
+  ArrowLeft,
+  CircleHalf,
+  Columns,
+  Copy,
+  CornersOut,
+  Eye,
+  PaintBrush,
+  SlidersHorizontal,
+  Sparkle,
+  SplitHorizontal,
+  Square,
+} from '@phosphor-icons/react';
+import {
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   useCallback,
   useEffect,
@@ -10,16 +25,23 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useWorkflowConfirm } from '@/domains/workflow/components/WorkflowConfirmDialog';
-import { DialogCloseButton, DialogFooter, DialogHeader } from '@/ui/DialogPrimitives';
+import { loadWorkflowImage } from '@/domains/workflow/lib/browserImage';
 import { Button } from '@/ui/FormPrimitives';
 import { ModalSurface } from '@/ui/ModalSurface';
+import { AiEditStudioBar, OutpaintInspectorPanel } from './node-canvas/AiEditStudioBar';
+import { ColorGradingPanel, type ReferenceTransferState } from './node-canvas/ColorGradingPanel';
 import {
+  computeOutpaintExpandForRatio,
+  createPixels,
   encodeCanvasPng,
   formatCanvasEditorError,
   hasMaskPaintPixels,
+  MASK_LAYER_NAME,
   renderActiveLayerExport,
   renderDocument,
+  renderInpaintImageAndMask,
   renderInpaintingMaskExport,
+  renderOutpaintCanvasAndMask,
 } from './node-canvas/canvasDocument';
 import {
   consumePendingFileProject,
@@ -28,24 +50,46 @@ import {
   saveCanvasProject,
   serializeCanvasSnapshot,
 } from './node-canvas/canvasProjectStorage';
+import {
+  applyClippingOverlay,
+  applyColorGradingToCanvas,
+  applyColorGradingToImageData,
+  applyReferenceColorTransfer,
+  type ColorGradingParams,
+  type ColorTransferStats,
+  cloneColorGradingParams,
+  computeAutoToneParams,
+  computeColorTransferStats,
+  computeHistogram,
+  computeWhiteBalanceFromSample,
+  DEFAULT_COLOR_GRADING,
+  type HistogramData,
+  isDefaultColorGrading,
+} from './node-canvas/colorGrading';
+import { applyCubeLutToImageData, type CubeLutState, parseCubeLut } from './node-canvas/cubeLut';
 import { NodeCanvasInspector } from './node-canvas/NodeCanvasInspector';
 import { NodeCanvasOptionsBar } from './node-canvas/NodeCanvasOptionsBar';
 import { NodeCanvasStage } from './node-canvas/NodeCanvasStage';
 import { NodeCanvasToolbar } from './node-canvas/NodeCanvasToolbar';
 import {
+  type CanvasSnapshot,
+  type CompareMode,
   DEFAULT_BRUSH_OPACITY,
   DEFAULT_BRUSH_SIZE,
   MAX_BRUSH_SIZE,
   MIN_BRUSH_SIZE,
   type NodeCanvasEditorModalProps,
+  type OutpaintExpand,
+  type StudioTab,
   type ToolMode,
   type ViewMode,
 } from './node-canvas/types';
 import { useCanvasDocumentState } from './node-canvas/useCanvasDocumentState';
 import { type TransformDragState, useCanvasPointerTools } from './node-canvas/useCanvasPointerTools';
 import { useCanvasViewport } from './node-canvas/useCanvasViewport';
-import type { Marquee, SelectionMode } from './nodeCanvasSelection';
+import { invertSelectionMask, type Marquee, type SelectionMode } from './nodeCanvasSelection';
 import type { ShapeKind } from './nodeCanvasShapes';
+import { findInkBounds } from './nodeCanvasTransform';
 import {
   isolateWorkflowModalKey,
   stopWorkflowModalEvent,
@@ -54,6 +98,15 @@ import {
 } from './workflowModalIsolation';
 import './NodeCanvasEditorModal.css';
 
+const ZERO_OUTPAINT_EXPAND: OutpaintExpand = { top: 0, right: 0, bottom: 0, left: 0 };
+
+const STUDIO_TABS: ReadonlyArray<{ id: StudioTab; label: string }> = [
+  { id: 'draw', label: '绘制与合成' },
+  { id: 'color', label: '专业调色' },
+  { id: 'inpaint', label: '局部重绘' },
+  { id: 'outpaint', label: '自由扩图' },
+];
+
 function stepBrushSize(current: number, direction: -1 | 1): number {
   const step = current <= 10 ? 1 : current <= 40 ? 2 : current <= 100 ? 5 : 10;
   return Math.max(MIN_BRUSH_SIZE, Math.min(MAX_BRUSH_SIZE, current + direction * step));
@@ -61,14 +114,29 @@ function stepBrushSize(current: number, direction: -1 | 1): number {
 
 export function NodeCanvasEditorModal({
   src,
+  imageChoices,
+  initialImageIndex = 0,
+  initialLayers,
+  initialStudioTab = 'draw',
+  initialInpaintTaskMode = 'inpaint',
   theme,
   nodeLabel = '画板',
   onClose,
   onSavePaint,
+  onSaveAsNewNode,
   onExportLayer,
+  onRunAiEdit,
 }: NodeCanvasEditorModalProps) {
   const confirm = useWorkflowConfirm();
-  const isSketch = src === undefined;
+  const hasInitialLayers = Boolean(initialLayers && initialLayers.length > 0);
+  const selectableImages = !hasInitialLayers && imageChoices && imageChoices.length > 1 ? imageChoices : null;
+  const [selectedImageIdx, setSelectedImageIdx] = useState(() =>
+    selectableImages ? Math.max(0, Math.min(selectableImages.length - 1, initialImageIndex)) : 0,
+  );
+  const activeSrc = selectableImages ? selectableImages[selectedImageIdx]?.src : src;
+  const isSketch = activeSrc === undefined && !hasInitialLayers;
+  const stageSrc = activeSrc ?? initialLayers?.[0]?.src;
+  const [studioTab, setStudioTab] = useState<StudioTab>(initialStudioTab);
   const [tool, setTool] = useState<ToolMode>('brush');
   const [brushSize, setBrushSize] = useState(DEFAULT_BRUSH_SIZE);
   const [brushOpacity, setBrushOpacity] = useState(DEFAULT_BRUSH_OPACITY);
@@ -84,6 +152,7 @@ export function NodeCanvasEditorModal({
   const [eyedropperHoverColor, setEyedropperHoverColor] = useState<string | null>(null);
   const [exportMessage, setExportMessage] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [isRunningAiEdit, setIsRunningAiEdit] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
   const [error, setError] = useState('');
   const [isDrawing, setIsDrawing] = useState(false);
@@ -94,18 +163,50 @@ export function NodeCanvasEditorModal({
   const [holdPan, setHoldPan] = useState(false);
   const [selectionMode, setSelectionMode] = useState<SelectionMode>('replace');
   const [feather, setFeather] = useState(0);
+  const [magicWandTolerance, setMagicWandTolerance] = useState(28);
+  const [magicWandContiguous, setMagicWandContiguous] = useState(true);
   const [viewMode, setViewMode] = useState<ViewMode>('draw');
   const [cursorPoint, setCursorPoint] = useState<{ x: number; y: number } | null>(null);
   const [showBrushSizePreview, setShowBrushSizePreview] = useState(false);
+
+  const [colorParams, setColorParams] = useState<ColorGradingParams>(() =>
+    cloneColorGradingParams(DEFAULT_COLOR_GRADING),
+  );
+  const [activePresetId, setActivePresetId] = useState<string | null>('original');
+  const [referenceTransfer, setReferenceTransfer] = useState<ReferenceTransferState | null>(null);
+  const [cubeLut, setCubeLut] = useState<CubeLutState | null>(null);
+  const [histogram, setHistogram] = useState<HistogramData | null>(null);
+  const [showClipHigh, setShowClipHigh] = useState(false);
+  const [showClipLow, setShowClipLow] = useState(false);
+  const [wbPickerActive, setWbPickerActive] = useState(false);
+  const [compareMode, setCompareMode] = useState<CompareMode>('single');
+  const [compareSplit, setCompareSplit] = useState(0.5);
+  const [comparingOriginal, setComparingOriginal] = useState(false);
+  const [inpaintTaskMode, setInpaintTaskMode] = useState<'inpaint' | 'erase'>(initialInpaintTaskMode);
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [outpaintRatio, setOutpaintRatio] = useState<string>('自由');
+  const [outpaintExpand, setOutpaintExpand] = useState<OutpaintExpand>(ZERO_OUTPAINT_EXPAND);
 
   const dirtyRef = useRef(false);
   const confirmingClose = useRef(false);
   const dialogRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const paintCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const originalCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const transformDragRef = useRef<TransformDragState | null>(null);
   const brushPreviewTimerRef = useRef<number | null>(null);
   const previousDrawToolRef = useRef<ToolMode>('brush');
+  const inpaintPreparedForTabRef = useRef(false);
+  const refPreviewUrlRef = useRef<string | null>(null);
+  const gradingRafRef = useRef<number | null>(null);
+  const gradingBaseRef = useRef<{
+    snapshot: CanvasSnapshot;
+    isSketch: boolean;
+    width: number;
+    height: number;
+    pixels: Uint8ClampedArray;
+    stats: ColorTransferStats | null;
+  } | null>(null);
 
   const brushCursorColor = tool === 'eraser' ? '#ffffff' : paintColor;
 
@@ -126,14 +227,24 @@ export function NodeCanvasEditorModal({
     duplicateLayer,
     importLayer,
     clearLayer,
+    keepSelectionOnly,
+    flipDocument,
+    rotateDocument,
     resizeCanvas,
     resizeImage,
     resizeActiveLayer,
     cropToSelection,
     activateLayer,
     dropLayer,
+    mergeDown,
+    flattenAllLayers,
+    applyPixelFilterToActiveLayer,
+    applyPixelFilterToAllLayers,
+    ensureMaskLayer,
+    clearMaskLayer,
   } = useCanvasDocumentState({
-    src,
+    src: activeSrc,
+    initialLayers,
     isSketch,
     selection,
     setSelection,
@@ -143,6 +254,25 @@ export function NodeCanvasEditorModal({
   });
 
   const isWheelZoomBlocked = useCallback(() => isDrawing || Boolean(transformDragRef.current), [isDrawing]);
+
+  const outpaintFitBounds = useMemo(() => {
+    if (studioTab !== 'outpaint' || !imageDimensions) return null;
+    const totalW = imageDimensions.width + outpaintExpand.left + outpaintExpand.right;
+    const totalH = imageDimensions.height + outpaintExpand.top + outpaintExpand.bottom;
+    return {
+      width: totalW,
+      height: totalH,
+      offsetX: (outpaintExpand.left - outpaintExpand.right) / 2,
+      offsetY: (outpaintExpand.top - outpaintExpand.bottom) / 2,
+    };
+  }, [
+    imageDimensions,
+    outpaintExpand.bottom,
+    outpaintExpand.left,
+    outpaintExpand.right,
+    outpaintExpand.top,
+    studioTab,
+  ]);
 
   const {
     zoom,
@@ -159,6 +289,7 @@ export function NodeCanvasEditorModal({
     handleViewportWheel,
   } = useCanvasViewport({
     imageDimensions,
+    fitBounds: outpaintFitBounds,
     paintCanvasRef,
     isWheelZoomBlocked,
   });
@@ -225,6 +356,8 @@ export function NodeCanvasEditorModal({
     marqueeShape,
     selectionMode,
     feather,
+    magicWandTolerance,
+    magicWandContiguous,
     smartSnap,
     viewMode,
     setViewMode,
@@ -253,14 +386,35 @@ export function NodeCanvasEditorModal({
       selection.x + selection.width > 0 &&
       selection.y + selection.height > 0,
   );
-  const isBusy = isDrawing || isSaving || isImporting || Boolean(transform || shapeDraft);
+  const isBusy = isDrawing || isSaving || isRunningAiEdit || isImporting || Boolean(transform || shapeDraft);
   const canExportMask = useMemo(
     () => Boolean(snapshot && !isBusy && hasMaskPaintPixels(snapshot, isSketch)),
     [isBusy, isSketch, snapshot],
   );
+  const hasInpaintMaskPixels = useMemo(() => {
+    if (!snapshot) return false;
+    const explicitMask = snapshot.layers.find((layer) => layer.name === MASK_LAYER_NAME);
+    if (explicitMask) return findInkBounds(explicitMask.pixels) !== null;
+    return hasMaskPaintPixels(snapshot, isSketch);
+  }, [isSketch, snapshot]);
+  const hasActiveOutpaint =
+    studioTab === 'outpaint' &&
+    outpaintExpand.top + outpaintExpand.right + outpaintExpand.bottom + outpaintExpand.left > 0;
+  const stageCanvasStyle = useMemo<CSSProperties | undefined>(() => {
+    if (!canvasStyle) return undefined;
+    if (!hasActiveOutpaint) return canvasStyle;
+    return {
+      ...canvasStyle,
+      '--outpaint-top': `${outpaintExpand.top}px`,
+      '--outpaint-right': `${outpaintExpand.right}px`,
+      '--outpaint-bottom': `${outpaintExpand.bottom}px`,
+      '--outpaint-left': `${outpaintExpand.left}px`,
+      '--outpaint-stroke': `${Math.max(1.25, 2 / Math.max(0.2, zoom))}px`,
+    } as CSSProperties;
+  }, [canvasStyle, hasActiveOutpaint, outpaintExpand, zoom]);
 
   const handleClose = useCallback(async () => {
-    if (isSaving || isImporting || confirmingClose.current) return;
+    if (isSaving || isRunningAiEdit || isImporting || confirmingClose.current) return;
     if (dirtyRef.current) {
       confirmingClose.current = true;
       const confirmed = await confirm({
@@ -274,15 +428,36 @@ export function NodeCanvasEditorModal({
       if (!confirmed) return;
     }
     onClose();
-  }, [confirm, isImporting, isSaving, onClose]);
+  }, [confirm, isImporting, isRunningAiEdit, isSaving, onClose]);
+
+  const hasPendingColorGrading = useMemo(
+    () =>
+      !isDefaultColorGrading(colorParams) ||
+      Boolean(referenceTransfer && referenceTransfer.strength > 0) ||
+      Boolean(cubeLut && cubeLut.strength > 0),
+    [colorParams, cubeLut, referenceTransfer],
+  );
+  const hasUnsavedChanges = isDirty || (studioTab === 'color' && hasPendingColorGrading);
 
   useEffect(() => {
-    dirtyRef.current = isDirty;
-  }, [isDirty]);
+    if (studioTab !== 'color') {
+      setWbPickerActive(false);
+      setCompareMode('single');
+    }
+  }, [studioTab]);
+
+  useEffect(() => {
+    dirtyRef.current = hasUnsavedChanges;
+  }, [hasUnsavedChanges]);
 
   useEffect(() => {
     return () => {
       if (brushPreviewTimerRef.current !== null) window.clearTimeout(brushPreviewTimerRef.current);
+      if (gradingRafRef.current !== null) window.cancelAnimationFrame(gradingRafRef.current);
+      if (refPreviewUrlRef.current) {
+        URL.revokeObjectURL(refPreviewUrlRef.current);
+        refPreviewUrlRef.current = null;
+      }
     };
   }, []);
 
@@ -303,10 +478,125 @@ export function NodeCanvasEditorModal({
     return () => window.removeEventListener('blur', blur);
   }, []);
 
+  useEffect(() => {
+    if (studioTab !== 'inpaint') {
+      inpaintPreparedForTabRef.current = false;
+      return;
+    }
+    if (!snapshot || inpaintPreparedForTabRef.current) return;
+    inpaintPreparedForTabRef.current = true;
+    ensureMaskLayer();
+    setTool('brush');
+    setViewMode('draw');
+    setPaintColor('#ff375f');
+    setBrushOpacity(100);
+  }, [ensureMaskLayer, snapshot, studioTab]);
+
   useLayoutEffect(() => {
     const canvas = paintCanvasRef.current;
-    if (canvas && snapshot) renderDocument(canvas, snapshot, isSketch, transform);
-  }, [snapshot, isSketch, transform]);
+    if (!canvas || !snapshot) return;
+    renderDocument(canvas, snapshot, isSketch, transform);
+    gradingBaseRef.current = null;
+    if (originalCanvasRef.current && studioTab === 'color' && compareMode !== 'single') {
+      renderDocument(originalCanvasRef.current, snapshot, isSketch, null);
+    }
+  }, [compareMode, isSketch, snapshot, studioTab, transform]);
+
+  useEffect(() => {
+    const canvas = paintCanvasRef.current;
+    if (!canvas || !snapshot || transform) return;
+
+    const hasRefTransfer = Boolean(referenceTransfer && referenceTransfer.strength > 0);
+    const hasCubeLut = Boolean(cubeLut && cubeLut.strength > 0);
+    const hasGrading = !isDefaultColorGrading(colorParams);
+    const hasClipping = showClipHigh || showClipLow;
+
+    if (studioTab !== 'color') {
+      if (gradingRafRef.current !== null) {
+        window.cancelAnimationFrame(gradingRafRef.current);
+        gradingRafRef.current = null;
+      }
+      renderDocument(canvas, snapshot, isSketch, transform);
+      return;
+    }
+
+    if (gradingRafRef.current !== null) {
+      window.cancelAnimationFrame(gradingRafRef.current);
+    }
+
+    gradingRafRef.current = window.requestAnimationFrame(() => {
+      gradingRafRef.current = null;
+      const currentCanvas = paintCanvasRef.current;
+      if (!currentCanvas) return;
+      const context = currentCanvas.getContext('2d');
+      if (!context) return;
+
+      let base = gradingBaseRef.current;
+      if (
+        !base ||
+        base.snapshot !== snapshot ||
+        base.isSketch !== isSketch ||
+        currentCanvas.width !== base.width ||
+        currentCanvas.height !== base.height
+      ) {
+        renderDocument(currentCanvas, snapshot, isSketch, null);
+        const imageData = context.getImageData(0, 0, currentCanvas.width, currentCanvas.height);
+        base = {
+          snapshot,
+          isSketch,
+          width: currentCanvas.width,
+          height: currentCanvas.height,
+          pixels: new Uint8ClampedArray(imageData.data),
+          stats: null,
+        };
+        gradingBaseRef.current = base;
+      }
+
+      if (comparingOriginal) {
+        context.putImageData(new ImageData(new Uint8ClampedArray(base.pixels), base.width, base.height), 0, 0);
+        setHistogram(computeHistogram(base.pixels));
+        return;
+      }
+
+      const working = new Uint8ClampedArray(base.pixels);
+      if (hasRefTransfer && referenceTransfer) {
+        if (!base.stats) {
+          base.stats = computeColorTransferStats(base.pixels);
+        }
+        applyReferenceColorTransfer(working, referenceTransfer.stats, base.stats, referenceTransfer.strength);
+      }
+      if (hasCubeLut && cubeLut) {
+        applyCubeLutToImageData(working, cubeLut.lut, cubeLut.strength);
+      }
+      if (hasGrading) {
+        applyColorGradingToImageData(working, colorParams, { width: base.width, height: base.height });
+      }
+      setHistogram(computeHistogram(working));
+      if (hasClipping) {
+        applyClippingOverlay(working, showClipHigh, showClipLow);
+      }
+      context.putImageData(new ImageData(working, base.width, base.height), 0, 0);
+    });
+
+    return () => {
+      if (gradingRafRef.current !== null) {
+        window.cancelAnimationFrame(gradingRafRef.current);
+        gradingRafRef.current = null;
+      }
+    };
+  }, [
+    colorParams,
+    compareMode,
+    comparingOriginal,
+    cubeLut,
+    isSketch,
+    referenceTransfer,
+    showClipHigh,
+    showClipLow,
+    snapshot,
+    studioTab,
+    transform,
+  ]);
 
   const showBrushPreviewTemporarily = useCallback(() => {
     setShowBrushSizePreview(true);
@@ -325,6 +615,11 @@ export function NodeCanvasEditorModal({
     [showBrushPreviewTemporarily],
   );
 
+  function handleInvertSelection() {
+    if (!selection || !snapshot) return;
+    setSelection(invertSelectionMask(selection, snapshot.width, snapshot.height));
+  }
+
   function selectTool(next: ToolMode, shape?: Exclude<Marquee['shape'], 'mask'>) {
     if (textDraft && next !== 'text') {
       if (textDraft.text.trim()) commitTextDraft(textDraft);
@@ -339,11 +634,52 @@ export function NodeCanvasEditorModal({
     if (shape) setMarqueeShape(shape);
   }
 
+  const gradingOptions = useMemo(
+    () => ({
+      refTransfer: referenceTransfer ? { stats: referenceTransfer.stats, strength: referenceTransfer.strength } : null,
+      cubeLut,
+    }),
+    [cubeLut, referenceTransfer],
+  );
+
+  const buildSnapshotForPersistence = useCallback((): CanvasSnapshot | null => {
+    if (!snapshot) return null;
+    if (studioTab !== 'color' || !hasPendingColorGrading) return snapshot;
+    const mergedCanvas = createPixels(snapshot.width, snapshot.height);
+    renderDocument(mergedCanvas, snapshot, isSketch, null);
+    const gradedCanvas = applyColorGradingToCanvas(mergedCanvas, colorParams, gradingOptions);
+    const layerId = `layer_graded_${Date.now()}`;
+    return {
+      width: snapshot.width,
+      height: snapshot.height,
+      activeId: layerId,
+      layers: [
+        {
+          id: layerId,
+          name: '调色合并图层',
+          pixels: gradedCanvas,
+          x: 0,
+          y: 0,
+          visible: true,
+          locked: false,
+          opacity: 100,
+          blend: 'source-over',
+        },
+      ],
+    };
+  }, [colorParams, gradingOptions, hasPendingColorGrading, isSketch, snapshot, studioTab]);
+
   const exportCanvasToFile = useCallback(async () => {
+    if (studioTab === 'color' && hasPendingColorGrading && snapshot) {
+      const mergedCanvas = createPixels(snapshot.width, snapshot.height);
+      renderDocument(mergedCanvas, snapshot, isSketch, null);
+      const gradedCanvas = applyColorGradingToCanvas(mergedCanvas, colorParams, gradingOptions);
+      return encodeCanvasPng(gradedCanvas, isSketch ? 'sketch.png' : 'painted-image.png');
+    }
     const canvas = paintCanvasRef.current;
     if (!canvas) throw new Error('无法导出当前绘制结果，请稍后重试。');
     return encodeCanvasPng(canvas, isSketch ? 'sketch.png' : 'painted-image.png');
-  }, [isSketch]);
+  }, [colorParams, gradingOptions, hasPendingColorGrading, isSketch, snapshot, studioTab]);
 
   const save = useCallback(
     async (closeAfterSave: boolean) => {
@@ -351,24 +687,37 @@ export function NodeCanvasEditorModal({
       try {
         setIsSaving(true);
         setError('');
+        const snapshotToSave = buildSnapshotForPersistence() ?? snapshot;
         const file = await exportCanvasToFile();
-        const shouldPersistProject = !isSketch || snapshot.layers.length >= 2;
+        const shouldPersistProject = !isSketch || snapshotToSave.layers.length >= 2;
         if (shouldPersistProject) {
-          const serialized = serializeCanvasSnapshot(snapshot, {
-            key: src || 'pending-canvas-project',
+          const serialized = serializeCanvasSnapshot(snapshotToSave, {
+            key: activeSrc || 'pending-canvas-project',
             backgroundMode: isSketch ? 'white' : 'transparent',
           });
           registerPendingFileProject(file, serialized);
         }
-        await onSavePaint(file);
+        await onSavePaint(file, activeSrc);
         if (shouldPersistProject) {
           const remaining = consumePendingFileProject(file);
-          const fallbackKey = normalizeCanvasProjectKey(src || '');
+          const fallbackKey = normalizeCanvasProjectKey(activeSrc || '');
           if (remaining && fallbackKey) {
             void saveCanvasProject({ ...remaining, key: fallbackKey });
           }
         }
-        setSavedSnapshot(snapshot);
+        if (studioTab === 'color' && hasPendingColorGrading) {
+          commit(snapshotToSave);
+          setSavedSnapshot(snapshotToSave);
+          setColorParams(cloneColorGradingParams(DEFAULT_COLOR_GRADING));
+          setActivePresetId('original');
+          if (refPreviewUrlRef.current) {
+            URL.revokeObjectURL(refPreviewUrlRef.current);
+            refPreviewUrlRef.current = null;
+          }
+          setReferenceTransfer(null);
+        } else {
+          setSavedSnapshot(snapshot);
+        }
         dirtyRef.current = false;
         if (closeAfterSave) onClose();
       } catch (nextError) {
@@ -377,7 +726,19 @@ export function NodeCanvasEditorModal({
         setIsSaving(false);
       }
     },
-    [exportCanvasToFile, isSketch, onClose, onSavePaint, setSavedSnapshot, snapshot, src],
+    [
+      activeSrc,
+      buildSnapshotForPersistence,
+      commit,
+      exportCanvasToFile,
+      hasPendingColorGrading,
+      isSketch,
+      onClose,
+      onSavePaint,
+      setSavedSnapshot,
+      snapshot,
+      studioTab,
+    ],
   );
 
   async function exportActiveLayer(trim = false) {
@@ -414,6 +775,179 @@ export function NodeCanvasEditorModal({
       setError(nextError instanceof Error ? nextError.message : '蒙版导出失败，请重试。');
     } finally {
       setIsSaving(false);
+    }
+  }
+
+  async function saveAsNewNode() {
+    if (!snapshot || !onSaveAsNewNode || isBusy) return;
+    setIsSaving(true);
+    setExportMessage('');
+    setError('');
+    try {
+      const file = await exportCanvasToFile();
+      await onSaveAsNewNode(file);
+      setExportMessage('已另存为新节点');
+    } catch (nextError) {
+      setError(formatCanvasEditorError(nextError instanceof Error ? nextError.message : ''));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  const clearReferenceTransfer = useCallback(() => {
+    if (refPreviewUrlRef.current) {
+      URL.revokeObjectURL(refPreviewUrlRef.current);
+      refPreviewUrlRef.current = null;
+    }
+    setReferenceTransfer(null);
+  }, []);
+
+  const resetColorGrading = useCallback(() => {
+    setColorParams(cloneColorGradingParams(DEFAULT_COLOR_GRADING));
+    setActivePresetId('original');
+    setCubeLut(null);
+    setWbPickerActive(false);
+    clearReferenceTransfer();
+  }, [clearReferenceTransfer]);
+
+  async function handleUploadCubeLut(file: File) {
+    setError('');
+    try {
+      const text = await file.text();
+      const lut = parseCubeLut(text, file.name);
+      setCubeLut({ lut, strength: 0.85 });
+      setExportMessage(`已加载 3D LUT「${lut.name}」(${lut.size}³)`);
+    } catch (nextError) {
+      setError(nextError instanceof Error ? nextError.message : '无法解析 .cube LUT 文件，请检查格式。');
+    }
+  }
+
+  function handleAutoTone() {
+    const base = gradingBaseRef.current;
+    if (!base) return;
+    const nextParams = computeAutoToneParams(base.pixels, colorParams);
+    setColorParams(nextParams);
+    setActivePresetId(null);
+    setExportMessage('已自动优化影调平衡');
+  }
+
+  function handleSampleWhiteBalance(x: number, y: number) {
+    const base = gradingBaseRef.current;
+    if (!base) return;
+    const sx = Math.max(0, Math.min(base.width - 1, Math.round(x)));
+    const sy = Math.max(0, Math.min(base.height - 1, Math.round(y)));
+    let rSum = 0;
+    let gSum = 0;
+    let bSum = 0;
+    let count = 0;
+    for (let dy = -2; dy <= 2; dy += 1) {
+      const py = sy + dy;
+      if (py < 0 || py >= base.height) continue;
+      for (let dx = -2; dx <= 2; dx += 1) {
+        const px = sx + dx;
+        if (px < 0 || px >= base.width) continue;
+        const idx = (py * base.width + px) * 4;
+        if (base.pixels[idx + 3] === 0) continue;
+        rSum += base.pixels[idx];
+        gSum += base.pixels[idx + 1];
+        bSum += base.pixels[idx + 2];
+        count += 1;
+      }
+    }
+    if (count === 0) return;
+    const wb = computeWhiteBalanceFromSample(rSum / count, gSum / count, bSum / count);
+    setColorParams((prev) => ({ ...prev, temperature: wb.temperature, tint: wb.tint }));
+    setActivePresetId(null);
+    setWbPickerActive(false);
+    setExportMessage(`已按取样点校准白平衡（色温 ${wb.temperature >= 0 ? '+' : ''}${wb.temperature}）`);
+  }
+
+  async function handleUploadReferenceImage(file: File) {
+    setError('');
+    const url = URL.createObjectURL(file);
+    try {
+      const image = await loadWorkflowImage(url);
+      const naturalW = Math.max(1, image.naturalWidth || image.width);
+      const naturalH = Math.max(1, image.naturalHeight || image.height);
+      const scale = Math.min(1, 256 / Math.max(naturalW, naturalH));
+      const sampleW = Math.max(1, Math.round(naturalW * scale));
+      const sampleH = Math.max(1, Math.round(naturalH * scale));
+      const sampleCanvas = createPixels(sampleW, sampleH);
+      const sampleCtx = sampleCanvas.getContext('2d');
+      if (!sampleCtx) throw new Error('无法分析参考图色彩。');
+      sampleCtx.drawImage(image, 0, 0, sampleW, sampleH);
+      const stats = computeColorTransferStats(sampleCtx.getImageData(0, 0, sampleW, sampleH).data);
+      if (refPreviewUrlRef.current) URL.revokeObjectURL(refPreviewUrlRef.current);
+      refPreviewUrlRef.current = url;
+      setReferenceTransfer({ name: file.name, previewUrl: url, stats, strength: 0.75 });
+      setExportMessage(`已提取参考图「${file.name}」的色调特征`);
+    } catch (nextError) {
+      URL.revokeObjectURL(url);
+      setError(nextError instanceof Error ? nextError.message : '无法读取参考图，请换一张图片重试。');
+    }
+  }
+
+  function handleApplyColorToActiveLayer() {
+    const applied = applyPixelFilterToActiveLayer((source) =>
+      applyColorGradingToCanvas(source, colorParams, gradingOptions),
+    );
+    if (applied) {
+      resetColorGrading();
+      setExportMessage('已将专业调色应用到当前图层');
+    }
+  }
+
+  function handleApplyColorToMergedCanvas() {
+    const applied = applyPixelFilterToAllLayers((source) =>
+      applyColorGradingToCanvas(source, colorParams, gradingOptions),
+    );
+    if (applied) {
+      resetColorGrading();
+      setExportMessage('已将专业调色应用到合并画面');
+    }
+  }
+
+  function handleSelectOutpaintRatio(ratio: string) {
+    setOutpaintRatio(ratio);
+    if (!imageDimensions) return;
+    if (ratio === '自由') return;
+    setOutpaintExpand(computeOutpaintExpandForRatio(imageDimensions.width, imageDimensions.height, ratio));
+  }
+
+  async function handleRunAiStudioEdit() {
+    if (!snapshot || !onRunAiEdit || isBusy) return;
+    setIsRunningAiEdit(true);
+    setExportMessage('');
+    setError('');
+    try {
+      if (studioTab === 'inpaint') {
+        const { imageFile, maskFile } = await renderInpaintImageAndMask(snapshot, isSketch);
+        await onRunAiEdit({
+          taskMode: inpaintTaskMode,
+          imageFile,
+          maskFile,
+          prompt: aiPrompt.trim(),
+        });
+        setExportMessage(inpaintTaskMode === 'erase' ? '已派生智能消除 AI 节点并执行' : '已派生局部重绘 AI 节点并执行');
+      } else if (studioTab === 'outpaint') {
+        const { paddedCanvas, maskCanvas } = renderOutpaintCanvasAndMask(snapshot, outpaintExpand, isSketch);
+        const [imageFile, maskFile] = await Promise.all([
+          encodeCanvasPng(paddedCanvas, 'outpaint-source.png'),
+          encodeCanvasPng(maskCanvas, 'outpaint-mask.png'),
+        ]);
+        await onRunAiEdit({
+          taskMode: 'outpaint',
+          imageFile,
+          maskFile,
+          prompt: aiPrompt.trim(),
+          ratio: outpaintRatio !== '自由' ? outpaintRatio : undefined,
+        });
+        setExportMessage('已派生自由扩图 AI 节点并执行');
+      }
+    } catch (nextError) {
+      setError(nextError instanceof Error ? nextError.message : '派生 AI 编辑节点失败，请重试。');
+    } finally {
+      setIsRunningAiEdit(false);
     }
   }
 
@@ -472,13 +1006,21 @@ export function NodeCanvasEditorModal({
       return;
     }
     if (isBusy || !snapshot) return;
-    if (modifier && ['z', 'y', 'a', 'd', 'j', 't'].includes(key)) {
-      event.preventDefault();
-      if (key === 'z' || key === 'y') stepHistory(key === 'z' && !event.shiftKey ? -1 : 1);
-      if (key === 'a') setSelection({ x: 0, y: 0, width: snapshot.width, height: snapshot.height, shape: 'rectangle' });
-      if (key === 'd') setSelection(null);
-      if (key === 'j') duplicateLayer();
-      if (key === 't') beginTransform();
+    if (modifier && ['z', 'y', 'a', 'd', 'j', 't', 'i'].includes(key)) {
+      if (key === 'i') {
+        if (event.shiftKey && selection) {
+          event.preventDefault();
+          handleInvertSelection();
+        }
+      } else {
+        event.preventDefault();
+        if (key === 'z' || key === 'y') stepHistory(key === 'z' && !event.shiftKey ? -1 : 1);
+        if (key === 'a')
+          setSelection({ x: 0, y: 0, width: snapshot.width, height: snapshot.height, shape: 'rectangle' });
+        if (key === 'd') setSelection(null);
+        if (key === 'j') duplicateLayer();
+        if (key === 't') beginTransform();
+      }
     } else if (!modifier && !event.altKey) {
       if (key === 'b') selectTool('brush');
       if (key === 'e') selectTool('eraser');
@@ -495,6 +1037,7 @@ export function NodeCanvasEditorModal({
       if (key === 'm') selectTool('selection', event.shiftKey ? 'ellipse' : 'rectangle');
       if (key === 'g') selectTool(event.shiftKey ? 'fill' : 'gradient');
       if (key === 'l') selectTool('selection', 'lasso');
+      if (key === 'w') selectTool('magic-wand');
       if (key === 'h') setViewMode('pan');
       if ((key === 'delete' || key === 'backspace') && selection) {
         event.preventDefault();
@@ -537,88 +1080,150 @@ export function NodeCanvasEditorModal({
         },
       }}
     >
-      <DialogHeader
-        className="node-canvas-editor-modal__header modal-inset-panel"
-        title="画板"
-        description={nodeLabel !== '画板' ? <span title={nodeLabel}>{nodeLabel}</span> : undefined}
-        actions={
-          <DialogCloseButton
-            label="关闭画板"
+      <header className="studio-topbar modal-inset-panel">
+        <div className="studio-topbar__left">
+          <button
+            type="button"
+            className="studio-topbar__back"
+            aria-label="关闭画板"
+            title="返回画布 (Esc)"
+            disabled={isSaving || isRunningAiEdit || isImporting || isDrawing}
             onClick={() =>
               shapeDraft || hasShapeGesture() ? endShape(false) : transform ? endTransform(false) : void handleClose()
             }
+          >
+            <ArrowLeft size={14} weight="bold" />
+            <span>返回</span>
+          </button>
+          <span className="studio-topbar__sep" aria-hidden="true" />
+          <span className="studio-topbar__title" title={nodeLabel}>
+            {nodeLabel}
+          </span>
+          {(studioTab === 'draw' || studioTab === 'inpaint' || studioTab === 'color') && (
+            <div className="studio-topbar__history" role="group" aria-label="历史操作">
+              <button
+                type="button"
+                className="studio-topbar__icon-btn"
+                aria-label="撤销"
+                title="撤销 (Cmd/Ctrl+Z)"
+                disabled={isBusy || history.index <= 0}
+                onClick={() => stepHistory(-1)}
+              >
+                <ArrowCounterClockwise size={14} weight="bold" />
+              </button>
+              <button
+                type="button"
+                className="studio-topbar__icon-btn"
+                aria-label="重做"
+                title="重做 (Cmd/Ctrl+Shift+Z)"
+                disabled={isBusy || history.index >= history.entries.length - 1}
+                onClick={() => stepHistory(1)}
+              >
+                <ArrowClockwise size={14} weight="bold" />
+              </button>
+            </div>
+          )}
+          {(error || exportMessage || hasUnsavedChanges || restoredLayerCount > 0) && (
+            <span
+              className={`studio-topbar__status${error ? ' is-error' : hasUnsavedChanges ? ' is-dirty' : ''}`}
+              role="status"
+              title={error || exportMessage || undefined}
+            >
+              {error ||
+                exportMessage ||
+                (hasUnsavedChanges ? '未保存' : restoredLayerCount > 0 ? `已恢复 ${restoredLayerCount} 层` : '')}
+            </span>
+          )}
+        </div>
+
+        <div className="studio-topbar__center">
+          <div className="canvas-studio-tabs" role="tablist" aria-label="画板工作模式">
+            {STUDIO_TABS.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                className="canvas-studio-tabs__item"
+                aria-selected={studioTab === tab.id}
+                disabled={isSaving || isRunningAiEdit || isImporting}
+                onClick={() => setStudioTab(tab.id)}
+              >
+                {tab.id === 'draw' ? (
+                  <PaintBrush size={13} />
+                ) : tab.id === 'color' ? (
+                  <SlidersHorizontal size={13} />
+                ) : tab.id === 'inpaint' ? (
+                  <Sparkle size={13} />
+                ) : (
+                  <CornersOut size={13} />
+                )}
+                <span>{tab.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="studio-topbar__right">
+          {studioTab === 'draw' && canExportMask && (
+            <Button
+              small
+              variant="secondary"
+              title="导出黑底白字蒙版 PNG 到 IO 节点"
+              onClick={() => {
+                void exportMask();
+              }}
+              disabled={!canExportMask}
+            >
+              <CircleHalf size={14} /> 蒙版
+            </Button>
+          )}
+          {onSaveAsNewNode && (studioTab === 'draw' || studioTab === 'color') && (
+            <Button
+              small
+              variant="secondary"
+              onClick={() => {
+                void saveAsNewNode();
+              }}
+              disabled={isBusy || !snapshot}
+            >
+              <Copy size={14} /> 存为新节点
+            </Button>
+          )}
+          {(studioTab === 'draw' || studioTab === 'color') && (
+            <Button
+              small
+              onClick={() => {
+                void save(true);
+              }}
+              disabled={isBusy || !snapshot || (isSketch && !isDirty)}
+            >
+              {isSaving ? '保存中...' : isSketch ? '保存到 IO' : '保存并应用'}
+            </Button>
+          )}
+        </div>
+      </header>
+
+      <div
+        className={`canvas-workspace canvas-workspace--mode-${studioTab}${hasActiveOutpaint ? ' canvas-workspace--outpaint' : ''}`}
+      >
+        {studioTab === 'draw' && (
+          <NodeCanvasToolbar
+            tool={tool}
+            marqueeShape={marqueeShape}
+            viewMode={viewMode}
+            smartSnap={smartSnap}
+            hasTransform={Boolean(transform)}
+            isBusy={isBusy}
+            hasSnapshot={Boolean(snapshot)}
+            activeLayer={activeLayer}
+            onSelectTool={selectTool}
+            onTogglePanMode={() => setViewMode(viewMode === 'pan' ? 'draw' : 'pan')}
+            onToggleSmartSnap={() => setSmartSnap(!smartSnap)}
+            onBeginTransform={beginTransform}
           />
-        }
-      />
-
-      <NodeCanvasOptionsBar
-        tool={tool}
-        viewMode={viewMode}
-        isShapeTool={isShapeTool}
-        isBrushTool={isBrushTool}
-        isDrawing={isDrawing}
-        isBusy={isBusy}
-        activeLayer={activeLayer}
-        shapeKind={shapeKind}
-        onChangeShapeKind={setShapeKind}
-        shapeDraft={shapeDraft}
-        onChangeShapeDraft={setShapeDraft}
-        shapeStroke={shapeStroke}
-        onChangeShapeStroke={setShapeStroke}
-        shapeFill={shapeFill}
-        onChangeShapeFill={setShapeFill}
-        shapeFillColor={shapeFillColor}
-        onChangeShapeFillColor={setShapeFillColor}
-        onEditFrame={editFrame}
-        onEndShape={endShape}
-        transform={transform}
-        onEditTransform={editTransform}
-        onEndTransform={endTransform}
-        brushSize={brushSize}
-        onChangeBrushSize={handleBrushSizeChange}
-        brushOpacity={brushOpacity}
-        onChangeBrushOpacity={setBrushOpacity}
-        stabilization={stabilization}
-        onChangeStabilization={setStabilization}
-        paintColor={paintColor}
-        onChangePaintColor={setPaintColor}
-        eyedropperHoverColor={eyedropperHoverColor}
-        gradientEndColor={gradientEndColor}
-        onChangeGradientEndColor={setGradientEndColor}
-        onFillLayer={() => fillLayer()}
-        selection={selection}
-        selectionOverlapsCanvas={selectionOverlapsCanvas}
-        selectionMode={selectionMode}
-        onChangeSelectionMode={setSelectionMode}
-        marqueeShape={marqueeShape}
-        feather={feather}
-        onChangeFeather={setFeather}
-        onDuplicateLayer={duplicateLayer}
-        onClearLayer={clearLayer}
-        onCropToSelection={cropToSelection}
-        onClearSelection={() => setSelection(null)}
-      />
-
-      <div className="canvas-workspace">
-        <NodeCanvasToolbar
-          tool={tool}
-          marqueeShape={marqueeShape}
-          viewMode={viewMode}
-          smartSnap={smartSnap}
-          hasTransform={Boolean(transform)}
-          isBusy={isBusy}
-          hasSnapshot={Boolean(snapshot)}
-          activeLayer={activeLayer}
-          canUndo={history.index > 0}
-          canRedo={history.index < history.entries.length - 1}
-          onSelectTool={selectTool}
-          onTogglePanMode={() => setViewMode(viewMode === 'pan' ? 'draw' : 'pan')}
-          onToggleSmartSnap={() => setSmartSnap(!smartSnap)}
-          onBeginTransform={beginTransform}
-          onStepHistory={stepHistory}
-        />
+        )}
         <NodeCanvasStage
-          src={src}
+          src={stageSrc}
           isSketch={isSketch}
           error={error}
           isCanvasEditorAvailable={Boolean(snapshot)}
@@ -631,7 +1236,13 @@ export function NodeCanvasEditorModal({
           onFitViewport={fitViewport}
           viewportRef={viewportRef}
           paintCanvasRef={paintCanvasRef}
-          canvasStyle={canvasStyle}
+          originalCanvasRef={originalCanvasRef}
+          compareMode={studioTab === 'color' ? compareMode : 'single'}
+          compareSplit={compareSplit}
+          onChangeCompareSplit={setCompareSplit}
+          wbPickerActive={studioTab === 'color' && wbPickerActive}
+          onSampleWhiteBalance={handleSampleWhiteBalance}
+          canvasStyle={stageCanvasStyle}
           tool={tool}
           viewMode={viewMode}
           holdPan={holdPan}
@@ -671,91 +1282,283 @@ export function NodeCanvasEditorModal({
           onTransformFramePointerUp={handleTransformFramePointerUp}
           onTransformFramePointerCancel={handleTransformFramePointerCancel}
           onTransformFrameLostPointerCapture={handleTransformFrameLostPointerCapture}
+          topFloatingHud={
+            studioTab === 'color' ? (
+              <div className="studio-compare-pill" role="group" aria-label="对比视图">
+                <button
+                  type="button"
+                  className="studio-compare-pill__btn"
+                  aria-pressed={compareMode === 'single'}
+                  onClick={() => setCompareMode('single')}
+                  title="单图视图"
+                >
+                  <Square size={12} weight="bold" />
+                  <span>单图</span>
+                </button>
+                <button
+                  type="button"
+                  className="studio-compare-pill__btn"
+                  aria-pressed={compareMode === 'split'}
+                  onClick={() => setCompareMode('split')}
+                  title="左右拖拽分屏对比原图与调色后"
+                >
+                  <SplitHorizontal size={12} weight="bold" />
+                  <span>分屏</span>
+                </button>
+                <button
+                  type="button"
+                  className="studio-compare-pill__btn"
+                  aria-pressed={compareMode === 'side-by-side'}
+                  onClick={() => setCompareMode('side-by-side')}
+                  title="原图与调色后并排对比"
+                >
+                  <Columns size={12} weight="bold" />
+                  <span>并排</span>
+                </button>
+                {hasPendingColorGrading && compareMode === 'single' && (
+                  <>
+                    <span className="studio-compare-pill__sep" aria-hidden="true" />
+                    <button
+                      type="button"
+                      className={`studio-compare-pill__btn${comparingOriginal ? ' is-active' : ''}`}
+                      title="按住查看调色前原图"
+                      onPointerDown={() => setComparingOriginal(true)}
+                      onPointerUp={() => setComparingOriginal(false)}
+                      onPointerLeave={() => setComparingOriginal(false)}
+                      onPointerCancel={() => setComparingOriginal(false)}
+                    >
+                      <Eye size={12} weight="bold" />
+                      <span>{comparingOriginal ? '原图' : '按住对比'}</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            ) : studioTab === 'draw' ? (
+              <NodeCanvasOptionsBar
+                tool={tool}
+                viewMode={viewMode}
+                isShapeTool={isShapeTool}
+                isBrushTool={isBrushTool}
+                isDrawing={isDrawing}
+                isBusy={isBusy}
+                activeLayer={activeLayer}
+                shapeKind={shapeKind}
+                onChangeShapeKind={setShapeKind}
+                shapeDraft={shapeDraft}
+                onChangeShapeDraft={setShapeDraft}
+                shapeStroke={shapeStroke}
+                onChangeShapeStroke={setShapeStroke}
+                shapeFill={shapeFill}
+                onChangeShapeFill={setShapeFill}
+                shapeFillColor={shapeFillColor}
+                onChangeShapeFillColor={setShapeFillColor}
+                onEditFrame={editFrame}
+                onEndShape={endShape}
+                transform={transform}
+                onEditTransform={editTransform}
+                onEndTransform={endTransform}
+                brushSize={brushSize}
+                onChangeBrushSize={handleBrushSizeChange}
+                brushOpacity={brushOpacity}
+                onChangeBrushOpacity={setBrushOpacity}
+                stabilization={stabilization}
+                onChangeStabilization={setStabilization}
+                paintColor={paintColor}
+                onChangePaintColor={setPaintColor}
+                eyedropperHoverColor={eyedropperHoverColor}
+                gradientEndColor={gradientEndColor}
+                onChangeGradientEndColor={setGradientEndColor}
+                onFillLayer={() => fillLayer()}
+                selection={selection}
+                selectionOverlapsCanvas={selectionOverlapsCanvas}
+                selectionMode={selectionMode}
+                onChangeSelectionMode={setSelectionMode}
+                marqueeShape={marqueeShape}
+                feather={feather}
+                onChangeFeather={setFeather}
+                magicWandTolerance={magicWandTolerance}
+                onChangeMagicWandTolerance={setMagicWandTolerance}
+                magicWandContiguous={magicWandContiguous}
+                onChangeMagicWandContiguous={setMagicWandContiguous}
+                onInvertSelection={handleInvertSelection}
+                onKeepSelectionOnly={keepSelectionOnly}
+                onDuplicateLayer={duplicateLayer}
+                onClearLayer={clearLayer}
+                onCropToSelection={cropToSelection}
+                onClearSelection={() => setSelection(null)}
+              />
+            ) : undefined
+          }
+          bottomFloatingHud={
+            studioTab === 'inpaint' ? (
+              <AiEditStudioBar
+                mode="inpaint"
+                inpaintTaskMode={inpaintTaskMode}
+                onChangeInpaintTaskMode={setInpaintTaskMode}
+                tool={tool}
+                onSelectMaskTool={(nextTool) => {
+                  if (nextTool === 'brush') setPaintColor('#ff375f');
+                  selectTool(nextTool);
+                }}
+                brushSize={brushSize}
+                onChangeBrushSize={handleBrushSizeChange}
+                prompt={aiPrompt}
+                onChangePrompt={setAiPrompt}
+                hasMaskPixels={hasInpaintMaskPixels}
+                onClearMask={clearMaskLayer}
+                outpaintRatio={outpaintRatio}
+                outpaintExpand={outpaintExpand}
+                imageDimensions={imageDimensions}
+                onSelectOutpaintRatio={handleSelectOutpaintRatio}
+                onChangeOutpaintExpand={(next) => {
+                  setOutpaintRatio('自由');
+                  setOutpaintExpand(next);
+                }}
+                onResetOutpaintExpand={() => {
+                  setOutpaintRatio('自由');
+                  setOutpaintExpand(ZERO_OUTPAINT_EXPAND);
+                }}
+                canRunAiEdit={Boolean(onRunAiEdit)}
+                isRunningAiEdit={isRunningAiEdit}
+                disabled={isBusy}
+                onRunAiEdit={() => {
+                  void handleRunAiStudioEdit();
+                }}
+              />
+            ) : undefined
+          }
+          filmstrip={
+            selectableImages ? (
+              <div className="studio-filmstrip" role="group" aria-label="切换编辑图片">
+                {selectableImages.map((item, idx) => (
+                  <button
+                    key={`${item.src}-${idx}`}
+                    type="button"
+                    className="studio-filmstrip__item"
+                    aria-pressed={selectedImageIdx === idx}
+                    disabled={isSaving || isRunningAiEdit || isImporting}
+                    title={item.label || `第 ${idx + 1} 张图`}
+                    onClick={() => {
+                      if (idx === selectedImageIdx) return;
+                      resetColorGrading();
+                      setOutpaintRatio('自由');
+                      setOutpaintExpand(ZERO_OUTPAINT_EXPAND);
+                      setSelectedImageIdx(idx);
+                    }}
+                  >
+                    <img src={item.src} alt="" />
+                    <span>{idx + 1}</span>
+                  </button>
+                ))}
+              </div>
+            ) : undefined
+          }
+          outpaintControl={
+            studioTab === 'outpaint' && imageDimensions
+              ? {
+                  expand: outpaintExpand,
+                  disabled: isBusy,
+                  onChangeExpand: (next) => {
+                    setOutpaintRatio('自由');
+                    setOutpaintExpand(next);
+                  },
+                }
+              : null
+          }
         />
-        {snapshot && activeLayer && imageDimensions && (
-          <NodeCanvasInspector
-            snapshot={snapshot}
-            activeLayer={activeLayer}
-            imageDimensions={imageDimensions}
-            isSketch={isSketch}
-            isBusy={isBusy}
-            selection={selection}
-            hasExportLayer={Boolean(onExportLayer)}
-            menuOpen={menuOpen}
-            menuRef={menuRef}
-            onSetMenuOpen={setMenuOpen}
-            onResizeCanvas={resizeCanvas}
-            onResizeImage={resizeImage}
-            onResizeActiveLayer={resizeActiveLayer}
-            onBeginTransform={beginTransform}
-            onDuplicateLayer={duplicateLayer}
-            onExportActiveLayer={exportActiveLayer}
-            onClearLayer={clearLayer}
-            onReorderLayer={reorderLayer}
-            onUpdateLayer={updateLayer}
-            onActivateLayer={(id) => activateLayer(id, isBusy)}
-            onDropLayer={(draggedId, targetId, above) => dropLayer(draggedId, targetId, above, isBusy)}
-            onImportLayer={importLayer}
-            onAddEmptyLayer={addEmptyLayer}
-            onDeleteLayer={deleteLayer}
-          />
-        )}
-      </div>
-
-      <DialogFooter className="node-canvas-editor-modal__footer modal-inset-panel">
-        <div className="node-canvas-editor-modal__status-bar">
-          {restoredLayerCount > 0 && (
-            <span className="node-canvas-editor-modal__restored-badge">已恢复 {restoredLayerCount} 个图层工程</span>
-          )}
-          <div className="node-canvas-editor-modal__status" role="status">
-            {error || exportMessage || (isDirty ? '有未保存修改' : '保存为合成 PNG · 多图层工程自动保留')}
-          </div>
-        </div>
-        <div className="node-canvas-editor-modal__actions">
-          <Button
-            small
-            variant="secondary"
-            onClick={() =>
-              shapeDraft || hasShapeGesture() ? endShape(false) : transform ? endTransform(false) : void handleClose()
-            }
-            disabled={isSaving || isImporting || isDrawing}
-          >
-            取消
-          </Button>
-          <Button
-            small
-            variant="secondary"
-            title="导出黑底白字蒙版 PNG 到 IO 节点"
-            onClick={() => {
-              void exportMask();
-            }}
-            disabled={!canExportMask}
-          >
-            <CircleHalf size={14} /> 导出蒙版
-          </Button>
-          {!isSketch && (
-            <Button
-              small
-              variant="secondary"
-              onClick={() => {
-                void save(false);
+        {snapshot &&
+          activeLayer &&
+          imageDimensions &&
+          (studioTab === 'color' ? (
+            <ColorGradingPanel
+              params={colorParams}
+              activePresetId={activePresetId}
+              onChange={(next, presetId) => {
+                setColorParams(next);
+                setActivePresetId(presetId ?? null);
               }}
-              disabled={isBusy || !snapshot}
-            >
-              <Check size={14} /> 仅保存
-            </Button>
-          )}
-          <Button
-            small
-            onClick={() => {
-              void save(true);
-            }}
-            disabled={isBusy || !snapshot || (isSketch && !isDirty)}
-          >
-            {isSaving ? '保存中...' : isSketch ? '保存到 IO 节点' : '保存图片'}
-          </Button>
-        </div>
-      </DialogFooter>
+              onReset={resetColorGrading}
+              histogram={histogram}
+              showClipHigh={showClipHigh}
+              showClipLow={showClipLow}
+              onToggleClipHigh={() => setShowClipHigh((v) => !v)}
+              onToggleClipLow={() => setShowClipLow((v) => !v)}
+              wbPickerActive={wbPickerActive}
+              onToggleWbPicker={() => setWbPickerActive((v) => !v)}
+              onAutoTone={handleAutoTone}
+              cubeLut={cubeLut}
+              onUploadCubeLut={handleUploadCubeLut}
+              onChangeCubeLutStrength={(strength) =>
+                setCubeLut((current) => (current ? { ...current, strength } : null))
+              }
+              onClearCubeLut={() => setCubeLut(null)}
+              referenceTransfer={referenceTransfer}
+              onUploadReferenceImage={handleUploadReferenceImage}
+              onChangeReferenceStrength={(strength) =>
+                setReferenceTransfer((current) => (current ? { ...current, strength } : null))
+              }
+              onClearReference={clearReferenceTransfer}
+              onApplyToActiveLayer={handleApplyColorToActiveLayer}
+              onApplyToMergedCanvas={handleApplyColorToMergedCanvas}
+              activeLayerLocked={activeLayer.locked}
+              disabled={isBusy}
+            />
+          ) : studioTab === 'outpaint' ? (
+            <OutpaintInspectorPanel
+              outpaintRatio={outpaintRatio}
+              outpaintExpand={outpaintExpand}
+              imageDimensions={imageDimensions}
+              prompt={aiPrompt}
+              onChangePrompt={setAiPrompt}
+              onSelectOutpaintRatio={handleSelectOutpaintRatio}
+              onChangeOutpaintExpand={(next) => {
+                setOutpaintRatio('自由');
+                setOutpaintExpand(next);
+              }}
+              onResetOutpaintExpand={() => {
+                setOutpaintRatio('自由');
+                setOutpaintExpand(ZERO_OUTPAINT_EXPAND);
+              }}
+              canRunAiEdit={Boolean(onRunAiEdit)}
+              isRunningAiEdit={isRunningAiEdit}
+              disabled={isBusy}
+              onRunAiEdit={() => {
+                void handleRunAiStudioEdit();
+              }}
+            />
+          ) : studioTab === 'draw' ? (
+            <NodeCanvasInspector
+              snapshot={snapshot}
+              activeLayer={activeLayer}
+              imageDimensions={imageDimensions}
+              isSketch={isSketch}
+              isBusy={isBusy}
+              selection={selection}
+              hasExportLayer={Boolean(onExportLayer)}
+              menuOpen={menuOpen}
+              menuRef={menuRef}
+              onSetMenuOpen={setMenuOpen}
+              onResizeCanvas={resizeCanvas}
+              onResizeImage={resizeImage}
+              onResizeActiveLayer={resizeActiveLayer}
+              onFlipDocument={flipDocument}
+              onRotateDocument={rotateDocument}
+              onBeginTransform={beginTransform}
+              onDuplicateLayer={duplicateLayer}
+              onExportActiveLayer={exportActiveLayer}
+              onClearLayer={clearLayer}
+              onReorderLayer={reorderLayer}
+              onUpdateLayer={updateLayer}
+              onActivateLayer={(id) => activateLayer(id, isBusy)}
+              onDropLayer={(draggedId, targetId, above) => dropLayer(draggedId, targetId, above, isBusy)}
+              onImportLayer={importLayer}
+              onAddEmptyLayer={addEmptyLayer}
+              onDeleteLayer={deleteLayer}
+              onMergeDown={mergeDown}
+              onFlattenLayers={flattenAllLayers}
+            />
+          ) : null)}
+      </div>
     </ModalSurface>,
     document.body,
   );

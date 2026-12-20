@@ -674,6 +674,7 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
             <Suspense fallback={null}>
               <ImagePreviewModal
                 src={previewImage.value}
+                workflowNodeId={nodeId}
                 images={images.map((image) => ({ src: image.value }))}
                 initialIndex={previewIdx}
                 onClose={() => setPreviewIdx(-1)}

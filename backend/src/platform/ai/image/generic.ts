@@ -112,6 +112,8 @@ export function buildGenericImageRequestBody(
   includeOutputFormat = true,
   options: LooseRecord = {},
 ) {
+  const includeBackground = options.includeBackground !== false;
+  const background = cleanText(payload.background).toLowerCase();
   return {
     model: options.model || payload.model,
     prompt: payload.prompt,
@@ -121,6 +123,7 @@ export function buildGenericImageRequestBody(
     ...(payload.quality ? { quality: payload.quality } : {}),
     ...(options.includeResolution && payload.resolution ? { resolution: payload.resolution } : {}),
     ...(includeOutputFormat && payload.output_format ? { output_format: payload.output_format } : {}),
+    ...(includeBackground && background && background !== 'auto' ? { background } : {}),
     ...(usesArkImageGenerationPayload && Array.isArray(payload.image) && payload.image.length > 0
       ? { image: payload.image }
       : {}),

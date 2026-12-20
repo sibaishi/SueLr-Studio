@@ -1,6 +1,6 @@
 # SueLr Studio User Guide
 
-> Current product baseline: 2026-12-19.
+> Current product baseline: 2026-12-20.
 
 ## Overview
 
@@ -18,6 +18,14 @@ Current product status:
 
 - Image, video, chat, and Midjourney generation are routed through enabled project models
 - The workflow canvas and workflow library are the primary product surfaces
+
+## 图像与文本拓展功能（双节点无侵入体系）
+
+画布保持 `IO` + `AI` 双节点极简形态，不新增第三种节点类型；所有图像与文本拓展能力通过以下 3 个入口提供：
+
+- **节点快捷操作**：在 IO 或 AI 节点双击图片打开大图，即可使用调色、修图、AI 增强和切拼·提取。画布快捷栏提供文本、音视频和跨节点多选操作。
+- **专业图像画板工作室**：内置 `绘制与合成`（15 种图层混合模式 + 向下合并 + 合并全部图层）、`专业调色`（曝光/对比度/高光阴影/色温色调/饱和度/自然饱和度/色阶/5 点曲线/8 段 HSL/8 套电影 LUT/参考图追色）、`局部重绘`（画笔蒙版 + 重绘或智能消除）与 `自由扩图`（多画幅比例预设与四向扩边），支持「保存并应用」「存为新节点」或直接「派生 AI 节点并执行」。多图层拆解（原生适配 Nano Banana 3 与 GPT Image 透明 RGBA PNG）结果支持一键「分层进画板」编辑后再合并。
+- **文本与联网面板能力**：所有 `AI` 节点均内置 `✨` 提示词优化器（润色扩写 / 专业英译 / 专业中译 / 镜头感增强 / 精简提炼，支持撤销）；对话节点支持全模型 `🌐 联网搜索`（原生联网或通用在线检索兜底）、场景预设（自由对话 / 提示词工程 / 一键分镜脚本 / 爆款文案改写 / 视觉反推）及 `{{1}}` / `{{节点名}}` 模板插值；`IO` 节点支持粘贴 URL 抓取网页正文与 PDF/文本提取。
 
 ## 生图等待和断线处理
 
@@ -235,6 +243,8 @@ The node parameter panel docks at the bottom center. Drag its top edge to change
 To use a hand-drawn reference, click **绘制草图** on an empty IO node with no incoming connection. Choose a canvas ratio preset or enter a custom width and height (64–2048 px per side), then click **应用尺寸**. Resizing keeps the drawing centered and scales it down proportionally if needed. You can undo or redo a size change. Pressure-sensitive pens vary the brush width as you draw when the device supplies pressure to the app. Draw on the white canvas and click **保存到 IO 节点** to upload the PNG at the applied size. Connect that IO node and a prompt to an image generation node with a model that accepts reference images.
 
 大图预览支持滚轮和顶部 **放大**、**缩小** 按钮。放大后可拖动图片查看局部，点击缩放百分比可恢复适应窗口。百分比以适应窗口时的显示大小为基准。
+
+从 IO 或 AI 节点打开大图后，在底部选择 **调色**、**修图**、**AI 增强** 或 **切拼·提取**。单图操作使用当前显示的图片，图层融合与多图拼图使用预览中的多张图片。选择 AI 增强项目会打开设置，可选择模型、填写提示词并调整对应参数。点击 **开始执行** 后才会创建并运行 AI 节点，取消可返回大图。画布多选的虚拟换装与人物换脸也在确认设置后执行。
 
 有两张或更多图片时，点击 **对比** 会打开当前图和下一张图。用 **选 A** 或 **选 B** 指定要替换的一侧，再点击缩略图；选择另一侧正在使用的图片会交换 A/B。可以切换 **滑动** 和 **并排**，两张图同步缩放和平移。滑动模式放大后，拖动分割线调整显示范围，拖动画面平移。聚焦分割线后，也可用方向键移动，按 Home 或 End 查看单侧。点击 **退出对比** 或按 Esc 返回单图预览。
 

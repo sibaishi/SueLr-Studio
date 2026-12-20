@@ -20,6 +20,7 @@ import { GlassHost } from '@/ui/GlassSurface';
 import { MediaPlayer } from '@/ui/MediaPlayer';
 import { ModalSurface } from '@/ui/ModalSurface';
 import { TextComposer } from '@/ui/TextComposer';
+import { ImagePreviewTools } from './ImagePreviewTools';
 import {
   isolateWorkflowModalKey,
   stopWorkflowModalEvent,
@@ -48,6 +49,7 @@ export function ImagePreviewModal({
   textContent,
   onTextChange,
   title,
+  workflowNodeId,
   renderTextActions,
   renderVideoActions,
   alt = '查看大图',
@@ -68,6 +70,7 @@ export function ImagePreviewModal({
   textContent?: string;
   onTextChange?: (text: string) => void;
   title?: string;
+  workflowNodeId?: string;
   renderTextActions?: () => ReactNode;
   renderVideoActions?: () => ReactNode;
   alt?: string;
@@ -521,6 +524,17 @@ export function ImagePreviewModal({
 
           {!isCompareMode && (
             <div className="workflow-image-preview-modal__actions">
+              {workflowNodeId && displaySrc && (
+                <ImagePreviewTools
+                  nodeId={workflowNodeId}
+                  theme={theme}
+                  src={displaySrc}
+                  images={gallery}
+                  activeIndex={activeIndex}
+                  onSavePaint={canEditImage ? handleCanvasSave : undefined}
+                  onClosePreview={onClose}
+                />
+              )}
               {children}
               {renderActions?.(activeImage, activeIndex)}
 

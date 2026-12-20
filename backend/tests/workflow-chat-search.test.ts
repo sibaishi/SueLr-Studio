@@ -3,9 +3,14 @@ import test from 'node:test';
 import { normalizeProjectModels } from '../src/engine/helpers/projectModels.ts';
 import { executeChatMode } from '../src/engine/nodes/ai/chat.ts';
 import { getProviderAdapter } from '../src/platform/providers/index.ts';
+import { webSearchClient } from '../src/platform/web/web-search.ts';
 
-test('workflow chat requires both switches before requesting web search', async (t) => {
+test('workflow chat uses native web search when supported and universal search fallback otherwise', async (t) => {
   const adapter = getProviderAdapter();
+  const universalSearch = t.mock.method(webSearchClient, 'search', async (query: string) => ({
+    query,
+    results: [{ title: '通用检索来源', url: 'https://example.org/news', snippet: '最新信息摘要' }],
+  }));
   const upstream = t.mock.method(
     adapter,
     'jsonRequest',
@@ -41,11 +46,14 @@ test('workflow chat requires both switches before requesting web search', async 
       () => {},
     );
 
-  await assert.rejects(run(false, true), { code: 'MODEL_WEB_SEARCH_DISABLED' });
-  assert.equal(upstream.mock.callCount(), 0);
+  const fallbackRes = await run(false, true);
+  assert.equal(fallbackRes.result, '普通回复');
+  assert.equal(universalSearch.mock.callCount(), 1);
+  assert.equal((fallbackRes.meta?.webSearchSources as unknown[])?.length, 1);
+
   assert.deepEqual(await run(false, false), { result: '普通回复' });
   assert.deepEqual(await run(true, false), { result: '普通回复' });
   assert.deepEqual(await run(true), { result: '普通回复' });
   assert.deepEqual(await run(true, true), { result: '联网回复' });
-  assert.equal(upstream.mock.callCount(), 4);
+  assert.equal(upstream.mock.callCount(), 5);
 });

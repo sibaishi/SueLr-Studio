@@ -1,5 +1,11 @@
 import { type PointerEvent as ReactPointerEvent, type RefObject, useRef, useState } from 'react';
-import { combineSelection, type Marquee, makeSelectionMask, type SelectionMode } from '../nodeCanvasSelection';
+import {
+  combineSelection,
+  type Marquee,
+  magicWandSelect,
+  makeSelectionMask,
+  type SelectionMode,
+} from '../nodeCanvasSelection';
 import { makeShape, recognizeShape, type ShapeDraft, type ShapeKind, smoothPointer } from '../nodeCanvasShapes';
 import {
   type CanvasPoint,
@@ -74,6 +80,8 @@ interface UseCanvasPointerToolsOptions {
   marqueeShape: Exclude<Marquee['shape'], 'mask'>;
   selectionMode: SelectionMode;
   feather: number;
+  magicWandTolerance: number;
+  magicWandContiguous: boolean;
   smartSnap: boolean;
   viewMode: ViewMode;
   setViewMode: (mode: ViewMode) => void;
@@ -118,6 +126,8 @@ export function useCanvasPointerTools({
   marqueeShape,
   selectionMode,
   feather,
+  magicWandTolerance,
+  magicWandContiguous,
   smartSnap,
   viewMode,
   setViewMode,
@@ -675,6 +685,27 @@ export function useCanvasPointerTools({
       if (tool === 'recognize') setRecognitionTrail([point]);
       setIsDrawing(true);
       event.currentTarget.setPointerCapture(event.pointerId);
+      return;
+    }
+    if (tool === 'magic-wand') {
+      const ctx = canvas.getContext('2d');
+      if (!ctx || canvas.width < 1 || canvas.height < 1) return;
+      const sx = Math.floor(point.x);
+      const sy = Math.floor(point.y);
+      if (sx < 0 || sx >= canvas.width || sy < 0 || sy >= canvas.height) return;
+      const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const rawMask = magicWandSelect(imageData, sx, sy, magicWandTolerance, magicWandContiguous);
+      if (!rawMask) {
+        if (selectionMode === 'replace') setSelection(null);
+        return;
+      }
+      setError('');
+      const feathered = feather > 0 ? makeSelectionMask(rawMask, feather) : rawMask;
+      const next =
+        selection && feathered && selectionMode !== 'replace'
+          ? combineSelection(selection, feathered, selectionMode)
+          : feathered;
+      setSelection(next);
       return;
     }
     if (tool === 'selection') {

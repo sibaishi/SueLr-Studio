@@ -58,6 +58,17 @@ function shouldRetryWithoutOutputFormat(error: unknown): boolean {
   );
 }
 
+function shouldRetryWithoutBackground(error: unknown): boolean {
+  const message = String((error as { message?: unknown })?.message || error || '');
+  return (
+    /API 调用失败 \([45]\d\d\)/.test(message) &&
+    /\bbackground\b/i.test(message) &&
+    /(unsupported|not supported|rejected|unknown|unrecognized|invalid|extra|cannot unmarshal|type|required|不支持|未知|无效)/i.test(
+      message,
+    )
+  );
+}
+
 function shouldRetryWithBaseImageModel(error: unknown): boolean {
   const message = String((error as { message?: unknown })?.message || error || '');
   return /(无可用渠道|distributor|model unavailable|service unavailable|\b503\b|\(503\))/i.test(message);
@@ -134,37 +145,58 @@ export async function executeImageGenerationAttempt(ctx: ImageAttemptDispatchCon
         resolution: includeResolutionInBody ? payload.resolution : undefined,
       } as ImagePayload;
       const endpoint = resolveImageEndpoint(requestBody.model, 'image-edit');
-      const form = new FormData();
-      form.append('model', requestBody.model);
-      form.append('prompt', requestBody.prompt);
-      if (requestBody.size) form.append('size', requestBody.size);
-      if (requestBody.quality) form.append('quality', requestBody.quality);
-      if (requestBody.resolution) form.append('resolution', requestBody.resolution);
-      if (requestBody.output_format) form.append('output_format', requestBody.output_format);
-      if (requestBody.n) form.append('n', String(requestBody.n));
+      const imageBlobs: Array<{ blob: Blob; extension: string }> = [];
       for (let imageIndex = 0; imageIndex < requestBody.image.length; imageIndex += 1) {
         const blob = await dalleImageSourceToBlob(requestBody.image[imageIndex]);
         if (!blob && runtimeConfig.numberImages) throw new Error('参考图转换失败，请重新选择图片。');
         if (blob) {
           const extension = blob.type === 'image/jpeg' ? 'jpg' : blob.type === 'image/webp' ? 'webp' : 'png';
-          form.append('image', blob, `image_${imageIndex}.${extension}`);
+          imageBlobs.push({ blob, extension });
         }
       }
-      if (requestBody.mask) {
-        const maskBlob = await dalleImageSourceToBlob(requestBody.mask);
+      const maskBlob = requestBody.mask ? await dalleImageSourceToBlob(requestBody.mask) : null;
+      const hasCustomBackground = Boolean(requestBody.background && requestBody.background !== 'auto');
+
+      const sendEditRequest = (includeBackground: boolean) => {
+        const form = new FormData();
+        form.append('model', requestBody.model);
+        form.append('prompt', requestBody.prompt);
+        if (requestBody.size) form.append('size', requestBody.size);
+        if (requestBody.quality) form.append('quality', requestBody.quality);
+        if (requestBody.resolution) form.append('resolution', requestBody.resolution);
+        if (requestBody.output_format) form.append('output_format', requestBody.output_format);
+        if (includeBackground && requestBody.background && requestBody.background !== 'auto') {
+          form.append('background', requestBody.background);
+        }
+        if (requestBody.n) form.append('n', String(requestBody.n));
+        for (let imageIndex = 0; imageIndex < imageBlobs.length; imageIndex += 1) {
+          const { blob, extension } = imageBlobs[imageIndex];
+          form.append('image', blob, `image_${imageIndex}.${extension}`);
+        }
         if (maskBlob) form.append('mask', maskBlob, 'mask.png');
+        const requestConfig = adapter.buildRawRequest({
+          apiKey,
+          providerConfig,
+          baseUrl,
+          endpoint,
+          method: 'POST',
+          headers: {},
+          body: form,
+        });
+        delete (requestConfig.options.headers as Record<string, string | undefined>)['Content-Type'];
+        const effectiveBody = includeBackground ? requestBody : { ...requestBody, background: undefined };
+        return callDalleImageEditApiWithAdapter(requestConfig, effectiveBody, timeoutMs, sendProgress, abortSignal);
+      };
+
+      try {
+        return await sendEditRequest(hasCustomBackground);
+      } catch (error) {
+        if (hasCustomBackground && shouldRetryWithoutBackground(error)) {
+          sendProgress?.('上游图像编辑接口不支持 background 参数，已忽略该参数重试一次');
+          return sendEditRequest(false);
+        }
+        throw error;
       }
-      const requestConfig = adapter.buildRawRequest({
-        apiKey,
-        providerConfig,
-        baseUrl,
-        endpoint,
-        method: 'POST',
-        headers: {},
-        body: form,
-      });
-      delete (requestConfig.options.headers as Record<string, string | undefined>)['Content-Type'];
-      return callDalleImageEditApiWithAdapter(requestConfig, requestBody, timeoutMs, sendProgress, abortSignal);
     }
 
     if (usesGeminiGenerateContent) {
@@ -174,6 +206,8 @@ export async function executeImageGenerationAttempt(ctx: ImageAttemptDispatchCon
             role: 'user',
             parts: buildGeminiParts(payload.prompt, payload.image, {
               numberImages: runtimeConfig.numberImages,
+              mask: payload.mask,
+              imageTaskMode: payload.imageTaskMode,
             }),
           },
         ],
@@ -253,51 +287,39 @@ export async function executeImageGenerationAttempt(ctx: ImageAttemptDispatchCon
       return callGenericImageGenerationApiWithAdapter(requestConfig, requestBody, timeoutMs, sendProgress, abortSignal);
     };
 
-    try {
-      return await callWithRequestBody(
-        buildGenericImageRequestBody({ ...payload, model: activeModel }, usesArkImageGenerationPayload, true, true, {
-          includeResolution: includeResolutionInBody,
-        }),
-      );
-    } catch (error) {
-      const canRetryOutputFormat = Boolean(payload.output_format) && shouldRetryWithoutOutputFormat(error);
-      if (canRetryOutputFormat) {
-        sendProgress?.('Image endpoint retry: drop output_format after first failure');
-        try {
-          return await callWithRequestBody(
-            buildGenericImageRequestBody(
-              { ...payload, model: activeModel },
-              usesArkImageGenerationPayload,
-              true,
-              false,
-              { includeResolution: includeResolutionInBody },
-            ),
-          );
-        } catch (retryError) {
-          if (shouldRetryWithoutResponseFormat(retryError)) {
-            sendProgress?.('Image endpoint retry: drop response_format after second failure');
-            return callWithRequestBody(
-              buildGenericImageRequestBody(
-                { ...payload, model: activeModel },
-                usesArkImageGenerationPayload,
-                false,
-                false,
-                { includeResolution: includeResolutionInBody },
-              ),
-            );
-          }
-          throw retryError;
-        }
-      }
-      if (shouldRetryWithoutResponseFormat(error)) {
-        sendProgress?.('Image endpoint retry: drop response_format after first failure');
-        return callWithRequestBody(
-          buildGenericImageRequestBody({ ...payload, model: activeModel }, usesArkImageGenerationPayload, false, true, {
-            includeResolution: includeResolutionInBody,
-          }),
+    let includeResponseFormat = true;
+    let includeOutputFormat = true;
+    let includeBackground = Boolean(payload.background && payload.background !== 'auto');
+
+    while (true) {
+      try {
+        return await callWithRequestBody(
+          buildGenericImageRequestBody(
+            { ...payload, model: activeModel },
+            usesArkImageGenerationPayload,
+            includeResponseFormat,
+            includeOutputFormat,
+            { includeResolution: includeResolutionInBody, includeBackground },
+          ),
         );
+      } catch (error) {
+        if (includeBackground && shouldRetryWithoutBackground(error)) {
+          includeBackground = false;
+          sendProgress?.('上游生图接口不支持 background 参数，已忽略该参数重试一次');
+          continue;
+        }
+        if (includeOutputFormat && payload.output_format && shouldRetryWithoutOutputFormat(error)) {
+          includeOutputFormat = false;
+          sendProgress?.('Image endpoint retry: drop output_format after first failure');
+          continue;
+        }
+        if (includeResponseFormat && shouldRetryWithoutResponseFormat(error)) {
+          includeResponseFormat = false;
+          sendProgress?.('Image endpoint retry: drop response_format after first failure');
+          continue;
+        }
+        throw error;
       }
-      throw error;
     }
   };
 

@@ -4,6 +4,14 @@ import { createLogger } from '../../platform/logging/logger.ts';
 import type { RequestScope } from '../../platform/runtime/request-scope.ts';
 import { settingsService } from '../settings/settings.service.ts';
 import type { PlainObject } from '../types.ts';
+import {
+  type ExtractControlInput,
+  extractControlMap,
+  type SplitGridInput,
+  type StitchInput,
+  splitGridImage,
+  stitchImages,
+} from './image-ops.ts';
 
 const logger = createLogger({ module: 'images-service' });
 
@@ -56,6 +64,18 @@ export class ImagesService {
         ? error
         : new ProviderError('IMAGE_GENERATION_FAILED', error instanceof Error ? error.message : '图片生成失败');
     }
+  }
+
+  async splitGrid(body: SplitGridInput, options: ImagesGenerateOptions = {}) {
+    return splitGridImage(body, { scope: options.scope });
+  }
+
+  async stitch(body: StitchInput, options: ImagesGenerateOptions = {}) {
+    return stitchImages(body, { scope: options.scope });
+  }
+
+  async extractControl(body: ExtractControlInput, options: ImagesGenerateOptions = {}) {
+    return extractControlMap(body, { scope: options.scope });
   }
 }
 

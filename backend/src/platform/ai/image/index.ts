@@ -262,6 +262,15 @@ export async function generateImages(
   };
 }
 
+export type {
+  ImageBackground,
+  ImageGenerationRequest,
+  ImagePayload,
+  ImageRuntimeConfig,
+  ImageTaskMode,
+  ImageUpscaleMode,
+  ImageUpscaleScale,
+} from './normalization.ts';
 export {
   getSizeFromRatio,
   normalizeImageGenerationRequest,

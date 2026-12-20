@@ -12,11 +12,17 @@ import { type CanvasDimensions, MAX_ZOOM, MIN_ZOOM } from './types';
 
 interface UseCanvasViewportOptions {
   imageDimensions: CanvasDimensions | null;
+  fitBounds?: { width: number; height: number; offsetX?: number; offsetY?: number } | null;
   paintCanvasRef: RefObject<HTMLCanvasElement | null>;
   isWheelZoomBlocked: () => boolean;
 }
 
-export function useCanvasViewport({ imageDimensions, paintCanvasRef, isWheelZoomBlocked }: UseCanvasViewportOptions) {
+export function useCanvasViewport({
+  imageDimensions,
+  fitBounds,
+  paintCanvasRef,
+  isWheelZoomBlocked,
+}: UseCanvasViewportOptions) {
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
@@ -26,13 +32,16 @@ export function useCanvasViewport({ imageDimensions, paintCanvasRef, isWheelZoom
   const panStartRef = useRef<{ x: number; y: number; originX: number; originY: number } | null>(null);
 
   const getFitZoom = useCallback(() => {
-    if (!imageDimensions || !viewportSize.width || !viewportSize.height) return 1;
-    const { width, height } = imageDimensions;
-    const nextWidth = Math.max(viewportSize.width - 40, 1);
-    const nextHeight = Math.max(viewportSize.height - 64, 1);
+    const target = fitBounds || imageDimensions;
+    if (!target || !viewportSize.width || !viewportSize.height) return 1;
+    const { width, height } = target;
+    const padX = fitBounds ? 72 : 40;
+    const padY = fitBounds ? 88 : 64;
+    const nextWidth = Math.max(viewportSize.width - padX, 1);
+    const nextHeight = Math.max(viewportSize.height - padY, 1);
     const fit = Math.min(MAX_ZOOM, nextWidth / width, nextHeight / height);
     return fit;
-  }, [imageDimensions, viewportSize.height, viewportSize.width]);
+  }, [fitBounds, imageDimensions, viewportSize.height, viewportSize.width]);
 
   const clampZoom = useCallback(
     (value: number) => {
@@ -47,9 +56,17 @@ export function useCanvasViewport({ imageDimensions, paintCanvasRef, isWheelZoom
   }, []);
 
   const fitViewport = useCallback(() => {
-    setZoom(getFitZoom());
-    setPan({ x: 0, y: 0 });
-  }, [getFitZoom]);
+    const nextZoom = getFitZoom();
+    setZoom(nextZoom);
+    if (fitBounds) {
+      setPan({
+        x: Math.round((fitBounds.offsetX || 0) * nextZoom),
+        y: Math.round((fitBounds.offsetY || 0) * nextZoom),
+      });
+    } else {
+      setPan({ x: 0, y: 0 });
+    }
+  }, [fitBounds, getFitZoom]);
 
   useLayoutEffect(() => {
     const viewport = viewportRef.current;

@@ -45,12 +45,26 @@ export function buildGeminiImageParts(prompt: unknown, images: unknown, payload:
       throw new Error('无法识别参考图，请重新选择图片。');
     }
   }
+  const maskSource = cleanText(payload.mask);
+  if (maskSource) {
+    const maskInlineData = dataUrlToGeminiInlineData(maskSource);
+    const maskInstruction =
+      '以下图片为编辑蒙版（Mask）：白色/高亮/不透明区域表示需要编辑、重绘、擦除或延展的目标区域，黑色/透明区域表示必须严格保持原样的区域。';
+    if (maskInlineData) {
+      parts.push({ text: maskInstruction });
+      parts.push({ inlineData: maskInlineData });
+    } else if (maskSource.startsWith('http://') || maskSource.startsWith('https://')) {
+      parts.push({ text: maskInstruction });
+      parts.push({ fileData: { mimeType: 'image/png', fileUri: maskSource } });
+    }
+  }
   return parts;
 }
 
 export function buildGeminiImageGenerationConfig(payload: LooseRecord = {}, supportedRatios: Set<string>) {
   const imageConfig: LooseRecord = {};
   const outputFormat = cleanText(payload.output_format || payload.outputFormat).toLowerCase();
+  const background = cleanText(payload.background).toLowerCase();
   const rawAspectRatio = payload.ratio && payload.ratio !== 'auto' ? payload.ratio : payload.aspect_ratio;
   const aspectRatio = typeof rawAspectRatio === 'string' ? rawAspectRatio : '';
   const resolution = typeof payload.resolution === 'string' ? payload.resolution : '';
@@ -61,6 +75,9 @@ export function buildGeminiImageGenerationConfig(payload: LooseRecord = {}, supp
   }
   if (imageSize) {
     imageConfig.imageSize = imageSize;
+  }
+  if (background === 'transparent') {
+    imageConfig.background = 'TRANSPARENT';
   }
 
   return {

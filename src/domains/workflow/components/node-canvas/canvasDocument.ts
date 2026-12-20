@@ -15,10 +15,13 @@ import {
   HISTORY_PIXEL_BUDGET,
   MAX_CANVAS_PIXELS,
   MAX_IMAGE_SIDE,
+  type OutpaintExpand,
   type SnapshotHistory,
   type ToolMode,
   type TransformSession,
 } from './types';
+
+export const MASK_LAYER_NAME = '蒙版层';
 
 export function brushMidpoint(a: BrushPoint, b: BrushPoint): BrushPoint {
   return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, radius: (a.radius + b.radius) / 2 };
@@ -397,8 +400,9 @@ export function createClearedLayerPixels(activeLayer: CanvasLayer, marquee: Marq
     if (context) {
       context.drawImage(source, 0, 0);
       context.globalCompositeOperation = 'destination-out';
-      if (marquee.shape === 'mask') context.drawImage(marquee.pixels, marquee.x - x, marquee.y - y);
-      else {
+      if (marquee.shape === 'mask') {
+        if (marquee.pixels) context.drawImage(marquee.pixels, marquee.x - x, marquee.y - y);
+      } else {
         context.translate(-x, -y);
         traceMarquee(context, marquee);
         context.fill();
@@ -406,6 +410,160 @@ export function createClearedLayerPixels(activeLayer: CanvasLayer, marquee: Marq
     }
   }
   return pixels;
+}
+
+export function createKeepSelectionLayerPixels(activeLayer: CanvasLayer, marquee: Marquee): HTMLCanvasElement {
+  const { pixels: source, x, y } = activeLayer;
+  const pixels = createPixels(source.width, source.height);
+  const context = pixels.getContext('2d');
+  if (context) {
+    context.drawImage(source, 0, 0);
+    maskSelection(context, marquee, x, y);
+  }
+  return pixels;
+}
+
+export interface PixelBuffer {
+  data: Uint8ClampedArray;
+  width: number;
+  height: number;
+}
+
+export function flipRgbaPixels(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  axis: 'horizontal' | 'vertical',
+): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y += 1) {
+    const dstY = axis === 'vertical' ? height - 1 - y : y;
+    const srcRow = y * width;
+    const dstRow = dstY * width;
+    for (let x = 0; x < width; x += 1) {
+      const dstX = axis === 'horizontal' ? width - 1 - x : x;
+      const srcOff = (srcRow + x) * 4;
+      const dstOff = (dstRow + dstX) * 4;
+      out[dstOff] = data[srcOff];
+      out[dstOff + 1] = data[srcOff + 1];
+      out[dstOff + 2] = data[srcOff + 2];
+      out[dstOff + 3] = data[srcOff + 3];
+    }
+  }
+  return out;
+}
+
+export function rotateRgbaPixels90(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  direction: 'cw' | 'ccw',
+): PixelBuffer {
+  const nextWidth = height;
+  const nextHeight = width;
+  const out = new Uint8ClampedArray(nextWidth * nextHeight * 4);
+  for (let y = 0; y < height; y += 1) {
+    const srcRow = y * width;
+    for (let x = 0; x < width; x += 1) {
+      const dstX = direction === 'cw' ? height - 1 - y : y;
+      const dstY = direction === 'cw' ? x : width - 1 - x;
+      const srcOff = (srcRow + x) * 4;
+      const dstOff = (dstY * nextWidth + dstX) * 4;
+      out[dstOff] = data[srcOff];
+      out[dstOff + 1] = data[srcOff + 1];
+      out[dstOff + 2] = data[srcOff + 2];
+      out[dstOff + 3] = data[srcOff + 3];
+    }
+  }
+  return { data: out, width: nextWidth, height: nextHeight };
+}
+
+function isPixelBuffer(surface: HTMLCanvasElement | PixelBuffer): surface is PixelBuffer {
+  return 'data' in surface && surface.data instanceof Uint8ClampedArray;
+}
+
+function writeRgbaToCanvas(data: Uint8ClampedArray, width: number, height: number): HTMLCanvasElement {
+  const canvas = createPixels(width, height);
+  const context = canvas.getContext('2d');
+  if (context && width > 0 && height > 0) {
+    const img = context.createImageData(width, height);
+    img.data.set(data);
+    context.putImageData(img, 0, 0);
+  }
+  return canvas;
+}
+
+export function flipDocumentPixels(snapshot: CanvasSnapshot, axis: 'horizontal' | 'vertical'): CanvasSnapshot;
+export function flipDocumentPixels<
+  T extends { width: number; height: number; layers: Array<{ x: number; y: number; pixels: PixelBuffer }> },
+>(snapshot: T, axis: 'horizontal' | 'vertical'): T;
+export function flipDocumentPixels(
+  snapshot: {
+    width: number;
+    height: number;
+    layers: Array<{ x: number; y: number; pixels: HTMLCanvasElement | PixelBuffer }>;
+  },
+  axis: 'horizontal' | 'vertical',
+) {
+  const layers = snapshot.layers.map((layer) => {
+    const lw = Math.max(1, layer.pixels.width);
+    const lh = Math.max(1, layer.pixels.height);
+    const nextX = axis === 'horizontal' ? snapshot.width - layer.x - lw : layer.x;
+    const nextY = axis === 'vertical' ? snapshot.height - layer.y - lh : layer.y;
+
+    if (isPixelBuffer(layer.pixels)) {
+      const flipped = flipRgbaPixels(layer.pixels.data, lw, lh, axis);
+      return { ...layer, x: nextX, y: nextY, pixels: { data: flipped, width: lw, height: lh } };
+    }
+
+    const srcCtx = layer.pixels.getContext('2d');
+    if (!srcCtx) return { ...layer, x: nextX, y: nextY };
+    const srcData = srcCtx.getImageData(0, 0, lw, lh).data;
+    const flipped = flipRgbaPixels(srcData, lw, lh, axis);
+    return { ...layer, x: nextX, y: nextY, pixels: writeRgbaToCanvas(flipped, lw, lh) };
+  });
+
+  return { ...snapshot, layers };
+}
+
+export function rotateDocument90(snapshot: CanvasSnapshot, direction: 'cw' | 'ccw'): CanvasSnapshot;
+export function rotateDocument90<
+  T extends { width: number; height: number; layers: Array<{ x: number; y: number; pixels: PixelBuffer }> },
+>(snapshot: T, direction: 'cw' | 'ccw'): T;
+export function rotateDocument90(
+  snapshot: {
+    width: number;
+    height: number;
+    layers: Array<{ x: number; y: number; pixels: HTMLCanvasElement | PixelBuffer }>;
+  },
+  direction: 'cw' | 'ccw',
+) {
+  const nextDocWidth = snapshot.height;
+  const nextDocHeight = snapshot.width;
+  const layers = snapshot.layers.map((layer) => {
+    const lw = Math.max(1, layer.pixels.width);
+    const lh = Math.max(1, layer.pixels.height);
+    const nextX = direction === 'cw' ? snapshot.height - layer.y - lh : layer.y;
+    const nextY = direction === 'cw' ? layer.x : snapshot.width - layer.x - lw;
+
+    if (isPixelBuffer(layer.pixels)) {
+      const rotated = rotateRgbaPixels90(layer.pixels.data, lw, lh, direction);
+      return { ...layer, x: nextX, y: nextY, pixels: rotated };
+    }
+
+    const srcCtx = layer.pixels.getContext('2d');
+    if (!srcCtx) return { ...layer, x: nextX, y: nextY };
+    const srcData = srcCtx.getImageData(0, 0, lw, lh).data;
+    const rotated = rotateRgbaPixels90(srcData, lw, lh, direction);
+    return {
+      ...layer,
+      x: nextX,
+      y: nextY,
+      pixels: writeRgbaToCanvas(rotated.data, rotated.width, rotated.height),
+    };
+  });
+
+  return { ...snapshot, width: nextDocWidth, height: nextDocHeight, layers };
 }
 
 export function resizeCanvasLayers(
@@ -606,4 +764,204 @@ export async function renderInpaintingMaskExport(snapshot: CanvasSnapshot, isSke
 
   maskContext.putImageData(maskImage, 0, 0);
   return encodeCanvasPng(maskCanvas, 'inpainting-mask.png');
+}
+
+export function computeMergedLayerBounds(
+  lower: { x: number; y: number; width: number; height: number },
+  upper: { x: number; y: number; width: number; height: number },
+): CanvasRect {
+  const minX = Math.min(lower.x, upper.x);
+  const minY = Math.min(lower.y, upper.y);
+  const maxX = Math.max(lower.x + lower.width, upper.x + upper.width);
+  const maxY = Math.max(lower.y + lower.height, upper.y + upper.height);
+  return {
+    x: minX,
+    y: minY,
+    width: Math.max(1, maxX - minX),
+    height: Math.max(1, maxY - minY),
+  };
+}
+
+export function mergeLayerDown(
+  layers: CanvasLayer[],
+  activeId: string,
+): { layers: CanvasLayer[]; activeId: string } | null {
+  const activeIndex = layers.findIndex((layer) => layer.id === activeId);
+  if (activeIndex <= 0 || layers.length < 2) return null;
+
+  const lower = layers[activeIndex - 1];
+  const upper = layers[activeIndex];
+  const bounds = computeMergedLayerBounds(
+    { x: lower.x, y: lower.y, width: lower.pixels.width, height: lower.pixels.height },
+    { x: upper.x, y: upper.y, width: upper.pixels.width, height: upper.pixels.height },
+  );
+  if (exceedsCanvasLimits(bounds.width, bounds.height)) return null;
+
+  const mergedPixels = createPixels(bounds.width, bounds.height);
+  const context = mergedPixels.getContext('2d');
+  if (!context) return null;
+
+  if (lower.visible && lower.opacity > 0) {
+    context.globalAlpha = lower.opacity;
+    context.globalCompositeOperation = 'source-over';
+    context.drawImage(lower.pixels, lower.x - bounds.x, lower.y - bounds.y);
+  }
+  if (upper.visible && upper.opacity > 0) {
+    context.globalAlpha = upper.opacity;
+    context.globalCompositeOperation = upper.blend;
+    context.drawImage(upper.pixels, upper.x - bounds.x, upper.y - bounds.y);
+  }
+  context.globalAlpha = 1;
+  context.globalCompositeOperation = 'source-over';
+
+  const mergedLayer: CanvasLayer = {
+    ...lower,
+    pixels: mergedPixels,
+    x: bounds.x,
+    y: bounds.y,
+    opacity: 1,
+    visible: lower.visible || upper.visible,
+    locked: false,
+  };
+
+  const nextLayers = [...layers.slice(0, activeIndex - 1), mergedLayer, ...layers.slice(activeIndex + 1)];
+  return { layers: nextLayers, activeId: mergedLayer.id };
+}
+
+export function flattenLayers(snapshot: CanvasSnapshot, isSketch = false): CanvasSnapshot {
+  const mergedPixels = createPixels(snapshot.width, snapshot.height);
+  renderDocument(mergedPixels, snapshot, isSketch);
+  const mergedLayer = createLayer('合并图层', mergedPixels, false);
+  return {
+    ...snapshot,
+    layers: [mergedLayer],
+    activeId: mergedLayer.id,
+  };
+}
+
+export function computeOutpaintDimensions(
+  width: number,
+  height: number,
+  expand: OutpaintExpand,
+): {
+  width: number;
+  height: number;
+  offsetX: number;
+  offsetY: number;
+  expand: OutpaintExpand;
+} {
+  const top = Math.max(0, Math.round(Number.isFinite(expand.top) ? expand.top : 0));
+  const right = Math.max(0, Math.round(Number.isFinite(expand.right) ? expand.right : 0));
+  const bottom = Math.max(0, Math.round(Number.isFinite(expand.bottom) ? expand.bottom : 0));
+  const left = Math.max(0, Math.round(Number.isFinite(expand.left) ? expand.left : 0));
+  return {
+    width: Math.max(1, Math.round(width) + left + right),
+    height: Math.max(1, Math.round(height) + top + bottom),
+    offsetX: left,
+    offsetY: top,
+    expand: { top, right, bottom, left },
+  };
+}
+
+export function computeOutpaintExpandForRatio(width: number, height: number, targetRatio: string): OutpaintExpand {
+  const match = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/.exec(targetRatio.trim());
+  if (!match || width <= 0 || height <= 0) {
+    return { top: 0, right: 0, bottom: 0, left: 0 };
+  }
+  const rw = Number(match[1]);
+  const rh = Number(match[2]);
+  if (!Number.isFinite(rw) || !Number.isFinite(rh) || rw <= 0 || rh <= 0) {
+    return { top: 0, right: 0, bottom: 0, left: 0 };
+  }
+
+  const target = rw / rh;
+  const current = width / height;
+  if (Math.abs(target - current) < 0.01) {
+    const padX = Math.max(32, Math.round(width * 0.12));
+    const padY = Math.max(32, Math.round(height * 0.12));
+    return { top: padY, right: padX, bottom: padY, left: padX };
+  }
+
+  if (target > current) {
+    const targetWidth = Math.ceil(height * target);
+    const totalX = Math.max(0, targetWidth - width);
+    const left = Math.floor(totalX / 2);
+    const right = totalX - left;
+    return { top: 0, right, bottom: 0, left };
+  }
+
+  const targetHeight = Math.ceil(width / target);
+  const totalY = Math.max(0, targetHeight - height);
+  const top = Math.floor(totalY / 2);
+  const bottom = totalY - top;
+  return { top, right: 0, bottom, left: 0 };
+}
+
+/**
+ * Renders padded outpaint canvas and black/white outpaint mask consistent with `renderInpaintingMaskExport`
+ * (white #ffffff = expanded outpaint region to generate, black #000000 = original preserved region).
+ */
+export function renderOutpaintCanvasAndMask(
+  snapshot: CanvasSnapshot,
+  expand: OutpaintExpand,
+  isSketch = false,
+): { paddedCanvas: HTMLCanvasElement; maskCanvas: HTMLCanvasElement; width: number; height: number } {
+  const { width, height, offsetX, offsetY } = computeOutpaintDimensions(snapshot.width, snapshot.height, expand);
+  if (exceedsCanvasLimits(width, height)) {
+    throw new Error('扩图后的画布尺寸超出限制，请减小扩展像素。');
+  }
+
+  const baseCanvas = createPixels(snapshot.width, snapshot.height);
+  renderDocument(baseCanvas, snapshot, isSketch);
+
+  const paddedCanvas = createPixels(width, height);
+  const paddedCtx = paddedCanvas.getContext('2d');
+  if (!paddedCtx) throw new Error('无法生成扩图画布。');
+  paddedCtx.drawImage(baseCanvas, offsetX, offsetY);
+
+  const maskCanvas = createPixels(width, height);
+  const maskCtx = maskCanvas.getContext('2d');
+  if (!maskCtx) throw new Error('无法生成扩图蒙版。');
+  maskCtx.fillStyle = '#ffffff';
+  maskCtx.fillRect(0, 0, width, height);
+  maskCtx.fillStyle = '#000000';
+  maskCtx.fillRect(offsetX, offsetY, snapshot.width, snapshot.height);
+
+  return { paddedCanvas, maskCanvas, width, height };
+}
+
+export async function renderInpaintImageAndMask(
+  snapshot: CanvasSnapshot,
+  isSketch: boolean,
+  maskLayerId?: string,
+): Promise<{ imageFile: File; maskFile: File }> {
+  const explicitMask = maskLayerId
+    ? snapshot.layers.find((layer) => layer.id === maskLayerId)
+    : snapshot.layers.find((layer) => layer.name === MASK_LAYER_NAME);
+
+  const baseLayers =
+    explicitMask && snapshot.layers.length > 1
+      ? snapshot.layers.filter((layer) => layer.id !== explicitMask.id)
+      : snapshot.layers;
+
+  const baseSnapshot: CanvasSnapshot = {
+    ...snapshot,
+    layers: baseLayers,
+    activeId: baseLayers[baseLayers.length - 1]?.id ?? snapshot.activeId,
+  };
+
+  const imageCanvas = createPixels(snapshot.width, snapshot.height);
+  renderDocument(imageCanvas, baseSnapshot, isSketch);
+
+  const maskSourceSnapshot: CanvasSnapshot = explicitMask
+    ? {
+        ...snapshot,
+        layers: [{ ...explicitMask, visible: true, opacity: 1 }],
+        activeId: explicitMask.id,
+      }
+    : snapshot;
+
+  const maskFile = await renderInpaintingMaskExport(maskSourceSnapshot, explicitMask ? true : isSketch);
+  const imageFile = await encodeCanvasPng(imageCanvas, 'inpaint-source.png');
+  return { imageFile, maskFile };
 }

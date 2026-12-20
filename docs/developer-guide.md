@@ -261,6 +261,7 @@ Current cleanup and ownership notes:
 - `src/domains/workflow/components/NodeCanvasEditorModal.tsx`
   - 图片与草图共用的画板。编辑会话管理画布尺寸、位图图层、矩形、椭圆和自由手绘套索选区，以及吸管（`I`）、文字（`T`）、画笔不透明度与蒙版 PNG（`inpainting-mask.png`）导出。图层工程通过 `src/domains/workflow/components/node-canvas/canvasProjectStorage.ts` 非破坏性地持久化到浏览器 IndexedDB，再次打开可恢复独立图层与混合模式。绘画辅助在 `nodeCanvasShapes.ts` 中处理指针平滑、形状路径与手绘识别，应用后写入图层像素。选区布尔运算与羽化在 `nodeCanvasSelection.ts` 中生成透明度蒙版。自由变换的预览保存在会话状态，应用时只提交一条历史；几何与位图绘制在 `nodeCanvasTransform.ts`。撤销历史复用未修改的图层位图。预览与 PNG 输出使用同一合成画布，保存回调接收 PNG 文件。
   - 画板、图片预览和长文本使用与工作室设置、资产库相同的 `ModalSurface` 和遮罩样式。弹窗与浮层菜单分别使用 `modal-surface` 和 `menu-surface`，共用主题边框与阴影。弹窗与菜单使用实色底板，设置、资产库和工作流库的 `modal-inset-panel` 使用不同的实色色阶，`menu-group` 在同一底板上区分菜单选项和控件。画板、预览、长文本和确认弹窗共用 `workflowModalIsolation.ts` 管理键盘焦点，并用 inert 暂停工作区和下层弹窗的交互。工作流快捷键和粘贴入口在这些弹窗打开时暂停。
+  - 带来源节点 ID 的大图预览通过 `ImagePreviewTools` 使用当前图片与预览图库。调色和修图通过画板打开事件传递图片、初始工具和可选保存回调。单图增强与画布多选的双图 AI 操作共用 `ImageEnhancementSettings`，确认后才调用派生与执行逻辑。单图增强需要从多张或生成图中取一张时，先把当前图片固定为独立的参考 IO 节点。
 - `src/domains/workflow/components/CommandPaletteModal.tsx`、`ShortcutHelpModal.tsx`、`ArcInlineBar.tsx`、`GhostPlanOverlay.tsx` 与 `asset-library/AssetDockDrawer.tsx`
   - 分别负责 `Cmd/Ctrl + K` 全局命令面板、`?` 快捷键速查、`Cmd/Ctrl + J` 弧光画布快捷指令栏、画布变更方案 Ghost Diff 预览浮层，以及可停靠拖放至画布的资产抽屉。
 - `src/domains/workflow/components/ResultsPanel.tsx`

@@ -97,6 +97,89 @@ export class CapabilitiesController {
       next(error);
     }
   }
+
+  async fetchUrl(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
+    try {
+      res.json(
+        successEnvelope(
+          await capabilitiesService.fetchUrl(req.body, {
+            signal: createRequestAbortSignal(req, res),
+            scope: req.scope,
+          }),
+        ),
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async webSearch(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
+    try {
+      res.json(
+        successEnvelope(
+          await capabilitiesService.webSearch(req.body, {
+            signal: createRequestAbortSignal(req, res),
+            scope: req.scope,
+          }),
+        ),
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async optimizePrompt(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
+    try {
+      res.json(
+        successEnvelope(
+          await capabilitiesService.optimizePrompt(req.body, {
+            signal: createRequestAbortSignal(req, res),
+            scope: req.scope,
+          }),
+        ),
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async parseDocument(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
+    try {
+      res.json(successEnvelope(capabilitiesService.parseDocument(req.body)));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async transcribeAudio(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
+    try {
+      res.json(
+        successEnvelope(
+          await capabilitiesService.transcribeAudio(req.body, {
+            signal: createRequestAbortSignal(req, res),
+            scope: req.scope,
+          }),
+        ),
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async promptVariations(req: RequestLike, res: ResponseLike, next: NextFunctionLike) {
+    try {
+      res.json(
+        successEnvelope(
+          await capabilitiesService.promptVariations(req.body, {
+            signal: createRequestAbortSignal(req, res),
+            scope: req.scope,
+          }),
+        ),
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
 }
 
 export const capabilitiesController = new CapabilitiesController();

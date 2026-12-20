@@ -4,16 +4,19 @@ import {
   CaretRight,
   DotsSixVertical,
   FilmSlate,
+  Globe,
   Image,
   Palette,
   Robot,
   SpeakerHigh,
   Square,
   SquaresFour,
+  Stack,
 } from '@phosphor-icons/react';
 import type { CSSProperties, DragEvent } from 'react';
 import { useState } from 'react';
 import { ImagePreviewModal } from '@/domains/workflow/components/ImagePreviewModal';
+import { OPEN_CANVAS_STUDIO_EVENT, type OpenCanvasStudioDetail } from '@/domains/workflow/lib/nodeExtensionActions';
 import { type NodeOutputVersion, useWorkflowStore } from '@/domains/workflow/lib/store';
 import type { ParamDef } from '@/domains/workflow/lib/types';
 import { endIoImageDrag, type IoDraggedMediaKind, startIoImageDrag } from '../../io/ioImageDrag';
@@ -154,6 +157,15 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
     }
     const hasImage = outputImages.length > 0;
     const hasMultipleImages = outputImages.length > 1;
+    const outputMeta =
+      outputs?.meta && typeof outputs.meta === 'object' && !Array.isArray(outputs.meta)
+        ? (outputs.meta as Record<string, unknown>)
+        : undefined;
+    const layerLabels = Array.isArray(outputMeta?.layerLabels)
+      ? outputMeta.layerLabels.map((item) => String(item ?? '').trim()).filter(Boolean)
+      : [];
+    const isDecomposedLayers =
+      outputMeta?.imageTaskMode === 'decompose' || data.imageTaskMode === 'decompose' || layerLabels.length >= 2;
     const safeImageIndex = hasImage ? Math.min(activeImageIndex, outputImages.length - 1) : 0;
     const EmptyIcon = mode === 'midjourney' ? Palette : Image;
     const activePreviewSrc = previewIndex !== null ? outputImages[previewIndex] : null;
@@ -262,12 +274,40 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
             >
               {imageViewMode === 'grid' ? <Square size={12} weight="bold" /> : <SquaresFour size={13} weight="bold" />}
             </button>
+            {nodeId && (
+              <>
+                <span className="ai-gallery-pill__divider" aria-hidden="true" />
+                <button
+                  type="button"
+                  className="ai-gallery-pill__btn"
+                  data-active={isDecomposedLayers || undefined}
+                  title="分层进画板"
+                  aria-label="分层进画板"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    const detail: OpenCanvasStudioDetail = {
+                      nodeId,
+                      initialStudioTab: 'draw',
+                      initialLayers: outputImages.map((src, index) => ({
+                        src,
+                        name: layerLabels[index] || `图层 ${index + 1}`,
+                      })),
+                      nodeLabel: String(data.label || '').trim() || '分层画板',
+                    };
+                    window.dispatchEvent(new CustomEvent<OpenCanvasStudioDetail>(OPEN_CANVAS_STUDIO_EVENT, { detail }));
+                  }}
+                >
+                  <Stack size={12} weight="bold" />
+                </button>
+              </>
+            )}
           </div>
         )}
         {activePreviewSrc && previewIndex !== null && (
           <ImagePreviewModal
             src={activePreviewSrc}
-            images={outputImages.map((image) => ({ src: image }))}
+            workflowNodeId={nodeId}
+            images={outputImages.map((image, index) => ({ src: image, name: layerLabels[index] }))}
             initialIndex={previewIndex}
             onClose={() => setPreviewIndex(null)}
           />
@@ -375,6 +415,29 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
       : typeof outputs?.response === 'string'
         ? outputs.response
         : null;
+  const rawSources = (outputs?.meta as Record<string, unknown> | undefined)?.webSearchSources;
+  const webSearchSources = Array.isArray(rawSources)
+    ? rawSources
+        .map((item) => {
+          if (!item || typeof item !== 'object') return null;
+          const record = item as Record<string, unknown>;
+          const url = typeof record.url === 'string' ? record.url.trim() : '';
+          if (!/^https?:\/\//i.test(url)) return null;
+          let host = '';
+          try {
+            host = new URL(url).hostname.replace(/^www\./, '');
+          } catch {
+            return null;
+          }
+          const title = typeof record.title === 'string' && record.title.trim() ? record.title.trim() : host;
+          return { title, url, host };
+        })
+        .filter((item): item is { title: string; url: string; host: string } => Boolean(item))
+    : [];
+  const fullscreenWithSources =
+    response && webSearchSources.length > 0
+      ? `${response}\n\n---\n**联网引用来源**\n${webSearchSources.map((s, idx) => `${idx + 1}. [${s.title}](${s.url})`).join('\n')}`
+      : response;
   return (
     <NodeContentSurface className="ai-content-surface" style={{ ...outerStyle, overflow: 'hidden' }}>
       <NodeContentFrame layout="text">
@@ -389,10 +452,31 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
           >
             <NodeTextPreview
               title="双击或按 Enter 全屏查看，也可拖动到画布/IO 节点"
-              onPreview={() => setFullscreenText(response)}
+              onPreview={() => setFullscreenText(fullscreenWithSources)}
             >
               {response}
             </NodeTextPreview>
+            {webSearchSources.length > 0 && (
+              <nav className="ai-web-sources nodrag nowheel" aria-label="联网引用来源">
+                <span className="ai-web-sources__label">
+                  <Globe size={11} weight="bold" aria-hidden="true" />
+                  <span>来源 {webSearchSources.length}</span>
+                </span>
+                {webSearchSources.slice(0, 5).map((source, idx) => (
+                  <a
+                    key={`${source.url}-${idx}`}
+                    href={source.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="ai-web-sources__chip"
+                    title={`${source.title}\n${source.url}`}
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    {source.host}
+                  </a>
+                ))}
+              </nav>
+            )}
             {nodeId && (
               <span className="workflow-io-item-drag-handle" aria-hidden="true" title="拖动到画布或 IO 节点">
                 <DotsSixVertical size={11} weight="bold" />

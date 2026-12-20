@@ -50,6 +50,7 @@ import {
 } from './flowCanvasUiHelpers';
 import { GridDots } from './GridDots';
 import { GridGlow } from './GridGlow';
+import NodeQuickActionBar from './NodeQuickActionBar';
 import { isWorkflowModalOpen } from './workflowModalIsolation';
 import './nodes/nodeAnimations.css';
 
@@ -948,6 +949,8 @@ function FlowCanvasInner({ onViewportCenterChange }: FlowCanvasProps) {
         />
         <CanvasNavigation nodeColor={miniMapNodeColor} />
       </ReactFlow>
+
+      <NodeQuickActionBar />
 
       {ctxMenu.contextMenu &&
         (ctxMenu.contextMenu.kind === 'node' || ctxMenu.contextMenu.kind === 'paneActions' ? (

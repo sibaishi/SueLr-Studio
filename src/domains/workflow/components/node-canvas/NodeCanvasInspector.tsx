@@ -1,12 +1,18 @@
 import {
+  ArrowClockwise,
+  ArrowCounterClockwise,
   ArrowDown,
+  ArrowLineDown,
   ArrowUp,
   DotsThree,
   Eye,
   EyeSlash,
+  FlipHorizontal,
+  FlipVertical,
   LockSimple,
   LockSimpleOpen,
   Plus,
+  Stack,
   Trash,
   UploadSimple,
 } from '@phosphor-icons/react';
@@ -127,6 +133,8 @@ interface NodeCanvasInspectorProps {
   onResizeCanvas: (dimensions: CanvasDimensions, anchorX: number, anchorY: number) => void;
   onResizeImage: (dimensions: CanvasDimensions) => void;
   onResizeActiveLayer: (dimensions: CanvasDimensions, bounds: CanvasRect) => void;
+  onFlipDocument: (axis: 'horizontal' | 'vertical') => void;
+  onRotateDocument: (direction: 'cw' | 'ccw') => void;
   onBeginTransform: () => void;
   onDuplicateLayer: () => void;
   onExportActiveLayer: (trim?: boolean) => Promise<void>;
@@ -138,6 +146,8 @@ interface NodeCanvasInspectorProps {
   onImportLayer: (file?: File, fromLibrary?: boolean) => Promise<void>;
   onAddEmptyLayer: () => void;
   onDeleteLayer: () => void;
+  onMergeDown: () => void;
+  onFlattenLayers: () => void;
 }
 
 export function NodeCanvasInspector({
@@ -154,6 +164,8 @@ export function NodeCanvasInspector({
   onResizeCanvas,
   onResizeImage,
   onResizeActiveLayer,
+  onFlipDocument,
+  onRotateDocument,
   onBeginTransform,
   onDuplicateLayer,
   onExportActiveLayer,
@@ -165,6 +177,8 @@ export function NodeCanvasInspector({
   onImportLayer,
   onAddEmptyLayer,
   onDeleteLayer,
+  onMergeDown,
+  onFlattenLayers,
 }: NodeCanvasInspectorProps) {
   const [sizeMode, setSizeMode] = useState<SizeMode>('canvas');
   const [draggedLayer, setDraggedLayer] = useState<string | null>(null);
@@ -230,6 +244,48 @@ export function NodeCanvasInspector({
         ) : (
           <p className="canvas-size-hint">当前图层没有可缩放的像素。</p>
         )}
+        <div className="canvas-geometry-strip" role="group" aria-label="画布翻转与旋转">
+          <button
+            type="button"
+            className="canvas-geometry-strip__btn"
+            title="水平翻转"
+            aria-label="水平翻转"
+            disabled={isBusy}
+            onClick={() => onFlipDocument('horizontal')}
+          >
+            <FlipHorizontal size={15} />
+          </button>
+          <button
+            type="button"
+            className="canvas-geometry-strip__btn"
+            title="垂直翻转"
+            aria-label="垂直翻转"
+            disabled={isBusy}
+            onClick={() => onFlipDocument('vertical')}
+          >
+            <FlipVertical size={15} />
+          </button>
+          <button
+            type="button"
+            className="canvas-geometry-strip__btn"
+            title="左旋 90°"
+            aria-label="左旋 90°"
+            disabled={isBusy}
+            onClick={() => onRotateDocument('ccw')}
+          >
+            <ArrowCounterClockwise size={15} />
+          </button>
+          <button
+            type="button"
+            className="canvas-geometry-strip__btn"
+            title="右旋 90°"
+            aria-label="右旋 90°"
+            disabled={isBusy}
+            onClick={() => onRotateDocument('cw')}
+          >
+            <ArrowClockwise size={15} />
+          </button>
+        </div>
       </GlassHost>
       <GlassHost as="section" className="canvas-panel canvas-panel--layers">
         <div className="canvas-panel__heading">
@@ -304,6 +360,24 @@ export function NodeCanvasInspector({
                     disabled={snapshot.layers[0] === activeLayer}
                   >
                     图层下移
+                  </MenuItem>
+                  <MenuItem
+                    onClick={() => {
+                      onSetMenuOpen(false);
+                      onMergeDown();
+                    }}
+                    disabled={snapshot.layers.length < 2 || snapshot.layers[0] === activeLayer}
+                  >
+                    向下合并
+                  </MenuItem>
+                  <MenuItem
+                    onClick={() => {
+                      onSetMenuOpen(false);
+                      onFlattenLayers();
+                    }}
+                    disabled={snapshot.layers.length < 2}
+                  >
+                    合并全部图层
                   </MenuItem>
                 </MenuGroup>
               </GlassHost>
@@ -436,6 +510,26 @@ export function NodeCanvasInspector({
             disabled={isBusy || snapshot.layers[0] === activeLayer}
           >
             <ArrowDown size={15} />
+          </button>
+          <button
+            type="button"
+            className="canvas-icon"
+            title="向下合并"
+            aria-label="向下合并"
+            onClick={onMergeDown}
+            disabled={isBusy || snapshot.layers.length < 2 || snapshot.layers[0] === activeLayer}
+          >
+            <ArrowLineDown size={15} />
+          </button>
+          <button
+            type="button"
+            className="canvas-icon"
+            title="合并全部图层"
+            aria-label="合并全部图层"
+            onClick={onFlattenLayers}
+            disabled={isBusy || snapshot.layers.length < 2}
+          >
+            <Stack size={15} />
           </button>
           <span />
           <FileSourceButton

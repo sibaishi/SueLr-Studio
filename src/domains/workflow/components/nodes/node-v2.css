@@ -388,3 +388,44 @@
   line-height: 16px;
   text-align: center;
 }
+
+.ai-web-sources {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  padding: 5px 8px 6px;
+  border-top: 1px solid var(--node-card-line);
+  background: color-mix(in srgb, var(--node-card-panel-strong) 45%, transparent);
+  flex-shrink: 0;
+}
+
+.ai-web-sources__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--node-card-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ai-web-sources__chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: var(--ui-radius-pill);
+  border: 1px solid var(--node-card-line);
+  background: var(--workflow-node-badge-surface);
+  color: var(--color-accent);
+  font-size: 10px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ai-web-sources__chip:hover {
+  border-color: var(--color-accent);
+}

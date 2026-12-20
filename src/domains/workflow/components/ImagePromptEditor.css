@@ -1,20 +1,23 @@
 .text-composer.image-prompt {
   position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 .image-prompt:focus-within {
   border-color: color-mix(in srgb, var(--color-text-primary) 42%, transparent);
 }
 .image-prompt-input {
-  flex: 1;
+  flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  padding: var(--ui-space-3);
+  padding: var(--ui-space-2) var(--ui-space-3) var(--ui-space-2);
   outline: none;
   color: var(--color-text-primary);
   font-size: 13px;
-  line-height: 1.8;
+  line-height: 1.65;
   cursor: text;
 }
 .image-prompt-input[data-empty]::before {

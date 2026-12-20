@@ -1,8 +1,13 @@
+import { BracketsCurly, Globe, SpinnerGap, X } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createThumbnailFromBlob } from '@/domains/workflow/components/flowCanvasHelpers';
 import { inferImageThumbnailUrl } from '@/domains/workflow/components/nodes/NodeMedia';
 import { resolveStylePanelInput } from '@/domains/workflow/components/stylePanelInputResolver';
-import { WorkflowStylePanelShell } from '@/domains/workflow/components/WorkflowStylePanelShell';
+import {
+  StylePanelPopoverButton,
+  WorkflowStylePanelShell,
+} from '@/domains/workflow/components/WorkflowStylePanelShell';
+import { fetchReadableUrlApi, parseDocumentFile } from '@/domains/workflow/lib/api/extensions';
 import { uploadFile } from '@/domains/workflow/lib/api/files';
 import { getNodeDef } from '@/domains/workflow/lib/constants';
 import { resolveWorkflowConnections } from '@/domains/workflow/lib/executionGraph';
@@ -10,6 +15,7 @@ import { saveUploadedIoFile } from '@/domains/workflow/lib/ioImageFiles';
 import { buildIoFilePatch, readIoNodeFiles } from '@/domains/workflow/lib/ioNodeFiles';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import { expandAiInputSlots, type InputOrderMap, readInputOrder } from '@/domains/workflow/lib/store/helpers';
+import { MenuGroup, MenuItem } from '@/ui/MenuPrimitives';
 import { TextComposer } from '@/ui/TextComposer';
 import { addIoFiles } from '../lib/addIoFiles';
 import FileSourceButton from './FileSourceButton';
@@ -20,11 +26,16 @@ import {
   NodeAttachmentThumbnail,
   NodeInputAttachments,
 } from './nodes/WorkflowContentPrimitives';
+import './stylePanelExtensions.css';
 
 const ALLOWED_EXTENSIONS =
-  /\.(png|jpg|jpeg|gif|webp|avif|bmp|svg|mp4|webm|mov|mkv|mp3|wav|ogg|aac|flac|txt|md|markdown|json|csv|tsv|log|xml|html|css|js|ts|tsx|jsx|py|java|c|cpp|h|hpp|cs|go|rs|php|rb|sh|bat|ps1|yaml|yml)$/i;
+  /\.(png|jpg|jpeg|gif|webp|avif|bmp|svg|mp4|webm|mov|mkv|mp3|wav|ogg|aac|flac|pdf|docx|txt|md|markdown|json|csv|tsv|log|xml|html|css|js|ts|tsx|jsx|py|java|c|cpp|h|hpp|cs|go|rs|php|rb|sh|bat|ps1|yaml|yml)$/i;
 const TEXT_EXTENSIONS =
-  /\.(txt|md|markdown|json|csv|tsv|log|xml|html|css|js|ts|tsx|jsx|py|java|c|cpp|h|hpp|cs|go|rs|php|rb|sh|bat|ps1|yaml|yml)$/i;
+  /\.(pdf|txt|md|markdown|json|csv|tsv|log|xml|html|css|js|ts|tsx|jsx|py|java|c|cpp|h|hpp|cs|go|rs|php|rb|sh|bat|ps1|yaml|yml)$/i;
+const STRUCTURED_DOC_EXTENSIONS = /\.(docx|csv|tsv)$/i;
+const DOCX_MIME_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const PDF_EXTENSION = /\.pdf$/i;
+const PDF_FALLBACK_MESSAGE = '该 PDF 为扫描件或加密压缩格式，请先转为图片或 Markdown/TXT 导入';
 const IMAGE_EXTENSIONS = /\.(png|jpg|jpeg|gif|webp|avif|bmp|svg)$/i;
 const VIDEO_EXTENSIONS = /\.(mp4|webm|mov|mkv)$/i;
 const AUDIO_EXTENSIONS = /\.(mp3|wav|ogg|aac|flac)$/i;
@@ -71,6 +82,228 @@ function classifyFile(file: File): FileKind {
   return 'other';
 }
 
+function decodePdfBytes(bytes: number[]): string {
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    let out = '';
+    for (let i = 2; i + 1 < bytes.length; i += 2) {
+      out += String.fromCharCode((bytes[i] << 8) | bytes[i + 1]);
+    }
+    return out;
+  }
+  const arr = new Uint8Array(bytes);
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(arr);
+  } catch {
+    return new TextDecoder('latin1').decode(arr);
+  }
+}
+
+function decodePdfLiteralString(raw: string): string {
+  const bytes: number[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch !== '\\') {
+      bytes.push(raw.charCodeAt(i) & 0xff);
+      continue;
+    }
+    const next = raw[i + 1];
+    if (next === undefined) break;
+    i += 1;
+    if (next === '\r') {
+      if (raw[i + 1] === '\n') i += 1;
+      continue;
+    }
+    if (next === '\n') continue;
+    if (next === 'n') bytes.push(10);
+    else if (next === 'r') bytes.push(13);
+    else if (next === 't') bytes.push(9);
+    else if (next === 'b') bytes.push(8);
+    else if (next === 'f') bytes.push(12);
+    else if (next >= '0' && next <= '7') {
+      let oct = next;
+      if (raw[i + 1] >= '0' && raw[i + 1] <= '7') {
+        oct += raw[i + 1];
+        i += 1;
+      }
+      if (raw[i + 1] >= '0' && raw[i + 1] <= '7') {
+        oct += raw[i + 1];
+        i += 1;
+      }
+      bytes.push(Number.parseInt(oct, 8) & 0xff);
+    } else {
+      bytes.push(next.charCodeAt(0) & 0xff);
+    }
+  }
+  return decodePdfBytes(bytes);
+}
+
+function decodePdfHexString(hex: string): string {
+  const cleaned = hex.replace(/\s+/g, '');
+  if (!cleaned || /[^0-9a-fA-F]/.test(cleaned)) return '';
+  const padded = cleaned.length % 2 === 1 ? `${cleaned}0` : cleaned;
+  const bytes: number[] = [];
+  for (let i = 0; i < padded.length; i += 2) {
+    bytes.push(Number.parseInt(padded.slice(i, i + 2), 16));
+  }
+  return decodePdfBytes(bytes);
+}
+
+function readPdfLiteralAt(source: string, openIdx: number): { text: string; nextIdx: number } {
+  let depth = 0;
+  let i = openIdx;
+  let content = '';
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === '\\' && i + 1 < source.length) {
+      content += ch + source[i + 1];
+      i += 2;
+      continue;
+    }
+    if (ch === '(') {
+      if (depth > 0) content += ch;
+      depth += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === ')') {
+      depth -= 1;
+      i += 1;
+      if (depth === 0) break;
+      content += ch;
+      continue;
+    }
+    if (depth > 0) content += ch;
+    i += 1;
+  }
+  return { text: decodePdfLiteralString(content), nextIdx: i };
+}
+
+function extractPdfPlainText(arrayBuffer: ArrayBuffer): string {
+  const source = new TextDecoder('latin1').decode(new Uint8Array(arrayBuffer));
+  const blocks = source.match(/BT\b[\s\S]*?\bET\b/g);
+  if (!blocks || blocks.length === 0) return '';
+
+  const lines: string[] = [];
+  for (const block of blocks) {
+    let buffer = '';
+    let i = 0;
+    while (i < block.length) {
+      const ch = block[i];
+      if (ch === '(') {
+        const { text, nextIdx } = readPdfLiteralAt(block, i);
+        const rest = block.slice(nextIdx, nextIdx + 12);
+        if (/^\s*(?:Tj|'|")/.test(rest)) {
+          buffer += text;
+          if (/^\s*['"]/.test(rest)) {
+            lines.push(buffer);
+            buffer = '';
+          }
+        }
+        i = nextIdx;
+        continue;
+      }
+      if (ch === '<' && block[i + 1] !== '<') {
+        const closeIdx = block.indexOf('>', i + 1);
+        if (closeIdx > i) {
+          const rest = block.slice(closeIdx + 1, closeIdx + 13);
+          if (/^\s*(?:Tj|'|")/.test(rest)) {
+            buffer += decodePdfHexString(block.slice(i + 1, closeIdx));
+          }
+          i = closeIdx + 1;
+          continue;
+        }
+      }
+      if (ch === '[') {
+        let j = i + 1;
+        let segment = '';
+        while (j < block.length && block[j] !== ']') {
+          if (block[j] === '(') {
+            const { text, nextIdx } = readPdfLiteralAt(block, j);
+            segment += text;
+            j = nextIdx;
+            continue;
+          }
+          if (block[j] === '<' && block[j + 1] !== '<') {
+            const closeIdx = block.indexOf('>', j + 1);
+            if (closeIdx > j) {
+              segment += decodePdfHexString(block.slice(j + 1, closeIdx));
+              j = closeIdx + 1;
+              continue;
+            }
+          }
+          const numMatch = block.slice(j).match(/^-?\d+(?:\.\d+)?/);
+          if (numMatch) {
+            if (Number(numMatch[0]) <= -180 && segment && !segment.endsWith(' ')) segment += ' ';
+            j += numMatch[0].length;
+            continue;
+          }
+          j += 1;
+        }
+        if (block[j] === ']') {
+          const rest = block.slice(j + 1, j + 10);
+          if (/^\s*TJ\b/.test(rest)) buffer += segment;
+          i = j + 1;
+          continue;
+        }
+      }
+      if (ch === 'T' && (block[i + 1] === '*' || block[i + 1] === 'd' || block[i + 1] === 'D') && buffer.trim()) {
+        lines.push(buffer);
+        buffer = '';
+        i += 2;
+        continue;
+      }
+      i += 1;
+    }
+    if (buffer.trim()) lines.push(buffer);
+  }
+
+  const rawText = lines
+    .map((line) => line.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').trim())
+    .filter(Boolean)
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  if (rawText.length < 2) return '';
+  const nonSpace = rawText.replace(/\s+/g, '');
+  if (nonSpace.length < 2) return '';
+  const readableMatches = nonSpace.match(
+    /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffefA-Za-z0-9.,!?;:'"()[\]{}\-_/+@#%&*=<>~`]/g,
+  );
+  const readableCount = readableMatches?.length ?? 0;
+  if (readableCount / nonSpace.length < 0.72) return '';
+  if (!/[\u4e00-\u9fffA-Za-z0-9]/.test(nonSpace)) return '';
+  return rawText;
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function formatParsedDocNotice(parsed: {
+  format: 'docx' | 'csv' | 'tsv' | 'text';
+  rowCount?: number;
+  charCount: number;
+}): string {
+  if (parsed.format === 'docx') {
+    return `已解析 Word 文档（${parsed.charCount.toLocaleString('zh-CN')} 字）`;
+  }
+  if (parsed.format === 'csv' || parsed.format === 'tsv') {
+    const label = parsed.format.toUpperCase();
+    if (typeof parsed.rowCount === 'number' && Number.isFinite(parsed.rowCount)) {
+      return `已解析 ${label}（${parsed.rowCount.toLocaleString('zh-CN')} 行）`;
+    }
+    return `已解析 ${label}（${parsed.charCount.toLocaleString('zh-CN')} 字）`;
+  }
+  return `已解析文档（${parsed.charCount.toLocaleString('zh-CN')} 字）`;
+}
+
 function sortFilesByOrder(files: FileThumb[], fileOrder: number[]) {
   const orderMap = new Map(fileOrder.map((id, i) => [id, i]));
   return [...files].sort((a, b) => {
@@ -104,9 +337,34 @@ export default function IoStylePanel() {
 
   const [srcDraggedIdx, setSrcDraggedIdx] = useState<number | null>(null);
   const [srcDragOverIdx, setSrcDragOverIdx] = useState<number | null>(null);
+  const [openPopover, setOpenPopover] = useState<'url' | 'vars' | null>(null);
+  const [urlInput, setUrlInput] = useState('');
+  const [fetchingUrl, setFetchingUrl] = useState(false);
+  const [urlError, setUrlError] = useState<string | null>(null);
+  const [docNotice, setDocNotice] = useState<string | null>(null);
+  const [copiedToken, setCopiedToken] = useState<string | null>(null);
   const typeGroupsRef = useRef<typeof inputGroups>({});
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const urlAbortRef = useRef<AbortController | null>(null);
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setOpenPopover(null);
+    setUrlError(null);
+    setDocNotice(null);
+    setCopiedToken(null);
+    urlAbortRef.current?.abort();
+    urlAbortRef.current = null;
+    setFetchingUrl(false);
+  }, [selectedNodeId]);
+
+  useEffect(
+    () => () => {
+      urlAbortRef.current?.abort();
+    },
+    [],
+  );
 
   const [textValue, setTextValue] = useState('');
   const [files, setFiles] = useState<FileThumb[]>([]);
@@ -259,9 +517,16 @@ export default function IoStylePanel() {
   }, [textValue, files, persistentContentSignature, fileNamesSignature, fileIdsLen]);
 
   // ── file ops ──
+  const isPdfFile = (file: File) => PDF_EXTENSION.test(file.name) || file.type === 'application/pdf';
+  const isStructuredDocFile = (file: File) =>
+    STRUCTURED_DOC_EXTENSIONS.test(file.name) ||
+    file.type === DOCX_MIME_TYPE ||
+    file.type === 'text/csv' ||
+    file.type === 'text/tab-separated-values';
   const isTextFile = (file: File) =>
     TEXT_EXTENSIONS.test(file.name) || file.type.startsWith('text/') || file.type === 'application/json';
   const handleFileUpload = async (fileList: FileList) => {
+    const targetNodeId = selectedNodeIdRef.current;
     const newFiles: FileThumb[] = [];
     for (const file of Array.from(fileList)) {
       if (
@@ -269,11 +534,61 @@ export default function IoStylePanel() {
         !file.type.startsWith('image/') &&
         !file.type.startsWith('video/') &&
         !file.type.startsWith('audio/') &&
-        !file.type.startsWith('text/')
+        !file.type.startsWith('text/') &&
+        file.type !== 'application/pdf' &&
+        file.type !== DOCX_MIME_TYPE
       )
         continue;
+      if (isPdfFile(file)) {
+        try {
+          const buffer = await file.arrayBuffer();
+          const extracted = extractPdfPlainText(buffer);
+          if (!extracted) {
+            setDocNotice(PDF_FALLBACK_MESSAGE);
+            continue;
+          }
+          if (selectedNodeIdRef.current !== targetNodeId) continue;
+          const prev = textValueRef.current;
+          const nextText = `${prev}${prev ? '\n' : ''}[${file.name}]\n${extracted}\n`;
+          setTextValue(nextText);
+          textValueRef.current = nextText;
+          if (targetNodeId) updateNodeData(targetNodeId, { text: nextText });
+          setDocNotice(`已解析 PDF 文档（${extracted.length.toLocaleString('zh-CN')} 字）`);
+        } catch {
+          setDocNotice(PDF_FALLBACK_MESSAGE);
+        }
+        continue;
+      }
+      if (isStructuredDocFile(file)) {
+        setDocNotice(`正在解析 ${file.name}…`);
+        try {
+          const buffer = await file.arrayBuffer();
+          const dataBase64 = arrayBufferToBase64(buffer);
+          const parsed = await parseDocumentFile({ fileName: file.name, dataBase64 });
+          if (selectedNodeIdRef.current !== targetNodeId) continue;
+          const extracted = String(parsed.text || '').trim();
+          if (!extracted) {
+            setDocNotice(`未能从 ${file.name} 提取到有效文本内容`);
+            continue;
+          }
+          const prev = textValueRef.current;
+          const nextText = `${prev}${prev ? '\n' : ''}[${file.name}]\n${extracted}\n`;
+          setTextValue(nextText);
+          textValueRef.current = nextText;
+          if (targetNodeId) updateNodeData(targetNodeId, { text: nextText });
+          setDocNotice(formatParsedDocNotice(parsed));
+        } catch (err) {
+          if (selectedNodeIdRef.current !== targetNodeId) continue;
+          setDocNotice(
+            err instanceof Error && err.message ? `解析 ${file.name} 失败：${err.message}` : `解析 ${file.name} 失败`,
+          );
+        }
+        continue;
+      }
       if (isTextFile(file)) {
+        setDocNotice(null);
         const text = await file.text();
+        if (selectedNodeIdRef.current !== targetNodeId) continue;
         setTextValue((prev) => `${prev}${prev ? '\n' : ''}[${file.name}]\n${text}\n`);
         continue;
       }
@@ -433,6 +748,128 @@ export default function IoStylePanel() {
   const fileOrder: number[] = (nodeData._fileOrder as number[]) || [];
   const sortedFiles = useMemo(() => sortFilesByOrder(files, fileOrder), [files, fileOrder]);
 
+  const handleFetchUrl = useCallback(async () => {
+    if (!selectedNodeId || fetchingUrl) return;
+    const trimmed = urlInput.trim();
+    if (!trimmed) {
+      setUrlError('请输入网页链接');
+      return;
+    }
+    if (!/^https?:\/\//i.test(trimmed)) {
+      setUrlError('仅支持 http:// 或 https:// 网页链接');
+      return;
+    }
+
+    urlAbortRef.current?.abort();
+    const controller = new AbortController();
+    urlAbortRef.current = controller;
+    const targetNodeId = selectedNodeId;
+
+    setFetchingUrl(true);
+    setUrlError(null);
+    try {
+      const res = await fetchReadableUrlApi(trimmed, undefined, controller.signal);
+      if (controller.signal.aborted || selectedNodeIdRef.current !== targetNodeId) return;
+      const heading = res.title?.trim() ? `# ${res.title.trim()}\n\n` : '';
+      const formatted = `${heading}${res.content}`;
+      const prev = textValueRef.current;
+      const nextText = prev.trim() ? `${prev}\n\n${formatted}` : formatted;
+      setTextValue(nextText);
+      textValueRef.current = nextText;
+      updateNodeData(targetNodeId, { text: nextText });
+      setUrlInput('');
+      setOpenPopover(null);
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      setUrlError(err instanceof Error && err.message ? err.message : '抓取网页正文失败，请检查链接');
+    } finally {
+      if (urlAbortRef.current === controller) {
+        urlAbortRef.current = null;
+        setFetchingUrl(false);
+      }
+    }
+  }, [fetchingUrl, selectedNodeId, updateNodeData, urlInput]);
+
+  const upstreamTextVars = useMemo(() => {
+    const groups = inputGroups.text || [];
+    const vars: Array<{ token: string; description: string }> = [];
+    const seenTokens = new Set<string>();
+    groups.forEach((group, idx) => {
+      const indexToken = `{{${idx + 1}}}`;
+      if (!seenTokens.has(indexToken)) {
+        seenTokens.add(indexToken);
+        vars.push({ token: indexToken, description: `第 ${idx + 1} 项 · ${group.sourceNodeLabel}` });
+      }
+      const cleanLabel = group.sourceNodeLabel.trim();
+      if (cleanLabel) {
+        const namedToken = `{{${cleanLabel}}}`;
+        if (!seenTokens.has(namedToken)) {
+          seenTokens.add(namedToken);
+          vars.push({ token: namedToken, description: `按节点名引用 · ${cleanLabel}` });
+        }
+      }
+    });
+    return vars;
+  }, [inputGroups.text]);
+
+  const templateQuickVars = useMemo(() => {
+    if (upstreamTextVars.length > 0) return upstreamTextVars;
+    const vars: Array<{ token: string; description: string }> = [
+      { token: '{{1}}', description: '第 1 项上游文本' },
+      { token: '{{2}}', description: '第 2 项上游文本' },
+    ];
+    const seen = new Set(vars.map((v) => v.token));
+    for (const node of nodes) {
+      if (node.id === selectedNodeId || (node.type !== 'io' && node.type !== 'ai')) continue;
+      const label = typeof node.data?.label === 'string' ? node.data.label.trim() : '';
+      if (!label) continue;
+      const token = `{{${label}}}`;
+      if (!seen.has(token)) {
+        seen.add(token);
+        vars.push({ token, description: `引用节点 · ${label}` });
+      }
+      if (vars.length >= 6) break;
+    }
+    return vars;
+  }, [nodes, selectedNodeId, upstreamTextVars]);
+
+  const insertTemplateToken = useCallback(
+    (token: string) => {
+      const textarea = textareaRef.current;
+      const prev = textValueRef.current;
+      let nextText: string;
+      let nextCaret: number;
+      if (textarea) {
+        const start = textarea.selectionStart ?? prev.length;
+        const end = textarea.selectionEnd ?? start;
+        nextText = `${prev.slice(0, start)}${token}${prev.slice(end)}`;
+        nextCaret = start + token.length;
+      } else {
+        nextText = `${prev}${token}`;
+        nextCaret = nextText.length;
+      }
+      setTextValue(nextText);
+      textValueRef.current = nextText;
+      setData({ text: nextText });
+      setOpenPopover(null);
+      requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(nextCaret, nextCaret);
+      });
+    },
+    [setData],
+  );
+
+  const copyTemplateToken = useCallback((token: string) => {
+    void navigator.clipboard?.writeText(token).catch(() => {});
+    setCopiedToken(token);
+    setTimeout(() => {
+      setCopiedToken((current) => (current === token ? null : current));
+    }, 1400);
+  }, []);
+
   if (!ioNode) return null;
 
   const attachments = (
@@ -516,14 +953,87 @@ export default function IoStylePanel() {
             </NodeAttachmentChip>
           ))}
           {selectedNodeId && (
-            <FileSourceButton
-              className="node-v2-secondary-button nodrag"
-              onLocal={() => fileInputRef.current?.click()}
-              assetLimit={48}
-              onAssets={(assets) => addIoFiles(selectedNodeId, assets)}
-            >
-              添加文件
-            </FileSourceButton>
+            <div className="io-header-tools nodrag">
+              <FileSourceButton
+                className="node-v2-secondary-button nodrag"
+                label="添加文件（支持 PDF / Word (.docx) / CSV / TXT / MD 及图片音视频）"
+                onLocal={() => fileInputRef.current?.click()}
+                assetLimit={48}
+                onAssets={(assets) => addIoFiles(selectedNodeId, assets)}
+              >
+                添加文件
+              </FileSourceButton>
+              <StylePanelPopoverButton
+                icon={fetchingUrl ? <SpinnerGap size={14} className="style-panel-spin" /> : <Globe size={14} />}
+                label="抓取网页"
+                iconOnly
+                title={fetchingUrl ? '正在抓取网页正文…' : '抓取网页正文到文本'}
+                open={openPopover === 'url'}
+                onToggle={() => {
+                  setUrlError(null);
+                  setOpenPopover(openPopover === 'url' ? null : 'url');
+                }}
+              >
+                <div className="style-panel-url-form">
+                  <div className="style-panel-url-row">
+                    <input
+                      type="url"
+                      aria-label="网页链接"
+                      className="style-panel-url-input nodrag"
+                      placeholder="粘贴 https:// 网页链接..."
+                      value={urlInput}
+                      disabled={fetchingUrl}
+                      onChange={(e) => {
+                        setUrlInput(e.target.value);
+                        if (urlError) setUrlError(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void handleFetchUrl();
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="style-panel-primary-btn"
+                      disabled={fetchingUrl}
+                      onClick={() => void handleFetchUrl()}
+                    >
+                      {fetchingUrl ? '抓取中…' : '抓取正文'}
+                    </button>
+                  </div>
+                  {urlError && (
+                    <p className="style-panel-inline-feedback" data-tone="error" role="alert">
+                      {urlError}
+                    </p>
+                  )}
+                </div>
+              </StylePanelPopoverButton>
+              {upstreamTextVars.length > 0 && (
+                <StylePanelPopoverButton
+                  icon={<BracketsCurly size={14} />}
+                  label="{{变量}}"
+                  iconOnly
+                  title="插入模板变量"
+                  open={openPopover === 'vars'}
+                  onToggle={() => setOpenPopover(openPopover === 'vars' ? null : 'vars')}
+                >
+                  <div className="style-panel-popover-compact">
+                    <MenuGroup label="插入模板变量">
+                      <div className="style-panel-optimizer-list">
+                        {templateQuickVars.map((item) => (
+                          <MenuItem key={item.token} onClick={() => insertTemplateToken(item.token)}>
+                            <span className="style-panel-var-token">{item.token}</span>
+                            <span className="style-panel-optimizer-hint">{item.description}</span>
+                          </MenuItem>
+                        ))}
+                      </div>
+                    </MenuGroup>
+                  </div>
+                </StylePanelPopoverButton>
+              )}
+            </div>
           )}
         </NodeAttachmentStrip>
       )}
@@ -536,7 +1046,7 @@ export default function IoStylePanel() {
         ref={fileInputRef}
         type="file"
         multiple
-        accept="image/*,video/*,audio/*,text/*,.json,.csv,.xml,.html,.css,.js,.ts,.tsx,.jsx,.py,.java,.c,.cpp,.h,.hpp,.cs,.go,.rs,.php,.rb,.sh,.bat,.ps1,.yaml,.yml,.md,.log"
+        accept="image/*,video/*,audio/*,text/*,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.pdf,.docx,.csv,.tsv,.txt,.md,.markdown,.json,.xml,.html,.css,.js,.ts,.tsx,.jsx,.py,.java,.c,.cpp,.h,.hpp,.cs,.go,.rs,.php,.rb,.sh,.bat,.ps1,.yaml,.yml,.log"
         style={{ display: 'none' }}
         onChange={(e) => {
           if (e.target.files) void handleFileUpload(e.target.files);
@@ -544,25 +1054,65 @@ export default function IoStylePanel() {
         }}
       />
 
+      {docNotice && (
+        <div className="style-panel-notice-bar nodrag" role="status">
+          <span>{docNotice}</span>
+          <button
+            type="button"
+            className="style-panel-notice-dismiss"
+            aria-label="关闭提示"
+            title="关闭提示"
+            onClick={() => setDocNotice(null)}
+          >
+            <X size={12} />
+          </button>
+        </div>
+      )}
+
       {/* ── Text area ── */}
       {!hasUpstream && (
         <TextComposer
           className="node-text-composer"
           label="IO 文本内容"
           textareaProps={{
+            ref: textareaRef,
             className: 'nodrag nowheel',
             value: textValue,
             onChange: (e) => setTextValue(e.target.value),
             placeholder: '输入文本内容...',
             onPointerDown: (e) => e.stopPropagation(),
           }}
-        ></TextComposer>
+        />
       )}
 
       {/* ── Upstream locked indicator ── */}
       {hasUpstream && (
-        <div style={{ padding: 'var(--ui-space-1) var(--ui-space-3)', fontSize: 11, color: 'var(--t-text3)' }}>
-          上游 {rawInputs.length} 项数据，锁定中
+        <div className="style-panel-upstream-bar nodrag">
+          <span>上游 {rawInputs.length} 项数据，锁定中</span>
+          {upstreamTextVars.length > 0 && (
+            <StylePanelPopoverButton
+              icon={<BracketsCurly size={15} />}
+              label="{{变量}}"
+              valueHint={copiedToken ? '已复制' : undefined}
+              open={openPopover === 'vars'}
+              onToggle={() => setOpenPopover(openPopover === 'vars' ? null : 'vars')}
+            >
+              <div className="style-panel-popover-compact">
+                <MenuGroup label="点击复制上游文本变量">
+                  <div className="style-panel-optimizer-list">
+                    {upstreamTextVars.map((item) => (
+                      <MenuItem key={item.token} onClick={() => copyTemplateToken(item.token)}>
+                        <span className="style-panel-var-token">{item.token}</span>
+                        <span className="style-panel-optimizer-hint">
+                          {copiedToken === item.token ? '已复制' : item.description}
+                        </span>
+                      </MenuItem>
+                    ))}
+                  </div>
+                </MenuGroup>
+              </div>
+            </StylePanelPopoverButton>
+          )}
         </div>
       )}
     </WorkflowStylePanelShell>

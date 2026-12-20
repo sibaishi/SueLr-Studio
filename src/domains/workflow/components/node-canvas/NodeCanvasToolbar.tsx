@@ -8,6 +8,7 @@ import {
   Gradient,
   Hand,
   Lasso,
+  MagicWand,
   Magnet,
   NotePencil,
   PaintBucket,
@@ -18,7 +19,6 @@ import {
 } from '@phosphor-icons/react';
 import type { ComponentType } from 'react';
 import { GlassHost } from '@/ui/GlassSurface';
-import { MenuItem } from '@/ui/MenuPrimitives';
 import type { Marquee } from '../nodeCanvasSelection';
 import type { CanvasLayer, ToolMode, ViewMode } from './types';
 
@@ -31,13 +31,13 @@ interface NodeCanvasToolbarProps {
   isBusy: boolean;
   hasSnapshot: boolean;
   activeLayer?: CanvasLayer;
-  canUndo: boolean;
-  canRedo: boolean;
+  canUndo?: boolean;
+  canRedo?: boolean;
   onSelectTool: (next: ToolMode, shape?: Exclude<Marquee['shape'], 'mask'>) => void;
   onTogglePanMode: () => void;
   onToggleSmartSnap: () => void;
   onBeginTransform: () => void;
-  onStepHistory: (direction: number) => void;
+  onStepHistory?: (direction: number) => void;
 }
 
 type ToolItemDef = {
@@ -63,8 +63,8 @@ export function NodeCanvasToolbar({
   isBusy,
   hasSnapshot,
   activeLayer,
-  canUndo,
-  canRedo,
+  canUndo = false,
+  canRedo = false,
   onSelectTool,
   onTogglePanMode,
   onToggleSmartSnap,
@@ -136,7 +136,7 @@ export function NodeCanvasToolbar({
       ],
     },
     {
-      title: '选区与视图',
+      title: '选区',
       items: [
         {
           label: '矩形选区',
@@ -160,6 +160,13 @@ export function NodeCanvasToolbar({
           action: () => onSelectTool('selection', 'lasso'),
         },
         {
+          label: '魔棒选区',
+          shortcut: 'W',
+          Icon: MagicWand,
+          pressed: isDrawToolActive && tool === 'magic-wand',
+          action: () => onSelectTool('magic-wand'),
+        },
+        {
           label: '平移',
           shortcut: 'H / 空格',
           Icon: Hand,
@@ -169,7 +176,7 @@ export function NodeCanvasToolbar({
       ],
     },
     {
-      title: '变换',
+      title: '变换与对齐',
       items: [
         {
           label: '自由变换',
@@ -184,76 +191,65 @@ export function NodeCanvasToolbar({
   ];
 
   return (
-    <GlassHost as="nav" className="canvas-tools" aria-label="画板工具">
-      <h3 className="canvas-tools__title">工具</h3>
-      <div className="canvas-tools__list">
+    <GlassHost as="aside" className="studio-tool-rail" aria-label="画板工具">
+      <div className="studio-tool-rail__scroll">
         {toolGroups.map((group) => (
-          <div key={group.title} className="canvas-tools__group" role="group" aria-label={group.title}>
-            <span className="canvas-tools__group-label">{group.title}</span>
-            <div className="canvas-tools__group-items">
-              {group.items.map(({ label, shortcut, Icon, pressed, disabled, action }) => (
-                <MenuItem
-                  key={label}
-                  className="canvas-icon"
-                  title={shortcut ? `${label} (${shortcut})` : label}
-                  aria-label={label}
-                  aria-pressed={pressed}
-                  disabled={isBusy || !hasSnapshot || Boolean(disabled)}
-                  onClick={action}
-                >
-                  <span className="canvas-tool-glyph">
-                    <Icon size={16} />
-                  </span>
-                  <span className="canvas-tool-label">{label}</span>
-                </MenuItem>
-              ))}
-            </div>
+          <div key={group.title} className="studio-tool-rail__group" role="group" aria-label={group.title}>
+            {group.items.map(({ label, shortcut, Icon, pressed, disabled, action }) => (
+              <button
+                key={label}
+                type="button"
+                className="studio-tool-rail__btn"
+                title={shortcut ? `${label} (${shortcut})` : label}
+                aria-label={label}
+                aria-pressed={pressed}
+                disabled={isBusy || !hasSnapshot || Boolean(disabled)}
+                onClick={action}
+              >
+                <Icon size={17} />
+              </button>
+            ))}
           </div>
         ))}
       </div>
 
-      <div className="canvas-tools__toggles" role="group" aria-label="辅助开关">
-        <span className="canvas-tools__group-label">辅助开关</span>
+      <div className="studio-tool-rail__footer" role="group" aria-label="辅助与历史">
         <button
           type="button"
-          className="canvas-toggle-pill"
+          className="studio-tool-rail__btn"
           title={`智能对齐（当前：${smartSnap ? '已开启' : '已关闭'}）`}
           aria-label="智能对齐"
           aria-pressed={smartSnap}
           disabled={isBusy || !hasSnapshot}
           onClick={onToggleSmartSnap}
         >
-          <span className="canvas-toggle-pill__icon">
-            <Magnet size={15} />
-          </span>
-          <span className="canvas-tool-label">智能对齐</span>
-          <span className="canvas-toggle-pill__track" aria-hidden="true">
-            <span className="canvas-toggle-pill__thumb" />
-          </span>
+          <Magnet size={17} />
         </button>
-      </div>
 
-      <div className="canvas-tool-history">
-        <button
-          type="button"
-          className="canvas-icon"
-          title="撤销 (Ctrl / ⌘ Z)"
-          aria-label="撤销"
-          disabled={isBusy || !canUndo}
-          onClick={() => onStepHistory(-1)}
-        >
-          <ArrowCounterClockwise size={18} />
-        </button>
-        <button
-          type="button"
-          className="canvas-icon"
-          title="重做 (Ctrl / ⌘ Shift Z)"
-          aria-label="重做"
-          disabled={isBusy || !canRedo}
-          onClick={() => onStepHistory(1)}
-        >
-          <ArrowClockwise size={18} />
-        </button>
+        {onStepHistory && (
+          <>
+            <button
+              type="button"
+              className="studio-tool-rail__btn studio-tool-rail__btn--subtle"
+              title="撤销 (Ctrl / ⌘ Z)"
+              aria-label="撤销"
+              disabled={isBusy || !canUndo}
+              onClick={() => onStepHistory(-1)}
+            >
+              <ArrowCounterClockwise size={16} />
+            </button>
+            <button
+              type="button"
+              className="studio-tool-rail__btn studio-tool-rail__btn--subtle"
+              title="重做 (Ctrl / ⌘ Shift Z)"
+              aria-label="重做"
+              disabled={isBusy || !canRedo}
+              onClick={() => onStepHistory(1)}
+            >
+              <ArrowClockwise size={16} />
+            </button>
+          </>
+        )}
       </div>
     </GlassHost>
   );
