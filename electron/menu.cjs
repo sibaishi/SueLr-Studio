@@ -4,14 +4,25 @@ function buildApplicationMenuTemplate({
   isPackaged = false,
   onOpenDataDirectory,
   onOpenLogsDirectory,
+  onCheckForUpdates,
   onRelaunch,
 }) {
+  const checkUpdatesItem = onCheckForUpdates
+    ? [
+        {
+          label: '检查更新...',
+          click: onCheckForUpdates,
+        },
+      ]
+    : [];
+
   return [
     ...(platform === 'darwin'
       ? [{
           label: appName,
           submenu: [
             { role: 'about' },
+            ...checkUpdatesItem,
             { type: 'separator' },
             { role: 'services' },
             { type: 'separator' },
@@ -70,6 +81,7 @@ function buildApplicationMenuTemplate({
           label: '打开日志目录',
           click: onOpenLogsDirectory,
         },
+        ...(checkUpdatesItem.length > 0 ? [{ type: 'separator' }, ...checkUpdatesItem] : []),
         { type: 'separator' },
         {
           label: '重启应用',

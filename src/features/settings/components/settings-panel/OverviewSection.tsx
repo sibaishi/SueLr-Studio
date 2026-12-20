@@ -1,5 +1,6 @@
 import type { ApiConfig } from '@/shared/types';
 import type { SettingsModuleMeta } from '../shared';
+import { AppUpdateCard } from './AppUpdateCard';
 
 export type SettingsConfigStats = {
   total: number;
@@ -96,6 +97,8 @@ export function OverviewSection({ apiConfigs, configStats, connectionLabel, onSe
           </button>
         </div>
       </div>
+
+      <AppUpdateCard />
     </div>
   );
 }

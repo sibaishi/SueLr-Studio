@@ -884,3 +884,10 @@ Updated 2026-11-22 (supersedes the earlier sectional catalogue notes): the multi
 ### 2026-11-24：统一产品版本来源
 
 产品版本以根目录 `package.json` 为基准，`npm run version:bump` 同步前后端包清单及锁文件，`npm run check:version` 纳入完整检查。前端状态栏和启动页读取根包版本；后端通过 `backend/src/platform/runtime/version.ts` 读取随包发布的后端清单，健康检查、状态与助手接口共享该值。每次提交前补丁位加一，详见 `AGENTS.md` 与发布流程。
+
+### 2026-12-20：跨平台轻量应用内更新与自动发版流水线
+
+- 桌面主进程新增 `electron/updater.cjs`（CommonJS，保持 `electron/main.cjs` 为薄组装入口），通过 GitHub Releases API 检查最新版本，动态复用后端 `proxy-aware-fetch.ts` 的出站代理策略，仅接受受信任的 GitHub HTTPS 地址，并在 Release 附带 `SHA256SUMS.txt` 时强制校验下载文件 SHA-256。
+- 更新安装器按运行形态处理无签名原地替换与失败回滚：macOS 使用 `ditto` 解压 `.zip` 并由脱离父进程的 shell 脚本替换 `.app` 及清理 quarantine 属性；Windows 便携版替换 `PORTABLE_EXECUTABLE_FILE`；Linux 替换 `APPIMAGE`；开发模式或不可写路径自动降级为外链下载。
+- IPC 通道全部经 `electron/preload.cjs` 的 `window.electronAPI.updater` 暴露，并在 `electron/main.cjs` 对每个 `ipcMain.handle` 执行 `isTrustedMainFrameEvent` 帧与来源校验；前端共享 Hook 位于 `src/shared/runtime/useAppUpdater.ts`，设置总览卡片位于 `src/features/settings/components/settings-panel/AppUpdateCard.tsx`。
+- `.github/workflows/release.yml` 监听 `v*` 标签推送与手动 `workflow_dispatch`，自动跑完 `npm run check` 后并行构建 macOS (`arm64` / `x64`)、Windows (`x64`)、Linux (`x64`) 产物，生成 `SHA256SUMS.txt` 并发布到 GitHub Releases。

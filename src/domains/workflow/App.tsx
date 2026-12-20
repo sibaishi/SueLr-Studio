@@ -851,6 +851,7 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
           onSave={handleSave}
           isSavingWorkflow={store.isSavingWorkflow}
           hasUnsavedChanges={store.hasUnsavedChanges}
+          onOpenSettings={onOpenStudioSettings ? () => onOpenStudioSettings() : undefined}
         />
 
         <StylePanelWindowContext.Provider

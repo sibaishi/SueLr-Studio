@@ -12,11 +12,13 @@ const {
 } = require('./window-lifecycle.cjs');
 const { closeEmbeddedBackend, startEmbeddedBackend } = require('./embedded-backend.cjs');
 const { openDataDirectory, openLogsDirectory } = require('./runtime-paths.cjs');
+const { createAppUpdater } = require('./updater.cjs');
 
 let mainWindow = null;
 let backendServer = null;
 let relaunching = false;
 let shuttingDownBackend = false;
+let appUpdater = null;
 const appIcon = createAppIconController({
   dock: app.dock,
   getWindow: () => mainWindow,
@@ -37,6 +39,37 @@ async function stopBackendGracefully() {
   const server = backendServer;
   backendServer = null;
   await closeEmbeddedBackend(server);
+}
+
+function sendToMainWindow(channel, payload) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send(channel, payload);
+}
+
+function initAppUpdater() {
+  appUpdater = createAppUpdater({
+    currentVersion: app.getVersion(),
+    platform: process.platform,
+    arch: process.arch,
+    isPackaged: app.isPackaged,
+    execPath: process.execPath,
+    env: process.env,
+    resolveAppPath,
+    stopBackendGracefully,
+    exitApp: (code = 0) => app.exit(code),
+    openExternal: (targetUrl) => shell.openExternal(targetUrl),
+    onStateChange: (nextState) => {
+      sendToMainWindow('updater:state-changed', nextState);
+    },
+  });
+}
+
+function triggerMenuUpdateCheck() {
+  focusMainWindow();
+  sendToMainWindow('updater:open-panel');
+  if (appUpdater) {
+    void appUpdater.checkForUpdates();
+  }
 }
 
 function relaunchApp() {
@@ -86,10 +119,23 @@ function installApplicationMenu() {
     onOpenLogsDirectory: () => {
       void openLogsDirectory({ resolveAppPath, shell });
     },
+    onCheckForUpdates: triggerMenuUpdateCheck,
     onRelaunch: relaunchApp,
   });
 
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+function registerTrustedUpdaterHandler(channel, allowedOrigin, handler) {
+  ipcMain.handle(channel, (event, ...args) => {
+    if (!isTrustedMainFrameEvent(event, mainWindow, allowedOrigin)) {
+      throw new Error('Untrusted IPC sender');
+    }
+    if (!appUpdater) {
+      throw new Error('App updater is not initialized');
+    }
+    return handler(...args);
+  });
 }
 
 function setupIPC(url) {
@@ -100,6 +146,14 @@ function setupIPC(url) {
     if (!isTrustedMainFrameEvent(event, mainWindow, allowedOrigin)) return;
     focusWindow(mainWindow);
   });
+
+  registerTrustedUpdaterHandler('updater:get-state', allowedOrigin, () => appUpdater.getState());
+  registerTrustedUpdaterHandler('updater:check', allowedOrigin, () => appUpdater.checkForUpdates());
+  registerTrustedUpdaterHandler('updater:download', allowedOrigin, () => appUpdater.downloadUpdate());
+  registerTrustedUpdaterHandler('updater:cancel', allowedOrigin, () => appUpdater.cancelDownload());
+  registerTrustedUpdaterHandler('updater:install', allowedOrigin, () => appUpdater.installUpdateAndRestart());
+  registerTrustedUpdaterHandler('updater:download-and-install', allowedOrigin, () => appUpdater.downloadAndInstall());
+  registerTrustedUpdaterHandler('updater:open-release', allowedOrigin, () => appUpdater.openReleasePage());
 }
 
 app.whenReady().then(async () => {
@@ -115,10 +169,18 @@ app.whenReady().then(async () => {
     relaunchApp,
   });
   backendServer = backend.server;
+  initAppUpdater();
   installSessionSecurity(session.defaultSession, new URL(backend.url).origin);
   setupIPC(backend.url);
   installApplicationMenu();
   createWindow(backend.url);
+
+  if (app.isPackaged && appUpdater) {
+    const startupTimer = setTimeout(() => {
+      void appUpdater?.checkForUpdates();
+    }, 5_000);
+    startupTimer.unref?.();
+  }
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

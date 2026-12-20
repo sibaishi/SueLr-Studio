@@ -765,6 +765,108 @@
   min-width: 92px;
 }
 
+/* App update card */
+.settings-update-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+}
+
+.settings-update-card__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ui-space-3);
+  flex-wrap: wrap;
+}
+
+.settings-update-card__title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ui-space-2);
+  flex-wrap: wrap;
+  margin-top: var(--ui-space-1);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+}
+
+.settings-update-card__platform {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-tertiary);
+}
+
+.settings-update-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+}
+
+.settings-update-card__notes {
+  margin: 0;
+  padding: var(--ui-space-3);
+  max-height: 150px;
+  overflow: auto;
+  border-radius: var(--ui-radius-small);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-primary);
+  color: var(--color-text-secondary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.settings-update-card__progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+}
+
+.settings-update-card__progress-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.settings-update-card__progress-track {
+  width: 100%;
+  height: 6px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border);
+  overflow: hidden;
+}
+
+.settings-update-card__progress-fill {
+  height: 100%;
+  border-radius: var(--ui-radius-pill);
+  background: var(--color-accent);
+  transition: width 120ms ease;
+}
+
+.settings-update-card__error {
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border-radius: var(--ui-radius-small);
+  border: 1px solid color-mix(in srgb, var(--t-red) 32%, transparent);
+  background: color-mix(in srgb, var(--t-red) 10%, transparent);
+  color: var(--t-red);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.settings-update-card__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  flex-wrap: wrap;
+}
+
 /* Responsive adjustments down to 1024px */
 @media (max-width: 1140px) {
   .settings-panel__shell {

@@ -11,6 +11,7 @@ import {
 } from '@phosphor-icons/react';
 import { APP_VERSION } from '@/domains/workflow/lib/constants';
 import type { WorkflowDocument } from '@/domains/workflow/lib/store';
+import { useAppUpdater } from '@/shared/runtime/useAppUpdater';
 import { IconButton as StatusbarIconButton } from '@/ui/CanvasPrimitives';
 import { GlassSurface } from '@/ui/GlassSurface';
 import CanvasDocumentTab from './CanvasDocumentTab';
@@ -32,6 +33,7 @@ interface StatusBarProps {
   onSave: () => void;
   isSavingWorkflow: boolean;
   hasUnsavedChanges: boolean;
+  onOpenSettings?: () => void;
 }
 
 export default function StatusBar({
@@ -51,7 +53,25 @@ export default function StatusBar({
   onSave,
   isSavingWorkflow,
   hasUnsavedChanges,
+  onOpenSettings,
 }: StatusBarProps) {
+  const { state: updateState } = useAppUpdater();
+  const hasUpdateNotice =
+    updateState?.status === 'available' ||
+    updateState?.status === 'downloading' ||
+    updateState?.status === 'ready' ||
+    updateState?.status === 'installing';
+  const updatePillText =
+    updateState?.status === 'downloading'
+      ? `更新下载中 ${updateState.progressPercent}%`
+      : updateState?.status === 'ready'
+        ? `新版本 v${updateState.latestVersion} 已就绪`
+        : updateState?.status === 'installing'
+          ? '正在安装更新...'
+          : updateState?.status === 'available' && updateState.latestVersion
+            ? `发现新版本 v${updateState.latestVersion}`
+            : `SueLr Studio v${APP_VERSION}`;
+
   return (
     <div className="workflow-statusbar">
       <GlassSurface className="workflow-statusbar__frame">
@@ -129,7 +149,19 @@ export default function StatusBar({
         </div>
 
         <div className="workflow-statusbar__version">
-          <span className="workflow-statusbar__version-pill">SueLr Studio v{APP_VERSION}</span>
+          {hasUpdateNotice && onOpenSettings ? (
+            <button
+              type="button"
+              className="workflow-statusbar__version-pill workflow-statusbar__version-pill--update"
+              onClick={onOpenSettings}
+              title="点击查看更新详情"
+              data-testid="workflow-update-pill"
+            >
+              {updatePillText}
+            </button>
+          ) : (
+            <span className="workflow-statusbar__version-pill">SueLr Studio v{APP_VERSION}</span>
+          )}
         </div>
       </GlassSurface>
     </div>

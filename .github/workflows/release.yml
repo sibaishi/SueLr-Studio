@@ -1,0 +1,203 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Build and publish a GitHub Release for current package.json version"
+        required: true
+        default: true
+        type: boolean
+      draft:
+        description: "Create the GitHub Release as a draft"
+        required: false
+        default: false
+        type: boolean
+      prerelease:
+        description: "Mark the GitHub Release as a prerelease"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version-file: "package.json"
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            backend/package-lock.json
+
+      - name: Read release version and validate tag
+        id: meta
+        shell: bash
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          EXPECTED_TAG="v${VERSION}"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" != "${EXPECTED_TAG}" ]]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match package.json version ${EXPECTED_TAG}" >&2
+            exit 1
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${EXPECTED_TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Install backend dependencies
+        run: npm ci --prefix backend
+
+      - name: Run repository quality gate
+        run: npm run check
+
+  build-desktop:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: mac-arm64
+            os: macos-latest
+            electron_arch: arm64
+            backend_install_flags: ""
+            builder_args: "--mac --arm64 --publish never"
+            artifact_paths: |
+              release/*.dmg
+              release/*.zip
+          - id: mac-x64
+            os: macos-latest
+            electron_arch: x64
+            backend_install_flags: "--os=darwin --cpu=x64"
+            builder_args: "--mac --x64 --publish never"
+            artifact_paths: |
+              release/*.dmg
+              release/*.zip
+          - id: win-x64
+            os: windows-latest
+            electron_arch: x64
+            backend_install_flags: ""
+            builder_args: "--win --x64 --publish never"
+            artifact_paths: |
+              release/*.exe
+          - id: linux-x64
+            os: ubuntu-latest
+            electron_arch: x64
+            backend_install_flags: ""
+            builder_args: "--linux --x64 --publish never"
+            artifact_paths: |
+              release/*.AppImage
+              release/*.deb
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version-file: "package.json"
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            backend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Install backend dependencies
+        run: npm ci --prefix backend ${{ matrix.backend_install_flags }}
+
+      - name: Install Electron runtime binary
+        env:
+          ELECTRON_INSTALL_ARCH: ${{ matrix.electron_arch }}
+        run: npm run electron:install
+
+      - name: Build frontend assets
+        run: npm run build
+
+      - name: Package desktop artifacts (${{ matrix.id }})
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npx electron-builder ${{ matrix.builder_args }}
+
+      - name: Upload built artifacts (${{ matrix.id }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.id }}
+          path: ${{ matrix.artifact_paths }}
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-release:
+    needs: [verify, build-desktop]
+    if: github.ref_type == 'tag' || inputs.publish == true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Download desktop artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          cd release-assets
+          rm -f SHA256SUMS.txt
+          LC_ALL=C sha256sum * > /tmp/SHA256SUMS.txt
+          mv /tmp/SHA256SUMS.txt SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          IS_DRAFT: ${{ inputs.draft == true }}
+          IS_PRERELEASE: ${{ inputs.prerelease == true }}
+        shell: bash
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            ARGS=(release create "$TAG" release-assets/* --title "SueLr Studio $TAG" --generate-notes)
+            if [[ "${GITHUB_REF_TYPE}" != "tag" ]]; then
+              ARGS+=(--target "${GITHUB_SHA}")
+            fi
+            if [[ "$IS_DRAFT" == "true" ]]; then
+              ARGS+=(--draft)
+            fi
+            if [[ "$IS_PRERELEASE" == "true" ]]; then
+              ARGS+=(--prerelease)
+            fi
+            gh "${ARGS[@]}"
+          fi

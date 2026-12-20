@@ -93,6 +93,14 @@ export default function App() {
     useWorkflowStore.setState({ edgeStyle: settings.edgeStyle });
   }, [settings.edgeStyle]);
 
+  useEffect(() => {
+    const updaterApi = window.electronAPI?.updater;
+    if (!updaterApi?.onOpenUpdatePanel) return;
+    return updaterApi.onOpenUpdatePanel(() => {
+      setSettingsModule('overview');
+    });
+  }, []);
+
   return (
     <ResolvedThemeContext.Provider value={theme}>
       <ToastProvider>
