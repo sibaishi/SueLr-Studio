@@ -3,6 +3,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs';
 import path from 'path';
+import { LEGACY_BUILTIN_WORKFLOW_TEMPLATES } from '../src/modules/workflows/legacy-workflow-templates.ts';
+import { BUILTIN_WORKFLOW_TEMPLATES } from '../src/modules/workflows/workflow-templates.ts';
+import { topoSort, validateWorkflow } from '../src/engine/executor-helpers.ts';
+import { NODE_EXECUTORS } from '../src/engine/nodes/index.ts';
+import { activePromptFields, promptBindings, promptMentions, referenceIds } from '../../src/shared/workflow/prompt-images.ts';
 import { createStorageDir as createRuntimeStorageDir } from './helpers/runtime-test.ts';
 
 const createStorageDir = (name) => createRuntimeStorageDir('workflows', name);
@@ -59,16 +64,115 @@ test('workflows repository seeds starter workflows only for empty storage', asyn
   const service = new WorkflowsService(repository);
   const seeded = service.list();
 
-  assert.equal(seeded.length, 3);
+  assert.equal(seeded.length, 10);
   assert.deepEqual(
-    seeded.map((workflow) => workflow.id).sort(),
-    ['starter_ai_chat', 'starter_image_to_image', 'starter_text_to_image'],
+    seeded.map(({ id, name, nodeCount }) => [id, name, nodeCount]),
+    [
+      ['starter_text_to_image', '电商主图双版出图', 8],
+      ['starter_image_to_image', '商品棚拍精修验收', 6],
+      ['starter_ecom_tryon', '模特换装与多视角', 7],
+      ['starter_ecom_detail_kit', '详情页抠图与分层', 7],
+      ['starter_ai_chat', '短剧分镜脚本拆解', 5],
+      ['starter_drama_character_sheet', '短剧主角定妆试镜', 8],
+      ['starter_drama_shot_to_video', '短剧首尾帧与配音', 9],
+      ['starter_artist_style_transfer', '风格反推系列创作', 6],
+      ['starter_artist_relight_study', '电影布光情绪探索', 7],
+      ['starter_artist_concept_upscale', '概念原画精修评图', 8],
+    ],
   );
-  assert.equal(service.getById('starter_text_to_image').nodes.some((node) => node.type === 'ai'), true);
+  const supportedTypes = new Set(Object.keys(NODE_EXECUTORS));
+  for (const { id } of seeded) {
+    const workflow = service.getById(id);
+    validateWorkflow(workflow.nodes, workflow.edges, supportedTypes);
+    assert.equal(topoSort(workflow.nodes, workflow.edges).length, workflow.nodes.length);
+    const aiNodes = workflow.nodes.filter((node) => node.type === 'ai');
+    assert.ok(aiNodes.length >= 2, `${id} should have at least 2 AI nodes`);
+    assert.ok(aiNodes.every((node) => node.data.model === ''), `${id} must not prefill model`);
+
+    // Verify 28px grid alignment and non-overlapping 280x280 node geometry.
+    for (let i = 0; i < workflow.nodes.length; i += 1) {
+      const a = workflow.nodes[i];
+      assert.equal(a.position.x % 28, 0, `${id}:${a.id} x aligned to 28px grid`);
+      assert.equal(a.position.y % 28, 0, `${id}:${a.id} y aligned to 28px grid`);
+      for (let j = i + 1; j < workflow.nodes.length; j += 1) {
+        const b = workflow.nodes[j];
+        const overlaps =
+          Math.abs(a.position.x - b.position.x) < 280 && Math.abs(a.position.y - b.position.y) < 280;
+        assert.equal(overlaps, false, `${id}: ${a.id} overlaps ${b.id}`);
+      }
+    }
+
+    // Verify prompt references and inputOrder IDs resolve cleanly out of the box.
+    const edgeById = new Map(workflow.edges.map((edge) => [edge.id, edge]));
+    const nodeById = new Map(workflow.nodes.map((node) => [node.id, node]));
+    for (const aiNode of aiNodes) {
+      const inputOrder = aiNode.data.inputOrder;
+      if (inputOrder && typeof inputOrder === 'object') {
+        for (const edgeIds of Object.values(inputOrder)) {
+          for (const edgeId of edgeIds) {
+            const matched = edgeById.get(edgeId);
+            assert.ok(matched && matched.target === aiNode.id, `${id}:${aiNode.id} invalid inputOrder ${edgeId}`);
+          }
+        }
+      }
+      const incoming = workflow.edges.filter((edge) => edge.target === aiNode.id);
+      const slots = incoming.flatMap((edge) => {
+        const src = nodeById.get(edge.source);
+        if (!src) return [];
+        if (src.type === 'io') {
+          return src.data.text ? [{ type: 'text', id: `${edge.id}/text` }] : [];
+        }
+        const mode = String(src.data.mode || 'chat');
+        const type = mode === 'chat' ? 'text' : mode === 'video' ? 'video' : mode === 'audio' ? 'audio' : 'image';
+        return [{ type, id: edge.id }];
+      });
+      const ids = referenceIds(slots);
+      for (const field of activePromptFields(aiNode.data)) {
+        const mentions = promptMentions(String(aiNode.data[field] || ''), promptBindings(aiNode.data, field), ids);
+        for (const mention of mentions) {
+          assert.ok(mention.number > 0, `${id}:${aiNode.id} has unresolved mention ${mention.token} in ${field}`);
+        }
+      }
+    }
+  }
 
   const secondRepository = new WorkflowsRepository();
   const secondService = new WorkflowsService(secondRepository);
-  assert.equal(secondService.list().length, 3);
+  assert.equal(secondService.list().length, BUILTIN_WORKFLOW_TEMPLATES.length);
+});
+
+test('workflows repository upgrades an untouched starter (ai or legacy aiV3) without replacing an edited or deleted starter', async () => {
+  const root = createStorageDir('workflow-templates-upgrade');
+  process.env.APP_CONFIG_DIR = root;
+  process.env.APP_STORAGE_BOOTSTRAP_FILE = path.join(root, 'config', 'bootstrap.json');
+  process.env.APP_DISABLE_LEGACY_STORAGE_MIGRATION = '1';
+
+  const workflowsDir = path.join(root, 'workflows');
+  fs.mkdirSync(workflowsDir, { recursive: true });
+  const original = structuredClone(LEGACY_BUILTIN_WORKFLOW_TEMPLATES.find((t) => t.id === 'starter_text_to_image' && t.nodes.some((n) => n.type === 'ai')));
+  const legacyV3 = structuredClone(LEGACY_BUILTIN_WORKFLOW_TEMPLATES.find((t) => t.id === 'starter_image_to_image' && t.nodes.some((n) => n.type === 'aiV3')));
+  const edited = structuredClone(LEGACY_BUILTIN_WORKFLOW_TEMPLATES.find((t) => t.id === 'starter_ai_chat' && t.nodes.some((n) => n.type === 'ai')));
+  edited.nodes[0].data.text = '我保存在旧模板里的文本';
+  const originalPath = path.join(workflowsDir, `${original.id}.json`);
+  const legacyV3Path = path.join(workflowsDir, `${legacyV3.id}.json`);
+  const editedPath = path.join(workflowsDir, `${edited.id}.json`);
+  fs.writeFileSync(originalPath, JSON.stringify(original));
+  fs.writeFileSync(legacyV3Path, JSON.stringify(legacyV3));
+  fs.writeFileSync(editedPath, JSON.stringify(edited));
+
+  const { WorkflowsRepository } = await import(`../src/modules/workflows/workflows.repository.ts?test=${Date.now()}`);
+  const repository = new WorkflowsRepository();
+  assert.equal(repository.read(original.id).workflow.name, '电商主图双版出图');
+  assert.equal(repository.read(legacyV3.id).workflow.name, '商品棚拍精修验收');
+  assert.equal(fs.readFileSync(editedPath, 'utf8'), JSON.stringify(edited));
+  assert.deepEqual(
+    repository.list().map((workflow) => workflow.id).sort(),
+    [edited.id, legacyV3.id, original.id].sort(),
+  );
+
+  const upgraded = fs.readFileSync(originalPath, 'utf8');
+  new WorkflowsRepository();
+  assert.equal(fs.readFileSync(originalPath, 'utf8'), upgraded);
 });
 
 test('workflows repository does not seed starter workflows over existing user files', async () => {

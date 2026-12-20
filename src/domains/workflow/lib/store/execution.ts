@@ -609,16 +609,21 @@ export function createWorkflowExecutionActions(
       }
     }
 
-    if (state.workflowId === 'starter_image_to_image') {
-      const reference = executableGraph.nodes.find((node) => node.id === 'reference' && node.type === 'io');
+    for (const node of executableGraph.nodes) {
+      if (node.type !== 'io') continue;
+      const isRequiredReference =
+        node.data.requireReferenceImage === true && executableGraph.edges.some((edge) => edge.source === node.id);
+      const isLegacyStarterReference =
+        state.workflowId === 'starter_image_to_image' &&
+        node.id === 'reference' &&
+        executableGraph.edges.some((edge) => edge.source === node.id && edge.target === 'generate');
       if (
-        reference &&
-        executableGraph.edges.some((edge) => edge.source === reference.id && edge.target === 'generate') &&
-        !executableGraph.edges.some((edge) => edge.target === reference.id) &&
-        !reference.data.fileUrl &&
-        !(Array.isArray(reference.data.content) && reference.data.content.some(Boolean))
+        (isRequiredReference || isLegacyStarterReference) &&
+        !executableGraph.edges.some((edge) => edge.target === node.id) &&
+        !node.data.fileUrl &&
+        !(Array.isArray(node.data.content) && node.data.content.some(Boolean))
       ) {
-        nodeWarnings[reference.id] = '请添加参考图或绘制草图。';
+        nodeWarnings[node.id] = '请添加参考图或绘制草图。';
       }
     }
 

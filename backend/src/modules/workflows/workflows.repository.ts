@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { normalizeWorkflowNodeType } from '../../../../src/shared/workflow/node-registry.js';
 import { omitRetiredWorkflowNodes } from '../../../../src/shared/workflow/retired-nodes.js';
 import { NotFoundError, ValidationError } from '../../app/errors/index.ts';
@@ -7,6 +8,7 @@ import { createLogger } from '../../platform/logging/logger.ts';
 import { ensureStorageDirectories, STORAGE_PATHS, safeResolveWithin } from '../../platform/storage/index.ts';
 import { writeJsonFile } from '../../platform/storage/json-store.ts';
 import type { PlainObject } from '../types.ts';
+import { LEGACY_BUILTIN_WORKFLOW_TEMPLATES } from './legacy-workflow-templates.ts';
 import { BUILTIN_WORKFLOW_TEMPLATES } from './workflow-templates.ts';
 
 const logger = createLogger({ module: 'workflows-repository' });
@@ -14,7 +16,7 @@ const logger = createLogger({ module: 'workflows-repository' });
 export class WorkflowsRepository {
   constructor() {
     ensureStorageDirectories();
-    this.seedBuiltinTemplatesIfEmpty();
+    this.initializeBuiltinTemplates();
   }
 
   getFilePath(id: string) {
@@ -23,11 +25,27 @@ export class WorkflowsRepository {
     return filePath;
   }
 
-  seedBuiltinTemplatesIfEmpty() {
-    const files = fs.readdirSync(STORAGE_PATHS.workflowsDir).filter((file) => file.endsWith('.json'));
-    if (files.length > 0) return;
+  private initializeBuiltinTemplates() {
+    const files = new Set(fs.readdirSync(STORAGE_PATHS.workflowsDir).filter((file) => file.endsWith('.json')));
     for (const template of BUILTIN_WORKFLOW_TEMPLATES) {
-      this.save(template.id, template);
+      if (files.size === 0) {
+        this.save(template.id, template);
+        continue;
+      }
+      if (!files.has(`${template.id}.json`)) continue;
+
+      const legacyMatches = LEGACY_BUILTIN_WORKFLOW_TEMPLATES.filter(({ id }) => id === template.id);
+      if (legacyMatches.length === 0) continue;
+      try {
+        const filePath = this.getFilePath(template.id);
+        const saved: unknown = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+        // The seed ID and metadata also survive edits. Compare the entire original document.
+        if (legacyMatches.some((legacy) => isDeepStrictEqual(saved, legacy))) {
+          writeJsonFile(filePath, template);
+        }
+      } catch {
+        logger.warn('could not update builtin workflow', { workflowId: template.id });
+      }
     }
   }
 

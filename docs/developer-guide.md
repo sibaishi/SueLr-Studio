@@ -437,6 +437,7 @@ Cross-runtime contracts remain independently typed at each runtime boundary. Beh
   - path resolution, file listing, and storage-facing operations
 - `backend/src/modules/workflows/`
   - workflow persistence, import/export, migration chain, and Zod route-boundary schemas
+  - `workflow-templates.ts` defines the 10 starter graphs (for e-commerce designers, short-drama directors, and artists) seeded into an empty library; upload-required source IO nodes declare `requireReferenceImage: true` for preflight validation. On startup the repository updates an older untouched starter (matching either `ai` or legacy `aiV3` snapshots in `legacy-workflow-templates.ts`) in place without overwriting edited, deleted, or custom user workflows.
 
 ### Workflow engine
 

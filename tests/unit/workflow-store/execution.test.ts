@@ -137,6 +137,33 @@ describe('workflow store execution actions', () => {
     });
   });
 
+  it('stops before execution when required reference upload IO nodes are empty', async () => {
+    const harness = createWorkflowStoreHarness({
+      workflowId: 'starter_ecom_tryon',
+      workflowRuntimeConfigs: [{ id: 'default', name: 'Default', base: 'https://example.test/v1', apiKey: '', models: [] }],
+      nodes: [
+        { id: 'model-photo', type: 'io', position: { x: 0, y: 0 }, data: { requireReferenceImage: true } },
+        { id: 'garment-photo', type: 'io', position: { x: 0, y: 364 }, data: { requireReferenceImage: true, content: ['/api/files/garment.png'] } },
+        { id: 'tryon', type: 'ai', position: { x: 420, y: 364 }, data: { mode: 'image' } },
+        { id: 'output', type: 'io', position: { x: 840, y: 364 }, data: {} },
+      ],
+      edges: [
+        { id: 'e1', source: 'model-photo', sourceHandle: 'result', target: 'tryon', targetHandle: 'input' },
+        { id: 'e2', source: 'garment-photo', sourceHandle: 'result', target: 'tryon', targetHandle: 'input' },
+        { id: 'e3', source: 'tryon', sourceHandle: 'result', target: 'output', targetHandle: 'input' },
+      ],
+    });
+    const actions = createWorkflowExecutionActions(harness.set, harness.get);
+
+    await actions.executeWorkflow();
+
+    expect(api.executeWorkflow).not.toHaveBeenCalled();
+    expect(harness.getState().nodeWarnings).toEqual({
+      'model-photo': '请添加参考图或绘制草图。',
+      tryon: '缺少 API Key，请配置模型连接。',
+    });
+  });
+
   it('executes grouped transit ports as direct inner-to-outer connections', async () => {
     const harness = createWorkflowStoreHarness({
       nodes: [
