@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { WorkflowNodeProgress } from '@/shared/workflow/execution-progress';
 import type { Edge, Node } from '@xyflow/react';
 import { uploadUrlStore } from '@/domains/workflow/components/nodes/io/fileRawStore';
 import {
@@ -132,7 +133,7 @@ describe('workflow store execution actions', () => {
 
     expect(api.executeWorkflow).not.toHaveBeenCalled();
     expect(harness.getState().nodeWarnings).toEqual({
-      generate: '缺少 API Key，请配置模型连接。',
+      generate: '缺少 API 密钥，请配置模型连接。',
       reference: '请添加参考图或绘制草图。',
     });
   });
@@ -160,7 +161,7 @@ describe('workflow store execution actions', () => {
     expect(api.executeWorkflow).not.toHaveBeenCalled();
     expect(harness.getState().nodeWarnings).toEqual({
       'model-photo': '请添加参考图或绘制草图。',
-      tryon: '缺少 API Key，请配置模型连接。',
+      tryon: '缺少 API 密钥，请配置模型连接。',
     });
   });
 
@@ -549,6 +550,7 @@ describe('workflow store execution actions', () => {
       currentRunId: 'run_sync',
       isExecuting: false,
       addExecutionLog,
+      nodes: ['done', 'live'].map((id) => ({ id, type: 'io', position: { x: 0, y: 0 }, data: {} })),
     });
     const actions = createWorkflowExecutionActions(harness.set, harness.get);
     harness.attachActions(actions);
@@ -558,6 +560,10 @@ describe('workflow store execution actions', () => {
       data: {
         runId: 'run_sync',
         status: 'running',
+        totalSteps: 2,
+        successCount: 1,
+        activeNodeProgress: { live: { phase: 'generating', percent: 25 } },
+        completedNodeIds: ['done'],
       },
     });
 
@@ -565,6 +571,11 @@ describe('workflow store execution actions', () => {
 
     expect(harness.getState().isExecuting).toBe(true);
     expect(harness.getState().executionMessage).toBeTruthy();
+    expect(harness.getState()).toMatchObject({
+      executionProgress: { current: 1, total: 2 },
+      nodeExecStatus: { done: 'success', live: 'running' },
+      nodeRunProgress: { live: { phase: 'generating', percent: 25 } },
+    });
 
     vi.mocked(api.fetchExecutionStatus).mockResolvedValueOnce({
       success: true,
@@ -674,6 +685,49 @@ describe('workflow store execution actions', () => {
     expect(state.hasUnsavedChanges).toBe(true);
   });
 
+  it('preserves measured node progress across waits and counts only completed steps', async () => {
+    const harness = createWorkflowStoreHarness({
+      nodes: ['source', 'working', 'failed', 'pending'].map((id) => ({
+        id,
+        type: 'io',
+        position: { x: 0, y: 0 },
+        data: { content: id },
+      })),
+    });
+    vi.mocked(api.executeWorkflow).mockImplementationOnce(async (_id, _payload, callbacks) => {
+      const state = harness.getState;
+      expect(state().executionProgress).toEqual({ current: 0, total: 4 });
+      callbacks.onNodeComplete?.({ nodeId: 'source', cached: true, outputs: { result: 'source' }, duration: 0 });
+      callbacks.onNodeStart?.({ nodeId: 'working', nodeType: 'io', index: 3, total: 4 });
+      callbacks.onNodeStart?.({ nodeId: 'failed', nodeType: 'io', index: 2, total: 4 });
+      expect(state().executionProgress).toEqual({ current: 1, total: 4 });
+
+      const report = (message: string, nodeProgress?: WorkflowNodeProgress) =>
+        callbacks.onNodeProgress?.({ nodeId: 'working', progress: -1, message, nodeProgress });
+      report('比例偏差超过 1%');
+      expect(state().nodeRunProgress.working).toEqual({ phase: 'preparing' });
+      report('等待生成', { phase: 'waiting' });
+      expect(state().nodeRunProgress.working).toEqual({ phase: 'waiting' });
+      report('25%', { phase: 'generating', percent: 25 });
+      report('等待下一次查询', { phase: 'waiting' });
+      expect(state().nodeRunProgress.working).toEqual({ phase: 'generating', percent: 25 });
+      report('正在取回', { phase: 'retrieving' });
+      expect(state().nodeRunProgress.working).toEqual({ phase: 'retrieving' });
+
+      callbacks.onNodeError?.({ nodeId: 'failed', error: '请求失败' });
+      callbacks.onNodeError?.({ nodeId: 'working', error: '工作流已停止', interrupted: true });
+      callbacks.onWorkflowError?.({ error: '请求失败', totalDuration: 500 });
+    });
+
+    await createWorkflowExecutionActions(harness.set, harness.get).executeWorkflow();
+    expect(harness.getState()).toMatchObject({
+      isExecuting: false,
+      executionMessage: '工作流部分失败',
+      lastExecutionStatus: 'error',
+      lastExecutionSummary: { totalSteps: 4, successCount: 1, failCount: 1, totalDuration: 500 },
+    });
+  });
+
   it('marks execution stopped when cancel is requested without a run id', async () => {
     const addExecutionLog = vi.fn();
     const harness = createWorkflowStoreHarness({
@@ -696,7 +750,7 @@ describe('workflow store execution actions', () => {
     expect(state.lastExecutionError).toBe('没有可取消的运行 ID');
     expect(addExecutionLog).toHaveBeenCalledWith(expect.objectContaining({
       level: 'info',
-      message: '用户请求停止工作流',
+      message: '已请求停止',
     }));
   });
 
@@ -904,7 +958,7 @@ describe('workflow store execution actions', () => {
     expect(stateAfterCancel.nodeErrors.node_c).toBe('工作流执行已取消');
     expect(addExecutionLog).toHaveBeenLastCalledWith(expect.objectContaining({
       level: 'error',
-      message: '工作流执行已停止',
+      message: '已停止',
     }));
   });
 
@@ -978,7 +1032,7 @@ describe('workflow store execution actions', () => {
       expect.objectContaining({
         level: 'success',
         nodeId: 'prompt',
-        message: expect.stringContaining('命中缓存 · 0.0 秒'),
+        message: expect.stringContaining('已复用已有结果'),
       }),
     );
   });

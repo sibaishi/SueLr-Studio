@@ -17,6 +17,7 @@ type GraphRemovalState = Pick<
   | 'nodeExecutionActiveCounts'
   | 'nodeExecutionStartedCounts'
   | 'nodeExecutionCompletedCounts'
+  | 'nodeRunProgress'
   | 'nodeExecutionExpectedCounts'
   | 'nodeErrors'
   | 'nodeWarnings'

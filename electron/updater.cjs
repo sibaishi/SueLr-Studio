@@ -123,7 +123,7 @@ function resolveInstallTarget({
       canAutoInstall: false,
       kind: 'none',
       targetPath: null,
-      reason: '当前为开发运行模式，仅支持检查更新与前往下载。',
+      reason: '开发模式仅支持检查更新和打开版本下载页。',
     };
   }
 
@@ -134,7 +134,7 @@ function resolveInstallTarget({
         canAutoInstall: false,
         kind: 'none',
         targetPath: null,
-        reason: '未识别到标准 macOS .app 应用包路径，请前往 Release 页面手动更新。',
+        reason: '未找到 macOS 应用包，请打开版本下载页手动更新。',
       };
     }
     if (appPath.includes('/AppTranslocation/')) {
@@ -142,7 +142,7 @@ function resolveInstallTarget({
         canAutoInstall: false,
         kind: 'none',
         targetPath: appPath,
-        reason: '应用正处于系统随机化隔离路径，请先将应用移入「应用程序」文件夹后再使用一键更新。',
+        reason: '请将应用移到「应用程序」文件夹，再重试自动更新。',
       };
     }
     if (appPath.startsWith('/Volumes/')) {
@@ -150,7 +150,7 @@ function resolveInstallTarget({
         canAutoInstall: false,
         kind: 'none',
         targetPath: appPath,
-        reason: '请先将应用从磁盘映像拖入「应用程序」文件夹，再使用一键更新。',
+        reason: '请将应用从磁盘映像拖到「应用程序」文件夹，再重试自动更新。',
       };
     }
     const parentDir = path.posix.dirname(appPath);
@@ -159,7 +159,7 @@ function resolveInstallTarget({
         canAutoInstall: false,
         kind: 'none',
         targetPath: appPath,
-        reason: `当前目录无写入权限（${parentDir}），请前往 Release 页面手动更新。`,
+        reason: `当前目录无写入权限（${parentDir}），请打开版本下载页手动更新。`,
       };
     }
     return {
@@ -182,7 +182,7 @@ function resolveInstallTarget({
         canAutoInstall: false,
         kind: 'none',
         targetPath: null,
-        reason: '当前 Windows 运行形态未检测到便携单文件入口，请前往 Release 页面手动更新。',
+        reason: '当前 Windows 运行形态未检测到便携单文件入口，请打开版本下载页手动更新。',
       };
     }
     const parentDir = path.win32.dirname(portableExe);
@@ -191,7 +191,7 @@ function resolveInstallTarget({
         canAutoInstall: false,
         kind: 'none',
         targetPath: portableExe,
-        reason: `当前程序所在目录无写入权限（${parentDir}），请前往 Release 页面手动更新。`,
+        reason: `当前程序所在目录无写入权限（${parentDir}），请打开版本下载页手动更新。`,
       };
     }
     return {
@@ -209,7 +209,7 @@ function resolveInstallTarget({
         canAutoInstall: false,
         kind: 'none',
         targetPath: null,
-        reason: 'Linux 一键更新仅支持 AppImage 形态；若通过 deb 包安装请下载新安装包覆盖升级。',
+        reason: 'Linux 自动更新仅支持 AppImage。使用 deb 安装的应用请下载新版安装包。',
       };
     }
     const parentDir = path.posix.dirname(appImagePath);
@@ -218,7 +218,7 @@ function resolveInstallTarget({
         canAutoInstall: false,
         kind: 'none',
         targetPath: appImagePath,
-        reason: `当前 AppImage 所在目录无写入权限（${parentDir}），请前往 Release 页面手动更新。`,
+        reason: `当前 AppImage 所在目录无写入权限（${parentDir}），请打开版本下载页手动更新。`,
       };
     }
     return {
@@ -233,7 +233,7 @@ function resolveInstallTarget({
     canAutoInstall: false,
     kind: 'none',
     targetPath: null,
-    reason: '当前平台暂不支持一键更新，请前往 Release 页面手动下载。',
+    reason: '当前平台需手动更新，请打开版本下载页。',
   };
 }
 
@@ -587,7 +587,7 @@ function createAppUpdater({
 
       let disabledReason = installTarget.reason;
       if (hasNewer && installTarget.canAutoInstall && !autoInstallable) {
-        disabledReason = `最新版本尚未找到适配当前系统（${platform}/${arch}）的自动更新包，请前往 Release 页面手动下载。`;
+        disabledReason = `最新版本尚未找到适配当前系统（${platform}/${arch}）的自动更新包，请打开版本下载页手动下载。`;
       }
 
       if (!hasNewer) {
@@ -666,7 +666,7 @@ function createAppUpdater({
     if (!state.assetUrl || !state.assetName || !isTrustedUpdateUrl(state.assetUrl)) {
       return setState({
         status: 'error',
-        error: '未找到可用的安装包下载地址，请先检查更新或前往 Release 页面手动下载。',
+        error: '未找到可用的安装包下载地址，请检查更新，或打开版本下载页手动下载。',
       });
     }
 
@@ -761,7 +761,7 @@ function createAppUpdater({
 
       const actualSha256 = hash.digest('hex').toLowerCase();
       if (expectedSha256 && actualSha256 !== expectedSha256) {
-        throw new Error('安装包 SHA-256 校验未通过，文件可能已损坏，已中止更新。');
+        throw new Error('安装包校验未通过，更新已停止。请重新下载。');
       }
 
       activeDownloadAbort = null;
@@ -809,14 +809,14 @@ function createAppUpdater({
     if (!state.canAutoInstall || !installTarget.targetPath) {
       return setState({
         status: 'error',
-        error: state.autoInstallDisabledReason || '当前环境不支持自动安装，请前往 Release 页面手动下载。',
+        error: state.autoInstallDisabledReason || '当前环境不支持自动安装，请打开版本下载页手动下载。',
       });
     }
 
     if (!activeDownloadInfo?.filePath || !fs.existsSync(activeDownloadInfo.filePath)) {
       return setState({
         status: 'error',
-        error: '更新包尚未下载完成，请重新点击一键更新。',
+        error: '更新包未下载完成，请重试更新。',
       });
     }
 

@@ -13,7 +13,7 @@ import { GlassHost } from '@/ui/GlassSurface';
 import { Badge } from '@/ui/PanelPrimitives';
 import { themeColors as T } from '@/ui/theme';
 import { ConnectionSettingsSection } from './ConnectionSettingsSection';
-import { getConnectionFailureGuidance } from './connectionGuidance';
+import { describeConnectionFailure, formatConnectionSuccess, type ModelLibraryEntry } from './connectionGuidance';
 import { DefaultsSection } from './DefaultsSection';
 import { DiagnosticsSection } from './DiagnosticsSection';
 import { ModelsSection } from './ModelsSection';
@@ -29,6 +29,7 @@ import './settings-panel.css';
 
 export function SettingsPanel({
   initialModule = 'overview',
+  initialModelEntry,
   onClose,
   apiConfigs,
   setApiConfigs,
@@ -55,7 +56,7 @@ export function SettingsPanel({
   setWorkflowConcurrency,
   projectBusy,
   services = projectSettingsServices,
-}: SettingsPanelProps & { services?: SettingsPanelServices }) {
+}: SettingsPanelProps & { services?: SettingsPanelServices; initialModelEntry?: ModelLibraryEntry }) {
   const [projectModelSearch, setProjectModelSearch] = useState('');
   const [discoveries, setDiscoveries] = useState<Record<string, ModelInfo[]>>({});
   const [selectedImports, setSelectedImports] = useState<string[]>([]);
@@ -65,35 +66,22 @@ export function SettingsPanel({
   const [connectionStatus, setConnectionStatus] = useState<'idle' | 'testing' | 'success' | 'error'>('idle');
   const [connectionResult, setConnectionResult] = useState('');
   const [connectionGuidance, setConnectionGuidance] = useState('');
-  const connectionDismissTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastConnectionErrorRef = useRef<string | null>(null);
+  const connectionRevision = useRef(0);
+  const [connectionModelEntry, setConnectionModelEntry] = useState<ModelLibraryEntry>();
+  const [modelEntry, setModelEntry] = useState(initialModelEntry);
 
   const clearConnectionFeedback = useCallback(() => {
-    if (connectionDismissTimer.current) {
-      clearTimeout(connectionDismissTimer.current);
-      connectionDismissTimer.current = null;
-    }
+    connectionRevision.current += 1;
     setConnectionStatus('idle');
     setConnectionResult('');
     setConnectionGuidance('');
+    setConnectionModelEntry(undefined);
   }, []);
 
-  const trackedTestConnectionRequest = useCallback(
-    async (...args: Parameters<SettingsPanelServices['testSettingsConnection']>) => {
-      lastConnectionErrorRef.current = null;
-      try {
-        const result = await services.testSettingsConnection(...args);
-        if (!result.success) {
-          lastConnectionErrorRef.current = result.error || '模型获取失败';
-        }
-        return result;
-      } catch (error) {
-        lastConnectionErrorRef.current = error instanceof Error ? error.message : String(error);
-        throw error;
-      }
-    },
-    [services],
-  );
+  const openModels = (entry: ModelLibraryEntry) => {
+    setModelEntry(entry);
+    setActiveModule('models');
+  };
 
   const {
     activeConfig,
@@ -120,7 +108,7 @@ export function SettingsPanel({
     setApiKey,
     setBase,
     setModels,
-    testConnectionRequest: trackedTestConnectionRequest,
+    testConnectionRequest: services.testSettingsConnection,
   });
 
   const setConnectionBase = useCallback(
@@ -203,45 +191,25 @@ export function SettingsPanel({
   };
 
   const testConnection = async () => {
-    if (connectionDismissTimer.current) {
-      clearTimeout(connectionDismissTimer.current);
-      connectionDismissTimer.current = null;
-    }
+    clearConnectionFeedback();
+    const revision = connectionRevision.current;
     setConnectionStatus('testing');
-    setConnectionResult('');
-    setConnectionGuidance('');
-    try {
-      const nextModels = await testConnectionAndSyncModels();
-      const failureMessage = lastConnectionErrorRef.current;
-      if (failureMessage) {
-        setConnectionStatus('error');
-        setConnectionResult(failureMessage);
-        setConnectionGuidance(getConnectionFailureGuidance(failureMessage));
-        return;
-      }
-      if (nextModels.length > 0) {
-        const byId = new Map(nextModels.map((model) => [model.id, model]));
-        const discoveredModels = Array.from(byId.values()).sort((left, right) => left.id.localeCompare(right.id));
-        setDiscoveries((previous) => ({ ...previous, [activeConfigId]: discoveredModels }));
-        setConnectionStatus('success');
-        setConnectionResult(`${nextModels.length} 个模型`);
-        setConnectionGuidance('');
-        connectionDismissTimer.current = setTimeout(() => {
-          setConnectionStatus('idle');
-          setConnectionResult('');
-          connectionDismissTimer.current = null;
-        }, 4000);
-      } else {
-        setConnectionStatus('error');
-        setConnectionResult('未发现模型');
-        setConnectionGuidance(getConnectionFailureGuidance('未发现模型'));
-      }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : '连接失败';
+    const result = await testConnectionAndSyncModels(() => revision === connectionRevision.current);
+    if (!result || revision !== connectionRevision.current) return;
+    if (!result.success) {
+      const feedback = describeConnectionFailure(result.error || '连接测试失败', result.errorCode);
       setConnectionStatus('error');
-      setConnectionResult(message);
-      setConnectionGuidance(getConnectionFailureGuidance(message));
+      setConnectionResult(feedback.message);
+      setConnectionGuidance(feedback.guidance);
+      return;
     }
+
+    const byId = new Map(result.models.map((model) => [model.id, model]));
+    const discoveredModels = Array.from(byId.values()).sort((left, right) => left.id.localeCompare(right.id));
+    setDiscoveries((previous) => ({ ...previous, [activeConfigId]: discoveredModels }));
+    setConnectionStatus('success');
+    setConnectionResult(formatConnectionSuccess(discoveredModels.length));
+    setConnectionModelEntry(discoveredModels.length ? 'import' : 'manual');
   };
 
   const addConfig = () => {
@@ -328,6 +296,7 @@ export function SettingsPanel({
     connectionStatus,
     connectionResult,
     connectionGuidance,
+    connectionModelEntry,
     themeMode,
     themeOptions,
     edgeStyle,
@@ -338,6 +307,7 @@ export function SettingsPanel({
     addConfig,
     addLog,
     addManualProjectModel,
+    openModels,
     applyConfig: handleApplyConfig,
     deleteConfig,
     importSelectedModels,
@@ -390,7 +360,9 @@ export function SettingsPanel({
       />
     ),
     connection: <ConnectionSettingsSection T={T as unknown as Record<string, string>} actions={actions} view={view} />,
-    models: <ModelsSection T={T as unknown as Record<string, string>} actions={actions} view={view} />,
+    models: (
+      <ModelsSection T={T as unknown as Record<string, string>} actions={actions} view={view} entry={modelEntry} />
+    ),
     workspace: <DefaultsSection actions={actions} view={view} />,
     diagnostics: <DiagnosticsSection T={T as unknown as Record<string, string>} actions={actions} view={view} />,
   }[activeModule];
@@ -420,7 +392,14 @@ export function SettingsPanel({
       />
 
       <div className="workflow-shell settings-panel__shell">
-        <SettingsNavigationSidebar modules={modules} activeModule={activeModule} onSelectModule={setActiveModule} />
+        <SettingsNavigationSidebar
+          modules={modules}
+          activeModule={activeModule}
+          onSelectModule={(module) => {
+            if (module !== activeModule) setModelEntry(undefined);
+            setActiveModule(module);
+          }}
+        />
 
         <GlassHost as="main" className="modal-inset-panel settings-panel__main">
           <div className="settings-panel__main-inner">

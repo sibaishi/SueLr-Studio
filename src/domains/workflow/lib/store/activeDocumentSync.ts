@@ -29,6 +29,7 @@ export function syncActiveDocument(state: WorkflowState): WorkflowState {
           nodeExecutionActiveCounts: state.nodeExecutionActiveCounts,
           nodeExecutionStartedCounts: state.nodeExecutionStartedCounts,
           nodeExecutionCompletedCounts: state.nodeExecutionCompletedCounts,
+          nodeRunProgress: state.nodeRunProgress,
           nodeExecutionExpectedCounts: state.nodeExecutionExpectedCounts,
           nodeErrors: state.nodeErrors,
           nodeWarnings: state.nodeWarnings,

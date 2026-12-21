@@ -26,5 +26,5 @@ export function getRuntimeActionHint(
     return '当前运行模式不支持目录选择器。';
   }
 
-  return '当前运行模式不支持从设置页重启后端。';
+  return '当前模式不支持从设置页重启本地服务。';
 }

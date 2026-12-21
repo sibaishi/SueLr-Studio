@@ -67,7 +67,7 @@ export function AssetLibraryContextMenu({
         (batchMode ? (
           <MenuItem disabled={blocked} onClick={onDownloadSelection}>
             <DownloadSimple />
-            下载所选资产
+            下载所选素材
           </MenuItem>
         ) : (
           toSafeHref(anchor.asset.url) && (

@@ -367,7 +367,7 @@ test('executeChatMode applies textPreset storyboard and universal web search fal
   );
 
   assert.equal(searchMock.mock.callCount(), 1);
-  assert.equal(progressEvents.includes('正在执行通用在线联网检索...'), true);
+  assert.equal(progressEvents.includes('正在搜索网页…'), true);
   assert.equal(fallbackResult.result, '根据检索 [1]，最新结论如下。');
   assert.deepEqual(fallbackResult.meta, {
     webSearchSources: [
@@ -1027,7 +1027,7 @@ test('splitBatchPromptItems and executeAiNode support Story Bible injection and 
   assert.match(String(chatBatchRes.result), /### 1\. 第一幕：天台俯瞰\n结果一/);
   assert.match(String(chatBatchRes.result), /### 3\. 第三幕：黎明港口\n结果三/);
   assert.equal(
-    chatProgress.some((msg) => msg.includes('批量矩阵 3/3')),
+    chatProgress.some((msg) => msg.includes('批量生成 · 已完成 3/3 项')),
     true,
   );
 
@@ -1065,7 +1065,7 @@ test('splitBatchPromptItems and executeAiNode support Story Bible injection and 
   assert.equal(imageBatchRes.result.length, 2);
   assert.deepEqual(imageBatchRes.images, imageBatchRes.result);
   assert.equal(
-    imageProgress.some((msg) => msg.includes('批量矩阵 2/2')),
+    imageProgress.some((msg) => msg.includes('批量生成 · 已完成 2/2 项')),
     true,
   );
 });

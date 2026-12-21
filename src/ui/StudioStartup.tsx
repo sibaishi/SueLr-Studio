@@ -15,7 +15,7 @@ export function StudioStartup({ done = false, onArtworkReady }: { done?: boolean
       />
       <h1 className="studio-startup__title">SueLr Studio {version}</h1>
       <span className="sr-only" role="status" aria-live="polite">
-        {done ? '工作室已就绪' : '正在准备创作空间'}
+        {done ? '工作室已就绪' : '正在打开工作区…'}
       </span>
     </section>
   );

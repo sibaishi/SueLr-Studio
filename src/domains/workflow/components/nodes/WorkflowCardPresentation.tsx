@@ -91,7 +91,7 @@ export function WorkflowCardToolbar({
       label="节点操作"
       actions={[
         ...selectionActions({ disabled, locked, onToggleDisabled, onToggleLocked, onDuplicate }),
-        { label: '执行到此节点', icon: <Play size={15} />, run: onExecute, primary: true },
+        { label: '运行到此节点', icon: <Play size={15} />, run: onExecute, primary: true },
       ]}
     >
       {children}

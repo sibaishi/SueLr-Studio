@@ -1,7 +1,7 @@
 import { strFromU8, strToU8, unzipSync } from 'fflate';
 import { workflowApiFetch } from './api/base';
 import { getUploadedFilenameFromUrl, uploadFile } from './api/files';
-import { archiveLimit, downloadArchive, readArchiveAsset, safeArchiveName } from './fileArchive';
+import { ArchiveSizeLimitError, archiveLimit, downloadArchive, readArchiveAsset, safeArchiveName } from './fileArchive';
 import { parseWorkflowImport } from './importExport';
 import type { PersistedWorkflow } from './persistenceTypes';
 
@@ -68,16 +68,27 @@ export function getWorkflowAssetReferences(workflow: unknown) {
   return [...references];
 }
 
+export function describeWorkflowArchiveAsset(url: string) {
+  const name = safeArchiveName(decodeURIComponent(url.split('/').at(-1) || ''));
+  const reason = url.startsWith('/api/runtime/')
+    ? '临时结果，请先保存为素材'
+    : !mediaExtensions.test(name)
+      ? '文件格式不支持打包'
+      : undefined;
+  return { name, reason };
+}
+
 export async function exportWorkflowArchive(workflow: PersistedWorkflow, name: string, references: string[]) {
   const entries: Record<string, Uint8Array> = Object.create(null);
   const assets: { url: string; entry: string; fileName: string; type: string }[] = [];
   let remaining = archiveLimit;
   for (const url of references) {
-    const fileName = safeArchiveName(decodeURIComponent(url.split('/').at(-1) || ''));
-    if (!mediaExtensions.test(fileName) || url.startsWith('/api/runtime/')) {
-      throw new Error(`素材「${fileName}」无法随包迁移，请先将它保存为本地媒体素材。`);
-    }
-    const blob = await readArchiveAsset(url, remaining);
+    const { name: fileName, reason } = describeWorkflowArchiveAsset(url);
+    if (reason) throw new Error(`无法打包「${fileName}」：${reason}。`);
+    const blob = await readArchiveAsset(url, remaining).catch((error: unknown) => {
+      if (error instanceof ArchiveSizeLimitError) throw error;
+      throw new Error(`无法读取「${fileName}」，请检查文件后重试。`, { cause: error });
+    });
     remaining -= blob.size;
     const entry = `assets/${assets.length + 1}-${fileName}`;
     entries[entry] = new Uint8Array(await blob.arrayBuffer());

@@ -14,6 +14,7 @@ import { isNodeLockedWithAncestors } from '@/domains/workflow/lib/store/editorSh
 import { NodeContent } from './NodeContent';
 import { WorkflowCardPresentation, WorkflowCardToolbar } from './WorkflowCardPresentation';
 import { WorkflowNodeIcon } from './WorkflowNodeIcon';
+import { WorkflowNodeProgress } from './WorkflowNodeProgress';
 import './node-v2.css';
 import './nodeAnimations.css';
 
@@ -74,9 +75,9 @@ export function V2WorkflowNodeShell({
 }: V2WorkflowNodeShellProps) {
   const def = getNodeDef(type);
   const execStatus = useWorkflowStore((state) => state.nodeExecStatus[id] || 'idle');
+  const runProgress = useWorkflowStore((state) => state.nodeRunProgress[id]);
   const execError = useWorkflowStore((state) => state.nodeErrors[id]);
   const execTime = useWorkflowStore((state) => state.nodeExecutionTime[id]);
-  const execStartedAt = useWorkflowStore((state) => state.nodeExecutionStartedAt[id]);
   const nodeOutputs = useWorkflowStore((state) => state.nodeOutputs[id]);
   const isLocked = useWorkflowStore((state) => isNodeLockedWithAncestors(id, state.nodes));
   const parentId = useWorkflowStore(
@@ -102,7 +103,7 @@ export function V2WorkflowNodeShell({
   const isRunning = execStatus === 'running' && !isDisabled;
   const isError = execStatus === 'error';
   const warningMessage = typeof data.warning === 'string' ? data.warning : '';
-  const hasWarning = !isError && Boolean(warningMessage);
+  const hasWarning = !isError && !isRunning && Boolean(warningMessage);
 
   const visualMeta = useMemo(() => getNodeVisualMeta(type, data), [type, data]);
   const iconName = resolveIconName(type, visualMeta.kind);
@@ -179,21 +180,7 @@ export function V2WorkflowNodeShell({
   }, [isEditingLabel]);
 
   const minSize = def ? getNodeDefaultSize(type, 0) : { w: 280, h: 280 };
-  const [tick, setTick] = useState(() => Date.now());
-
-  useEffect(() => {
-    if (!isRunning) return;
-    const timer = window.setInterval(() => setTick(Date.now()), 200);
-    return () => window.clearInterval(timer);
-  }, [isRunning]);
-
-  const statusText = useMemo(() => {
-    if (execStatus === 'idle') return '';
-    if (execStatus === 'running') {
-      return formatDurationSeconds(Math.max(0, tick - (execStartedAt || tick)));
-    }
-    return formatDurationSeconds(execTime);
-  }, [execStartedAt, execStatus, execTime, tick]);
+  const statusText = execStatus === 'idle' || execStatus === 'running' ? '' : formatDurationSeconds(execTime);
 
   useEffect(() => {
     updateNodeInternals(id);
@@ -336,16 +323,20 @@ export function V2WorkflowNodeShell({
         />
       }
     >
-      <NodeContent
-        type={type}
-        data={data}
-        nodeId={id}
-        def={def}
-        updateNodeData={updateNodeData}
-        outputs={nodeOutputs}
-        showBottomBorder={false}
-        connectedInputCount={0}
-      />
+      {isRunning ? (
+        <WorkflowNodeProgress progress={runProgress} />
+      ) : (
+        <NodeContent
+          type={type}
+          data={data}
+          nodeId={id}
+          def={def}
+          updateNodeData={updateNodeData}
+          outputs={nodeOutputs}
+          showBottomBorder={false}
+          connectedInputCount={0}
+        />
+      )}
     </WorkflowCardPresentation>
   );
 }

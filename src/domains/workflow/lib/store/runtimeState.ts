@@ -8,6 +8,7 @@ type NodeExecutionRuntimePatch = Pick<
   | 'nodeExecutionActiveCounts'
   | 'nodeExecutionStartedCounts'
   | 'nodeExecutionCompletedCounts'
+  | 'nodeRunProgress'
   | 'nodeExecutionExpectedCounts'
   | 'nodeErrors'
   | 'nodeWarnings'
@@ -22,6 +23,7 @@ export function createClearedNodeExecutionPatch(): NodeExecutionRuntimePatch {
     nodeExecutionActiveCounts: {},
     nodeExecutionStartedCounts: {},
     nodeExecutionCompletedCounts: {},
+    nodeRunProgress: {},
     nodeExecutionExpectedCounts: {},
     nodeErrors: {},
     nodeWarnings: {},
@@ -65,6 +67,7 @@ export function createClearedRuntimePatch() {
     | 'nodeExecutionActiveCounts'
     | 'nodeExecutionStartedCounts'
     | 'nodeExecutionCompletedCounts'
+    | 'nodeRunProgress'
     | 'nodeExecutionExpectedCounts'
     | 'nodeErrors'
     | 'nodeWarnings'

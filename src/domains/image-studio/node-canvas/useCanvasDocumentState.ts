@@ -8,6 +8,7 @@ import {
   createLayer,
   createPixels,
   createResizedActiveLayerPixels,
+  describeCanvasSizeLimit,
   exceedsCanvasLimits,
   flattenLayers,
   flipDocumentPixels,
@@ -36,7 +37,7 @@ interface UseCanvasDocumentStateOptions {
   selection: Marquee | null;
   setSelection: (selection: Marquee | null) => void;
   setCursorPoint: (point: { x: number; y: number } | null) => void;
-  setError: (error: string) => void;
+  setError: (error: string | ReturnType<typeof describeCanvasSizeLimit>) => void;
   setIsImporting: (importing: boolean) => void;
 }
 
@@ -116,7 +117,7 @@ export function useCanvasDocumentState({
       }
 
       if (exceedsCanvasLimits(canvasWidth, canvasHeight)) {
-        setError('初始图层尺寸超出画板限制，请先缩小图片。');
+        setError(describeCanvasSizeLimit(canvasWidth, canvasHeight));
         return;
       }
 
@@ -177,7 +178,7 @@ export function useCanvasDocumentState({
     if (!initialDimensions) return;
     const { width: nextWidth, height: nextHeight } = initialDimensions;
     if (exceedsCanvasLimits(nextWidth, nextHeight)) {
-      setError('源图尺寸超出画板限制，请先缩小图片。');
+      setError(describeCanvasSizeLimit(nextWidth, nextHeight));
       return;
     }
 
@@ -343,7 +344,10 @@ export function useCanvasDocumentState({
     try {
       const image = await loadWorkflowImage(url);
       if (exceedsCanvasLimits(image.width, image.height)) {
-        throw new Error('图片尺寸超出画板限制。');
+        const sizeError = describeCanvasSizeLimit(image.width, image.height);
+        if (fromLibrary) throw new Error(`${sizeError.message}${sizeError.detail}`);
+        setError(sizeError);
+        return;
       }
       const pixels = createPixels(image.width, image.height);
       pixels.getContext('2d')?.drawImage(image, 0, 0);

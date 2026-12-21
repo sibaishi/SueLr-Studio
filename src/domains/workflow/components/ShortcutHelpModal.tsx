@@ -1,5 +1,6 @@
 import { useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { formatPrimaryShortcut } from '@/shared/runtime/shortcutLabel';
 import { DialogCloseButton, DialogHeader } from '@/ui/DialogPrimitives';
 import { ModalSurface } from '@/ui/ModalSurface';
 import {
@@ -10,19 +11,19 @@ import {
 } from './workflowModalIsolation';
 import './CommandPaletteModal.css';
 
-const SHORTCUT_GROUPS = [
+const getShortcutGroups = () => [
   {
     title: '效率快捷键',
     items: [
-      { label: '全局命令面板', keys: 'Ctrl/Cmd + K' },
-      { label: '弧光画布快捷指令', keys: 'Ctrl/Cmd + J' },
-      { label: '运行当前工作流', keys: 'Ctrl + Shift + Enter' },
+      { label: '全局命令面板', keys: formatPrimaryShortcut('K') },
+      { label: '弧光画布快捷指令', keys: formatPrimaryShortcut('J') },
+      { label: '运行当前工作流', keys: formatPrimaryShortcut('Enter', true) },
       { label: '将选中节点编组', keys: 'Alt + G' },
-      { label: '禁用 / 启用选中节点', keys: 'Ctrl/Cmd + B' },
-      { label: '打开 / 收起结果面板', keys: 'Ctrl/Cmd + P' },
-      { label: '保存工作流', keys: 'Ctrl/Cmd + S' },
-      { label: '撤销 / 重做', keys: 'Ctrl/Cmd + Z / Shift+Z' },
-      { label: '复制 / 粘贴节点', keys: 'Ctrl/Cmd + C / V' },
+      { label: '禁用 / 启用选中节点', keys: formatPrimaryShortcut('B') },
+      { label: '打开 / 收起结果面板', keys: formatPrimaryShortcut('P') },
+      { label: '保存工作流', keys: formatPrimaryShortcut('S') },
+      { label: '撤销 / 重做', keys: `${formatPrimaryShortcut('Z')} / ${formatPrimaryShortcut('Z', true)}` },
+      { label: '复制 / 粘贴节点', keys: `${formatPrimaryShortcut('C')} / ${formatPrimaryShortcut('V')}` },
       { label: '删除选中节点', keys: 'Delete / Backspace' },
       { label: '快捷键速查', keys: '?' },
     ],
@@ -86,7 +87,7 @@ export function ShortcutHelpModal({ onClose }: { onClose: () => void }) {
         actions={<DialogCloseButton label="关闭快捷键速查" onClick={onClose} />}
       />
       <div className="shortcut-help__grid">
-        {SHORTCUT_GROUPS.map((group) => (
+        {getShortcutGroups().map((group) => (
           <div key={group.title} className="shortcut-help__section">
             <div className="shortcut-help__section-title">{group.title}</div>
             {group.items.map((item) => (

@@ -52,7 +52,7 @@ export function PanelEmptyState({
 }: {
   icon?: ReactNode;
   title: string;
-  children: ReactNode;
+  children?: ReactNode;
   action?: ReactNode;
 }) {
   return (
@@ -63,7 +63,7 @@ export function PanelEmptyState({
         </span>
       )}
       <h3>{title}</h3>
-      <div className="ui-panel-description">{children}</div>
+      {children && <div className="ui-panel-description">{children}</div>}
       {action && <div className="ui-panel-empty-action">{action}</div>}
     </div>
   );

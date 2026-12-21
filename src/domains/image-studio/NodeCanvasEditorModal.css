@@ -115,6 +115,26 @@
   opacity: 1;
 }
 
+.node-canvas-editor-modal__size-help {
+  position: absolute;
+  z-index: 2;
+  inset: var(--ui-space-3) auto auto var(--ui-space-3);
+  max-width: calc(100% - 2 * var(--ui-space-3));
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border-radius: var(--ui-radius-control);
+  background: var(--color-bg-secondary);
+  color: var(--color-text-primary);
+  font-size: 12px;
+}
+
+.node-canvas-editor-modal__size-help summary {
+  cursor: pointer;
+}
+
+.node-canvas-editor-modal__size-help p {
+  margin: var(--ui-space-2) 0 0;
+}
+
 .node-canvas-editor-modal__loading {
   display: flex;
   align-items: center;

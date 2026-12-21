@@ -165,7 +165,9 @@ export async function generateImages(
       : payload.aspect_ratio
         ? `${payload.aspect_ratio} (比例映射)`
         : 'auto';
-  sendProgress?.(`开始生成图片: model=${payload.model}; size=${sizeSummary}; n=${requestCount}`);
+  sendProgress?.(`开始生成图片: model=${payload.model}; size=${sizeSummary}; n=${requestCount}`, {
+    nodeProgress: { phase: 'generating' },
+  });
 
   const attemptResults = await mapConcurrentSettled(
     Array.from({ length: requestCount }, (_item, index) => index),
@@ -211,6 +213,7 @@ export async function generateImages(
   const persistedFiles: PersistedGeneratedImage[] = [];
   const scopedStoragePaths = getScopedStoragePaths(scope);
 
+  sendProgress?.('正在整理生成的图片…', { nodeProgress: { phase: 'retrieving' } });
   const outputImageResults = await mapConcurrentSettled(
     rawImages,
     (image) =>

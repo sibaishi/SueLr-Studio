@@ -10,7 +10,7 @@ function buildApplicationMenuTemplate({
   const checkUpdatesItem = onCheckForUpdates
     ? [
         {
-          label: '检查更新...',
+          label: '检查更新…',
           click: onCheckForUpdates,
         },
       ]

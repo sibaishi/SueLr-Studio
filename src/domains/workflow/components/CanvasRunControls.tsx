@@ -1,4 +1,5 @@
 import { Play, Stop } from '@phosphor-icons/react';
+import { formatPrimaryShortcut } from '@/shared/runtime/shortcutLabel';
 import { GlassSurface } from '@/ui/GlassSurface';
 import './CanvasRunControls.css';
 
@@ -23,10 +24,10 @@ export default function CanvasRunControls({
         onClick={onExecute}
         disabled={isExecuting}
         data-testid="workflow-execute"
-        title="执行工作流（Ctrl+Shift+Enter）"
+        title={`运行工作流（${formatPrimaryShortcut('Enter', true)}）`}
       >
         <Play size={14} weight="fill" aria-hidden="true" />
-        执行
+        运行
       </button>
       <button
         type="button"

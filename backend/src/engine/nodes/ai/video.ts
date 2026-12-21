@@ -62,7 +62,7 @@ export async function executeVideoMode(
     onTaskSubmitted: recordRecovery,
     onDownloadFailed: recordRecovery,
   };
-  if (!vConfig.apiKey) throw new Error('未配置 API Key，请在工作室设置的「连接」中填写。');
+  if (!vConfig.apiKey) throw new Error('未配置 API 密钥，请在工作室设置的「连接」中填写。');
   const videoResult = await executeVideoGeneration(
     {
       model,

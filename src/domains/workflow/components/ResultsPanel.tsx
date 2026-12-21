@@ -14,9 +14,15 @@ import {
   type GeneratedOutputFile,
 } from '@/domains/workflow/lib/api/files';
 import { getNodeDef } from '@/domains/workflow/lib/constants';
-import { formatDurationSeconds, getExecutionStatusLabel } from '@/domains/workflow/lib/executionFormat';
+import {
+  formatDurationSeconds,
+  formatExecutionStepOutcomes,
+  getExecutionStatusLabel,
+} from '@/domains/workflow/lib/executionFormat';
 import { imageFileNameFromUrl, uploadWorkflowMediaUrl } from '@/domains/workflow/lib/ioImageFiles';
+import { getNodeVisualMeta } from '@/domains/workflow/lib/nodeModality';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
+import { getNodeDisplayName } from '@/domains/workflow/lib/store/helpers';
 import { StatusNotice } from '@/ui/FeedbackPrimitives';
 import { Button } from '@/ui/FormPrimitives';
 import { PanelButton } from '@/ui/PanelPrimitives';
@@ -64,6 +70,9 @@ export default function ResultsPanel({
   const lastExecutionStatus = useWorkflowStore((s) => s.lastExecutionStatus);
   const lastExecutionRunId = useWorkflowStore((s) => s.lastExecutionRunId);
   const lastExecutionTime = useWorkflowStore((s) => s.lastExecutionTime);
+  const lastExecutionSummary = useWorkflowStore((s) => s.lastExecutionSummary);
+  const executionProgress = useWorkflowStore((s) => s.executionProgress);
+  const nodeExecStatus = useWorkflowStore((s) => s.nodeExecStatus);
   const isExecuting = useWorkflowStore((s) => s.isExecuting);
   const workflowWarningMessage = useWorkflowStore((s) => s.workflowWarningMessage);
   const nodeWarnings = useWorkflowStore((s) => s.nodeWarnings);
@@ -101,9 +110,9 @@ export default function ResultsPanel({
 
   const handleClearGeneratedOutputs = useCallback(async () => {
     const confirmed = await confirm({
-      title: '清空历史输出？',
-      message: '此操作会直接删除后端当前保留的临时输出文件，且无法撤回。',
-      confirmText: '清空',
+      title: '删除全部生成结果？',
+      message: '将删除生成结果目录中的全部文件，包括列表未显示的旧结果。无法撤销。',
+      confirmText: '删除',
       cancelText: '取消',
       tone: 'danger',
     });
@@ -114,7 +123,7 @@ export default function ResultsPanel({
     setIsClearingOutputs(false);
 
     if (!result.success) {
-      setOutputsError(result.error || '清除服务器输出失败');
+      setOutputsError(result.error || '删除生成结果失败');
       return;
     }
 
@@ -130,6 +139,11 @@ export default function ResultsPanel({
           id: node.id,
           label: def?.label || node.type || node.id,
           warning: nodeWarnings[node.id],
+          settingsModule: /API 密钥|API Key|连接已停用/.test(nodeWarnings[node.id])
+            ? ('connection' as const)
+            : /请选择已启用的项目模型|模型不可用或能力不匹配|节点类型与模型/.test(nodeWarnings[node.id])
+              ? ('models' as const)
+              : undefined,
         };
       });
   }, [nodeWarnings, nodes]);
@@ -192,7 +206,7 @@ export default function ResultsPanel({
           });
         }
       }
-      setRecoverySuccessNotice('视频已成功取回并保存到输出目录，可切换到「结果」标签查看或回填画布。');
+      setRecoverySuccessNotice('视频已保存，可在「结果」中查看或添加到画布。');
     },
     [refreshGeneratedOutputs],
   );
@@ -204,13 +218,13 @@ export default function ResultsPanel({
       try {
         url = await uploadWorkflowMediaUrl(image.src, image.name);
       } catch (error) {
-        setOutputsError(error instanceof Error ? error.message : '无法回填图片。');
+        setOutputsError(error instanceof Error ? error.message : '无法添加图片。');
         return;
       }
 
       const state = useWorkflowStore.getState();
       if (state.activeDocumentId !== activeDocumentId) {
-        setOutputsError('工作流已切换，请重新回填。');
+        setOutputsError('工作流已切换，请重新添加。');
         return;
       }
       const nodeCount = state.nodes.length;
@@ -234,14 +248,43 @@ export default function ResultsPanel({
     [selectNode],
   );
 
+  const runningNodeNames = isExecuting
+    ? nodes
+        .filter((node) => nodeExecStatus[node.id] === 'running')
+        .map((node) => {
+          const customLabel = typeof node.data.label === 'string' ? node.data.label.trim() : '';
+          const visualLabel =
+            node.type === 'ai' || node.type === 'io' ? getNodeVisualMeta(node.type, node.data).defaultLabel : undefined;
+          return customLabel || visualLabel || getNodeDisplayName(node, nodes);
+        })
+    : [];
+  const [activeNodeName] = runningNodeNames;
+  const activitySuffix = runningNodeNames.length > 1 ? ` 等 ${runningNodeNames.length} 个节点` : '';
+  const activity = activeNodeName ? `正在运行 · ${activeNodeName}${activitySuffix}` : undefined;
+  const outcome =
+    !isExecuting && lastExecutionSummary && (lastExecutionSummary.failCount > 0 || lastExecutionSummary.cancelled)
+      ? formatExecutionStepOutcomes(lastExecutionSummary)
+      : undefined;
+
   return (
     <ResultsPanelView
       motionState={motionState}
       tab={tab}
       onTabChange={setTab}
-      status={getExecutionStatusLabel(isExecuting, lastExecutionStatus)}
+      status={getExecutionStatusLabel(isExecuting, lastExecutionStatus, lastExecutionSummary)}
       duration={formatDurationSeconds(lastExecutionTime) || '暂无记录'}
-      tone={isExecuting ? 'accent' : lastExecutionStatus === 'error' ? 'danger' : 'neutral'}
+      stepProgress={
+        isExecuting && executionProgress ? `${executionProgress.current}/${executionProgress.total} 步` : undefined
+      }
+      summaryDetail={activity || outcome}
+      summaryDetailTitle={activity ? runningNodeNames.join('、') : undefined}
+      tone={
+        isExecuting
+          ? 'accent'
+          : lastExecutionStatus === 'error' && !lastExecutionSummary?.cancelled
+            ? 'danger'
+            : 'neutral'
+      }
       logsLabel={formatLogsTabLabel(readableExecutionLogCount, executionLogs.length)}
       onSwitchDrawerMode={onSwitchDrawerMode}
       onOpenFullLibrary={onOpenFullLibrary}
@@ -255,13 +298,13 @@ export default function ResultsPanel({
             }}
             disabled={isClearingOutputs}
           >
-            {isClearingOutputs ? '清除中...' : '清空服务器结果'}
+            {isClearingOutputs ? '正在删除…' : '删除全部生成结果…'}
           </PanelButton>
         </div>
       ) : null}
 
       <div className="workflow-panel__body workflow-results__body">
-        {lastExecutionError && !workflowWarningMessage && (
+        {lastExecutionError && !lastExecutionSummary?.cancelled && !workflowWarningMessage && (
           <StatusNotice tone="warning" className="workflow-results__banner ui-status-notice--compact" role="alert">
             <Warning size={14} />
             <div className="flex flex-1 flex-col gap-1">
@@ -273,15 +316,15 @@ export default function ResultsPanel({
                   window.dispatchEvent(
                     new CustomEvent('workflow:arc-prompt', {
                       detail: {
-                        prompt: `当前工作流执行报错：「${lastExecutionError}」。请结合当前画布配置帮我诊断原因，并给出可直接应用的修复方案。`,
-                        autoSend: true,
+                        prompt: `当前工作流执行报错：「${lastExecutionError}」。请诊断原因并给出修复建议。`,
                       },
                     }),
                   );
                 }}
               >
-                让弧光诊断并修复
+                让弧光诊断
               </button>
+              <span className="text-xs">先填入错误信息，由你确认发送。开启「引用画布」时会附带画布内容。</span>
             </div>
           </StatusNotice>
         )}
@@ -294,8 +337,8 @@ export default function ResultsPanel({
 
         {warningItems.length > 0 && (
           <div className="ui-panel-card workflow-results__warning-list">
-            <div className="workflow-results__section-title">启动前校验</div>
-            {warningItems.map((item) => (
+            <div className="workflow-results__section-title">运行前检查</div>
+            {warningItems.map(({ settingsModule, ...item }) => (
               <div key={item.id} className="workflow-results__warning-item">
                 <span>{item.label}</span>
                 <span>{item.warning}</span>
@@ -315,16 +358,11 @@ export default function ResultsPanel({
                       window.dispatchEvent(new CustomEvent('workflow:focus-node', { detail: { nodeId: item.id } }));
                     }}
                   >
-                    选择节点
+                    定位节点
                   </button>
-                  {onOpenSettings && (item.warning.includes('API Key') || item.warning.includes('连接')) && (
-                    <button type="button" className="underline" onClick={() => onOpenSettings('connection')}>
-                      配置连接
-                    </button>
-                  )}
-                  {onOpenSettings && item.warning.includes('模型') && (
-                    <button type="button" className="underline" onClick={() => onOpenSettings('models')}>
-                      管理项目模型
+                  {onOpenSettings && settingsModule && (
+                    <button type="button" className="underline" onClick={() => onOpenSettings(settingsModule)}>
+                      {settingsModule === 'connection' ? '配置连接' : '管理项目模型'}
                     </button>
                   )}
                 </div>
@@ -385,7 +423,7 @@ export default function ResultsPanel({
               className="ui-foreground-surface"
               onClick={() => handleBackfillVideoToCanvas(previewVideo)}
             >
-              回填到画布
+              添加到画布
             </Button>
           )}
         />
@@ -417,7 +455,7 @@ export default function ResultsPanel({
                   void handleBackfillImageToCanvas(activeImage);
                 }}
               >
-                回填到画布
+                添加到画布
               </Button>
             </>
           )}

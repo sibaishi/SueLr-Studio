@@ -397,10 +397,10 @@ export default function AgentPanel({
       );
       if (shouldRun || forceRun)
         void runCanvas().catch((failure) => {
-          setError(failure instanceof Error ? failure.message : '无法运行画布。');
+          setError(failure instanceof Error ? failure.message : '工作流运行失败。');
         });
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : '无法应用画布方案。');
+      setError(failure instanceof Error ? failure.message : '无法应用方案。');
     }
   }
 
@@ -584,7 +584,7 @@ export default function AgentPanel({
       void send(promptText);
       return;
     }
-    setDraft(promptText);
+    setDraft((current) => (current.trim() ? `${current.trimEnd()}\n\n${promptText}` : promptText));
     window.requestAnimationFrame(() => composer.current?.focus());
   };
 
@@ -668,7 +668,7 @@ export default function AgentPanel({
       )}
       {(storageError || storageState === 'unavailable') && (
         <StatusNotice className="ui-status-notice--compact" role="status">
-          当前无法保存会话，刷新前请保留需要的内容。
+          对话未能保存。刷新前请复制需要保留的内容。
         </StatusNotice>
       )}
       <div ref={timeline} className="workflow-panel__body agent-panel__timeline" role="log" aria-label="对话">
@@ -710,11 +710,11 @@ export default function AgentPanel({
                           addSkill(parseSkill(source));
                           setSavedReplies((current) => [...current, answer]);
                         } catch (failure) {
-                          setError(failure instanceof Error ? failure.message : '无法保存 Skill。');
+                          setError(failure instanceof Error ? failure.message : '技能保存失败。');
                         }
                       }}
                     >
-                      {savedReplies.includes(message.answer) ? '已保存' : '保存为 Skill'}
+                      {savedReplies.includes(message.answer) ? '已保存' : '保存为技能'}
                     </button>
                   )}
                 </AgentReply>
@@ -749,7 +749,7 @@ export default function AgentPanel({
                         </div>
                       ) : (
                         <StatusNotice className="ui-status-notice--compact" role="status">
-                          弧光正在处理消息…
+                          正在处理消息…
                         </StatusNotice>
                       )}
                     </>
@@ -771,7 +771,7 @@ export default function AgentPanel({
                     composer.current?.focus();
                   }}
                 >
-                  恢复到输入框
+                  重新编辑
                 </PanelButton>
               )}
             </article>
@@ -784,7 +784,7 @@ export default function AgentPanel({
         )}
         {!models.chat.length && (
           <div className="agent-panel__notice-row">
-            <p className="agent-panel__notice">请先在工作室设置中配置对话模型。</p>
+            <p className="agent-panel__notice">请先配置对话模型。</p>
             <button
               type="button"
               className="agent-panel__notice-link"
@@ -792,7 +792,7 @@ export default function AgentPanel({
                 window.dispatchEvent(new CustomEvent('workflow:open-settings', { detail: { module: 'models' } }))
               }
             >
-              前往配置模型
+              配置模型
             </button>
           </div>
         )}
@@ -843,7 +843,7 @@ export default function AgentPanel({
                 })}
               </ul>
             )}
-            {includeCanvas && <p className="agent-panel__notice">当前画布已关联 · 点击画布图标可关闭</p>}
+            {includeCanvas && <p className="agent-panel__notice">已引用画布 · 再点图标可关闭</p>}
           </>
         }
       >
@@ -938,8 +938,8 @@ export default function AgentPanel({
             ref={skillTrigger}
             type="button"
             className="ui-icon-button ui-icon-button--compact agent-panel__icon-button"
-            aria-label="Skills 清单"
-            title="Skills 清单"
+            aria-label="技能"
+            title="技能"
             aria-expanded={openMenu === 'skills'}
             onClick={() => setOpenMenu(openMenu === 'skills' ? null : 'skills')}
           >
@@ -976,7 +976,7 @@ export default function AgentPanel({
             <GlassSurface
               role="region"
               className="menu-surface ui-menu-popover agent-panel__popover agent-skills-popover"
-              aria-label="Skills 清单"
+              aria-label="技能"
             >
               <header className="agent-skills-header menu-group">
                 <div className="agent-skills-heading">
@@ -991,7 +991,7 @@ export default function AgentPanel({
                       saveJSON('agent_auto_skills', enabled);
                     }}
                   />
-                  <span>按任务自动选用</span>
+                  <span>自动选择技能</span>
                 </label>
               </header>
               <SkillLibrary

@@ -1,9 +1,16 @@
 import { API_BASE, workflowApiFetch } from '@/domains/workflow/lib/api/base';
 import type { ApiEnvelope } from '@/shared/api';
+import { normalizeEnvelope } from '@/shared/api/client';
+import type { WorkflowExecutionSummary, WorkflowNodeProgress } from '@/shared/workflow/execution-progress';
 
 export interface SSECallbacks {
   onNodeStart?: (data: { nodeId: string; nodeType: string; index: number; total: number }) => void;
-  onNodeProgress?: (data: { nodeId: string; progress: number; message: string }) => void;
+  onNodeProgress?: (data: {
+    nodeId: string;
+    progress: number;
+    message: string;
+    nodeProgress?: WorkflowNodeProgress;
+  }) => void;
   onNodeComplete?: (data: {
     nodeId: string;
     outputs: Record<string, unknown>;
@@ -11,7 +18,7 @@ export interface SSECallbacks {
     duration: number;
     cached?: boolean;
   }) => void;
-  onNodeError?: (data: { nodeId: string; error: string }) => void;
+  onNodeError?: (data: { nodeId: string; error: string; interrupted?: boolean }) => void;
   onWorkflowLog?: (data: Record<string, unknown>) => void;
   onSnapshotBuilt?: (data: Record<string, unknown>) => void;
   onRunStarted?: (data: {
@@ -21,16 +28,9 @@ export interface SSECallbacks {
     snapshotVersion: number;
     source: 'persisted' | 'draft';
   }) => void;
-  onWorkflowComplete?: (data: { totalDuration: number; successCount: number; failCount: number }) => void;
+  onWorkflowComplete?: (data: WorkflowExecutionSummary) => void;
   onStreamDisconnect?: (message: string) => void;
-  onWorkflowError?: (data: { error: string; totalDuration?: number }) => void;
-}
-
-function getEnvelopeErrorMessage(payload: ApiEnvelope<unknown> | null) {
-  const error = payload?.error;
-  if (typeof error === 'string') return error;
-  if (error && typeof error === 'object' && typeof error.message === 'string') return error.message;
-  return null;
+  onWorkflowError?: (data: Partial<WorkflowExecutionSummary> & { error: string }) => void;
 }
 
 function truncatePlainTextError(text: string) {
@@ -43,7 +43,7 @@ async function readExecutionErrorMessage(response: Response) {
   const text = await response.text().catch(() => '');
   try {
     const payload = text ? (JSON.parse(text) as ApiEnvelope<unknown>) : null;
-    return getEnvelopeErrorMessage(payload) || `执行失败：HTTP ${response.status}`;
+    return (payload && normalizeEnvelope(payload).error) || `执行失败：HTTP ${response.status}`;
   } catch {
     const plainText = truncatePlainTextError(text);
     return plainText ? `执行失败：${plainText}` : `执行失败：HTTP ${response.status}`;
@@ -154,8 +154,11 @@ export async function executeWorkflow(
                 reachedTerminalEvent = true;
                 callbacks.onWorkflowComplete?.(data);
                 break;
-              case 'workflow_run_failed':
               case 'workflow_run_cancelled':
+                reachedTerminalEvent = true;
+                callbacks.onWorkflowError?.({ ...data, cancelled: true });
+                break;
+              case 'workflow_run_failed':
               case 'workflow_validation_failed':
               case 'workflow_error':
                 reachedTerminalEvent = true;
@@ -197,6 +200,9 @@ export async function fetchExecutionStatus(runId: string) {
     totalDuration?: number;
     successCount?: number;
     failCount?: number;
+    totalSteps?: number;
+    activeNodeProgress?: Record<string, WorkflowNodeProgress>;
+    completedNodeIds?: string[];
     error?: string;
   }>(`/execute/runs/${runId}/status`);
 }
@@ -206,6 +212,9 @@ export type ExecutionHistoryEntry = {
   status: string;
   startedAt: number;
   totalDuration?: number;
+  successCount?: number;
+  failCount?: number;
+  totalSteps?: number;
   error?: string;
   nodeCount: number;
   failures: { nodeId: string; error: string }[];

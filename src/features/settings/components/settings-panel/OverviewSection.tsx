@@ -90,7 +90,7 @@ export function OverviewSection({ apiConfigs, configStats, connectionLabel, onSe
             onClick={() => onSelectModule('models')}
             className="settings-muted-card settings-suggestion-card"
           >
-            <div className="settings-suggestion-card__title">整理项目模型库</div>
+            <div className="settings-suggestion-card__title">管理项目模型</div>
             <div className="settings-suggestion-card__desc">
               导入、启用、停用并标记对话、图像、视频、音频与 Midjourney 模型能力。
             </div>

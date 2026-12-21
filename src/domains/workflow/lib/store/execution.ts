@@ -33,6 +33,11 @@ import type {
 } from '@/domains/workflow/lib/store/types';
 import { notifyWorkflowComplete } from '@/shared/providers/notification';
 import {
+  updateNodeRunProgress,
+  type WorkflowExecutionSummary,
+  type WorkflowNodeProgress,
+} from '@/shared/workflow/execution-progress';
+import {
   activePromptFields,
   missingReference,
   promptBindings,
@@ -468,7 +473,9 @@ function isRunToNodeAllowed(node: Node | undefined) {
   return Boolean(def && ((def.inputs?.length || 0) > 0 || (def.maxInputs || 0) > 0));
 }
 
-function buildSyncedExecutionSummary(status: { totalDuration?: number; successCount?: number; failCount?: number }) {
+function buildSyncedExecutionSummary(
+  status: Partial<WorkflowExecutionSummary> & { status?: string },
+): WorkflowExecutionSummary | null {
   if (
     typeof status.totalDuration !== 'number' ||
     typeof status.successCount !== 'number' ||
@@ -481,6 +488,43 @@ function buildSyncedExecutionSummary(status: { totalDuration?: number; successCo
     totalDuration: status.totalDuration,
     successCount: status.successCount,
     failCount: status.failCount,
+    ...(typeof status.totalSteps === 'number' ? { totalSteps: status.totalSteps } : {}),
+    ...(status.status === 'cancelled' ? { cancelled: true } : {}),
+  };
+}
+
+function restoreRunningProgress(
+  state: WorkflowState,
+  status: {
+    totalSteps?: number;
+    successCount?: number;
+    activeNodeProgress?: Record<string, WorkflowNodeProgress>;
+    completedNodeIds?: string[];
+  },
+): Partial<WorkflowState> {
+  if (!status.activeNodeProgress || !status.completedNodeIds) return {};
+  const completedIds = new Set(status.completedNodeIds);
+  const nodeExecStatus = { ...state.nodeExecStatus };
+  const nodeExecutionStartedAt = { ...state.nodeExecutionStartedAt };
+  for (const node of state.nodes) {
+    if (Object.hasOwn(status.activeNodeProgress, node.id)) {
+      nodeExecStatus[node.id] = 'running';
+      nodeExecutionStartedAt[node.id] ??= Date.now();
+    } else if (completedIds.has(node.id)) {
+      nodeExecStatus[node.id] = 'success';
+    } else if (nodeExecStatus[node.id] === 'running') {
+      delete nodeExecStatus[node.id];
+      delete nodeExecutionStartedAt[node.id];
+    }
+  }
+  return {
+    nodeExecStatus,
+    nodeExecutionStartedAt,
+    nodeRunProgress: status.activeNodeProgress,
+    executionProgress:
+      status.totalSteps === undefined
+        ? state.executionProgress
+        : { current: status.successCount ?? completedIds.size, total: status.totalSteps },
   };
 }
 
@@ -529,6 +573,8 @@ export function createWorkflowExecutionActions(
   set: WorkflowStoreSet,
   get: WorkflowStoreGet,
 ): WorkflowStoreExecutionActions {
+  const streamingRunIds = new Set<string>();
+
   const runWorkflow = async (options: { targetNodeId?: string; force?: boolean } = {}) => {
     const state = get();
     if (state.isExecuting || state.nodes.length === 0) return;
@@ -591,7 +637,7 @@ export function createWorkflowExecutionActions(
       if (separator > 0 && !config) {
         nodeWarnings[node.id] = '所选模型的连接已停用或移除，请重新选择模型。';
       } else if (config ? !config.apiKeySet && !config.apiKey?.trim() : !hasCredentials) {
-        nodeWarnings[node.id] = '缺少 API Key，请配置模型连接。';
+        nodeWarnings[node.id] = '缺少 API 密钥，请配置模型连接。';
       } else if (!model) {
         nodeWarnings[node.id] = '请选择已启用的项目模型。';
       } else if (config) {
@@ -659,8 +705,8 @@ export function createWorkflowExecutionActions(
     }
 
     const requestedAt = Date.now();
-    set(
-      createExecutionStartPatch(
+    set({
+      ...createExecutionStartPatch(
         options.targetNodeId ? '正在准备运行到节点...' : '准备执行工作流...',
         [
           {
@@ -668,8 +714,8 @@ export function createWorkflowExecutionActions(
             timestamp: Date.now(),
             level: 'info',
             message: options.targetNodeId
-              ? `运行到节点：${getNodeDisplayName(targetNode || undefined, state.nodes)}`
-              : `开始执行「${state.workflowName}」`,
+              ? `运行到「${getNodeDisplayName(targetNode || undefined, state.nodes)}」`
+              : `开始运行「${state.workflowName}」`,
             details: {
               nodeCount: executableGraph.nodes.length,
               edgeCount: executableGraph.edges.length,
@@ -679,7 +725,8 @@ export function createWorkflowExecutionActions(
         ],
         retainedNodeOutputs,
       ),
-    );
+      executionProgress: { current: 0, total: executableGraph.nodes.length },
+    });
 
     // Collect per-edge accepted IO file indices for _rawContent trimming.
     // IMPORTANT: Do NOT drop any edges here — dropping an edge breaks the
@@ -912,6 +959,7 @@ export function createWorkflowExecutionActions(
       | 'nodeExecutionActiveCounts'
       | 'nodeExecutionStartedCounts'
       | 'nodeExecutionCompletedCounts'
+      | 'nodeRunProgress'
       | 'nodeExecutionExpectedCounts'
       | 'nodeErrors'
       | 'nodeOutputs'
@@ -963,8 +1011,11 @@ export function createWorkflowExecutionActions(
       }));
     };
 
+    const failedNodeIds = new Set<string>();
+    let streamingRunId: string | undefined;
     const callbacks: api.SSECallbacks = {
       onStreamDisconnect: (message) => {
+        if (streamingRunId) streamingRunIds.delete(streamingRunId);
         const doc = readRunDocument(get());
         if (doc?.currentRunId) {
           patchRunDocument(() => ({ executionMessage: '连接已断开，正在查询运行状态…' }));
@@ -980,7 +1031,7 @@ export function createWorkflowExecutionActions(
         const nodeLabel = getNodeDisplayNameById(data.nodeId, doc?.nodes || []);
         appendRunLog({
           level: 'info',
-          message: `${nodeLabel} 开始执行（第 ${data.index + 1}/${data.total} 步）`,
+          message: `${nodeLabel} 开始运行 · 第 ${data.index + 1}/${data.total} 步`,
           nodeId: data.nodeId,
           details: data,
         });
@@ -990,7 +1041,14 @@ export function createWorkflowExecutionActions(
           const expectedCount = Math.max(currentDoc.nodeExecutionExpectedCounts[data.nodeId] || 0, startedCount);
 
           return {
-            executionProgress: { current: data.index + 1, total: data.total },
+            executionProgress: { current: currentDoc.executionProgress?.current ?? 0, total: data.total },
+            nodeRunProgress: {
+              ...currentDoc.nodeRunProgress,
+              [data.nodeId]:
+                activeCount > 1
+                  ? (currentDoc.nodeRunProgress[data.nodeId] ?? { phase: 'preparing' })
+                  : { phase: 'preparing' },
+            },
             executionMessage: `正在执行：${nodeLabel}`,
             executingNodeId: data.nodeId,
             nodeExecStatus: {
@@ -1025,14 +1083,17 @@ export function createWorkflowExecutionActions(
         const nodeLabel = getNodeDisplayNameById(data.nodeId, doc?.nodes || []);
         appendRunLog({
           level: 'info',
-          message: data.message || `${nodeLabel} 处理中…`,
+          message: data.message || `${nodeLabel} 运行中`,
           nodeId: data.nodeId,
           details: formatLogDetails(data.message || data),
         });
-        patchRunDocument(() => ({
-          executionMessage: `正在执行：${nodeLabel}`,
-          executingNodeId: data.nodeId,
-        }));
+        patchRunDocument((currentDoc) => {
+          if (currentDoc.nodeExecStatus[data.nodeId] !== 'running' || !data.nodeProgress) return null;
+          const previous = currentDoc.nodeRunProgress[data.nodeId];
+          const progress = updateNodeRunProgress(previous, data.nodeProgress);
+          if (!progress || progress === previous) return null;
+          return { nodeRunProgress: { ...currentDoc.nodeRunProgress, [data.nodeId]: progress } };
+        });
       },
       onNodeComplete: (data) => {
         const doc = readRunDocument(get());
@@ -1042,8 +1103,8 @@ export function createWorkflowExecutionActions(
         appendRunLog({
           level: 'success',
           message: isCached
-            ? `${nodeLabel} 命中缓存 · 0.0 秒`
-            : `${nodeLabel} 执行完成 · ${formatHumanDuration(data.duration)}`,
+            ? `${nodeLabel} 已复用已有结果`
+            : `${nodeLabel} 已完成 · ${formatHumanDuration(data.duration)}`,
           nodeId: data.nodeId,
           details: formatLogDetails(data.logOutputs ?? sanitizedOutputs),
         });
@@ -1082,7 +1143,14 @@ export function createWorkflowExecutionActions(
             currentDoc.nodes.find((node) => node.id === data.nodeId)?.type || '',
           );
           const shouldClearAiSelection = !isCached && isCompletedAiNode;
+          const newlyCompleted = allKnownExecutionsCompleted && currentDoc.nodeExecStatus[data.nodeId] !== 'success';
+          const progress = currentDoc.executionProgress;
           return {
+            ...(newlyCompleted && progress
+              ? {
+                  executionProgress: { current: Math.min(progress.current + 1, progress.total), total: progress.total },
+                }
+              : {}),
             executionMessage: isCached ? `${nodeLabel} 命中缓存` : `${nodeLabel} 执行完成`,
             nodes:
               persistIoOutput || shouldClearAiSelection
@@ -1138,11 +1206,12 @@ export function createWorkflowExecutionActions(
         });
       },
       onNodeError: (data) => {
+        if (!data.interrupted) failedNodeIds.add(data.nodeId);
         const doc = readRunDocument(get());
         const nodeLabel = getNodeDisplayNameById(data.nodeId, doc?.nodes || []);
         appendRunLog({
           level: 'error',
-          message: `${nodeLabel} 没跑通，点开看`,
+          message: data.interrupted ? `${nodeLabel} 已中断` : `${nodeLabel} 运行失败`,
           nodeId: data.nodeId,
           details: formatLogDetails(data.error),
         });
@@ -1175,6 +1244,8 @@ export function createWorkflowExecutionActions(
         // 落盘日志由 workflow-run-logger 处理，面板不展示
       },
       onRunStarted: (data) => {
+        streamingRunId = data.runId;
+        streamingRunIds.add(data.runId);
         saveActiveRunSnapshot({
           runId: data.runId,
           workflowId: data.workflowId,
@@ -1191,7 +1262,12 @@ export function createWorkflowExecutionActions(
           message: `画布收工 · ${data.successCount} 步成 ${data.failCount} 步败 · ${formatHumanDuration(data.totalDuration)}`,
           details: formatLogDetails(data),
         });
-        const isPartialFailure = data.failCount > 0;
+        const hasFailures = data.failCount > 0;
+        const resultMessage = hasFailures
+          ? data.successCount > 0
+            ? '工作流部分失败'
+            : '工作流执行失败'
+          : '工作流执行完成';
         patchRunDocument((currentDoc) => {
           const nextAiResultOutputs = Object.fromEntries(
             currentDoc.nodes
@@ -1201,33 +1277,39 @@ export function createWorkflowExecutionActions(
           return {
             isExecuting: false,
             executionProgress: null,
-            executionMessage: isPartialFailure ? '工作流执行完成，但有节点失败' : '工作流执行完成',
+            executionMessage: resultMessage,
             currentRunId: null,
             lastExecutionRunId: currentDoc.lastExecutionRunId,
             executingNodeId: null,
-            lastExecutionStatus: isPartialFailure ? 'error' : 'success',
+            lastExecutionStatus: hasFailures ? 'error' : 'success',
             lastExecutionTime: data.totalDuration,
             lastExecutionSummary: {
               successCount: data.successCount,
               failCount: data.failCount,
               totalDuration: data.totalDuration,
+              totalSteps: data.totalSteps ?? currentDoc.executionProgress?.total,
             },
             aiResultOutputs: nextAiResultOutputs,
           };
         });
         notifyWorkflowComplete(
-          isPartialFailure ? '工作流执行完成（部分失败）' : '工作流执行完成',
+          resultMessage,
           `${data.successCount} 成功 / ${data.failCount} 失败 · ${data.totalDuration}ms`,
         );
       },
       onWorkflowError: (data) => {
         clearActiveRunSnapshot();
+        let resultMessage = data.cancelled ? '工作流执行已停止' : '工作流执行失败';
         appendRunLog({
           level: 'error',
-          message: '画布停了，没跑完',
+          message: '运行中断',
           details: formatLogDetails(data.error),
         });
         patchRunDocument((currentDoc) => {
+          const successCount = data.successCount ?? currentDoc.executionProgress?.current ?? 0;
+          const failCount = data.failCount ?? failedNodeIds.size;
+          const totalDuration = data.totalDuration ?? Date.now() - requestedAt;
+          if (!data.cancelled && successCount > 0 && failCount > 0) resultMessage = '工作流部分失败';
           const settledNodes = settleLingeringNodeExecutions(currentDoc, {
             status: 'error',
             fallbackError: data.error || '未知错误',
@@ -1235,18 +1317,27 @@ export function createWorkflowExecutionActions(
           return {
             isExecuting: false,
             executionProgress: null,
-            executionMessage: '工作流执行失败',
+            executionMessage: resultMessage,
             currentRunId: null,
             lastExecutionRunId: currentDoc.lastExecutionRunId,
             executingNodeId: null,
             lastExecutionStatus: 'error',
             lastExecutionError: data.error || '未知错误',
-            lastExecutionTime: data.totalDuration ?? Date.now() - requestedAt,
-            lastExecutionSummary: null,
+            lastExecutionTime: totalDuration,
+            lastExecutionSummary:
+              successCount > 0 || failCount > 0 || data.cancelled
+                ? {
+                    successCount,
+                    failCount,
+                    totalDuration,
+                    totalSteps: data.totalSteps ?? currentDoc.executionProgress?.total,
+                    ...(data.cancelled ? { cancelled: true } : {}),
+                  }
+                : null,
             ...settledNodes,
           };
         });
-        notifyWorkflowComplete('工作流执行失败', typeof data.error === 'string' ? data.error : '发生未知错误');
+        notifyWorkflowComplete(resultMessage, typeof data.error === 'string' ? data.error : '发生未知错误');
       },
     };
     const draftPayload = {
@@ -1255,10 +1346,14 @@ export function createWorkflowExecutionActions(
       edges: payload.edges,
       ...(Object.keys(cachedNodeOutputs).length > 0 ? { cachedNodeOutputs } : {}),
     };
-    if (runtimeApiConfig) {
-      await api.executeWorkflow(state.workflowId, draftPayload, callbacks, runtimeApiConfig);
-    } else {
-      await api.executeWorkflow(state.workflowId, draftPayload, callbacks);
+    try {
+      if (runtimeApiConfig) {
+        await api.executeWorkflow(state.workflowId, draftPayload, callbacks, runtimeApiConfig);
+      } else {
+        await api.executeWorkflow(state.workflowId, draftPayload, callbacks);
+      }
+    } finally {
+      if (streamingRunId) streamingRunIds.delete(streamingRunId);
     }
   };
 
@@ -1301,7 +1396,7 @@ export function createWorkflowExecutionActions(
 
       get().addExecutionLog({
         level: 'info',
-        message: '用户请求停止工作流',
+        message: '已请求停止',
       });
 
       set({
@@ -1345,6 +1440,7 @@ export function createWorkflowExecutionActions(
       }
 
       set((state) => ({
+        ...restoreRunningProgress(state, status),
         isExecuting: true,
         executionMessage: state.executionMessage || '已恢复工作流执行状态...',
         currentRunId: status.runId,
@@ -1355,7 +1451,7 @@ export function createWorkflowExecutionActions(
 
       get().addExecutionLog({
         level: 'info',
-        message: '已恢复执行运行状态',
+        message: '已恢复运行状态',
         details: formatLogDetails(status),
       });
     },
@@ -1369,11 +1465,16 @@ export function createWorkflowExecutionActions(
 
       const syncedStatus = statusResult.data;
       if (syncedStatus.status === 'running') {
-        if (!state.isExecuting) {
-          set({
-            isExecuting: true,
-            executionMessage: '\u5df2\u91cd\u65b0\u8fde\u63a5\u5230\u5de5\u4f5c\u6d41\u6267\u884c...',
-          });
+        if (!streamingRunIds.has(syncedStatus.runId)) {
+          set((currentState) => ({
+            ...restoreRunningProgress(currentState, syncedStatus),
+            ...(currentState.isExecuting
+              ? {}
+              : {
+                  isExecuting: true,
+                  executionMessage: '已重新连接到工作流执行...',
+                }),
+          }));
         }
         return;
       }
@@ -1423,10 +1524,7 @@ export function createWorkflowExecutionActions(
 
         get().addExecutionLog({
           level: 'error',
-          message:
-            syncedStatus.status === 'cancelled'
-              ? '\u5de5\u4f5c\u6d41\u6267\u884c\u5df2\u505c\u6b62'
-              : '\u5de5\u4f5c\u6d41\u6267\u884c\u5931\u8d25',
+          message: syncedStatus.status === 'cancelled' ? '已停止' : '\u5de5\u4f5c\u6d41\u6267\u884c\u5931\u8d25',
           details: formatLogDetails(fallbackError),
         });
 

@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import {
+  updateNodeRunProgress,
+  type WorkflowNodeProgress,
+} from '../../../../src/shared/workflow/execution-progress.ts';
 import { ConflictError, NotFoundError } from '../../app/errors/index.ts';
+import { isExecutableNodeType } from '../../engine/contracts/node-registry.ts';
 import { executeWorkflow } from '../../engine/executor.ts';
 import { resolveRuntimeApiConfig } from '../../engine/helpers/apiConfig.ts';
 import { recoverVideoResult } from '../../platform/ai/video-service.ts';
@@ -49,6 +54,7 @@ type RunStatus = PlainObject & {
   totalDuration?: number;
   successCount?: number;
   failCount?: number;
+  totalSteps?: number;
   error?: string;
 };
 
@@ -58,6 +64,9 @@ type RunningExecution = {
   source: string;
   snapshotVersion: number;
   abortController: AbortController;
+  activeNodeProgress: Map<string, WorkflowNodeProgress>;
+  completedNodes: Set<string>;
+  totalSteps: number;
 };
 
 type RecentExecution = {
@@ -250,11 +259,15 @@ export class ExecutionService {
       aborted: run.abortController.signal.aborted,
     });
     return {
-      status: run.abortController.signal.aborted ? 'cancelled' : 'running',
+      status: 'running',
       runId,
       workflowId: run.workflowId,
       source: run.source,
       snapshotVersion: run.snapshotVersion,
+      totalSteps: run.totalSteps,
+      successCount: run.completedNodes.size,
+      completedNodeIds: [...run.completedNodes],
+      activeNodeProgress: Object.fromEntries(run.activeNodeProgress),
     };
   }
 
@@ -339,12 +352,21 @@ export class ExecutionService {
     const runLogger = createWorkflowRunLogger(snapshot, { requestId, scope });
     const abortController = new AbortController();
     activateWorkflowRuntime(snapshot.runId, snapshot.workflowId, scope);
+    const totalSteps = snapshot.nodes.filter(
+      (node) => isExecutableNodeType(String(node.type || '')) && !node.data?.disabled,
+    ).length;
+    const completedNodes = new Set<string>();
+    const failedNodes = new Set<string>();
+    const activeNodeProgress = new Map<string, WorkflowNodeProgress>();
     this.runningExecutions.set(snapshot.runId, {
       runId: snapshot.runId,
       workflowId,
       source: snapshot.source,
       snapshotVersion: snapshot.snapshotVersion,
       abortController,
+      activeNodeProgress,
+      completedNodes,
+      totalSteps,
     });
     logger.info('execution run registered', {
       runId: snapshot.runId,
@@ -402,7 +424,27 @@ export class ExecutionService {
     const sendSSE = (event: string, rawData: PlainObject) => {
       let data = rawData;
       runLogger.log(event, buildRunLogData(event, data));
+      const nodeId = typeof data.nodeId === 'string' ? data.nodeId : undefined;
+      if (nodeId && event === WORKFLOW_SSE_EVENTS.NODE_STARTED && !activeNodeProgress.has(nodeId)) {
+        activeNodeProgress.set(nodeId, { phase: 'preparing' });
+      }
+      if (
+        nodeId &&
+        event === WORKFLOW_SSE_EVENTS.NODE_PROGRESS &&
+        activeNodeProgress.has(nodeId) &&
+        data.nodeProgress
+      ) {
+        const progress = updateNodeRunProgress(
+          activeNodeProgress.get(nodeId),
+          data.nodeProgress as WorkflowNodeProgress,
+        );
+        if (progress) activeNodeProgress.set(nodeId, progress);
+      }
       if (event === WORKFLOW_SSE_EVENTS.NODE_COMPLETED) {
+        if (nodeId) {
+          completedNodes.add(nodeId);
+          activeNodeProgress.delete(nodeId);
+        }
         collectExecutionOutputUrls(data.outputs, outputs);
         const completedNodeId = cleanString(data.nodeId, 120);
         if (completedNodeId) {
@@ -413,8 +455,14 @@ export class ExecutionService {
           }
         }
       }
-      if (event === WORKFLOW_SSE_EVENTS.NODE_FAILED && history.failures.length < 100) {
-        history.failures.push({ nodeId: cleanString(data.nodeId, 120), error: cleanString(data.error, 500) });
+      if (nodeId && event === WORKFLOW_SSE_EVENTS.NODE_FAILED) {
+        activeNodeProgress.delete(nodeId);
+        if (!data.interrupted) {
+          failedNodes.add(nodeId);
+          if (history.failures.length < 100) {
+            history.failures.push({ nodeId: cleanString(nodeId, 120), error: cleanString(data.error, 500) });
+          }
+        }
       }
       logger.info('workflow event', { runId: runLogger.runId, workflowId, event });
       if (event === WORKFLOW_SSE_EVENTS.RUN_COMPLETED) {
@@ -451,10 +499,15 @@ export class ExecutionService {
         };
       }
       if (terminalStatus) {
-        const totalDuration = terminalStatus.totalDuration ?? Date.now() - startedAt;
-        terminalStatus.totalDuration = totalDuration;
-        persistHistory({ ...history, ...terminalStatus, totalDuration, outputs: [...outputs], videoRecoveries });
-        data = { ...data, totalDuration };
+        const outcome = {
+          totalDuration: terminalStatus.totalDuration ?? Date.now() - startedAt,
+          successCount: terminalStatus.successCount ?? completedNodes.size,
+          failCount: terminalStatus.failCount ?? failedNodes.size,
+          totalSteps,
+        };
+        Object.assign(terminalStatus, outcome);
+        persistHistory({ ...history, ...terminalStatus, outputs: [...outputs], videoRecoveries });
+        data = { ...data, ...outcome };
       }
       if (res.writableEnded) return false;
       try {

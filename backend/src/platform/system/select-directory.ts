@@ -26,17 +26,13 @@ async function selectDirectoryOnWindows() {
 }
 
 async function selectDirectoryOnMac() {
-  const script = 'POSIX path of (choose folder with prompt "Select a folder for SueLr Studio")';
+  const script = 'POSIX path of (choose folder with prompt "选择数据保存文件夹")';
   const { stdout } = await execFileAsync('osascript', ['-e', script]);
   return stdout.trim().replace(/\/$/, '');
 }
 
 async function selectDirectoryOnLinux() {
-  const { stdout } = await execFileAsync('zenity', [
-    '--file-selection',
-    '--directory',
-    '--title=Select a folder for SueLr Studio',
-  ]);
+  const { stdout } = await execFileAsync('zenity', ['--file-selection', '--directory', '--title=选择数据保存文件夹']);
   return stdout.trim();
 }
 

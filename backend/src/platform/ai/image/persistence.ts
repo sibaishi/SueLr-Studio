@@ -61,7 +61,7 @@ async function downloadRemoteImage(
   sendProgress: ProgressCallback,
   externalSignal: AbortSignal | undefined,
 ): Promise<string> {
-  sendProgress?.('正在下载生成结果...');
+  sendProgress?.('正在取回生成的图片…');
 
   const timeout = createImageTimeout(REMOTE_IMAGE_DOWNLOAD_TIMEOUT_MS, externalSignal);
   try {

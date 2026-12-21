@@ -35,7 +35,7 @@ export function errorEnvelope(error: unknown): ErrorEnvelope {
     success: false,
     error: {
       code: (typeof normalized.code === 'string' && normalized.code) || 'INTERNAL_ERROR',
-      message: (typeof normalized.message === 'string' && normalized.message) || '请求处理失败',
+      message: (typeof normalized.message === 'string' && normalized.message) || '操作失败',
       ...(normalized.details !== undefined ? { details: normalized.details } : {}),
     },
   };

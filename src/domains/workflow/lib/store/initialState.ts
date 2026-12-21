@@ -40,6 +40,7 @@ type WorkflowStoreDataState = {
   nodeExecutionActiveCounts: WorkflowState['nodeExecutionActiveCounts'];
   nodeExecutionStartedCounts: WorkflowState['nodeExecutionStartedCounts'];
   nodeExecutionCompletedCounts: WorkflowState['nodeExecutionCompletedCounts'];
+  nodeRunProgress: WorkflowState['nodeRunProgress'];
   nodeExecutionExpectedCounts: WorkflowState['nodeExecutionExpectedCounts'];
   nodeErrors: WorkflowState['nodeErrors'];
   nodeWarnings: WorkflowState['nodeWarnings'];
@@ -108,6 +109,7 @@ export function createInitialWorkflowState(): WorkflowStoreDataState {
     nodeExecutionActiveCounts: {},
     nodeExecutionStartedCounts: {},
     nodeExecutionCompletedCounts: {},
+    nodeRunProgress: {},
     nodeExecutionExpectedCounts: {},
     nodeErrors: {},
     nodeWarnings: {},
@@ -152,6 +154,7 @@ export function createResetWorkflowState(): Partial<WorkflowState> {
     nodeExecutionActiveCounts: {},
     nodeExecutionStartedCounts: {},
     nodeExecutionCompletedCounts: {},
+    nodeRunProgress: {},
     nodeExecutionExpectedCounts: {},
     nodeErrors: {},
     nodeWarnings: {},

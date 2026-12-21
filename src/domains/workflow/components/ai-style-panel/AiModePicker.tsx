@@ -29,8 +29,8 @@ export function AiBlankModeMenu({
   return (
     <div className="ai-blank-mode-menu nodrag" role="region" aria-label="选择 AI 节点类型">
       <div className="ai-blank-mode-menu__header">
-        <span className="ai-blank-mode-menu__title">选择 AI 能力类型</span>
-        <span className="ai-blank-mode-menu__subtitle">选定后自动匹配该类型可用模型与专属控制台，后续可随时切换</span>
+        <span className="ai-blank-mode-menu__title">选择 AI 节点类型</span>
+        <span className="ai-blank-mode-menu__subtitle">可用模型会随节点类型切换。</span>
       </div>
       <div className="ai-blank-mode-menu__grid" role="group" aria-label="AI 节点模式列表">
         {AI_PRIMARY_MODE_OPTIONS.map((option) => {

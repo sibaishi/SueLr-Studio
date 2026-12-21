@@ -112,7 +112,7 @@ export async function executeChatMode(
     usedUniversalWebSearch = true;
     const searchQuery = buildSearchQuery(prompt);
     if (searchQuery) {
-      sendProgress?.('正在执行通用在线联网检索...');
+      sendProgress?.('正在搜索网页…', { nodeProgress: { phase: 'searching' } });
       try {
         const searchResponse = await webSearchClient.search(searchQuery, {
           maxResults: 6,
@@ -123,7 +123,7 @@ export async function executeChatMode(
         if (apiConfig.abortSignal?.aborted) {
           throw error;
         }
-        sendProgress?.('通用在线联网检索暂不可用，继续调用 AI 模型...');
+        sendProgress?.('搜索不可用，继续生成回复。');
         webSearchSources = [];
       }
 
@@ -134,10 +134,10 @@ export async function executeChatMode(
     }
   }
 
-  sendProgress?.('正在准备输入...');
+  sendProgress?.('正在准备对话内容…', { nodeProgress: { phase: 'preparing' } });
   const rawContent = await buildChatContent(effectivePrompt, images, apiConfig.scope);
 
-  sendProgress?.('正在调用 AI 模型...');
+  sendProgress?.('正在生成回复…', { nodeProgress: { phase: 'generating' } });
   const resp = await runChatCompletion({
     apiKey,
     baseUrl,

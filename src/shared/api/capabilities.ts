@@ -3,6 +3,8 @@ import { apiRequestOrThrow } from '@/shared/api';
 import type { ProviderConfig } from '@/shared/providers';
 import type { RuntimeCapabilities } from '@/shared/runtime';
 import type { ChatCompletionResponse, ContentPart, ToolCallDef, ToolDefinition } from '@/shared/types';
+import { normalizeEnvelope, parseEnvelopeResponse } from './client';
+import { ApiError } from './errors';
 
 export type ApiConfigPayload = {
   configId?: string;
@@ -63,16 +65,14 @@ export async function capabilityChatCompletionStream(params: {
   });
 
   if (!response.ok) {
-    let message = `HTTP ${response.status}`;
-    try {
-      const payload = (await response.json()) as { error?: { message?: string } };
-      if (payload?.error?.message) {
-        message = payload.error.message;
-      }
-    } catch {
-      // ignore parse failure and keep the HTTP fallback
-    }
-    throw new Error(message);
+    const payload = await parseEnvelopeResponse(response);
+    const result = payload ? normalizeEnvelope(payload) : null;
+    throw new ApiError(
+      result?.error || `HTTP ${response.status}`,
+      response.status,
+      result?.errorCode,
+      result?.errorDetails,
+    );
   }
 
   return response;

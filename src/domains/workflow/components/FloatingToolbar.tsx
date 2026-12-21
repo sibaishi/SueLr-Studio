@@ -8,6 +8,7 @@ import type {
   CanvasLayoutMode,
   NodeAlignAction,
 } from '@/domains/workflow/lib/canvasLayout';
+import { formatPrimaryShortcut } from '@/shared/runtime/shortcutLabel';
 import type { ThemeMode } from '@/shared/types';
 import { IconButton as FloatingToolbarButton } from '@/ui/CanvasPrimitives';
 import { GlassBackdrop, GlassSurface } from '@/ui/GlassSurface';
@@ -93,7 +94,11 @@ export default function FloatingToolbar({
         <FloatingToolbarButton
           icon={<ResultsSidebarIcon open={!rightPanelCollapsed} />}
           label={rightPanelCollapsed ? '展开结果与资产' : '收起结果与资产'}
-          title={rightPanelCollapsed ? '结果与资产抽屉（Ctrl+P）' : '收起结果与资产抽屉（Ctrl+P）'}
+          title={
+            rightPanelCollapsed
+              ? `结果与资产抽屉（${formatPrimaryShortcut('P')}）`
+              : `收起结果与资产抽屉（${formatPrimaryShortcut('P')}）`
+          }
           onClick={onToggleRightPanel}
           testId="workflow-toggle-right-panel"
           pressed={!rightPanelCollapsed}
@@ -122,7 +127,7 @@ export default function FloatingToolbar({
         <FloatingToolbarButton
           icon={<Command size={16} />}
           label="命令面板"
-          title="命令面板（Ctrl+K）"
+          title={`命令面板（${formatPrimaryShortcut('K')}）`}
           onClick={() => window.dispatchEvent(new Event('workflow:open-command-palette'))}
           testId="workflow-open-command-palette"
         />

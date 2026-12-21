@@ -57,7 +57,7 @@ test('error handler hides provider internals from client responses', () => {
     success: false,
     error: {
       code: 'PROVIDER_REQUEST_FAILED',
-      message: '上游服务请求失败，请检查配置或稍后重试',
+      message: '外部服务暂不可用，请检查连接后重试。',
     },
   });
 });

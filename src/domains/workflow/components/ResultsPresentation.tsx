@@ -16,7 +16,11 @@ import { lazy, type ReactNode, Suspense, useRef, useState } from 'react';
 import type { ExecutionHistoryEntry } from '@/domains/workflow/lib/api/execution';
 import type { GeneratedOutputFile } from '@/domains/workflow/lib/api/files';
 import { getNodeDef } from '@/domains/workflow/lib/constants';
-import { formatDurationSeconds } from '@/domains/workflow/lib/executionFormat';
+import {
+  formatDurationSeconds,
+  formatExecutionStepOutcomes,
+  hasPartialFailure,
+} from '@/domains/workflow/lib/executionFormat';
 import type { ExecutionLogEntry } from '@/domains/workflow/lib/store/types';
 import { toSafeHref } from '@/shared/runtime';
 import type { GenerationRecord } from '@/shared/types/generation';
@@ -50,6 +54,9 @@ export function ResultsPanelView({
   onTabChange,
   status,
   duration,
+  stepProgress,
+  summaryDetail,
+  summaryDetailTitle,
   tone,
   logsLabel,
   onSwitchDrawerMode,
@@ -62,6 +69,9 @@ export function ResultsPanelView({
   onTabChange: (tab: PanelTab) => void;
   status: string;
   duration: string;
+  stepProgress?: string;
+  summaryDetail?: string;
+  summaryDetailTitle?: string;
   tone: 'accent' | 'danger' | 'neutral';
   logsLabel: string;
   onSwitchDrawerMode?: (mode: WorkspaceDrawerMode) => void;
@@ -85,9 +95,19 @@ export function ResultsPanelView({
       ) : (
         <PanelHeader eyebrow="刚刚发生了什么" title="结果与经过" description="画布跑完后的产物和经过" />
       )}
-      <div className="workflow-results__summary">
+      <div className="workflow-results__summary" role="status">
         <SummaryCard icon={<PlayCircle size={16} />} label="运行状态" value={status} tone={tone} />
-        <SummaryCard icon={<Clock size={16} />} label="最近耗时" value={duration} tone="neutral" />
+        <SummaryCard
+          icon={<Clock size={16} />}
+          label={stepProgress ? '已完成' : '上次耗时'}
+          value={stepProgress || duration}
+          tone="neutral"
+        />
+        {summaryDetail && (
+          <p className="workflow-results__summary-detail" title={summaryDetailTitle}>
+            {summaryDetail}
+          </p>
+        )}
       </div>
       <PanelTabs
         label="结果栏内容"
@@ -166,20 +186,18 @@ export function ResultsList({
   }));
 
   if (error) {
-    return <EmptyState icon={<Warning size={20} />} title="结果读取失败" body={error} />;
+    return <EmptyState icon={<Warning size={20} />} title="无法读取结果" body={error} />;
   }
 
   if (files.length === 0 && isLoading) {
-    return (
-      <EmptyState icon={<Image size={20} />} title="正在读取生成文件" body="正在从外部文件存储生成目录同步结果。" />
-    );
+    return <EmptyState icon={<Image size={20} />} title="正在读取生成结果…" />;
   }
 
   if (files.length === 0) {
     return (
       <EmptyState
         icon={<Image size={20} />}
-        title="还没有 AI 输出"
+        title="暂无生成结果"
         body="执行后，这里会集中显示文本、图片、视频和音频结果。"
         action="先运行一次工作流，或检查节点是否具备可输出内容。"
       />
@@ -537,8 +555,8 @@ function VideoResult({
             type="button"
             className="workflow-results__video-download"
             style={{ position: 'static' }}
-            title="回填视频到画布"
-            aria-label="回填视频到画布"
+            title="添加视频到画布"
+            aria-label="添加视频到画布"
             onClick={() => onBackfillVideo(src, name)}
           >
             <PlusSquare size={14} />
@@ -566,9 +584,9 @@ export function LogsList({ logs, onClear }: { logs: ExecutionLogEntry[]; onClear
     return (
       <EmptyState
         icon={<TerminalWindow size={20} />}
-        title="还没有记录"
+        title="暂无运行记录"
         body="跑一次画布，每一步的进度和结果会在这里展开。"
-        action="如果没跑通，回画布检查启动前校验。"
+        action="无法运行时，请查看画布上的节点提示。"
       />
     );
   }
@@ -581,7 +599,7 @@ export function LogsList({ logs, onClear }: { logs: ExecutionLogEntry[]; onClear
     <div className="workflow-results__stack">
       <div className="workflow-results__log-toolbar">
         <span>共 {readableLogs.length} 条</span>
-        {compactedCount > 0 && <span>已折叠 {compactedCount} 条细节</span>}
+        {compactedCount > 0 && <span>已合并 {compactedCount} 条过程记录</span>}
         <PanelButton onClick={onClear}>清空</PanelButton>
       </div>
       {orderedLogs.map((log) => (
@@ -597,7 +615,7 @@ export function LogsList({ logs, onClear }: { logs: ExecutionLogEntry[]; onClear
           </div>
           {log.count > 1 && (
             <div className="workflow-results__log-meta">
-              {log.count} 次处理细节{log.compactedCount > 0 ? `，已收起 ${log.compactedCount} 条` : ''}
+              {log.count} 条过程记录{log.compactedCount > 0 ? `，已合并 ${log.compactedCount} 条` : ''}
             </div>
           )}
           {Boolean(log.detailSource?.details) && (
@@ -678,7 +696,7 @@ function formatLogTime(timestamp: number) {
 export function formatLogsTabLabel(readableCount: number, rawCount: number) {
   if (rawCount === 0) return '记录';
   if (readableCount === rawCount) return `记录 ${rawCount}`;
-  return `记录 ${readableCount}/${rawCount}`;
+  return `记录 ${readableCount}`;
 }
 
 function TextFileResult({
@@ -736,7 +754,7 @@ function TextFileResult({
                         setIsPreviewOpen(false);
                       }}
                       className="workflow-image-preview-modal__icon-button"
-                      title="回填到画布"
+                      title="添加到画布"
                       disabled={!text}
                     >
                       <svg
@@ -749,7 +767,7 @@ function TextFileResult({
                         strokeLinecap="round"
                         strokeLinejoin="round"
                       >
-                        <title>回填到画布</title>
+                        <title>添加到画布</title>
                         <path d="M12 2H4a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2Z" />
                         <polyline points="8 6 8 12" />
                         <polyline points="5 9 8 12 11 9" />
@@ -781,7 +799,7 @@ function EmptyState({
 }: {
   icon: React.ReactNode;
   title: string;
-  body: string;
+  body?: string;
   action?: string;
 }) {
   return (
@@ -906,7 +924,19 @@ export function RunHistoryList({
         </PanelEmptyState>
       )}
       {entries?.map((entry) => {
-        const status = statuses[entry.status] ?? { label: entry.status, tone: 'neutral' };
+        const outcome =
+          typeof entry.successCount === 'number' && typeof entry.failCount === 'number'
+            ? {
+                successCount: entry.successCount,
+                failCount: entry.failCount,
+                totalSteps: entry.totalSteps,
+                cancelled: entry.status === 'cancelled',
+              }
+            : undefined;
+        const partialFailure = hasPartialFailure(outcome);
+        const status = partialFailure
+          ? { label: '部分失败', tone: 'error' }
+          : (statuses[entry.status] ?? { label: entry.status, tone: 'neutral' });
         const startedAt = new Date(entry.startedAt);
         const duration = formatDurationSeconds(entry.totalDuration);
         return (
@@ -921,7 +951,8 @@ export function RunHistoryList({
               </span>
               <span className="workflow-results__history-overview">
                 <span className="workflow-results__log-message">
-                  {entry.nodeCount} 个节点{duration && ` · 耗时 ${duration}`}
+                  {outcome && partialFailure ? formatExecutionStepOutcomes(outcome) : `${entry.nodeCount} 个节点`}
+                  {duration && ` · 耗时 ${duration}`}
                 </span>
                 <CaretDown className="workflow-results__history-caret" size={14} aria-hidden="true" />
               </span>

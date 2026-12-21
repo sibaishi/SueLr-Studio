@@ -16,6 +16,9 @@ export type ExecutionHistoryEntry = {
   startedAt: number;
   finishedAt?: number;
   totalDuration?: number;
+  successCount?: number;
+  failCount?: number;
+  totalSteps?: number;
   error?: string;
   nodeCount: number;
   failures: { nodeId: string; error: string }[];

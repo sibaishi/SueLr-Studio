@@ -19,27 +19,39 @@ export const PROVIDER_URL_PRESETS: readonly ProviderUrlPreset[] = [
   { id: 'ollama', label: 'Ollama 本地', name: 'Ollama 本地', base: 'http://127.0.0.1:11434/v1' },
 ];
 
-export function getConnectionFailureGuidance(message: string) {
-  const lower = message.toLowerCase();
-  if (lower.includes('remote_host_forbidden') || message.includes('本机') || message.includes('内网')) {
-    return '这个地址被安全策略拦截。面向普通使用时请填写公网 HTTPS 服务地址，不要填 localhost、127.0.0.1 或内网 IP。';
+export type ModelLibraryEntry = 'import' | 'manual';
+
+export function formatConnectionSuccess(count: number) {
+  return count > 0 ? `连接成功 · 发现 ${count} 个模型` : '连接成功，未返回模型列表';
+}
+
+export function describeConnectionFailure(message: string, code?: string) {
+  const status = message.match(/\b(?:HTTP\s+|状态码[：:\s]*|\()(401|403|404)\b/i)?.[1];
+  if (code === 'LOCAL_SERVICE_UNAVAILABLE') {
+    return { message: '无法连接本地服务', guidance: '请检查本地服务是否已启动。' };
   }
-  if (lower.includes('timeout') || message.includes('超时') || message.includes('网络')) {
-    return '连接超时。请检查网络、代理设置，以及接口地址是否可以在浏览器或命令行中访问。';
+  if (code === 'REMOTE_HOST_FORBIDDEN' || message.includes('不允许使用本机或内网地址')) {
+    return { message: '服务地址不可用', guidance: '请填写允许访问的服务地址。' };
+  }
+  if (code?.endsWith('_TIMEOUT') || /超时|\b(?:time(?:d out|out)|ETIMEDOUT)\b/i.test(message)) {
+    return { message: '连接超时', guidance: '请检查网络或代理。' };
   }
   if (
-    message.includes('401') ||
-    message.includes('403') ||
-    lower.includes('unauthorized') ||
-    lower.includes('forbidden')
+    code === 'SETTINGS_MODEL_LIST_AUTH_FAILED' ||
+    status === '401' ||
+    status === '403' ||
+    /\b(?:unauthorized|forbidden)\b/i.test(message)
   ) {
-    return '服务拒绝了请求。请确认 API Key 是否正确、是否有余额或权限，以及认证方式是否匹配。';
+    return { message: '服务拒绝了请求', guidance: '请检查 API 密钥和访问权限。' };
   }
-  if (message.includes('404')) {
-    return '接口路径可能不对。通常需要填写服务根地址，例如 https://api.example.com/v1，而不是具体的 chat 或 models 路径。';
+  if (code === 'SETTINGS_MODEL_LIST_INVALID') {
+    return { message: '模型列表格式有误', guidance: '请检查服务是否兼容模型列表接口。' };
   }
-  if (message.includes('模型') || lower.includes('model')) {
-    return '连接到了服务，但没有拿到可用模型。请确认服务支持 /models，或稍后在设置里手动维护项目模型。';
+  if (code === 'SETTINGS_MODEL_LIST_NOT_FOUND' || status === '404') {
+    return { message: '找不到模型列表接口', guidance: '请检查接口地址和模型列表路径。' };
   }
-  return '请检查接口地址、API Key、服务商兼容性和代理设置。修正后可以再次点击测试连接。';
+  if (code === 'SETTINGS_CONNECTION_UNREACHABLE' || /网络|fetch failed|failed to fetch|ECONNREFUSED/i.test(message)) {
+    return { message: '未能连接模型服务', guidance: '请检查网络或代理。' };
+  }
+  return { message, guidance: message.includes('请') ? '' : '请检查接口地址和 API 密钥。' };
 }

@@ -1,3 +1,4 @@
+import type { WorkflowProgressHandler } from '../../../../src/shared/workflow/execution-progress.ts';
 import { ProviderError } from '../../app/errors/index.ts';
 import { getProviderAdapter } from '../providers/index.ts';
 import type { RequestScope } from '../runtime/request-scope.ts';
@@ -5,7 +6,7 @@ import { waitForAsyncTask } from './async-task-runner.ts';
 import { resolveModelRuntime } from './runtime-config.ts';
 
 type JsonRecord = Record<string, unknown>;
-type ProgressHandler = (message: string) => void;
+type ProgressHandler = WorkflowProgressHandler;
 
 type ProviderConfig = JsonRecord & {
   midjourneyFetchEndpoint?: string;
@@ -110,9 +111,11 @@ function extractProgress(data: unknown): number | undefined {
     seen.add(current);
     for (const [key, nested] of Object.entries(current)) {
       if (key === 'progress') {
-        const parsed = Number(String(nested).replace('%', ''));
-        if (!Number.isFinite(parsed)) return undefined;
-        return parsed > 1 ? parsed / 100 : parsed;
+        const value = typeof nested === 'number' || typeof nested === 'string' ? String(nested).trim() : '';
+        if (!/^\d+(?:\.\d+)?%?$/.test(value)) return undefined;
+        const parsed = Number.parseFloat(value);
+        if (parsed > 100) return undefined;
+        return value.endsWith('%') || parsed > 1 ? parsed / 100 : parsed;
       }
       if (nested && typeof nested === 'object') queue.push(nested);
     }
@@ -184,7 +187,7 @@ export async function executeMidjourneyImagine(
     ? (cleanText(request.mode) as MidjourneyMode)
     : 'fast';
 
-  if (!apiKey) throw new Error('未配置 Midjourney API Key');
+  if (!apiKey) throw new Error('未配置 Midjourney API 密钥');
   if (!baseUrl) throw new Error('未配置 Midjourney Base URL');
   if (!prompt) throw new Error('Midjourney 提示词不能为空');
 
@@ -196,7 +199,7 @@ export async function executeMidjourneyImagine(
   const fetchEndpoint = resolveFetchEndpoint(submitEndpoint, runtimeConfig.providerConfig);
   const adapter = getProviderAdapter();
 
-  sendProgress?.('正在提交 Midjourney 生图任务...');
+  sendProgress?.('正在提交 Midjourney 生图任务...', { nodeProgress: { phase: 'submitting' } });
   const submitResponse = await adapter.jsonRequest({
     apiKey,
     providerConfig: runtimeConfig.providerConfig,
@@ -251,8 +254,12 @@ export async function executeMidjourneyImagine(
     maxAttempts: Number(runtimeConfig.providerConfig?.midjourneyMaxAttempts ?? 120),
     abortMessage: '工作流已手动停止',
     timeoutMessage: 'Midjourney 生图超时（超过 10 分钟）',
-    onAttempt: (attempt) => sendProgress?.(`正在等待 Midjourney 生图... (${attempt * 5}s)`),
-    onProgress: (progress) => sendProgress?.(`Midjourney 生图进度: ${Math.round(progress * 100)}%`),
+    onAttempt: (attempt) =>
+      sendProgress?.(`正在等待 Midjourney 生图... (${attempt * 5}s)`, { nodeProgress: { phase: 'waiting' } }),
+    onProgress: (progress) => {
+      const percent = Math.round(progress * 100);
+      sendProgress?.(`Midjourney 生图进度: ${percent}%`, { nodeProgress: { phase: 'generating', percent } });
+    },
     shouldRetryError: (error) => !(error instanceof ProviderError),
   });
 

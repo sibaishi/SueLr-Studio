@@ -36,13 +36,13 @@ function toSafeClientError(error: ErrorLike, status: number): ClientError {
   if (status >= 500) {
     return {
       code,
-      message: status === 502 ? '上游服务请求失败，请检查配置或稍后重试' : '服务器内部错误，请稍后重试',
+      message: status === 502 ? '外部服务暂不可用，请检查连接后重试。' : '服务暂不可用，请稍后重试。',
     };
   }
 
   const normalized: ClientError = {
     code,
-    message: (typeof error.message === 'string' && error.message) || '请求处理失败',
+    message: (typeof error.message === 'string' && error.message) || '操作失败',
   };
 
   if (EXPOSE_DETAILS && error.details !== undefined) {

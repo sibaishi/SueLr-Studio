@@ -202,6 +202,78 @@ test('ExecutionService stores sanitized node outputs in workflow run logs', asyn
 });
 
 
+test('ExecutionService retains partial results and excludes interrupted sibling nodes from failures', async (t) => {
+  const root = createStorageDir('partial-run');
+  process.env.APP_CONFIG_DIR = root;
+  process.env.APP_STORAGE_BOOTSTRAP_FILE = path.join(root, 'config', 'bootstrap.json');
+  process.env.APP_DISABLE_LEGACY_STORAGE_MIGRATION = '1';
+
+  const workflow = {
+    id: 'wf_partial_run',
+    name: 'Partial run',
+    nodes: ['source', 'failing', 'interrupted', 'pending'].map((id) => ({
+      id,
+      type: 'io',
+      position: { x: 0, y: 0 },
+      data: {},
+    })),
+    edges: [
+      { id: 'e1', source: 'source', target: 'failing', sourceHandle: 'result', targetHandle: 'input' },
+      { id: 'e2', source: 'source', target: 'interrupted', sourceHandle: 'result', targetHandle: 'input' },
+      { id: 'e3', source: 'failing', target: 'pending', sourceHandle: 'result', targetHandle: 'input' },
+    ],
+  };
+  t.mock.method(settingsService, 'buildRuntimeConfig', () => ({
+    workflowExecution: { enabled: true, maxConcurrency: 2 },
+  }));
+  const active = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  t.mock.method(NODE_EXECUTORS, 'io', async (node, _inputs, { abortSignal }, progress) => {
+    if (node.id === 'source') return { result: 'ready' };
+    if (node.id === 'failing') {
+      await release.promise;
+      throw new Error('接口请求失败');
+    }
+    progress('25%', { nodeProgress: { phase: 'generating', percent: 25 } });
+    progress('等待下一次查询', { nodeProgress: { phase: 'waiting' } });
+    active.resolve();
+    await new Promise((_resolve, reject) =>
+      abortSignal.addEventListener('abort', () => reject(new Error('已中断')), { once: true }),
+    );
+  });
+  const service = new ExecutionService({ read: () => ({ workflow }) });
+  const res = createMockSseResponse();
+
+  const execution = service.execute(workflow.id, {}, res, 'req_partial_run');
+  await active.promise;
+  try {
+    const { data: started } = parseSseEvents(res.chunks).find(({ event }) => event === 'workflow_run_started');
+    const running = service.getStatus(started.runId);
+    assert.equal(running.successCount, 1);
+    assert.deepEqual(running.activeNodeProgress.interrupted, { phase: 'generating', percent: 25 });
+  } finally {
+    release.resolve();
+    await execution;
+  }
+
+  const events = parseSseEvents(res.chunks);
+  const failed = events.find(({ event }) => event === 'workflow_run_failed').data;
+  assert.equal(failed.successCount, 1);
+  assert.equal(failed.failCount, 1);
+  assert.equal(failed.totalSteps, 4);
+  assert.ok(events.some(({ event, data }) =>
+    event === 'workflow_node_failed' && data.nodeId === 'interrupted' && data.interrupted === true,
+  ));
+
+  const afterRestart = new ExecutionService();
+  const status = afterRestart.getStatus(failed.runId);
+  assert.equal(status.status, 'failed');
+  assert.equal(status.successCount, 1);
+  assert.equal(status.failCount, 1);
+  assert.equal(status.totalSteps, 4);
+  assert.deepEqual(status.failures, [{ nodeId: 'failing', error: '接口请求失败' }]);
+});
+
 test('ExecutionService recovers an existing video after restart and publishes only the saved file', async (t) => {
   const root = createStorageDir('video-recovery');
   process.env.APP_CONFIG_DIR = root;

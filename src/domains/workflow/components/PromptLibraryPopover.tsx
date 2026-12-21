@@ -153,7 +153,7 @@ export function PromptLibraryPopover({ prompt, mode, onChangePrompt }: PromptLib
         <input
           type="text"
           className="prompt-library-search__input"
-          placeholder="搜索风格、构图、运镜或光影..."
+          placeholder="搜索风格、构图、运镜或光影…"
           value={searchQuery}
           onChange={(event) => setSearchQuery(event.target.value)}
           onPointerDown={(event) => event.stopPropagation()}

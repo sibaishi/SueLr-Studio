@@ -8,6 +8,7 @@ type WorkflowRuntimeState = Pick<
   | 'nodeExecutionActiveCounts'
   | 'nodeExecutionStartedCounts'
   | 'nodeExecutionCompletedCounts'
+  | 'nodeRunProgress'
   | 'nodeExecutionExpectedCounts'
   | 'nodeErrors'
   | 'nodeWarnings'
@@ -21,6 +22,7 @@ export function clearRemovedNodeRuntimeState(state: WorkflowRuntimeState, remove
   const nodeExecutionActiveCounts = { ...state.nodeExecutionActiveCounts };
   const nodeExecutionStartedCounts = { ...state.nodeExecutionStartedCounts };
   const nodeExecutionCompletedCounts = { ...state.nodeExecutionCompletedCounts };
+  const nodeRunProgress = { ...state.nodeRunProgress };
   const nodeExecutionExpectedCounts = { ...state.nodeExecutionExpectedCounts };
   const nodeErrors = { ...state.nodeErrors };
   const nodeWarnings = { ...state.nodeWarnings };
@@ -33,6 +35,7 @@ export function clearRemovedNodeRuntimeState(state: WorkflowRuntimeState, remove
     delete nodeExecutionActiveCounts[id];
     delete nodeExecutionStartedCounts[id];
     delete nodeExecutionCompletedCounts[id];
+    delete nodeRunProgress[id];
     delete nodeExecutionExpectedCounts[id];
     delete nodeErrors[id];
     delete nodeWarnings[id];
@@ -46,6 +49,7 @@ export function clearRemovedNodeRuntimeState(state: WorkflowRuntimeState, remove
     nodeExecutionActiveCounts,
     nodeExecutionStartedCounts,
     nodeExecutionCompletedCounts,
+    nodeRunProgress,
     nodeExecutionExpectedCounts,
     nodeErrors,
     nodeWarnings,

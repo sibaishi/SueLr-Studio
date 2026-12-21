@@ -156,10 +156,10 @@ export class SettingsService {
   }
 
   async requestBackendRestart() {
-    this.assertCapability('canRestartBackend', 'BACKEND_RESTART_UNAVAILABLE', '当前运行模式不支持重启后端');
+    this.assertCapability('canRestartBackend', 'BACKEND_RESTART_UNAVAILABLE', '当前模式不支持重启本地服务');
 
     if ((this.getExecutionService()?.runningExecutions?.size ?? 0) > 0) {
-      throw new ConflictError('PROJECT_BUSY', '项目正在运行中，请稍后再试');
+      throw new ConflictError('PROJECT_BUSY', '项目正在运行中，请稍后重试');
     }
 
     try {

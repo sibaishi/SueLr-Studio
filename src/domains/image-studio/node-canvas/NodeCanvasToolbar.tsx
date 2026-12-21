@@ -18,6 +18,7 @@ import {
   TextT,
 } from '@phosphor-icons/react';
 import type { ComponentType } from 'react';
+import { formatPrimaryShortcut } from '@/shared/runtime/shortcutLabel';
 import { GlassHost } from '@/ui/GlassSurface';
 import type { Marquee } from '../nodeCanvasSelection';
 import type { CanvasLayer, ToolMode, ViewMode } from './types';
@@ -180,7 +181,7 @@ export function NodeCanvasToolbar({
       items: [
         {
           label: '自由变换',
-          shortcut: 'Ctrl / ⌘ T',
+          shortcut: formatPrimaryShortcut('T'),
           Icon: BoundingBox,
           pressed: hasTransform,
           disabled: !activeLayer?.visible || activeLayer.locked,
@@ -231,7 +232,7 @@ export function NodeCanvasToolbar({
             <button
               type="button"
               className="studio-tool-rail__btn studio-tool-rail__btn--subtle"
-              title="撤销 (Ctrl / ⌘ Z)"
+              title={`撤销（${formatPrimaryShortcut('Z')}）`}
               aria-label="撤销"
               disabled={isBusy || !canUndo}
               onClick={() => onStepHistory(-1)}
@@ -241,7 +242,7 @@ export function NodeCanvasToolbar({
             <button
               type="button"
               className="studio-tool-rail__btn studio-tool-rail__btn--subtle"
-              title="重做 (Ctrl / ⌘ Shift Z)"
+              title={`重做（${formatPrimaryShortcut('Z', true)}）`}
               aria-label="重做"
               disabled={isBusy || !canRedo}
               onClick={() => onStepHistory(1)}

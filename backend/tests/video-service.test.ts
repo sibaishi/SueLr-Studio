@@ -113,6 +113,7 @@ test('submitVideoGeneration uses Ark contents generation tasks endpoint and payl
 test('video generation progress messages remain readable Chinese UTF-8', async () => {
   const originalFetch = globalThis.fetch;
   const progress = [];
+  const stages = [];
   let pollCount = 0;
 
   globalThis.fetch = async (url, options = {}) => {
@@ -159,7 +160,10 @@ test('video generation progress messages remain readable Chinese UTF-8', async (
       prompt: 'a cinematic sunrise',
       duration: 10,
       aspect_ratio: '16:9',
-      sendProgress: (message) => progress.push(message),
+      sendProgress: (message, data) => {
+        progress.push(message);
+        if (data?.nodeProgress) stages.push(data.nodeProgress);
+      },
     });
 
     assert.equal(task.mode, 'poll');
@@ -169,7 +173,10 @@ test('video generation progress messages remain readable Chinese UTF-8', async (
       providerConfig: runtime.providerConfig,
       taskId: task.taskId,
       endpoint: task.endpoint,
-      sendProgress: (message) => progress.push(message),
+      sendProgress: (message, data) => {
+        progress.push(message);
+        if (data?.nodeProgress) stages.push(data.nodeProgress);
+      },
     });
 
     assert.equal(videoUrl, 'https://example.com/result.mp4');
@@ -178,6 +185,11 @@ test('video generation progress messages remain readable Chinese UTF-8', async (
       '视频生成任务已提交: taskId=cgt-test-progress; endpoint=/contents/generations/tasks',
       '正在等待视频生成... (5s)',
       '视频生成进度: 25%',
+    ]);
+    assert.deepEqual(stages.slice(0, 3), [
+      { phase: 'submitting' },
+      { phase: 'waiting' },
+      { phase: 'generating', percent: 25 },
     ]);
   } finally {
     globalThis.fetch = originalFetch;

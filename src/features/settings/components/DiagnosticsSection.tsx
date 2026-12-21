@@ -46,13 +46,13 @@ export function DiagnosticsSection({ actions, view }: Props) {
           </div>
 
           <div className="settings-muted-card settings-info-card">
-            <div className="settings-eyebrow">运行时能力</div>
+            <div className="settings-eyebrow">运行能力</div>
             <div className="settings-diagnostics-capabilities-list">
               <div data-testid="settings-capability-select-directory">
-                目录选择器：{view.canSelectDirectory ? '可用' : '禁用'}
+                文件夹选择：{view.canSelectDirectory ? '可用' : '禁用'}
               </div>
               <div data-testid="settings-capability-restart-backend">
-                后端重启：{view.canRestartBackend ? '可用' : '禁用'}
+                重启本地服务：{view.canRestartBackend ? '可用' : '禁用'}
               </div>
               <div data-testid="settings-capability-embedded-shell">
                 内置 Shell：{view.runtimeCapabilities?.hasEmbeddedShell ? '可用' : '禁用'}

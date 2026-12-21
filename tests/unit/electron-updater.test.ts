@@ -330,6 +330,6 @@ describe('Electron updater lifecycle', () => {
     await updater.checkForUpdates();
     const result = await updater.downloadUpdate();
     expect(result.status).toBe('error');
-    expect(String(result.error)).toContain('SHA-256');
+    expect(String(result.error)).toContain('安装包校验未通过');
   });
 });

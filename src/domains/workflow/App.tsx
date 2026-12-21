@@ -561,10 +561,10 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
         if (target?.hasUnsavedChanges) {
           let discardRequested = false;
           const shouldSave = await confirm({
-            title: '关闭前保存修改？',
-            message: '当前标签页包含未保存修改。你可以先保存再关闭，或直接放弃修改。',
+            title: '保存修改后关闭？',
+            message: `「${target.name}」有未保存的修改。`,
             confirmText: '保存并关闭',
-            secondaryText: '放弃并关闭',
+            secondaryText: '不保存并关闭',
             secondaryTone: 'danger',
             cancelText: '取消',
             onSecondary: () => {
@@ -873,7 +873,7 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
       {importErrorMessage && (
         <Suspense fallback={null}>
           <WorkflowIssueDialog
-            title="导入没有完成"
+            title="导入失败"
             message={importErrorMessage}
             onClose={() => setImportErrorMessage(null)}
           />
@@ -883,7 +883,7 @@ function WorkflowPageContent({ onOpenStudioSettings, onToggleTheme, themeMode }:
       {workflowErrorMessage && (
         <Suspense fallback={null}>
           <WorkflowIssueDialog
-            title="操作没有完成"
+            title="操作失败"
             message={workflowErrorMessage}
             onClose={() => setWorkflowErrorMessage(null)}
           />
@@ -1006,10 +1006,8 @@ function EmptyCanvasHint() {
         <div className="workflow-empty-state__icon">
           <Cube size={28} />
         </div>
-        <div className="workflow-empty-state__title">从这里开始搭建你的工作流</div>
-        <div className="workflow-empty-state__body">
-          点击左侧“+”按钮或双击画布空白处添加 IO / AI 节点，再用连线把创作步骤串起来。
-        </div>
+        <div className="workflow-empty-state__title">搭建工作流</div>
+        <div className="workflow-empty-state__body">点「+」或双击空白处添加节点，再用连线连接步骤。</div>
       </div>
     </div>
   );

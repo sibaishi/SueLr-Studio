@@ -42,6 +42,8 @@ export async function executeMidjourneyMode(
     sendProgress,
   );
 
+  sendProgress?.('正在取回图片…', { nodeProgress: { phase: 'retrieving' } });
+
   // Download all images, dedup by content fingerprint
   const dedupFingerprints = new Map<string, string>();
   const workflowImages: string[] = [];

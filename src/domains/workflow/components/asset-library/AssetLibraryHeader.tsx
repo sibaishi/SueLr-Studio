@@ -97,7 +97,7 @@ export function AssetLibraryHeader({
           />
           <IconButton
             compact
-            label="切换资产详情"
+            label="切换素材详情"
             pressed={details}
             onClick={onToggleDetails}
             icon={<Info size={19} />}
@@ -110,14 +110,14 @@ export function AssetLibraryHeader({
         <SearchInput
           className="asset-library__search"
           icon={<MagnifyingGlass size={14} />}
-          aria-label="搜索资产"
-          placeholder={scopedSearch ? '搜索当前位置…' : '搜索全部资产…'}
+          aria-label="搜索素材"
+          placeholder={scopedSearch ? '搜索当前位置…' : '搜索全部素材…'}
           value={search}
           maxLength={200}
           onChange={(event) => onChangeQuery({ search: event.target.value })}
         />
         <Select
-          aria-label="资产类型"
+          aria-label="素材类型"
           value={pickType ?? type}
           disabled={Boolean(pickType)}
           onChange={(value) => onChangeQuery({ type: value })}
@@ -129,13 +129,13 @@ export function AssetLibraryHeader({
             </option>
           ))}
         </Select>
-        <Select aria-label="资产排序" value={sort} onChange={(value) => onChangeQuery({ sort: value })}>
+        <Select aria-label="素材排序" value={sort} onChange={(value) => onChangeQuery({ sort: value })}>
           <option value="newest">最近更新</option>
           <option value="oldest">最早更新</option>
           <option value="name">名称顺序</option>
           <option value="size">文件从大到小</option>
         </Select>
-        <Select aria-label="资产分组" value={group} onChange={(value) => onChangeQuery({ group: value })}>
+        <Select aria-label="素材分组" value={group} onChange={(value) => onChangeQuery({ group: value })}>
           <option value="none">不分组</option>
           <option value="type">按类型分组</option>
           <option value="source">按来源分组</option>

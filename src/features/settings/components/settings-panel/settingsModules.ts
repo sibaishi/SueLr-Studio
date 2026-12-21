@@ -55,7 +55,7 @@ export function buildSettingsModules({
     {
       id: 'models',
       label: '模型',
-      desc: '项目模型库与导入管理',
+      desc: '导入和管理项目模型',
       icon: Database,
       accent: T.green,
       stat: `${projectModelCount} 项`,

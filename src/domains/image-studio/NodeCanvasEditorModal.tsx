@@ -32,6 +32,7 @@ import {
   workflowModalPointerBoundary,
 } from '@/domains/workflow/components/workflowModalIsolation';
 import { loadWorkflowImage } from '@/domains/workflow/lib/browserImage';
+import { formatPrimaryShortcut } from '@/shared/runtime/shortcutLabel';
 import { Button } from '@/ui/FormPrimitives';
 import { ModalSurface } from '@/ui/ModalSurface';
 import { AiEditStudioBar, OutpaintInspectorPanel } from './node-canvas/AiEditStudioBar';
@@ -154,7 +155,9 @@ export function NodeCanvasEditorModal({
   const [isSaving, setIsSaving] = useState(false);
   const [isRunningAiEdit, setIsRunningAiEdit] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<string | { message: string; detail: string }>('');
+  const errorMessage = typeof error === 'string' ? error : error.message;
+  const errorDetail = typeof error === 'string' ? undefined : error.detail;
   const [isDrawing, setIsDrawing] = useState(false);
   const [selection, setSelection] = useState<Marquee | null>(null);
   const [marqueeShape, setMarqueeShape] = useState<Exclude<Marquee['shape'], 'mask'>>('rectangle');
@@ -1105,7 +1108,7 @@ export function NodeCanvasEditorModal({
                 type="button"
                 className="studio-topbar__icon-btn"
                 aria-label="撤销"
-                title="撤销 (Cmd/Ctrl+Z)"
+                title={`撤销（${formatPrimaryShortcut('Z')}）`}
                 disabled={isBusy || history.index <= 0}
                 onClick={() => stepHistory(-1)}
               >
@@ -1115,7 +1118,7 @@ export function NodeCanvasEditorModal({
                 type="button"
                 className="studio-topbar__icon-btn"
                 aria-label="重做"
-                title="重做 (Cmd/Ctrl+Shift+Z)"
+                title={`重做（${formatPrimaryShortcut('Z', true)}）`}
                 disabled={isBusy || history.index >= history.entries.length - 1}
                 onClick={() => stepHistory(1)}
               >
@@ -1123,13 +1126,13 @@ export function NodeCanvasEditorModal({
               </button>
             </div>
           )}
-          {(error || exportMessage || hasUnsavedChanges || restoredLayerCount > 0) && (
+          {!(errorDetail && !snapshot) && (error || exportMessage || hasUnsavedChanges || restoredLayerCount > 0) && (
             <span
               className={`studio-topbar__status${error ? ' is-error' : hasUnsavedChanges ? ' is-dirty' : ''}`}
               role="status"
-              title={error || exportMessage || undefined}
+              title={errorDetail || errorMessage || exportMessage || undefined}
             >
-              {error ||
+              {errorMessage ||
                 exportMessage ||
                 (hasUnsavedChanges ? '未保存' : restoredLayerCount > 0 ? `已恢复 ${restoredLayerCount} 层` : '')}
             </span>
@@ -1197,7 +1200,7 @@ export function NodeCanvasEditorModal({
               }}
               disabled={isBusy || !snapshot || (isSketch && !isDirty)}
             >
-              {isSaving ? '保存中...' : isSketch ? '保存到 IO' : '保存并应用'}
+              {isSaving ? '正在保存…' : isSketch ? '保存到节点' : '保存并应用'}
             </Button>
           )}
         </div>
@@ -1225,7 +1228,8 @@ export function NodeCanvasEditorModal({
         <NodeCanvasStage
           src={stageSrc}
           isSketch={isSketch}
-          error={error}
+          error={errorMessage}
+          errorDetail={errorDetail}
           isCanvasEditorAvailable={Boolean(snapshot)}
           isDrawing={isDrawing}
           imageDimensions={imageDimensions}

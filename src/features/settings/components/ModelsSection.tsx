@@ -16,6 +16,7 @@ import { StatusNotice } from '@/ui/FeedbackPrimitives';
 import { Button, Checkbox, FieldLabel, SegmentedControl, Select, TextInput } from '@/ui/FormPrimitives';
 import { MenuItem, SearchInput } from '@/ui/MenuPrimitives';
 import { Badge, EmptyStateCard, SectionCard } from '@/ui/PanelPrimitives';
+import type { ModelLibraryEntry } from './connectionGuidance';
 import { SettingsConfirmDialog } from './SettingsConfirmDialog';
 import type { SettingsActions, SettingsViewModel } from './shared';
 import { fuzzyMatch } from './styles';
@@ -25,6 +26,7 @@ type Props = {
   T: Record<string, string>;
   actions: SettingsActions;
   view: SettingsViewModel;
+  entry?: ModelLibraryEntry;
 };
 
 const CATEGORY_ORDER: Record<string, number> = {
@@ -83,8 +85,10 @@ type PendingRemove = {
   mode: 'single' | 'batch';
 };
 
-export function ModelsSection({ T, actions, view }: Props) {
-  const [libraryView, setLibraryView] = useState<'project' | 'import' | null>(null);
+export function ModelsSection({ T, actions, view, entry }: Props) {
+  const [libraryView, setLibraryView] = useState<'project' | 'import' | null>(
+    entry === 'manual' ? 'project' : (entry ?? null),
+  );
   const isImportView =
     (libraryView ?? (view.projectModels.length === 0 && view.importableModels.length > 0 ? 'import' : 'project')) ===
     'import';
@@ -92,7 +96,7 @@ export function ModelsSection({ T, actions, view }: Props) {
   const [batchMode, setBatchMode] = useState(false);
   const [showBatchConfig, setShowBatchConfig] = useState(false);
   const [batchSelected, setBatchSelected] = useState<Set<string>>(new Set());
-  const [showAddForm, setShowAddForm] = useState(false);
+  const [showAddForm, setShowAddForm] = useState(entry === 'manual');
   const [newModelId, setNewModelId] = useState('');
   const [newModelType, setNewModelType] = useState<ProjectModel['type']>('image');
   const [editingModelId, setEditingModelId] = useState<string | null>(null);
@@ -217,8 +221,8 @@ export function ModelsSection({ T, actions, view }: Props) {
   return (
     <div className="settings-section-stack">
       <SectionCard
-        title="项目模型库"
-        description="管理当前工作室在对话、图像、视频等场景下可用的模型资产。"
+        title="项目模型"
+        description="管理此工作室可用的对话、图像、视频等模型。"
         action={
           <div className="settings-inline-actions">
             <Button
@@ -281,8 +285,8 @@ export function ModelsSection({ T, actions, view }: Props) {
             icon={<MagnifyingGlass size={15} />}
             value={view.projectModelSearch}
             onChange={(event) => actions.setProjectModelSearch(event.target.value)}
-            aria-label="搜索当前渠道的模型"
-            placeholder="搜索当前渠道的模型"
+            aria-label="搜索此连接的模型"
+            placeholder="搜索此连接的模型"
           />
 
           {!isImportView && showAddForm && (
@@ -295,15 +299,13 @@ export function ModelsSection({ T, actions, view }: Props) {
                     </div>
                     <div className="settings-manual-model-card__title">手动添加模型</div>
                   </div>
-                  <div className="settings-manual-model-card__desc">
-                    适用于不提供模型列表接口的渠道，直接录入模型标识与类型。
-                  </div>
+                  <div className="settings-manual-model-card__desc">服务未返回模型列表时，可填写模型 ID 和类型。</div>
                 </div>
               </div>
               <div className="settings-manual-model-card__body">
                 <div className="settings-manual-model-card__form">
                   <div>
-                    <FieldLabel>模型标识</FieldLabel>
+                    <FieldLabel>模型 ID</FieldLabel>
                     <TextInput value={newModelId} onChange={setNewModelId} placeholder="如 midjourney" />
                   </div>
                   <div>
@@ -676,11 +678,11 @@ export function ModelsSection({ T, actions, view }: Props) {
             {!isImportView && localFilteredModels.length === 0 && (
               <EmptyStateCard
                 title="当前没有匹配的项目模型"
-                body="项目模型库里还没有符合当前筛选条件的模型。"
+                body="没有符合筛选条件的模型。"
                 action={
                   view.projectModelSearch
                     ? '可以调整搜索词，或先测试连接并导入发现到的模型。'
-                    : '先测试连接发现模型，再把需要的模型导入到项目模型库。'
+                    : '测试连接后，导入需要的模型。'
                 }
               />
             )}
@@ -694,7 +696,7 @@ export function ModelsSection({ T, actions, view }: Props) {
         message={
           pendingRemove?.mode === 'batch'
             ? `确定要移除已选中的 ${pendingRemove.ids.length} 个项目模型吗？移除后可随时重新导入或手动添加。`
-            : `确定要将模型“${pendingRemove?.ids[0] ?? ''}”从项目模型库中移除吗？移除后可随时重新导入或手动添加。`
+            : `从项目模型中移除「${pendingRemove?.ids[0] ?? ''}」？移除后可重新添加。`
         }
         confirmLabel="确认移除"
         tone="danger"

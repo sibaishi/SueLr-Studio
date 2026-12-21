@@ -202,10 +202,7 @@ export function DefaultsSection({ actions, view }: Props) {
         </div>
       </SectionCard>
 
-      <SectionCard
-        title="外部数据路径"
-        description="配置工作流、日志、上传文件等数据的存放位置。保存后可能需要重启后端生效。"
-      >
+      <SectionCard title="数据保存位置" description="设置工作流、日志和素材的保存位置。保存后可能需要重启本地服务。">
         <div className="settings-card-stack">
           <div data-testid="settings-runtime-storage-mode" className="settings-muted-card settings-info-card">
             <div className="settings-eyebrow">运行模式</div>
@@ -214,12 +211,12 @@ export function DefaultsSection({ actions, view }: Props) {
           </div>
 
           <div className="settings-muted-card settings-info-card">
-            <div className="settings-eyebrow">当前生效路径</div>
+            <div className="settings-eyebrow">当前保存位置</div>
             <div
               data-testid="settings-storage-effective-root"
               className="settings-info-card__value settings-break-anywhere"
             >
-              {view.storageSettingsLoading ? '正在读取...' : effectiveRootLabel}
+              {view.storageSettingsLoading ? '正在读取…' : effectiveRootLabel}
             </div>
             <div className="settings-info-card__meta">来源：{storageSourceLabel}</div>
             {view.storageSettings?.envOverride ? (
@@ -230,7 +227,7 @@ export function DefaultsSection({ actions, view }: Props) {
           </div>
 
           <div>
-            <FieldLabel>自定义绝对路径</FieldLabel>
+            <FieldLabel>自定义保存路径</FieldLabel>
             <div className="settings-input-action-row">
               <TextInput
                 value={view.storagePathDraft}
@@ -239,7 +236,7 @@ export function DefaultsSection({ actions, view }: Props) {
                 disabled={!canManageStoragePath}
               />
               <Button
-                label={view.storagePathPicking ? '选择中...' : '选择文件夹'}
+                label={view.storagePathPicking ? '正在选择…' : '选择文件夹'}
                 variant="secondary"
                 onClick={() => {
                   void actions.pickStoragePath();
@@ -263,7 +260,7 @@ export function DefaultsSection({ actions, view }: Props) {
           <div className="settings-storage-footer">
             <div className="settings-inline-actions">
               <Button
-                label={view.storageSettingsSaving ? '保存中...' : '保存路径'}
+                label={view.storageSettingsSaving ? '正在保存…' : '保存路径'}
                 onClick={() => {
                   void actions.saveStoragePath();
                 }}
@@ -286,7 +283,7 @@ export function DefaultsSection({ actions, view }: Props) {
             </div>
             {view.canRestartBackend ? (
               <Button
-                label={view.backendRestarting ? '重启中...' : '重启后端'}
+                label={view.backendRestarting ? '正在重启…' : '重启本地服务'}
                 variant="danger"
                 onClick={() => {
                   void actions.restartBackend();

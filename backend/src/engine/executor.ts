@@ -214,14 +214,15 @@ export async function executeWorkflow(
         });
       }
 
-      const rawResult = await executor(node, inputs, effectiveApiConfig, (message, data) => {
+      const sendProgress: NonNullable<ProgressCallback> = (message, data) => {
         sendSSE(WORKFLOW_SSE_EVENTS.NODE_PROGRESS, {
           nodeId: node.id,
           progress: -1,
           message,
-          ...(data || {}),
+          ...data,
         });
-      });
+      };
+      const rawResult = await executor(node, inputs, effectiveApiConfig, sendProgress);
 
       let result = rawResult;
       const hasEnabledDownstreamIo = executableEdges.some(
@@ -230,6 +231,7 @@ export async function executeWorkflow(
       if (String(node.type || '') === 'ai' && !hasEnabledDownstreamIo) {
         const rawPayload = extractAiRawPayload(rawResult);
         if (rawPayload !== undefined) {
+          sendProgress('正在保存生成结果…', { nodeProgress: { phase: 'saving' } });
           const saved = await materializeContentForOutput(rawPayload, {
             prefix: 'ai',
             scope: effectiveApiConfig.scope,
@@ -285,6 +287,7 @@ export async function executeWorkflow(
         sendSSE(WORKFLOW_SSE_EVENTS.NODE_FAILED, {
           nodeId: node.id,
           error: message,
+          ...(abortSignal.aborted ? { interrupted: true } : {}),
         });
       }
       throw error;

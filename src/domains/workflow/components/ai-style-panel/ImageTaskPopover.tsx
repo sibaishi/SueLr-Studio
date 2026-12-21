@@ -91,7 +91,7 @@ export function ImageTaskPopover({
         <div className="style-panel-studio-task-banner">
           <div className="style-panel-studio-task-banner__info">
             <PaintBrush size={13} weight="bold" aria-hidden="true" />
-            <span>由图像工作室驱动：{imageTaskModeTitle}</span>
+            <span>在图像工作室操作 · {imageTaskModeTitle}</span>
           </div>
           <div className="style-panel-studio-task-banner__actions">
             <button
@@ -118,7 +118,7 @@ export function ImageTaskPopover({
                 onClose();
               }}
             >
-              切回生图
+              切换到图片生成
             </button>
           </div>
         </div>
@@ -155,7 +155,7 @@ export function ImageTaskPopover({
             }}
           >
             <span className="story-bible-section__title">
-              <span>进阶与垂类任务</span>
+              <span>高级图像任务</span>
             </span>
             <span className="story-bible-section__meta">
               {isAdvancedImageTaskActive && <span className="story-bible-count-badge">{imageTaskModeHint}</span>}

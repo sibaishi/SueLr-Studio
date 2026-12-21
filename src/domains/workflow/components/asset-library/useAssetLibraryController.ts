@@ -222,7 +222,7 @@ export function useAssetLibraryController({
   const active = onPick ? batchAssets.at(-1) : selected;
   const previewAsset = previewOpen ? active : null;
   const destination = pickAction ?? '添加所选文件';
-  const primary = onPick ? destination : '新建 IO';
+  const primary = onPick ? destination : '新建节点';
   const canSubmit =
     !blocked &&
     batchAssets.length > 0 &&
@@ -422,12 +422,12 @@ export function useAssetLibraryController({
     const result = await sourceApi.remove(asset.id);
     setBusy(false);
     if (!result.success) {
-      setError(result.error || '删除资产失败');
+      setError(result.error || '移除素材失败');
       return;
     }
     single();
     clearDrafts([asset.id]);
-    setNotice('已从资产库删除');
+    setNotice('已从资产库移除');
     refresh();
   }
 
@@ -453,8 +453,8 @@ export function useAssetLibraryController({
         targetCategory
           ? `已将 ${count} 个资产归入「${targetCategory}」`
           : change.action === 'remove'
-            ? `已从资产库删除 ${count} 个资产`
-            : `已更新 ${count} 个资产`,
+            ? `已从资产库移除 ${count} 个素材`
+            : `已更新 ${count} 个素材`,
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : '批量操作失败');

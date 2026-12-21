@@ -9,6 +9,7 @@ import type {
 } from '@/features/settings';
 import type { RuntimeCapabilities } from '@/shared/runtime';
 import type { ApiConfig, LogEntry, ModelInfo, ProjectModel, ProviderConfig, ThemeMode } from '@/shared/types';
+import type { ModelLibraryEntry } from './connectionGuidance';
 
 export type SettingsModuleMeta = {
   id: 'overview' | 'connection' | 'models' | 'workspace' | 'diagnostics';
@@ -26,6 +27,7 @@ export type SettingsActions = {
   deleteConfig: (id: string) => void;
   addManualProjectModel: (modelId: string, type: ProjectModel['type']) => void;
   importSelectedModels: () => void;
+  openModels: (entry: ModelLibraryEntry) => void;
   onClearLogs: () => void;
   removeProjectModels: (modelIds: string[]) => void;
   setActiveConfigName: (value: string) => void;
@@ -96,6 +98,7 @@ export type SettingsViewModel = {
   connectionStatus: 'idle' | 'testing' | 'success' | 'error';
   connectionResult: string;
   connectionGuidance: string;
+  connectionModelEntry?: ModelLibraryEntry;
   themeMode: ThemeMode;
   themeOptions: Array<{ label: string; value: string }>;
   edgeStyle: 'bezier' | 'smoothstep';

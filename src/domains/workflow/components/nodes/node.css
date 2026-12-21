@@ -496,30 +496,22 @@
   }
 }
 
-/* 视频生成中的节点内进度：供应商返回百分比时展示进度条，否则使用不定进度。 */
 .node-run-progress {
   display: flex;
   flex-direction: column;
   justify-content: center;
   gap: var(--ui-space-2);
-  height: 100%;
+  flex: 1;
   min-width: 0;
   padding: var(--ui-space-3);
 }
-.node-run-progress__pulse {
-  width: 8px;
-  height: 8px;
-  border-radius: 999px;
-  background: var(--t-blue);
-  animation: node-run-progress-pulse 1.4s ease-in-out infinite;
-}
 .node-run-progress__message {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
+  display: flex;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
   color: var(--t-text2);
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
   line-height: 1.5;
 }
 .node-run-progress__track {
@@ -541,15 +533,6 @@
   width: 38%;
   animation: node-run-progress-indeterminate 1.4s ease-in-out infinite;
 }
-@keyframes node-run-progress-pulse {
-  0%,
-  100% {
-    opacity: 0.35;
-  }
-  50% {
-    opacity: 1;
-  }
-}
 @keyframes node-run-progress-indeterminate {
   0% {
     transform: translateX(-110%);
@@ -559,7 +542,6 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .node-run-progress__pulse,
   .node-run-progress__bar[data-indeterminate] {
     animation: none;
   }

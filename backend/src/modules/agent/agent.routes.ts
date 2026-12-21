@@ -252,10 +252,7 @@ router.post('/chat', async (req: ScopedRequest, res: Response) => {
       });
       message = (await retry.json())?.choices?.[0]?.message;
       if (!message?.tool_calls?.length) {
-        throw new ProviderError(
-          'AGENT_CANVAS_PLAN_MISSING',
-          '当前模型没有提交可应用的画布方案。请重试，或切换支持工具调用的对话模型。',
-        );
+        throw new ProviderError('AGENT_CANVAS_PLAN_MISSING', '模型未返回画布方案。请重试或更换对话模型。');
       }
     }
     const plan = input.canvasEnabled ? parseCanvasPlan(message?.tool_calls) : undefined;
@@ -264,7 +261,7 @@ router.post('/chat', async (req: ScopedRequest, res: Response) => {
       throw new ValidationError('AGENT_GENERATION_MODEL_UNAVAILABLE', '请选择对应的图像或视频模型。');
     }
     if (message?.tool_calls?.length && !plan && !generation) {
-      throw new ProviderError('AGENT_CANVAS_PLAN_INVALID', '弧光返回的画布方案格式无效，请重试。');
+      throw new ProviderError('AGENT_CANVAS_PLAN_INVALID', '无法读取画布方案，请重试。');
     }
     const content =
       typeof message?.content === 'string' && message.content.trim()

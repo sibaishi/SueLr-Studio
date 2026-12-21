@@ -61,29 +61,6 @@ const STUDIO_TASK_LABELS: Record<string, string> = {
   outpaint: '自由扩图',
 };
 
-function parseProgressPercent(message: string): number | null {
-  const match = message.match(/(\d{1,3})%/);
-  return match ? Math.min(100, Number(match[1])) : null;
-}
-
-/** 所有 AI 模式共用的执行进度：有百分比时画进度条，否则用不定进度。 */
-function NodeRunProgress({ message }: { message: string }) {
-  const percent = parseProgressPercent(message);
-  return (
-    <div className="node-run-progress" role="status" aria-live="polite">
-      <span className="node-run-progress__pulse" aria-hidden="true" />
-      <span className="node-run-progress__message">{message}</span>
-      <span className="node-run-progress__track" aria-hidden="true">
-        <span
-          className="node-run-progress__bar"
-          data-indeterminate={percent === null || undefined}
-          style={percent === null ? undefined : { width: `${percent}%` }}
-        />
-      </span>
-    </div>
-  );
-}
-
 function AiVersionChips({
   nodeId,
   versions,
@@ -129,15 +106,6 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
   const versions = useWorkflowStore((s) => (nodeId ? s.nodeOutputHistory[nodeId] : undefined) ?? EMPTY_VERSIONS);
   const selectNodeOutputVersion = useWorkflowStore((s) => s.selectNodeOutputVersion);
   const updateNodeData = useWorkflowStore((s) => s.updateNodeData);
-  const execStatus = useWorkflowStore((s) => (nodeId ? s.nodeExecStatus[nodeId] : undefined));
-  const latestNodeLog = useWorkflowStore((s) => {
-    if (!nodeId) return '';
-    for (let index = s.executionLogs.length - 1; index >= 0; index -= 1) {
-      const log = s.executionLogs[index];
-      if (log.nodeId === nodeId && log.level === 'info') return log.message;
-    }
-    return '';
-  });
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [activeVideoIndex, setActiveVideoIndex] = useState(0);
@@ -165,8 +133,6 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
   };
 
   const mode = resolveAiRuntimeMode(data);
-  const isRunning = execStatus === 'running';
-  const progress = (fallback: string) => <NodeRunProgress message={latestNodeLog || fallback} />;
   const versionChips = (
     <AiVersionChips nodeId={nodeId} versions={versions} activeOutputs={outputs} onSelect={selectNodeOutputVersion} />
   );
@@ -356,8 +322,6 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
                 )}
               </div>
             )
-          ) : isRunning ? (
-            progress('正在生成图片...')
           ) : (
             <NodeEmptyState icon={<EmptyIcon size={30} weight="light" />}>
               {studioTaskLabel ? `${studioTaskLabel} · 待生成` : '待生成'}
@@ -539,8 +503,6 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
                 </span>
               )}
             </div>
-          ) : isRunning ? (
-            progress('正在合成语音...')
           ) : (
             <NodeEmptyState icon={<SpeakerHigh size={30} weight="light" />}>待合成 · {voiceLabel}</NodeEmptyState>
           )}
@@ -591,12 +553,7 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
               >
                 <ArrowsOutSimple size={12} weight="bold" aria-hidden="true" />
               </button>
-              {isRunning && (
-                <div className="ai-video-running-overlay">{progress('正在重新生成视频，等待供应商返回进度...')}</div>
-              )}
             </div>
-          ) : isRunning ? (
-            progress('正在生成视频，等待供应商返回进度...')
           ) : (
             <NodeEmptyState icon={<FilmSlate size={30} weight="light" />}>待生成</NodeEmptyState>
           )}
@@ -722,8 +679,6 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
               </span>
             )}
           </div>
-        ) : isRunning ? (
-          progress('正在生成回复...')
         ) : (
           <NodeEmptyState icon={<Robot size={30} weight="light" />}>待生成</NodeEmptyState>
         )}

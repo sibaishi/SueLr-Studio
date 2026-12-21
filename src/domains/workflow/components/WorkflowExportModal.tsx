@@ -1,3 +1,4 @@
+import { describeWorkflowArchiveAsset } from '@/domains/workflow/lib/workflowArchive';
 import { DialogFooter, DialogHeader } from '@/ui/DialogPrimitives';
 import { StatusNotice } from '@/ui/FeedbackPrimitives';
 import { Button } from '@/ui/FormPrimitives';
@@ -16,6 +17,8 @@ export default function WorkflowExportModal({
   onClose: () => void;
   onDownload: (withMedia: boolean) => void;
 }) {
+  const files = references.map((url) => ({ url, ...describeWorkflowArchiveAsset(url) }));
+  const blockedCount = files.filter((file) => file.reason).length;
   return (
     <ModalSurface
       ariaLabel="导出工作流"
@@ -28,12 +31,15 @@ export default function WorkflowExportModal({
       <DialogHeader className="workflow-import-modal__header" title="导出工作流" />
       <div className="workflow-import-modal__body">
         <p className="workflow-import-modal__item">
-          引用了 {references.length} 个本地文件。选择 ZIP 可将支持的媒体随工作流一起迁移。
+          {blockedCount > 0
+            ? `${blockedCount} 个素材无法打包，仍可仅导出工作流。`
+            : `引用了 ${files.length} 个本地素材，可随工作流打包。`}
         </p>
         <ul className="workflow-import-modal__list">
-          {references.map((url) => (
+          {files.map(({ url, name, reason }) => (
             <li key={url} className="workflow-import-modal__item break-all">
-              {decodeURIComponent(url.split('/').at(-1) || url)}
+              {name}
+              {reason && ` · ${reason}`}
             </li>
           ))}
         </ul>
@@ -49,10 +55,10 @@ export default function WorkflowExportModal({
           取消
         </Button>
         <Button small variant="secondary" disabled={busy} onClick={() => onDownload(false)}>
-          仅导出 JSON
+          仅导出工作流（JSON）
         </Button>
-        <Button small disabled={busy} onClick={() => onDownload(true)}>
-          带素材导出 ZIP
+        <Button small disabled={busy || blockedCount > 0} onClick={() => onDownload(true)}>
+          连同素材导出（ZIP）
         </Button>
       </DialogFooter>
     </ModalSurface>

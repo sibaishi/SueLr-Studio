@@ -12,7 +12,7 @@ test('an empty IO node resizes a sketch and saves it as an uploaded image', asyn
 
   await page.getByRole('button', { name: '绘制草图' }).click();
   const editor = page.locator('.node-canvas-editor-modal');
-  const save = editor.getByRole('button', { name: '保存到 IO', exact: true });
+  const save = editor.getByRole('button', { name: '保存到节点', exact: true });
   await expect(save).toBeDisabled();
   const canvas = editor.locator('canvas');
   await canvas.click();
@@ -175,7 +175,7 @@ test('an IO image board resizes with transparency and clips drawing to a selecti
   const editor = page.locator('.node-canvas-editor-modal');
   await page.getByRole('button', { name: '绘制草图' }).click();
   await editor.locator('canvas').click();
-  await editor.getByRole('button', { name: '保存到 IO', exact: true }).click();
+  await editor.getByRole('button', { name: '保存到节点', exact: true }).click();
   const image = page.locator('.react-flow__node-io .workflow-content-frame img');
   await expect(image).toHaveAttribute('src', /^\/api\/files\//);
   await image.dblclick();
@@ -446,9 +446,9 @@ test('large image preview supports dragging the divider and synchronized zoom', 
   const button = (name: string) => preview.getByRole('button', { name, exact: true });
   const stage = preview.locator('.workflow-image-preview-modal__stage');
   const zoom = (percent: number) => button(`适应窗口，当前缩放 ${percent}%`);
-  await button('放大').click();
+  await button('放大预览').click();
   await expect(zoom(125)).toBeVisible();
-  await button('缩小').click();
+  await button('缩小预览').click();
   await expect(zoom(100)).toBeVisible();
 
   await button('对比').click();
@@ -513,7 +513,7 @@ test('workflow modals isolate input from the workspace and underlying dialogs', 
   const editor = page.locator('.node-canvas-editor-modal');
   await page.getByRole('button', { name: '绘制草图' }).click();
   await editor.locator('canvas').click();
-  await editor.getByRole('button', { name: '保存到 IO', exact: true }).click();
+  await editor.getByRole('button', { name: '保存到节点', exact: true }).click();
   const node = page.locator('.react-flow__node-io');
   const image = node.locator('.workflow-content-frame img');
   await expect(image).toHaveAttribute('src', /^\/api\/files\//);

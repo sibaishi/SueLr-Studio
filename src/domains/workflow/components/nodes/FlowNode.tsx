@@ -183,10 +183,10 @@ function FlowNodeContent({
     let statusLabel: string | undefined;
     let statusTone: 'idle' | 'running' | 'success' | 'error' | 'disabled' = 'idle';
     if (runningCount > 0) {
-      statusLabel = `运行中 ${runningCount}`;
+      statusLabel = `${runningCount} 个节点运行中`;
       statusTone = 'running';
     } else if (errorCount > 0) {
-      statusLabel = `异常 ${errorCount}`;
+      statusLabel = `${errorCount} 个节点失败`;
       statusTone = 'error';
     } else if (descendantNodes.length > 0 && disabledCount === descendantNodes.length) {
       statusLabel = '已禁用';

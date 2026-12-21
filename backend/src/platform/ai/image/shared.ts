@@ -1,10 +1,11 @@
 import sharp from 'sharp';
+import type { WorkflowProgressHandler } from '../../../../../src/shared/workflow/execution-progress.ts';
 import { describeFetchError } from '../../http/fetch-error.ts';
 import { fetchImageRequest } from '../../http/image-request-timing.ts';
 import { createImageTimeout } from '../../http/image-timeout.ts';
 
 export type LooseRecord = Record<string, unknown>;
-export type ProgressCallback = ((message: string) => void) | undefined;
+export type ProgressCallback = WorkflowProgressHandler | undefined;
 
 export function asRecord(value: unknown): LooseRecord {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as LooseRecord) : {};

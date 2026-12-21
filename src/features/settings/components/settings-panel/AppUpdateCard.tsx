@@ -22,17 +22,17 @@ function getStatusBadge(state: AppUpdateState | null): { label: string; accent?:
   if (!state) return { label: '就绪' };
   switch (state.status) {
     case 'checking':
-      return { label: '正在检查...', accent: T.blue };
+      return { label: '正在检查更新…', accent: T.blue };
     case 'up-to-date':
       return { label: '已是最新', accent: T.green };
     case 'available':
       return { label: `发现新版本 v${state.latestVersion}`, accent: T.blue };
     case 'downloading':
-      return { label: `下载中 ${state.progressPercent}%`, accent: T.blue };
+      return { label: `正在下载 · ${state.progressPercent}%`, accent: T.blue };
     case 'ready':
       return { label: '已下载，待安装', accent: T.green };
     case 'installing':
-      return { label: '正在安装并重启...', accent: T.orange };
+      return { label: '正在安装更新…', accent: T.orange };
     case 'error':
       return { label: '检查或更新失败', accent: T.red };
     default:
@@ -61,9 +61,11 @@ export function AppUpdateCard() {
           </div>
           <Badge>本地 Web 模式</Badge>
         </div>
-        <div className="settings-info-card__meta">
-          应用内一键更新仅在桌面客户端中提供；当前模式请拉取最新代码并重新构建启动。
-        </div>
+        <div className="settings-info-card__meta">Web 模式请更新项目后重新启动。</div>
+        <details className="settings-info-card__meta">
+          <summary>维护步骤</summary>
+          拉取最新代码，重新构建后启动。
+        </details>
       </div>
     );
   }
@@ -133,7 +135,7 @@ export function AppUpdateCard() {
       ) : null}
 
       {state?.status === 'installing' ? (
-        <div className="settings-info-card__meta">正在关闭本地服务并替换应用包，稍后将自动重新启动...</div>
+        <div className="settings-info-card__meta">正在关闭本地服务并替换应用包，稍后将自动重新启动…</div>
       ) : null}
 
       {state?.status === 'error' && state.error ? (
@@ -143,7 +145,7 @@ export function AppUpdateCard() {
       <div className="settings-update-card__actions">
         {isAvailable && state?.canAutoInstall ? (
           <Button
-            label="一键更新并重启"
+            label="更新并重启"
             onClick={() => {
               void downloadAndInstall();
             }}
@@ -155,7 +157,7 @@ export function AppUpdateCard() {
 
         {isAvailable && !state?.canAutoInstall ? (
           <Button
-            label="前往下载"
+            label="打开版本下载页"
             onClick={() => {
               void openReleasePage();
             }}
@@ -167,7 +169,7 @@ export function AppUpdateCard() {
 
         {isReady ? (
           <Button
-            label="立即安装并重启"
+            label="安装并重启"
             onClick={() => {
               void installUpdateAndRestart();
             }}
@@ -192,7 +194,7 @@ export function AppUpdateCard() {
 
         {!isDownloading && !isInstalling ? (
           <Button
-            label={isChecking ? '检查中...' : '检查更新'}
+            label={isChecking ? '正在检查更新…' : '检查更新'}
             variant={isAvailable || isReady ? 'secondary' : 'primary'}
             disabled={busy}
             onClick={() => {

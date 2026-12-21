@@ -363,7 +363,7 @@ export function ImageAiConsole({
           <MenuGroup label="输出尺寸">
             <div className="ai-parameter-dimensions">
               {(['width', 'height'] as const).map((axis) => (
-                <ControlField key={axis} label={axis === 'width' ? '宽度（px）' : '高度（px）'}>
+                <ControlField key={axis} label={axis === 'width' ? '宽度（像素）' : '高度（像素）'}>
                   <input
                     type="number"
                     value={Number(nodeData[axis] || 0) || ''}

@@ -1012,18 +1012,6 @@
   background: rgba(0, 0, 0, 0.9);
 }
 
-.ai-video-running-overlay {
-  position: absolute;
-  inset: 0;
-  z-index: 4;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.56);
-  backdrop-filter: blur(4px);
-  padding: var(--ui-space-2);
-}
-
 @media (hover: none) {
   .workflow-io-item .workflow-io-thumbnail-remove,
   .workflow-io-item-drag-handle,

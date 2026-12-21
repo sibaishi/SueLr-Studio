@@ -209,7 +209,7 @@ export function AssetDockDrawer({
     <PanelSurface
       glass
       className={`workflow-panel workflow-results asset-dock-drawer workflow-results--${motionState}${draggingFiles ? ' asset-dock-drawer--dragging' : ''}`}
-      aria-label="停靠资产抽屉"
+      aria-label="将资产抽屉固定在侧边"
       data-testid="asset-dock-drawer"
       onDragOver={handleDrawerDragOver}
       onDragLeave={handleDrawerDragLeave}
@@ -245,7 +245,7 @@ export function AssetDockDrawer({
             <>
               <IconButton
                 compact
-                label={uploading ? '导入中' : '导入本地文件'}
+                label={uploading ? '导入中' : '导入文件'}
                 icon={<UploadSimple size={16} />}
                 disabled={uploading}
                 onClick={() => fileInputRef.current?.click()}
@@ -271,7 +271,7 @@ export function AssetDockDrawer({
             <>
               <IconButton
                 compact
-                label={uploading ? '导入中' : '导入本地文件'}
+                label={uploading ? '导入中' : '导入文件'}
                 icon={<UploadSimple size={18} />}
                 disabled={uploading}
                 onClick={() => fileInputRef.current?.click()}
@@ -287,7 +287,7 @@ export function AssetDockDrawer({
               />
               <IconButton
                 compact
-                label="打开完整资产库"
+                label="打开资产库"
                 icon={<ArrowsOutSimple size={18} />}
                 onClick={onOpenFullLibrary}
                 testId="asset-dock-open-full"
@@ -306,13 +306,13 @@ export function AssetDockDrawer({
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             placeholder="搜索素材…"
-            aria-label="搜索资产抽屉"
+            aria-label="搜索抽屉中的素材"
           />
         </div>
       </div>
 
       <PanelTabs
-        label="资产类型筛选"
+        label="筛选素材类型"
         value={typeFilter}
         onChange={setTypeFilter}
         options={FILTER_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}

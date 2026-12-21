@@ -904,7 +904,7 @@ export class SettingsRepository {
 
   async fetchModelsFromProvider({ apiKey, baseUrl, providerConfig }: FetchModelsInput): Promise<ClassifiedModels> {
     if (!apiKey) {
-      throw new ValidationError('SETTINGS_API_KEY_REQUIRED', '请先在 Studio 设置页配置 API Key');
+      throw new ValidationError('SETTINGS_API_KEY_REQUIRED', '请先在 Studio 设置页配置 API 密钥');
     }
 
     await assertSafeProviderBaseUrl(baseUrl || 'https://api.openai.com/v1', 'Base URL');
@@ -929,15 +929,29 @@ export class SettingsRepository {
     try {
       response = await proxyAwareFetch(request.url, requestOptions);
     } catch (error) {
-      throw toProviderError(error, 'PROVIDER_FETCH_FAILED', request.url);
+      const timedOut = error instanceof Error && error.name === 'TimeoutError';
+      throw toProviderError(
+        error,
+        timedOut ? 'SETTINGS_CONNECTION_TIMEOUT' : 'SETTINGS_CONNECTION_UNREACHABLE',
+        request.url,
+      );
     }
 
     if (!response.ok) {
-      throw new ProviderError('PROVIDER_FETCH_FAILED', await parseProviderErrorResponse(response, '获取模型失败'));
+      const code =
+        response.status === 401 || response.status === 403
+          ? 'SETTINGS_MODEL_LIST_AUTH_FAILED'
+          : response.status === 404
+            ? 'SETTINGS_MODEL_LIST_NOT_FOUND'
+            : 'PROVIDER_FETCH_FAILED';
+      throw new ProviderError(code, await parseProviderErrorResponse(response, '获取模型失败'));
     }
 
     const data: unknown = await response.json();
-    const rawModels = isPlainObject(data) && Array.isArray(data.data) ? data.data : [];
+    if (!isPlainObject(data) || !Array.isArray(data.data)) {
+      throw new ProviderError('SETTINGS_MODEL_LIST_INVALID', '模型接口返回的列表格式无效');
+    }
+    const rawModels = data.data;
     const allModels = rawModels
       .filter((model) => Boolean(getProviderModelId(model)))
       .sort((left, right) => String(getProviderModelId(left)).localeCompare(String(getProviderModelId(right))));

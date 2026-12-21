@@ -1,5 +1,6 @@
 import { FolderOpen, X } from '@phosphor-icons/react';
 import type { RefObject } from 'react';
+import { formatPrimaryShortcut } from '@/shared/runtime/shortcutLabel';
 import { IconButton } from '@/ui/CanvasPrimitives';
 import { Button } from '@/ui/FormPrimitives';
 import { GlassHost } from '@/ui/GlassSurface';
@@ -76,9 +77,9 @@ export function AssetLibraryDetailsPane({
   return (
     <GlassHost as="aside" className="asset-library__details modal-inset-panel">
       <div className="asset-library__details-heading">
-        <h3 title={active?.name}>{active?.name || (batchMode && !isPickMode ? '批量操作' : '资产详情')}</h3>
+        <h3 title={active?.name}>{active?.name || (batchMode && !isPickMode ? '批量操作' : '素材详情')}</h3>
         {(active || batchIds.length > 0) && (
-          <IconButton compact disabled={busy} label="清除资产选择" icon={<X size={16} />} onClick={onClearSelection} />
+          <IconButton compact disabled={busy} label="清除选择" icon={<X size={16} />} onClick={onClearSelection} />
         )}
       </div>
       {batchMode && !isPickMode && (
@@ -128,13 +129,13 @@ export function AssetLibraryDetailsPane({
       {!active && (!batchMode || isPickMode) && (
         <div className="asset-library__details-empty">
           <FolderOpen size={32} />
-          <strong>选择一个资产</strong>
+          <strong>选择素材</strong>
           <p>
             {batchMode
               ? `按添加顺序选择，最多 ${pickLimit} 项。按住 Shift 可连选。`
               : isPickMode
                 ? `空格快速查看，双击添加文件。本次最多选择 ${limit} 项。`
-                : '空格快速查看，方向键切换。按住 ⌘ 或 Ctrl 多选，Shift 连选。'}
+                : `空格快速查看，方向键切换。按住 ${formatPrimaryShortcut()} 多选，Shift 连选。`}
           </p>
         </div>
       )}

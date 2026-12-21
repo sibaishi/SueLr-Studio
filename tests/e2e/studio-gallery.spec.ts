@@ -78,7 +78,7 @@ test('canvas gallery exercises workflow library, import and export using local f
 
   await page.getByTestId('workflow-export').click();
   const exportDialog = page.getByRole('dialog', { name: '导出工作流' });
-  await exportDialog.getByRole('button', { name: '仅导出 JSON' }).click();
+  await exportDialog.getByRole('button', { name: '仅导出工作流（JSON）' }).click();
   await expect(exportDialog).toBeHidden();
   expect(apiRequests).toEqual([]);
 });
@@ -93,19 +93,19 @@ test('canvas gallery exercises the real asset library without project requests',
   await openAssetLibrary(page);
   const assets = page.getByRole('dialog', { name: '资产库', exact: true });
   await expect(assets).toHaveAttribute('data-theme', 'light');
-  await assets.getByRole('combobox', { name: '资产类型' }).selectOption('text');
+  await assets.getByRole('combobox', { name: '素材类型' }).selectOption('text');
   await expect(assets.getByRole('button', { name: '查看 示例提示词' })).toBeVisible();
   await expect(assets.getByRole('button', { name: '查看 示例参考图' })).toHaveCount(0);
   await assets.getByRole('button', { name: '收藏 示例提示词', exact: true }).click();
   await expect(assets.getByRole('button', { name: '取消收藏 示例提示词' })).toBeVisible();
-  await assets.getByRole('combobox', { name: '资产类型' }).selectOption('image');
+  await assets.getByRole('combobox', { name: '素材类型' }).selectOption('image');
   await assets.getByRole('button', { name: '查看 示例参考图' }).click();
-  await expect(assets.getByRole('button', { name: '新建 IO' })).toBeInViewport();
+  await expect(assets.getByRole('button', { name: '新建节点' })).toBeInViewport();
   await page.screenshot({ path: testInfo.outputPath('asset-library-light.png') });
   await assets.getByRole('button', { name: '查看大图' }).click();
   await page.getByRole('button', { name: '关闭大图' }).click();
   await expect(assets.getByRole('button', { name: '查看大图' })).toBeFocused();
-  await assets.getByRole('button', { name: '新建 IO' }).click();
+  await assets.getByRole('button', { name: '新建节点' }).click();
   await expect(assets).toBeHidden();
   await expect(page.locator('.react-flow__node').getByRole('img', { name: '示例参考图' })).toBeVisible();
   expect(apiRequests).toEqual([]);

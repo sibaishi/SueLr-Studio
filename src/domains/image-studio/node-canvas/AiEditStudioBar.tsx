@@ -1,4 +1,5 @@
 import { ArrowClockwise, ArrowCounterClockwise, Eraser, PaintBrush, Sparkle, Trash } from '@phosphor-icons/react';
+import { formatPrimaryShortcut } from '@/shared/runtime/shortcutLabel';
 import { Button, RangeInput, SegmentedControl, TextInput } from '@/ui/FormPrimitives';
 import { GlassHost } from '@/ui/GlassSurface';
 import { computeOutpaintDimensions, exceedsCanvasLimits } from './canvasDocument';
@@ -105,7 +106,7 @@ export function OutpaintInspectorPanel({
           </section>
 
           <section className="color-grading-section">
-            <div className="color-grading-section__title">四向扩展边距（px）</div>
+            <div className="color-grading-section__title">扩展边距（像素）</div>
             <div className="outpaint-panel__edges">
               {(
                 [
@@ -152,17 +153,17 @@ export function OutpaintInspectorPanel({
             disabled={!canExecute}
             title={
               !canRunAiEdit
-                ? '当前入口不支持直接派生 AI 节点'
+                ? '此处无法新建 AI 节点'
                 : overLimit
-                  ? '扩图尺寸超出画板限制，请减小扩展像素'
+                  ? '扩图尺寸超出限制，请缩小扩展范围。'
                   : totalExpand === 0
-                    ? '请先选择比例预设或输入扩展边距'
-                    : '派生并执行 AI 扩图节点'
+                    ? '请选择比例或填写边距。'
+                    : '新建节点并运行 AI 扩图'
             }
             onClick={onRunAiEdit}
           >
             <Sparkle size={14} weight="fill" />
-            {isRunningAiEdit ? '正在派生执行...' : '派生 AI 节点并执行'}
+            {isRunningAiEdit ? '正在运行…' : '运行 AI 扩图'}
           </Button>
           <Button small variant="secondary" disabled={disabled || totalExpand === 0} onClick={onResetOutpaintExpand}>
             重置边距
@@ -247,7 +248,7 @@ export function AiEditStudioBar({
                   disabled={disabled || !canUndo}
                   onClick={() => onStepHistory(-1)}
                   aria-label="撤销"
-                  title="撤销 (Cmd/Ctrl+Z)"
+                  title={`撤销（${formatPrimaryShortcut('Z')}）`}
                 >
                   <ArrowCounterClockwise size={14} />
                 </button>
@@ -257,7 +258,7 @@ export function AiEditStudioBar({
                   disabled={disabled || !canRedo}
                   onClick={() => onStepHistory(1)}
                   aria-label="重做"
-                  title="重做 (Cmd/Ctrl+Shift+Z)"
+                  title={`重做（${formatPrimaryShortcut('Z', true)}）`}
                 >
                   <ArrowClockwise size={14} />
                 </button>
@@ -310,15 +311,15 @@ export function AiEditStudioBar({
             disabled={!canExecute}
             title={
               !canRunAiEdit
-                ? '当前入口不支持直接派生 AI 节点'
+                ? '此处无法新建 AI 节点'
                 : !hasMaskPixels
-                  ? '请先在画布上涂抹需要重绘或消除的区域'
-                  : '派生并执行 AI 编辑节点'
+                  ? '请涂抹要编辑的区域。'
+                  : '新建节点并运行 AI 编辑'
             }
             onClick={onRunAiEdit}
           >
             <Sparkle size={14} weight="fill" />
-            {isRunningAiEdit ? '正在派生执行...' : '派生 AI 节点并执行'}
+            {isRunningAiEdit ? '正在运行…' : '运行 AI 编辑'}
           </Button>
         </div>
       </div>
@@ -399,17 +400,17 @@ export function AiEditStudioBar({
         disabled={!canExecute}
         title={
           !canRunAiEdit
-            ? '当前入口不支持直接派生 AI 节点'
+            ? '此处无法新建 AI 节点'
             : overLimit
-              ? '扩图尺寸超出画板限制，请减小扩展像素'
+              ? '扩图尺寸超出限制，请缩小扩展范围。'
               : totalExpand === 0
-                ? '请先选择比例预设或输入扩展边距'
-                : '派生并执行 AI 扩图节点'
+                ? '请选择比例或填写边距。'
+                : '新建节点并运行 AI 扩图'
         }
         onClick={onRunAiEdit}
       >
         <Sparkle size={14} weight="fill" />
-        {isRunningAiEdit ? '正在派生执行...' : '派生 AI 节点并执行'}
+        {isRunningAiEdit ? '正在运行…' : '运行 AI 扩图'}
       </Button>
     </div>
   );

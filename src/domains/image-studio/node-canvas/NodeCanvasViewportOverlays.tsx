@@ -246,7 +246,7 @@ export function NodeCanvasViewportOverlays({
             type="text"
             className="canvas-text-overlay__input"
             aria-label="画布文字输入"
-            placeholder="输入文字..."
+            placeholder="输入文字…"
             value={textDraft.text}
             size={Math.max(8, textDraft.text.length + 2)}
             style={{

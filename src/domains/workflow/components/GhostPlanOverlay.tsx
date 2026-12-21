@@ -24,11 +24,13 @@ export function GhostPlanOverlay({
   let removeNodes = 0;
   let edgeOps = 0;
   let willRun = false;
+  let clearsCanvas = false;
 
   for (const op of pending.plan.operations) {
     if (op.kind === 'add') addNodes += 1;
     else if (op.kind === 'update' || op.kind === 'configure' || op.kind === 'disable') updateNodes += 1;
-    else if (op.kind === 'remove' || op.kind === 'clear') removeNodes += 1;
+    else if (op.kind === 'remove') removeNodes += 1;
+    else if (op.kind === 'clear') clearsCanvas = true;
     else if (op.kind === 'connect' || op.kind === 'disconnect') edgeOps += 1;
     else if (op.kind === 'run') willRun = true;
   }
@@ -43,7 +45,7 @@ export function GhostPlanOverlay({
         <div className="ghost-plan-overlay__counts">
           {addNodes > 0 && <span>+ 新增 {addNodes} 节点</span>}
           {updateNodes > 0 && <span>~ 修改 {updateNodes} 节点</span>}
-          {removeNodes > 0 && <span>- 移除 {removeNodes} 节点</span>}
+          {clearsCanvas ? <span>清空全部节点和连线</span> : removeNodes > 0 && <span>删除 {removeNodes} 个节点</span>}
           {edgeOps > 0 && <span>↔ 调整 {edgeOps} 条连线</span>}
           {willRun && <span>▶ 应用后运行</span>}
         </div>

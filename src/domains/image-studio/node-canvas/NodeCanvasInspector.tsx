@@ -19,6 +19,7 @@ import {
 import { type FocusEvent as ReactFocusEvent, type RefObject, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import FileSourceButton from '@/domains/workflow/components/FileSourceButton';
 import { readLibraryFile } from '@/domains/workflow/lib/addIoFiles';
+import { formatPrimaryShortcut } from '@/shared/runtime/shortcutLabel';
 import { IconButton } from '@/ui/CanvasPrimitives';
 import { Select } from '@/ui/FormPrimitives';
 import { GlassHost } from '@/ui/GlassSurface';
@@ -317,7 +318,7 @@ export function NodeCanvasInspector({
                     }}
                     disabled={!activeLayer.visible || activeLayer.locked}
                   >
-                    自由变换 <kbd>Ctrl / ⌘ T</kbd>
+                    自由变换 <kbd>{formatPrimaryShortcut('T')}</kbd>
                   </MenuItem>
                   <MenuItem
                     onClick={() => {

@@ -1231,7 +1231,7 @@ test('HTTP contract: provider-backed routes keep upstream failures on the same s
           success: false,
           error: {
             code: 'UPSTREAM_TIMEOUT',
-            message: '上游服务请求失败，请检查配置或稍后重试',
+            message: '外部服务暂不可用，请检查连接后重试。',
           },
         });
         assert.equal(JSON.stringify(failure.body).includes('10.0.0.8'), false);

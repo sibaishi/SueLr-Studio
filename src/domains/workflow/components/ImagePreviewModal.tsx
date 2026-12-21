@@ -425,7 +425,7 @@ export function ImagePreviewModal({
             <div className="workflow-image-preview-modal__zoom" role="group" aria-label="图片缩放">
               <ImagePreviewActionButton
                 icon={<Minus size={14} />}
-                label="缩小"
+                label="缩小预览"
                 iconOnly
                 disabled={view.zoom === 1}
                 onClick={() => changeZoom(1 / 1.25)}
@@ -442,7 +442,7 @@ export function ImagePreviewModal({
               </Button>
               <ImagePreviewActionButton
                 icon={<Plus size={14} />}
-                label="放大"
+                label="放大预览"
                 iconOnly
                 disabled={view.zoom === MAX_ZOOM}
                 onClick={() => changeZoom(1.25)}

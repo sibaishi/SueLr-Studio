@@ -26,7 +26,7 @@ export async function fetchImageBuffer(
     throw new Error(`不支持的图片源: ${source.slice(0, 80)}`);
   }
 
-  sendProgress?.('正在下载远程图片...');
+  sendProgress?.('正在取回图片…');
   const signal = abortSignal
     ? AbortSignal.any([abortSignal, AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)])
     : AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS);

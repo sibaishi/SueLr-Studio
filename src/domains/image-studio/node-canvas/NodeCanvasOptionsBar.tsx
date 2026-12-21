@@ -1,4 +1,5 @@
 import { Check, Copy, Scissors, SelectionInverse } from '@phosphor-icons/react';
+import { formatPrimaryShortcut } from '@/shared/runtime/shortcutLabel';
 import { Checkbox, ColorInput, RangeInput, Select } from '@/ui/FormPrimitives';
 import type { Marquee, SelectionMode } from '../nodeCanvasSelection';
 import { SHAPE_LABELS, type ShapeDraft, type ShapeKind } from '../nodeCanvasShapes';
@@ -458,7 +459,9 @@ export function NodeCanvasOptionsBar({
           )}
           {tool === 'selection' && !selection && viewMode === 'draw' && (
             <span>
-              {marqueeShape === 'lasso' ? '按住鼠标勾勒轮廓，松开闭合' : '拖出选区 · Shift 等比 · Ctrl / ⌘ A 全选'}
+              {marqueeShape === 'lasso'
+                ? '按住鼠标勾勒轮廓，松开闭合'
+                : `拖出选区 · Shift 等比 · ${formatPrimaryShortcut('A')} 全选`}
             </span>
           )}
           {tool === 'magic-wand' && !selection && viewMode === 'draw' && <span>点击画面选区</span>}

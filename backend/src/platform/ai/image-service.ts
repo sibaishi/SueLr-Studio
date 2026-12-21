@@ -1,6 +1,7 @@
+import type { WorkflowProgressHandler } from '../../../../src/shared/workflow/execution-progress.ts';
 import { generateImages } from './image/index.ts';
 
-type ProgressHandler = (message: string) => void;
+type ProgressHandler = WorkflowProgressHandler;
 
 export async function runImageGeneration(
   request: Record<string, unknown>,

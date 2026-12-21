@@ -30,7 +30,7 @@ test.describe('studio smoke', () => {
     await addWorkflowNode(page, 'io');
     await page.getByRole('button', { name: '绘制草图' }).click();
     await page.locator('.node-canvas-editor-modal canvas').click();
-    await page.getByRole('button', { name: '保存到 IO', exact: true }).click();
+    await page.getByRole('button', { name: '保存到节点', exact: true }).click();
     const image = page.locator('.react-flow__node-io .workflow-content-frame img');
     await expect(image).toHaveAttribute('src', /^\/api\/files\//);
     const originalUrl = (await image.getAttribute('src'))!;
@@ -40,12 +40,12 @@ test.describe('studio smoke', () => {
     const exportDialog = page.getByRole('dialog', { name: '导出工作流' });
     await expect(exportDialog).toContainText(originalUrl.split('/').at(-1)!);
     const jsonDownload = page.waitForEvent('download');
-    await exportDialog.getByRole('button', { name: '仅导出 JSON' }).click();
+    await exportDialog.getByRole('button', { name: '仅导出工作流（JSON）' }).click();
     expect((await jsonDownload).suggestedFilename()).toMatch(/\.json$/);
 
     await page.getByTestId('workflow-export').click();
     const downloadPromise = page.waitForEvent('download');
-    await exportDialog.getByRole('button', { name: '带素材导出 ZIP' }).click();
+    await exportDialog.getByRole('button', { name: '连同素材导出（ZIP）' }).click();
     const download = await downloadPromise;
     expect(download.suggestedFilename()).toMatch(/\.zip$/);
     const filePath = (await download.path())!;
@@ -81,8 +81,8 @@ test.describe('studio smoke', () => {
     await page.goto('/');
     await page.getByPlaceholder('https://api.example.com/v1').fill('https://provider.example/v1');
     await page.getByPlaceholder('sk-...').fill('sk-onboarding-fixture');
-    await page.getByRole('button', { name: '测试连接并发现模型' }).click();
-    await page.getByRole('button', { name: '配置项目模型' }).click();
+    await page.getByRole('button', { name: '测试连接' }).click();
+    await page.getByRole('button', { name: '导入模型' }).click();
 
     await expect(page.getByTestId('settings-page')).toBeVisible();
     await expect(page.getByTestId('settings-importable-model-gpt-image-1-onboarding-fixture')).toBeVisible();
@@ -469,6 +469,37 @@ test.describe('studio smoke', () => {
     await batch.getByRole('button', { name: '批量移除' }).click();
     await page.getByRole('button', { name: '确认移除' }).click();
     await expect(page.locator('[data-testid^="settings-project-model-card-"]')).toHaveCount(0);
+  });
+
+  test('settings distinguishes an empty model list from connection failure', async ({ page }) => {
+    await clearLocalState(page);
+    await openConnectionSettings(page);
+    let fails = false;
+    await page.route('**/api/settings/test-api', (route) =>
+      fails ? route.fulfill({
+        status: 502,
+        json: { success: false, error: { code: 'SETTINGS_MODEL_LIST_AUTH_FAILED', message: '连接测试失败' } },
+      }) : route.fulfill({ json: { success: true, data: { models: [] } } }),
+    );
+    await page.getByTestId('settings-base-url-field').locator('input').fill('https://provider.example/v1');
+    await page.getByTestId('settings-api-key-field').locator('input').fill('sk-empty-test');
+    const testConnection = page.getByTestId('settings-test-connection');
+    const manual = page.getByRole('button', { name: '手动添加模型', exact: true });
+
+    await testConnection.click();
+    await expect(page.getByRole('status').filter({ hasText: '连接成功，未返回模型列表' })).toBeVisible();
+    await expect(manual).toBeVisible();
+
+    fails = true;
+    await testConnection.click();
+    await expect(page.getByRole('alert').filter({ hasText: '服务拒绝了请求' })).toBeVisible();
+    await expect(page.getByText('请检查 API 密钥和访问权限。')).toBeVisible();
+    await expect(manual).toHaveCount(0);
+
+    fails = false;
+    await testConnection.click();
+    await manual.click();
+    await expect(page.getByPlaceholder('如 midjourney')).toBeVisible();
   });
 
   test('settings connection failure shows visible feedback and does not import phantom models', async ({ page }) => {

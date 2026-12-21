@@ -329,14 +329,14 @@ export async function execute(
 
   const generationConfig = { ...apiConfig, generationNodeId: node.id };
   const runtimeConfig = resolveRuntimeApiConfig({}, apiConfig, nodeData.model);
-  if (!runtimeConfig.apiKey) throw new Error('未配置 API Key，请在工作室设置的「连接」中填写。');
+  if (!runtimeConfig.apiKey) throw new Error('未配置 API 密钥，请在工作室设置的「连接」中填写。');
 
   if (batchEnabled && (mode === 'chat' || mode === 'image' || mode === 'video')) {
     const batchItems = splitBatchPromptItems(prompt, batchSeparator);
     if (batchItems.length >= 2) {
       const total = batchItems.length;
       let completed = 0;
-      sendProgress?.(`批量矩阵 0/${total}...`);
+      sendProgress?.(`批量生成 · 已完成 0/${total} 项`, { nodeProgress: { phase: 'batch', completed: 0, total } });
 
       if (mode === 'chat') {
         const replies = await runWithBoundedConcurrency(batchItems, 3, generationConfig.abortSignal, async (item) => {
@@ -350,7 +350,9 @@ export async function execute(
             undefined,
           );
           completed += 1;
-          sendProgress?.(`批量矩阵 ${completed}/${total}...`);
+          sendProgress?.(`批量生成 · 已完成 ${completed}/${total} 项`, {
+            nodeProgress: { phase: 'batch', completed, total },
+          });
           return String(res.result ?? '').trim();
         });
 
@@ -390,7 +392,9 @@ export async function execute(
               lastModel = String(res.meta.model);
             }
             completed += 1;
-            sendProgress?.(`批量矩阵 ${completed}/${total}...`);
+            sendProgress?.(`批量生成 · 已完成 ${completed}/${total} 项`, {
+              nodeProgress: { phase: 'batch', completed, total },
+            });
             const resultImages = Array.isArray(res.result) ? res.result : res.result ? [res.result] : [];
             return resultImages.map((val) => String(val)).filter(Boolean);
           },
@@ -428,7 +432,9 @@ export async function execute(
             String(node.id || ''),
           );
           completed += 1;
-          sendProgress?.(`批量矩阵 ${completed}/${total}...`);
+          sendProgress?.(`批量生成 · 已完成 ${completed}/${total} 项`, {
+            nodeProgress: { phase: 'batch', completed, total },
+          });
           const resultVideos = Array.isArray(res.result) ? res.result : res.result ? [res.result] : [];
           return resultVideos.map((val) => String(val)).filter(Boolean);
         },

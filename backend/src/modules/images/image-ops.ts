@@ -234,7 +234,7 @@ async function loadImageBuffer(source: string, scope?: RequestScope): Promise<Bu
       throw new ValidationError('IMAGE_SOURCE_INVALID', '图片数据为空');
     }
     if (buffer.length > MAX_SOURCE_IMAGE_BYTES) {
-      throw new ValidationError('IMAGE_TOO_LARGE', '单张图片体积不能超过 50MB');
+      throw new ValidationError('IMAGE_TOO_LARGE', '单张图片体积不能超过 50 MB');
     }
     return buffer;
   }
@@ -249,7 +249,7 @@ async function loadImageBuffer(source: string, scope?: RequestScope): Promise<Bu
     throw new ValidationError('IMAGE_SOURCE_INVALID', '图片文件内容为空');
   }
   if (buffer.length > MAX_SOURCE_IMAGE_BYTES) {
-    throw new ValidationError('IMAGE_TOO_LARGE', '单张图片体积不能超过 50MB');
+    throw new ValidationError('IMAGE_TOO_LARGE', '单张图片体积不能超过 50 MB');
   }
   return buffer;
 }

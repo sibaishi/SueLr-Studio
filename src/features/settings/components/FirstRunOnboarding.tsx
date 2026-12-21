@@ -17,7 +17,13 @@ import { GlassHost } from '@/ui/GlassSurface';
 import { StudioWelcome } from '@/ui/StudioWelcome';
 import { themeColors as T } from '@/ui/theme';
 import { type ConnectionTestState, ConnectionTestStatus } from './ConnectionTestStatus';
-import { getConnectionFailureGuidance, PROVIDER_URL_PRESETS, type ProviderUrlPreset } from './connectionGuidance';
+import {
+  describeConnectionFailure,
+  formatConnectionSuccess,
+  type ModelLibraryEntry,
+  PROVIDER_URL_PRESETS,
+  type ProviderUrlPreset,
+} from './connectionGuidance';
 import './FirstRunOnboarding.css';
 
 const projectOnboardingServices = {
@@ -37,7 +43,7 @@ type Props = {
   addNewConfig: () => string;
   apiConfigs: ApiConfig[];
   applyConfig: (id: string) => void;
-  onComplete: (openModels?: boolean) => void;
+  onComplete: (modelEntry?: ModelLibraryEntry) => void;
   setApiConfigs: React.Dispatch<React.SetStateAction<ApiConfig[]>>;
   setApiKey: (value: string) => void;
   setBase: (value: string) => void;
@@ -112,12 +118,16 @@ export function FirstRunOnboarding({
     setApiConfigs((prev) => prev.map((config) => (config.id === id ? { ...config, ...patch } : config)));
   };
 
-  const applyPreset = (preset: ProviderUrlPreset) => {
-    if (testing) return;
+  const resetConnectionFeedback = () => {
     setConnectionVerified(false);
     setConnectionStatus('idle');
     setMessage('');
     setGuidance('');
+  };
+
+  const applyPreset = (preset: ProviderUrlPreset) => {
+    if (testing) return;
+    resetConnectionFeedback();
     setConfigName(preset.name);
     setBaseUrl(preset.base);
     setBase(preset.base);
@@ -169,8 +179,8 @@ export function FirstRunOnboarding({
     const cleanSecret = secret.trim();
     if (!cleanBase || !cleanSecret) {
       setConnectionStatus('error');
-      setMessage('请先填写接口地址和 API Key。');
-      setGuidance('接口地址通常类似 https://api.example.com/v1，API Key 请使用你自己的服务商密钥。');
+      setMessage('请填写接口地址和 API 密钥。');
+      setGuidance('');
       return;
     }
 
@@ -185,7 +195,15 @@ export function FirstRunOnboarding({
         activeConfig?.id,
         activeConfig?.providerConfig as Record<string, unknown> | undefined,
       );
-      if (!result.success) throw new Error(result.error || '连接测试失败');
+      if (!result.success) {
+        const text = result.error || '连接测试失败';
+        const feedback = describeConnectionFailure(text, result.errorCode);
+        setConnectionStatus('error');
+        setMessage(feedback.message);
+        setGuidance(feedback.guidance);
+        addLog('error', text);
+        return;
+      }
       const nextModels = result.models || [];
       setTestedModels(nextModels);
       setBase(cleanBase);
@@ -200,21 +218,20 @@ export function FirstRunOnboarding({
       });
       setConnectionVerified(true);
       setConnectionStatus('success');
-      setMessage(nextModels.length ? `连接成功，已发现 ${nextModels.length} 个模型。` : '连接成功，模型列表为空。');
-      setGuidance(
-        nextModels.length ? '下一步，在项目模型中选择并导入需要的模型。' : '下一步，在项目模型中手动添加可用模型。',
-      );
+      setMessage(formatConnectionSuccess(nextModels.length));
       addLog('success', `首次配置连接成功，发现 ${nextModels.length} 个模型`);
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
+      const feedback = describeConnectionFailure(text);
       setConnectionStatus('error');
-      setMessage(text);
-      setGuidance(getConnectionFailureGuidance(text));
+      setMessage(feedback.message);
+      setGuidance(feedback.guidance);
       addLog('error', text);
     }
   };
 
   const canComplete = connectionVerified && !testing;
+  const modelEntry = testedModels.length > 0 ? 'import' : 'manual';
   const storageLabel = storage?.effectiveRoot || '正在读取默认位置...';
   const statItems = [
     { tone: 'chat', label: '对话', count: testedModels.filter((model) => model.cat === 'chat').length },
@@ -232,8 +249,8 @@ export function FirstRunOnboarding({
             <li>
               <span>01</span>
               <div>
-                <strong>安放你的创作</strong>
-                <p>为素材、工作流和生成结果选择保存位置。</p>
+                <strong>选择保存位置</strong>
+                <p>保存素材、工作流和生成结果。</p>
               </div>
             </li>
             <li>
@@ -246,20 +263,20 @@ export function FirstRunOnboarding({
             <li>
               <span>03</span>
               <div>
-                <strong>选择创作工具</strong>
-                <p>在设置中亲自导入、启用需要的项目模型。</p>
+                <strong>添加项目模型</strong>
+                <p>在设置中导入并启用所需模型。</p>
               </div>
             </li>
           </ol>
-          <p className="studio-onboarding__privacy">由你选择服务与模型。发现的模型不会自动启用。</p>
+          <p className="studio-onboarding__privacy">发现的模型不会自动启用。</p>
         </aside>
 
         <div className="studio-onboarding__workspace">
           <div className="onboarding-workspace__scroll">
             <header className="studio-onboarding__heading">
-              <span>欢迎来到你的工作室</span>
-              <h2>先准备好，再自由创作</h2>
-              <p>完成以下两项设置，或稍后在工作室设置中继续。</p>
+              <span>欢迎使用 SueLr Studio</span>
+              <h2>设置工作区</h2>
+              <p>可先设置保存位置和模型连接，也可稍后配置。</p>
             </header>
 
             <main className="studio-onboarding__panels">
@@ -270,20 +287,20 @@ export function FirstRunOnboarding({
                 </div>
 
                 <div className="onboarding-panel__path-box">
-                  <div className="onboarding-panel__path-label">当前生效路径</div>
+                  <div className="onboarding-panel__path-label">当前保存位置</div>
                   <div className="onboarding-panel__path-value">{storageLabel}</div>
                 </div>
 
-                <FieldLabel htmlFor="onboarding-storage">自定义绝对路径</FieldLabel>
+                <FieldLabel htmlFor="onboarding-storage">自定义保存路径</FieldLabel>
                 <div className="onboarding-panel__input-row">
                   <TextInput
                     id="onboarding-storage"
                     value={storageDraft}
                     onChange={setStorageDraft}
-                    placeholder="留空则使用默认位置"
+                    placeholder="留空使用默认位置"
                   />
                   <Button
-                    label={storageBusy ? '选择中...' : '选择'}
+                    label={storageBusy ? '正在选择…' : '选择文件夹'}
                     variant="secondary"
                     onClick={() => {
                       void chooseStorage();
@@ -296,7 +313,7 @@ export function FirstRunOnboarding({
 
                 <div className="onboarding-panel__actions-row">
                   <Button
-                    label={storageBusy ? '处理中...' : storageDraft.trim() ? '保存并应用路径' : '使用默认位置'}
+                    label={storageBusy ? '正在处理…' : storageDraft.trim() ? '保存路径' : '使用默认位置'}
                     variant="secondary"
                     onClick={() => {
                       void applyStorage();
@@ -312,12 +329,12 @@ export function FirstRunOnboarding({
               <GlassHost as="section" className="studio-onboarding__panel modal-inset-panel">
                 <div className="onboarding-panel__header">
                   <Key size={18} color={T.green} aria-hidden="true" />
-                  <h2 className="onboarding-panel__title">模型服务配置</h2>
+                  <h2 className="onboarding-panel__title">模型连接</h2>
                 </div>
 
                 <div className="onboarding-presets">
-                  <div className="onboarding-presets__label">快捷填充常用服务地址</div>
-                  <div className="onboarding-presets__chips" role="group" aria-label="常用服务商预设">
+                  <div className="onboarding-presets__label">选择服务商填入地址</div>
+                  <div className="onboarding-presets__chips" role="group" aria-label="常用服务商">
                     {PROVIDER_URL_PRESETS.map((preset) => {
                       const active = baseUrl.trim() === preset.base;
                       return (
@@ -355,7 +372,7 @@ export function FirstRunOnboarding({
                       value={baseUrl}
                       disabled={testing}
                       onChange={(value) => {
-                        setConnectionVerified(false);
+                        resetConnectionFeedback();
                         setBaseUrl(value);
                         setBase(value);
                         updateActiveConfig({ base: value, models: [] });
@@ -366,13 +383,13 @@ export function FirstRunOnboarding({
                 </div>
 
                 <div className="onboarding-field-block">
-                  <FieldLabel htmlFor="onboarding-key">API Key</FieldLabel>
+                  <FieldLabel htmlFor="onboarding-key">API 密钥</FieldLabel>
                   <TextInput
                     id="onboarding-key"
                     value={secret}
                     disabled={testing}
                     onChange={(value) => {
-                      setConnectionVerified(false);
+                      resetConnectionFeedback();
                       setSecret(value);
                       setApiKey(value);
                       updateActiveConfig({ apiKey: value, models: [] });
@@ -384,7 +401,7 @@ export function FirstRunOnboarding({
 
                 <div className="onboarding-test-row">
                   <Button
-                    label={testing ? '测试中...' : '测试连接并发现模型'}
+                    label="测试连接"
                     variant={canComplete ? 'secondary' : 'primary'}
                     onClick={() => {
                       void testConnection();
@@ -422,7 +439,7 @@ export function FirstRunOnboarding({
           <footer className="studio-onboarding__footer">
             <div className={`onboarding-footer__status ${canComplete ? 'onboarding-footer__status--ready' : ''}`}>
               {canComplete ? <CheckCircle size={16} aria-hidden="true" /> : <Database size={16} aria-hidden="true" />}
-              <span>{canComplete ? '连接信息已保存，可前往导入项目模型。' : '测试连接后可继续配置项目模型。'}</span>
+              <span>{canComplete ? '连接已保存' : '先测试连接'}</span>
             </div>
             <div className="onboarding-footer__actions">
               <button
@@ -431,13 +448,13 @@ export function FirstRunOnboarding({
                 data-testid="onboarding-skip"
                 className="onboarding-skip-btn"
               >
-                我稍后再配置
+                先进入工作区
                 <ArrowRight size={14} aria-hidden="true" />
               </button>
               <Button
-                label="配置项目模型"
+                label={canComplete ? (modelEntry === 'import' ? '导入模型' : '手动添加模型') : '配置模型'}
                 variant={canComplete ? 'primary' : 'secondary'}
-                onClick={() => onComplete(true)}
+                onClick={() => onComplete(modelEntry)}
                 disabled={!canComplete}
                 small
                 className="onboarding-btn-auto"

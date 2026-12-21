@@ -42,7 +42,7 @@ export function RightDrawerHeader({
         {onOpenFullLibrary && (
           <IconButton
             compact
-            label="打开完整资产库"
+            label="打开资产库"
             icon={<ArrowsOutSimple size={16} />}
             onClick={onOpenFullLibrary}
             testId="workflow-open-assets"

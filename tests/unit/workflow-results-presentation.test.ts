@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { buildReadableLogs } from '@/domains/workflow/components/ResultsPresentation';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { WorkflowNodeProgress } from '@/domains/workflow/components/nodes/WorkflowNodeProgress';
+import { formatExecutionStepOutcomes, getExecutionStatusLabel } from '@/domains/workflow/lib/executionFormat';
+import { buildReadableLogs, ResultsPanelView } from '@/domains/workflow/components/ResultsPresentation';
 import type { ExecutionLogEntry } from '@/domains/workflow/lib/store/types';
 
 describe('结果记录归并', () => {
@@ -35,5 +39,38 @@ describe('结果记录归并', () => {
       '连接中断',
       '执行结束',
     ]);
+  });
+});
+
+describe('工作流进度显示', () => {
+  it('只在节点有可量化进度时显示数值', () => {
+    const renderProgress = (progress: Parameters<typeof WorkflowNodeProgress>[0]['progress']) =>
+      renderToStaticMarkup(createElement(WorkflowNodeProgress, { progress }));
+    expect(renderProgress({ phase: 'waiting' })).toContain('等待生成');
+    expect(renderProgress({ phase: 'waiting' })).not.toContain('aria-valuenow');
+    expect(renderProgress({ phase: 'generating', percent: 0 })).toContain('aria-valuetext="0%"');
+    expect(renderProgress({ phase: 'batch', completed: 2, total: 5 })).toContain('aria-valuetext="2/5 项"');
+  });
+
+  it('在结果栏显示正在运行的节点、完成步数和部分失败明细', () => {
+    const renderPanel = (props: Partial<Parameters<typeof ResultsPanelView>[0]>) => renderToStaticMarkup(
+      createElement(ResultsPanelView, {
+        tab: 'results', onTabChange: () => {}, status: '运行中', duration: '暂无记录',
+        tone: 'accent', logsLabel: '记录', children: null, ...props,
+      }),
+    );
+    const running = renderPanel({ stepProgress: '1/4 步', summaryDetail: '正在运行 · 生成视频' });
+    expect(running).toContain('正在运行 · 生成视频');
+    expect(running).toContain('1/4 步');
+
+    const summary = { successCount: 1, failCount: 1, totalSteps: 4, totalDuration: 500 };
+    const partial = renderPanel({
+      status: getExecutionStatusLabel(false, 'error', summary),
+      summaryDetail: formatExecutionStepOutcomes(summary),
+    });
+    expect(partial).toContain('部分失败');
+    expect(partial).toContain('成功 1 步 · 失败 1 步 · 未完成 2 步');
+    expect(getExecutionStatusLabel(false, 'error', { ...summary, successCount: 0 })).toBe('运行失败');
+    expect(getExecutionStatusLabel(false, 'error', { ...summary, cancelled: true })).toBe('已停止');
   });
 });

@@ -1,3 +1,4 @@
+import type { WorkflowProgressHandler } from '../../../../../src/shared/workflow/execution-progress.ts';
 import type { RequestScope } from '../../runtime/request-scope.ts';
 
 export const REMOTE_VIDEO_DOWNLOAD_TIMEOUT_MS = 60_000;
@@ -13,7 +14,7 @@ export const VIDEO_MIME_EXT: Record<string, string> = {
   'video/x-m4v': 'm4v',
 };
 
-export type ProgressHandler = (message: string) => void;
+export type ProgressHandler = WorkflowProgressHandler;
 export type JsonRecord = Record<string, unknown>;
 export type MediaInput = unknown[] | unknown;
 

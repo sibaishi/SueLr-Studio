@@ -26,7 +26,7 @@ export async function executeAudioMode(
   const voice = typeof nodeData.voice === 'string' ? nodeData.voice.trim() || 'alloy' : 'alloy';
   const timeout = AbortSignal.timeout(AUDIO_TIMEOUT_MS);
   const signal = abortSignal ? AbortSignal.any([abortSignal, timeout]) : timeout;
-  sendProgress?.('正在合成语音...');
+  sendProgress?.('正在合成语音…', { nodeProgress: { phase: 'generating' } });
   const response = await getProviderAdapter().jsonRequest({
     apiKey: runtimeConfig.apiKey,
     baseUrl: String(runtimeConfig.baseUrl || ''),

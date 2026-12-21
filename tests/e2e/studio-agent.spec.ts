@@ -94,7 +94,7 @@ test('Arc retains conversation history with canvas reference off and on', async 
   await expect(panel.getByText(/^画布 · /)).toBeVisible();
   await expect(panel.getByText(runId, { exact: false })).toHaveCount(0);
   await expect(panel.getByText('采用高对比度的黑白方案', { exact: true })).toBeVisible();
-  await expect(panel.getByRole('button', { name: '下载回复 .md' })).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: '下载回复（Markdown）' })).toHaveCount(0);
   await expect(panel.getByRole('button', { name: '复制回复原文' })).toHaveCount(0);
 
   await canvas.click();
@@ -136,8 +136,8 @@ test('Arc and node menus share the same glass layers', async ({ page }) => {
   await page.getByTestId('workflow-toggle-agent').click();
   const arc = page.getByTestId('workflow-agent-panel');
 
-  await arc.getByRole('button', { name: 'Skills 清单' }).click();
-  const skills = arc.getByRole('region', { name: 'Skills 清单' });
+  await arc.getByRole('button', { name: '技能' }).click();
+  const skills = arc.getByRole('region', { name: '技能' });
   await expect(skills).toHaveCSS('background-color', frame);
   await expect(skills.locator('.agent-skill-body')).toHaveCSS('background-color', inset);
 
@@ -192,7 +192,7 @@ test('Arc renders Markdown and preserves source when wrapping, copying, and down
   await expect.poll(() => sources.last().textContent()).toBe(document);
   await panel.getByRole('button', { name: '查看预览' }).click();
   await expect(panel.getByRole('heading', { name: '分镜文档' })).toBeVisible();
-  for (const [button, source] of [['下载文档 .md', document], ['下载回复 .md', answer]]) {
+  for (const [button, source] of [['下载 Markdown', document], ['下载回复（Markdown）', answer]]) {
     const pending = page.waitForEvent('download');
     await panel.getByRole('button', { name: button, exact: true }).click();
     const download = await pending;

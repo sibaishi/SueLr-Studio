@@ -113,7 +113,7 @@ export async function submitVideoGeneration(request: SubmitVideoGenerationReques
   } = request;
 
   if (!apiKey) {
-    throw new Error('Missing API Key');
+    throw new Error('未配置 API 密钥');
   }
   if (!model) {
     throw new Error('缺少视频模型 model');
@@ -160,7 +160,7 @@ export async function submitVideoGeneration(request: SubmitVideoGenerationReques
     prepareVideoSubmitBody(request, resolvedModelId, endpoint, protocol);
   const extraHeaders = buildProtocolExtraHeaders(protocol, apiKey);
 
-  sendProgress?.(`调用视频生成接口: ${endpoint}; model=${resolvedModelId}`);
+  sendProgress?.(`调用视频生成接口: ${endpoint}; model=${resolvedModelId}`, { nodeProgress: { phase: 'submitting' } });
   logger.info('video generation request prepared', {
     endpoint,
     protocol,
@@ -421,7 +421,7 @@ export async function waitForVideoTask({
         return { state: 'failed', error: `视频生成失败: ${normalizedError}` } as const;
       }
 
-      const progress = dataRecord.progress || getNestedRecord(data, 'data').progress;
+      const progress = dataRecord.progress ?? getNestedRecord(data, 'data').progress;
       return {
         state: 'pending',
         ...(typeof progress === 'number' ? { progress } : {}),
@@ -432,9 +432,15 @@ export async function waitForVideoTask({
     maxAttempts,
     abortMessage: '工作流已手动停止',
     timeoutMessage: `视频生成超时(超过 ${timeoutMinutes} 分钟)`,
-    onAttempt: (attempt) => sendProgress?.(`正在等待视频生成... (${Math.round((attempt * intervalMs) / 1000)}s)`),
-    onProgress: (progress) =>
-      sendProgress?.(`视频生成进度: ${Math.min(100, Math.round(progress <= 1 ? progress * 100 : progress))}%`),
+    onAttempt: (attempt) =>
+      sendProgress?.(`正在等待视频生成... (${Math.round((attempt * intervalMs) / 1000)}s)`, {
+        nodeProgress: { phase: 'waiting' },
+      }),
+    onProgress: (progress) => {
+      if (progress < 0 || progress > 100) return;
+      const percent = Math.round(progress <= 1 ? progress * 100 : progress);
+      sendProgress?.(`视频生成进度: ${percent}%`, { nodeProgress: { phase: 'generating', percent } });
+    },
     shouldRetryError: (error) => !isFatalPollHttpError(error),
   });
 
@@ -478,7 +484,7 @@ export async function executeVideoGeneration(
     throw new Error('Missing video prompt');
   }
 
-  sendProgress?.('正在处理输入素材...');
+  sendProgress?.('正在准备视频素材…', { nodeProgress: { phase: 'preparing' } });
   const payload = await buildVideoGenerationPayload(prompt, request, runtimeConfig.scope, sendProgress);
 
   const task = await submitVideoGeneration({
@@ -565,7 +571,9 @@ export async function executeVideoGeneration(
     return downloadRemoteVideo(url, abortSignal, headers);
   };
 
-  sendProgress?.(shouldPersistGeneratedOutputs ? '正在下载并保存视频...' : '正在下载视频...');
+  sendProgress?.(shouldPersistGeneratedOutputs ? '正在取回并保存视频…' : '正在取回视频…', {
+    nodeProgress: { phase: 'retrieving' },
+  });
   let videoPayload: VideoPayload;
   try {
     videoPayload = await download(videoUrl);
@@ -589,7 +597,7 @@ export async function executeVideoGeneration(
       throw error;
     }
 
-    sendProgress?.('视频已生成，正在重试取回结果...');
+    sendProgress?.('视频已生成，正在重试下载…', { nodeProgress: { phase: 'retrieving' } });
     let retryUrl = videoUrl;
     try {
       if (pollRequest && expired) {
@@ -607,6 +615,9 @@ export async function executeVideoGeneration(
       }
       throw retryError;
     }
+  }
+  if (shouldPersistGeneratedOutputs) {
+    sendProgress?.('正在保存视频…', { nodeProgress: { phase: 'saving' } });
   }
   return {
     video: shouldPersistGeneratedOutputs

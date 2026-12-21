@@ -1,3 +1,4 @@
+import type { WorkflowProgressHandler } from '../../../../src/shared/workflow/execution-progress.ts';
 import type { VideoResultTask } from '../../platform/ai/video/types.ts';
 import type { GenerationRecords } from '../../platform/media/output-generation.ts';
 import type { RequestScope } from '../../platform/runtime/request-scope.ts';
@@ -32,4 +33,4 @@ export type RuntimeApiConfig = Record<string, unknown> & {
   workflowExecution?: unknown;
 };
 
-export type ProgressCallback = ((message: string, data?: Record<string, unknown>) => void) | undefined;
+export type ProgressCallback = WorkflowProgressHandler | undefined;

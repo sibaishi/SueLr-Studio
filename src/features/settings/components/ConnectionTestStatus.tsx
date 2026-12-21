@@ -10,7 +10,7 @@ export function ConnectionTestStatus({ status, result }: { status: ConnectionTes
       className="ui-status-notice--compact"
       role={status === 'error' ? 'alert' : 'status'}
     >
-      {status === 'testing' ? '检测中…' : result}
+      {status === 'testing' ? '正在测试连接…' : result}
     </StatusNotice>
   );
 }

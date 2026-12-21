@@ -310,7 +310,7 @@ test('settings service blocks backend restart while project is busy', async () =
   await assert.rejects(() => service.requestBackendRestart(), (error) => {
     assert.ok(error instanceof ConflictError);
     assert.equal(error.code, 'PROJECT_BUSY');
-    assert.equal(error.message, '项目正在运行中，请稍后再试');
+    assert.equal(error.message, '项目正在运行中，请稍后重试');
     return true;
   });
 });

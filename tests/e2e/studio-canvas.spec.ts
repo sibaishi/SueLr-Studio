@@ -126,7 +126,7 @@ test('settings, asset library and menus use solid surfaces in both themes', asyn
     const assetsInset = assets.locator('main.modal-inset-panel > .ui-glass-backdrop');
     await expect(assetsInset).toHaveCSS('background-color', theme.inset);
     await expect(assetsInset).toHaveCSS('backdrop-filter', 'none');
-    const typeFilter = assets.getByRole('combobox', { name: '资产类型' });
+    const typeFilter = assets.getByRole('combobox', { name: '素材类型' });
     const filtered = page.waitForResponse((response) => {
       const url = new URL(response.url());
       return url.pathname === '/api/assets' && url.searchParams.get('type') === 'audio';
@@ -290,4 +290,89 @@ test('节点操作面板可脱离为可拖动缩放的浮窗并停靠回画布�
   expect(floatedAgain.width).toBeGreaterThan(resizedDock.width);
   expect(floatedAgain.height).toBeGreaterThan(resizedDock.height);
   expect(floatedAgain.x + floatedAgain.width).toBeLessThan(visibleCanvas.x + visibleCanvas.width);
+});
+
+test('节点保留真实进度，结果栏显示当前节点和部分失败', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('suelr_onboarding_dismissed', 'true');
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      if (typeof input !== 'string' || init?.method !== 'POST' || !/\/api\/execute\/[^/]+$/.test(input)) {
+        return originalFetch(input, init);
+      }
+      const encoder = new TextEncoder();
+      const body = new ReadableStream({
+        start(controller) {
+          const send = ({ detail }: CustomEvent<{ event: string; data: object; done: boolean }>) => {
+            controller.enqueue(encoder.encode(`event: ${detail.event}\ndata: ${JSON.stringify(detail.data)}\n\n`));
+            if (detail.done) controller.close();
+          };
+          window.addEventListener('test-workflow-event', send as EventListener);
+          document.documentElement.dataset.testExecutionStream = 'open';
+        },
+      });
+      return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } });
+    };
+  });
+  await page.route('**/api/execute/runs/run-progress/status', (route) =>
+    route.fulfill({ json: { success: true, data: { runId: 'run-progress', status: 'running' } } }),
+  );
+  await page.goto('/');
+  await page.getByTestId('workflow-import-file').setInputFiles({
+    name: 'run-progress.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({
+      id: 'run-progress', name: '运行进度测试', version: 1, settings: {},
+      nodes: ['source', 'render', 'output'].map((id, index) => ({
+        id, type: 'io', position: { x: index * 340, y: 20 },
+        data: { text: '示例输入', ...(id === 'render' ? { label: '处理素材' } : {}) },
+      })),
+      edges: [['source', 'render'], ['render', 'output']].map(([source, target]) => ({
+        id: `${source}-${target}`, source, target, sourceHandle: 'result', targetHandle: 'input',
+      })),
+    })),
+  });
+  await page.getByRole('dialog', { name: '工作流导入结果' }).getByRole('button', { name: '关闭', exact: true }).click();
+  await page.getByRole('button', { name: 'run-progress，未保存', exact: true }).click();
+  await page.getByRole('button', { name: 'Fit View', exact: true }).click();
+  await page.getByTestId('workflow-toggle-right-panel').click();
+  await page.getByTestId('workflow-execute').click();
+  await expect(page.locator('html')).toHaveAttribute('data-test-execution-stream', 'open');
+
+  const emit = (event: string, data: object, done = false) => page.evaluate((detail) => {
+    window.dispatchEvent(new CustomEvent('test-workflow-event', { detail }));
+  }, { event, data, done });
+  await emit('workflow_run_started', { runId: 'run-progress', source: 'draft', snapshotVersion: 1 });
+  await emit('workflow_node_completed', { nodeId: 'source', duration: 10, outputs: { result: '示例输入' } });
+  await emit('workflow_node_started', { nodeId: 'render', nodeType: 'io', index: 1, total: 3 });
+
+  const node = page.locator('.react-flow__node[data-id="render"]');
+  const panel = page.locator('.workflow-results__summary');
+  await expect(panel).toContainText('正在运行 · 处理素材');
+  await expect(panel).toContainText('1/3 步');
+  await emit('workflow_node_progress', { nodeId: 'render', message: '比例偏差超过 1%' });
+  const meter = node.getByRole('progressbar');
+  await expect(meter).not.toHaveAttribute('aria-valuenow', /./);
+
+  await emit('workflow_node_progress', { nodeId: 'render', nodeProgress: { phase: 'generating', percent: 25 } });
+  await expect(meter).toHaveAttribute('aria-valuenow', '25');
+  await emit('workflow_node_progress', { nodeId: 'render', nodeProgress: { phase: 'waiting' } });
+  await expect(meter).toHaveAttribute('aria-valuenow', '25');
+
+  await emit('workflow_node_failed', { nodeId: 'render', error: '测试节点失败' });
+  await emit('workflow_run_failed', {
+    error: '测试节点失败', successCount: 1, failCount: 1, totalSteps: 3, totalDuration: 1000,
+  }, true);
+  await expect(panel).toContainText('部分失败');
+  await expect(panel).toContainText('成功 1 步 · 失败 1 步 · 未完成 1 步');
+
+  let autoSends = 0;
+  await page.route('**/api/agent/chat', (route) => {
+    autoSends += 1;
+    return route.fulfill({ json: { success: true, data: {} } });
+  });
+  await page.getByRole('button', { name: '让弧光诊断', exact: true }).click();
+  const agent = page.getByTestId('workflow-agent-panel');
+  await expect(agent.getByRole('textbox')).toHaveValue(/测试节点失败/);
+  expect(autoSends).toBe(0);
 });

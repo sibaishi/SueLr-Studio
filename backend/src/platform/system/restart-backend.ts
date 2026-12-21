@@ -90,7 +90,7 @@ function spawnReplacementServer(): RestartResult {
 
 export async function scheduleBackendRestart(): Promise<RestartResult> {
   if (!getRuntimeCapabilities().canRestartBackend) {
-    throw new AppError(403, 'BACKEND_RESTART_UNAVAILABLE', '当前运行模式不支持重启后端');
+    throw new AppError(403, 'BACKEND_RESTART_UNAVAILABLE', '当前模式不支持重启本地服务');
   }
 
   if (isEmbeddedBackend()) {

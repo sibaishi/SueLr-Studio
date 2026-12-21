@@ -12,6 +12,7 @@ import type {
 } from '@/domains/workflow/lib/persistenceTypes';
 import type { ModelOption, ProjectModel } from '@/domains/workflow/lib/projectModels';
 import type { ApiConfig } from '@/shared/types';
+import type { WorkflowExecutionSummary, WorkflowNodeProgress } from '@/shared/workflow/execution-progress';
 
 export type WorkflowDraftSnapshot = {
   workflowId: string;
@@ -57,13 +58,14 @@ export type WorkflowDocument = {
   lastExecutionStatus: 'success' | 'error' | null;
   lastExecutionTime: number | null;
   lastExecutionError: string | null;
-  lastExecutionSummary: { successCount: number; failCount: number; totalDuration: number } | null;
+  lastExecutionSummary: WorkflowExecutionSummary | null;
   nodeExecStatus: Record<string, NodeExecStatus>;
   nodeExecutionTime: Record<string, number>;
   nodeExecutionStartedAt: Record<string, number>;
   nodeExecutionActiveCounts: Record<string, number>;
   nodeExecutionStartedCounts: Record<string, number>;
   nodeExecutionCompletedCounts: Record<string, number>;
+  nodeRunProgress: Record<string, WorkflowNodeProgress>;
   nodeExecutionExpectedCounts: Record<string, number>;
   nodeErrors: Record<string, string>;
   nodeWarnings: Record<string, string>;
@@ -133,13 +135,14 @@ export interface WorkflowState {
   lastExecutionStatus: 'success' | 'error' | null;
   lastExecutionTime: number | null;
   lastExecutionError: string | null;
-  lastExecutionSummary: { successCount: number; failCount: number; totalDuration: number } | null;
+  lastExecutionSummary: WorkflowExecutionSummary | null;
   nodeExecStatus: Record<string, NodeExecStatus>;
   nodeExecutionTime: Record<string, number>;
   nodeExecutionStartedAt: Record<string, number>;
   nodeExecutionActiveCounts: Record<string, number>;
   nodeExecutionStartedCounts: Record<string, number>;
   nodeExecutionCompletedCounts: Record<string, number>;
+  nodeRunProgress: Record<string, WorkflowNodeProgress>;
   nodeExecutionExpectedCounts: Record<string, number>;
   nodeErrors: Record<string, string>;
   nodeWarnings: Record<string, string>;

@@ -27,7 +27,7 @@ export class ErrorBoundary extends Component<Props, State> {
   render() {
     if (this.state.hasError) {
       return (
-        <ErrorPanel title="页面出现错误" onRetry={() => this.setState({ hasError: false, error: null })}>
+        <ErrorPanel title="页面出错" onRetry={() => this.setState({ hasError: false, error: null })}>
           {this.state.error?.message || '未知错误'}
         </ErrorPanel>
       );

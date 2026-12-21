@@ -16,6 +16,7 @@ import {
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { WorkflowListItem } from '@/domains/workflow/lib/api';
+import { formatPrimaryShortcut } from '@/shared/runtime/shortcutLabel';
 import { ModalSurface } from '@/ui/ModalSurface';
 import {
   isolateWorkflowModalKey,
@@ -103,7 +104,7 @@ export function CommandPaletteModal({
         group: '工作流操作',
         label: '运行当前工作流',
         keywords: 'run execute start 执行 运行',
-        shortcut: 'Ctrl+Shift+Enter',
+        shortcut: formatPrimaryShortcut('Enter', true),
         icon: <Play size={16} weight="fill" />,
         run: onExecute,
       },
@@ -112,7 +113,7 @@ export function CommandPaletteModal({
         group: '工作流操作',
         label: '保存当前工作流',
         keywords: 'save 保存',
-        shortcut: 'Ctrl+S',
+        shortcut: formatPrimaryShortcut('S'),
         icon: <FolderOpen size={16} />,
         run: onSaveWorkflow,
       },
@@ -151,7 +152,7 @@ export function CommandPaletteModal({
       {
         id: 'open-assets',
         group: '面板与抽屉',
-        label: '打开完整资产库',
+        label: '打开资产库',
         keywords: 'asset library modal 资产库 素材',
         icon: <Images size={16} />,
         run: onOpenAssetLibrary,
@@ -161,7 +162,7 @@ export function CommandPaletteModal({
         group: '面板与抽屉',
         label: '打开 / 收起结果与经过面板',
         keywords: 'results logs history 结果 记录 历史',
-        shortcut: 'Ctrl+P',
+        shortcut: formatPrimaryShortcut('P'),
         icon: <SidebarSimple size={16} />,
         run: onToggleResults,
       },
@@ -184,7 +185,7 @@ export function CommandPaletteModal({
       {
         id: 'open-settings-models',
         group: '系统与偏好',
-        label: '管理项目模型库',
+        label: '管理项目模型',
         keywords: 'settings models import 模型 设置',
         icon: <GearSix size={16} />,
         run: () => onOpenSettings('models'),
@@ -192,7 +193,7 @@ export function CommandPaletteModal({
       {
         id: 'open-settings-connection',
         group: '系统与偏好',
-        label: '配置模型连接与 API Key',
+        label: '配置模型连接与 API 密钥',
         keywords: 'settings connection api key base url 连接 设置',
         icon: <GearSix size={16} />,
         run: () => onOpenSettings('connection'),
@@ -324,7 +325,7 @@ export function CommandPaletteModal({
           type="text"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="搜索命令、节点、面板或已保存工作流…"
+          placeholder="搜索命令、节点、面板或工作流…"
           aria-label="搜索命令"
           className="command-palette__input"
         />
@@ -364,7 +365,7 @@ export function CommandPaletteModal({
       <div className="command-palette__footer">
         <span>↑↓ 选择</span>
         <span>Enter 执行</span>
-        <span>Ctrl/Cmd + K 随时呼出</span>
+        <span>{formatPrimaryShortcut('K')} 打开命令面板</span>
       </div>
     </ModalSurface>,
     document.body,

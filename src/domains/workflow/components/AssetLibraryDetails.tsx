@@ -64,7 +64,7 @@ export function AssetBatchDetails({
                     onClick={onBackfillSelected}
                     title="追加所选素材到当前选中的 IO 节点"
                   >
-                    回填到当前 IO
+                    追加到所选节点
                   </Button>
                 )}
                 {onBackfill && (
@@ -74,28 +74,28 @@ export function AssetBatchDetails({
                     disabled={disabled}
                     onClick={onBackfill}
                   >
-                    回填到同一个新 IO
+                    添加到新节点
                   </Button>
                 )}
               </>
             ) : (
-              <p className="asset-library__meta">所选内容含不支持回填的文件或超过 2 MB 的文本。</p>
+              <p className="asset-library__meta">所选素材包含不支持的文件或超过 2 MB 的文本。</p>
             ))}
           <Button small variant="secondary" disabled={disabled} onClick={onDownload}>
-            下载所选资产
+            下载所选素材
           </Button>
         </div>
       )}
       {count > 0 &&
         (confirmDelete ? (
-          <div className="asset-library__delete-confirm" role="group" aria-label="确认批量删除">
-            <p>从资产库删除这 {count} 项？原文件和画布引用会保留。</p>
+          <div className="asset-library__delete-confirm" role="group" aria-label="确认批量移除">
+            <p>从资产库移除这 {count} 项？原文件和画布引用会保留。</p>
             <div>
               <Button small variant="secondary" disabled={disabled} onClick={() => setConfirmDelete(false)}>
                 取消
               </Button>
               <Button small variant="danger" disabled={disabled} onClick={() => onApply({ action: 'remove' })}>
-                确认批量删除
+                确认批量移除
               </Button>
             </div>
           </div>
@@ -164,7 +164,7 @@ export function AssetBatchDetails({
               保存批量编辑
             </Button>
             <Button small variant="danger" disabled={disabled} onClick={() => setConfirmDelete(true)}>
-              批量删除
+              批量移除
             </Button>
           </form>
         ))}
@@ -324,19 +324,19 @@ export function AssetDetails({
             disabled={busy || !canBackfill(asset)}
             onClick={() => setConfirm('replace')}
           >
-            替换选中 IO 的内容
+            替换所选节点内容
           </Button>
         )}
         {confirm ? (
           <div
             className="asset-library__delete-confirm"
             role="group"
-            aria-label={confirm === 'delete' ? '确认删除资产' : '确认替换内容'}
+            aria-label={confirm === 'delete' ? '确认移除素材' : '确认替换内容'}
           >
             <p>
               {confirm === 'delete'
-                ? `从资产库删除「${asset.name}」？原文件和画布引用会保留。`
-                : '替换后，选中 IO 原有的文字和附件都将移除。'}
+                ? `从资产库移除「${asset.name}」？原文件和画布引用会保留。`
+                : '原有文字和附件将被替换。'}
             </p>
             <div>
               <Button small variant="secondary" disabled={busy} onClick={() => setConfirm(undefined)}>
@@ -348,14 +348,14 @@ export function AssetDetails({
                 disabled={busy}
                 onClick={confirm === 'delete' ? onDelete : onBackfillSelected}
               >
-                {confirm === 'delete' ? '确认删除' : '确认替换'}
+                {confirm === 'delete' ? '确认移除' : '确认替换'}
               </Button>
             </div>
           </div>
         ) : (
           <>
-            <Button small disabled={busy || !canBackfill(asset)} onClick={onBackfill} title="在当前视口新建 IO 节点">
-              新建 IO
+            <Button small disabled={busy || !canBackfill(asset)} onClick={onBackfill} title="在当前画面新建节点">
+              新建节点
             </Button>
             {toSafeHref(asset.url) && (
               <a
@@ -370,7 +370,7 @@ export function AssetDetails({
             )}
             <IconButton
               compact
-              label="删除资产"
+              label="从资产库移除"
               tone="danger"
               disabled={busy}
               icon={<Trash size={17} />}

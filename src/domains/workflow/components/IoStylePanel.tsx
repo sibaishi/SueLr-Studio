@@ -901,8 +901,8 @@ export default function IoStylePanel() {
               },
               placeholder:
                 ioKind === 'text'
-                  ? '输入文本内容，或导入文档 / 抓取网页正文...'
-                  : '输入文本内容，或拖入图片、视频、音频与文档自动定型...',
+                  ? '输入文本内容，或导入文档 / 抓取网页正文…'
+                  : '输入文本内容，或拖入图片、视频、音频与文档自动定型…',
               onPointerDown: (e) => e.stopPropagation(),
             }}
           >

@@ -213,8 +213,9 @@ export async function testSettingsConnection(
   baseUrl: string,
   configId?: string,
   providerConfig?: Record<string, unknown>,
-): Promise<{ success: boolean; models: ModelInfo[]; message?: string; error?: string }> {
-  if (!isBackendAvailable()) return { success: false, models: [], error: '本地后端服务未连接' };
+): Promise<{ success: boolean; models: ModelInfo[]; message?: string; error?: string; errorCode?: string }> {
+  if (!isBackendAvailable())
+    return { success: false, models: [], error: '无法连接本地服务', errorCode: 'LOCAL_SERVICE_UNAVAILABLE' };
 
   try {
     const result = await apiRequest<BackendModelsData>('/api/settings/test-api', {
@@ -226,6 +227,7 @@ export async function testSettingsConnection(
       models: modelsFromBackend(result.data?.models || [], result.data?.categorized || {}),
       message: result.data?.message,
       error: result.success ? undefined : result.error || '连接测试失败',
+      errorCode: result.errorCode,
     };
   } catch (error) {
     return {

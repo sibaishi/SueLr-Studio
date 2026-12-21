@@ -41,6 +41,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { formatPrimaryShortcut } from '@/shared/runtime/shortcutLabel';
 import { IconButton } from './CanvasPrimitives';
 import { SegmentedControl } from './FormPrimitives';
 import { GlassHost } from './GlassSurface';
@@ -192,7 +193,7 @@ export function TextWorkspace({
   title,
   value,
   editable = false,
-  placeholder = '支持 Markdown 语法：标题、列表、表格、代码块（HTML / SVG / JSON / CSV 可直接预览）...',
+  placeholder = '输入或粘贴文本，支持 Markdown',
   segments,
   onChange,
   onSegmentsChange,
@@ -525,7 +526,7 @@ export function TextWorkspace({
             <IconButton
               compact
               icon={<MagnifyingGlass size={14} />}
-              label="查找文本 (Ctrl/Cmd+F)"
+              label={`查找文本（${formatPrimaryShortcut('F')}）`}
               pressed={searchOpen}
               className="ui-foreground-surface ui-text-ws__tool-btn"
               onClick={() => (searchOpen ? setSearchOpen(false) : openSearch())}
@@ -554,7 +555,7 @@ export function TextWorkspace({
               <IconButton
                 compact
                 icon={<TextAlignLeft size={14} />}
-                label={rawWrap ? '关闭自动换行' : '开启自动换行'}
+                label={rawWrap ? '关闭换行' : '开启换行'}
                 pressed={rawWrap}
                 className="ui-foreground-surface ui-text-ws__tool-btn"
                 onClick={() => setRawWrap((prev) => !prev)}
@@ -622,8 +623,8 @@ export function TextWorkspace({
             ref={searchInputRef}
             type="search"
             className="ui-text-ws__search-input"
-            placeholder="查找内容..."
-            aria-label="查找关键字"
+            placeholder="查找内容…"
+            aria-label="查找内容"
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
             onKeyDown={(event) => {
@@ -678,8 +679,16 @@ export function TextWorkspace({
           <FormatBtn icon={<TextHTwo size={14} />} label="二级标题" onClick={() => applyFormat('h2')} />
           <FormatBtn icon={<TextHThree size={14} />} label="三级标题" onClick={() => applyFormat('h3')} />
           <span className="ui-text-ws__format-sep" aria-hidden="true" />
-          <FormatBtn icon={<TextB size={14} />} label="加粗 (Ctrl/Cmd+B)" onClick={() => applyFormat('bold')} />
-          <FormatBtn icon={<TextItalic size={14} />} label="斜体 (Ctrl/Cmd+I)" onClick={() => applyFormat('italic')} />
+          <FormatBtn
+            icon={<TextB size={14} />}
+            label={`加粗（${formatPrimaryShortcut('B')}）`}
+            onClick={() => applyFormat('bold')}
+          />
+          <FormatBtn
+            icon={<TextItalic size={14} />}
+            label={`斜体（${formatPrimaryShortcut('I')}）`}
+            onClick={() => applyFormat('italic')}
+          />
           <FormatBtn icon={<TextStrikethrough size={14} />} label="删除线" onClick={() => applyFormat('strike')} />
           <FormatBtn icon={<Code size={14} />} label="行内代码" onClick={() => applyFormat('inlineCode')} />
           <FormatBtn icon={<CodeBlock size={14} />} label="代码块" onClick={() => applyFormat('codeBlock')} />
@@ -689,7 +698,11 @@ export function TextWorkspace({
           <FormatBtn icon={<ListNumbers size={14} />} label="有序列表" onClick={() => applyFormat('ol')} />
           <FormatBtn icon={<CheckSquare size={14} />} label="任务列表" onClick={() => applyFormat('task')} />
           <span className="ui-text-ws__format-sep" aria-hidden="true" />
-          <FormatBtn icon={<LinkIcon size={14} />} label="链接 (Ctrl/Cmd+K)" onClick={() => applyFormat('link')} />
+          <FormatBtn
+            icon={<LinkIcon size={14} />}
+            label={`链接（${formatPrimaryShortcut('K')}）`}
+            onClick={() => applyFormat('link')}
+          />
           <FormatBtn icon={<TableIcon size={14} />} label="插入表格" onClick={() => applyFormat('table')} />
           <FormatBtn icon={<Minus size={14} />} label="分割线" onClick={() => applyFormat('hr')} />
         </div>
@@ -752,7 +765,7 @@ export function TextWorkspace({
                         segmentRefs.current[index] = element;
                       },
                       value: segment,
-                      placeholder: '输入片段内容...',
+                      placeholder: '输入片段内容…',
                       readOnly: !canEdit,
                       onChange: (event) => {
                         const nextSegments = [...segments];
@@ -832,10 +845,12 @@ export function TextWorkspace({
       {/* Bottom Status Bar */}
       <div className="ui-text-ws__footer">
         <div className="ui-text-ws__footer-left">
-          <span className="ui-text-ws__format-pill">{FORMAT_LABELS[structuredKind]}</span>
-          {canEdit && !isSegmented && (
-            <span className="ui-text-ws__shortcut-hint">支持 GFM、代码高亮及 HTML / SVG / JSON / CSV 实时预览</span>
-          )}
+          <span
+            className="ui-text-ws__format-pill"
+            title={showPreviewPane ? '可预览 Markdown、HTML、SVG、JSON 和 CSV' : undefined}
+          >
+            {FORMAT_LABELS[structuredKind]}
+          </span>
         </div>
         <div className="ui-text-ws__footer-right">
           {segments ? (

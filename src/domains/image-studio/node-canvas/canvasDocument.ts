@@ -50,6 +50,13 @@ export function lassoMarquee(points: CanvasPoint[]): Marquee | null {
   };
 }
 
+export function describeCanvasSizeLimit(width: number, height: number) {
+  return {
+    message: '图片太大，请缩小后重试。',
+    detail: `当前 ${width} × ${height} px。宽、高各不超过 ${MAX_IMAGE_SIDE} px，总像素不超过 ${MAX_CANVAS_PIXELS / 10000} 万。`,
+  };
+}
+
 export function exceedsCanvasLimits(width: number, height: number): boolean {
   return width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE || width * height > MAX_CANVAS_PIXELS;
 }

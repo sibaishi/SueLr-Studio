@@ -3,6 +3,7 @@ import { ErrorBoundary } from '@/app/bootstrap/ErrorBoundary';
 import type { ModelOption } from '@/domains/workflow/lib/projectModels';
 import { useWorkflowStore } from '@/domains/workflow/lib/store';
 import { useStudioSettingsState } from '@/features/settings';
+import type { ModelLibraryEntry } from '@/features/settings/components/connectionGuidance';
 import { SettingsModal } from '@/features/settings/components/SettingsModal';
 import { ResolvedThemeContext } from '@/providers/ThemeContext';
 import { ToastProvider } from '@/providers/ToastContext';
@@ -26,8 +27,8 @@ const FirstRunOnboarding = lazy(() =>
 
 function BootstrapBlocker({ message, onRetry }: { message: string | null; onRetry: () => void }) {
   return (
-    <ErrorPanel data-testid="bootstrap-blocker" title="无法连接到本地服务" onRetry={onRetry}>
-      {message || '请刷新页面后重试。'}
+    <ErrorPanel data-testid="bootstrap-blocker" title="无法连接本地服务" onRetry={onRetry}>
+      {message || '请刷新重试。'}
     </ErrorPanel>
   );
 }
@@ -37,6 +38,7 @@ export default function App() {
   const { theme, themeMode, setThemeMode } = useThemeState();
   const settings = useStudioSettingsState();
   const workflowBusy = useWorkflowStore((state) => state.isExecuting);
+  const [onboardingModelEntry, setOnboardingModelEntry] = useState<ModelLibraryEntry>();
   const [settingsModule, setSettingsModule] = useState<'overview' | 'connection' | 'models' | null>(null);
   const [onboardingDismissed, setOnboardingDismissed] = useState(
     () => localStorage.getItem('suelr_onboarding_dismissed') === 'true',
@@ -101,6 +103,11 @@ export default function App() {
     });
   }, []);
 
+  const closeSettings = () => {
+    setOnboardingModelEntry(undefined);
+    setSettingsModule(null);
+  };
+
   return (
     <ResolvedThemeContext.Provider value={theme}>
       <ToastProvider>
@@ -122,8 +129,11 @@ export default function App() {
                 addNewConfig={settings.addNewConfig}
                 apiConfigs={settings.apiConfigs}
                 applyConfig={settings.applyConfig}
-                onComplete={(openModels) => {
-                  if (openModels) setSettingsModule('models');
+                onComplete={(modelEntry) => {
+                  if (modelEntry) {
+                    setOnboardingModelEntry(modelEntry);
+                    setSettingsModule('models');
+                  }
                   localStorage.setItem('suelr_onboarding_dismissed', 'true');
                   setOnboardingDismissed(true);
                 }}
@@ -158,12 +168,13 @@ export default function App() {
             </ErrorBoundary>
 
             {settingsModule && (
-              <SettingsModal onClose={() => setSettingsModule(null)}>
+              <SettingsModal onClose={closeSettings}>
                 <ErrorBoundary>
                   <Suspense fallback={null}>
                     <SettingsPanel
                       initialModule={settingsModule}
-                      onClose={() => setSettingsModule(null)}
+                      onClose={closeSettings}
+                      initialModelEntry={onboardingModelEntry}
                       apiConfigs={settings.apiConfigs}
                       setApiConfigs={settings.setApiConfigs}
                       activeConfigId={settings.activeConfigId}

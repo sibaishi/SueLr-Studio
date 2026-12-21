@@ -167,26 +167,35 @@ export function useSettingsPanelController({
     [setProjectModels],
   );
 
-  const testConnectionAndSyncModels = useCallback(async () => {
-    addLog('info', `测试连接: ${base}`);
-    try {
-      const result = await testConnectionRequest(
-        apiKey || 'use-stored',
-        base,
-        activeConfig?.id,
-        activeConfig?.providerConfig as Record<string, unknown> | undefined,
-      );
-      if (!result.success) throw new Error(result.error || '模型获取失败');
-      const nextModels = result.models || [];
-      setModels(nextModels);
-      updateActiveConfig({ models: nextModels });
-      addLog('success', `连接成功，发现 ${nextModels.length} 个模型`);
-      return nextModels;
-    } catch (error) {
-      addLog('error', error instanceof Error ? error.message : String(error));
-      return [];
-    }
-  }, [activeConfig?.providerConfig, addLog, apiKey, base, setModels, testConnectionRequest, updateActiveConfig]);
+  const testConnectionAndSyncModels = useCallback(
+    async (isCurrent: () => boolean) => {
+      addLog('info', `测试连接: ${base}`);
+      try {
+        const result = await testConnectionRequest(
+          apiKey || 'use-stored',
+          base,
+          activeConfig?.id,
+          activeConfig?.providerConfig as Record<string, unknown> | undefined,
+        );
+        if (!isCurrent()) return null;
+        if (!result.success) {
+          addLog('error', result.error || '连接测试失败');
+          return result;
+        }
+        const nextModels = result.models;
+        setModels(nextModels);
+        updateActiveConfig({ models: nextModels });
+        addLog('success', `连接成功，发现 ${nextModels.length} 个模型`);
+        return result;
+      } catch (error) {
+        if (!isCurrent()) return null;
+        const message = error instanceof Error ? error.message : '连接测试失败';
+        addLog('error', message);
+        return { success: false, models: [], error: message, errorCode: undefined };
+      }
+    },
+    [activeConfig?.providerConfig, addLog, apiKey, base, setModels, testConnectionRequest, updateActiveConfig],
+  );
 
   return {
     activeConfig,

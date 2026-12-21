@@ -58,7 +58,7 @@ export function WorkflowNodeHandle({ className = '', ...props }: ComponentProps<
   return <Handle className={`workflow-node-handle ${className}`} {...props} />;
 }
 
-const STATUS_LABELS = { idle: '', running: '执行中', success: '完成', error: '出错' };
+const STATUS_LABELS = { idle: '', running: '运行中', success: '已完成', error: '失败' };
 
 export function WorkflowNodeStatus({
   status,

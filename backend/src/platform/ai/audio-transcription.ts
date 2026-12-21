@@ -240,7 +240,7 @@ export async function transcribeMedia({
   const apiKey = String(runtime.apiKey || '').trim();
 
   if (!apiKey) {
-    throw new ValidationError('API_KEY_REQUIRED', '未配置 API Key，请在工作室设置的「连接」中填写');
+    throw new ValidationError('API_KEY_REQUIRED', '未配置 API 密钥，请在工作室设置的「连接」中填写');
   }
   if (!baseUrl) {
     throw new ValidationError('BASE_URL_REQUIRED', '未配置上游服务 Base URL，请在工作室设置的「连接」中填写');

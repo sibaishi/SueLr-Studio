@@ -575,6 +575,8 @@ For the product-facing external data path entry, `desktop` and `local-web` may u
 - React Flow owns canvas nodes, edges, and viewport. Workflow Zustand state may keep workflow metadata, editor UI state, execution status, and persistence status, but not React Flow viewport ownership.
 - Workflow document operations return structured results for save, load, duplicate, delete, and import paths so the UI can show action-specific errors instead of generic boolean failures.
 - Workflow and execution HTTP routes validate params, query strings, and request bodies with Zod at the route boundary. Deeper graph normalization remains in workflow migration and persistence services.
+- Node progress SSE can include structured `nodeProgress` telemetry. Keep diagnostic messages in run logs. Terminal events and run history carry the executable step total plus counts of completed and failed nodes. Aborted siblings do not count as failures.
+- API clients localize recognized validation fields and preserve the original message as diagnostic detail when no structured detail is supplied. The backend error envelope and validation rules keep their existing shape.
 - Execution SSE transport errors should be normalized before reaching UI state. Non-JSON backend errors and fetch/read failures should produce a user-facing workflow error rather than leaking raw transport text.
 - Closing an SSE connection is treated as a client disconnect, not as workflow cancellation. Explicit cancellation must go through the cancel endpoint, and polling `/api/execute/runs/:runId/status` is the recovery path after refresh or reconnect.
 - Terminal execution status is cached briefly after a run leaves the active registry so refreshed clients can settle completed, failed, or cancelled state.

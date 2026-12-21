@@ -115,7 +115,7 @@ export function useAppBootstrap(params: UseAppBootstrapParams) {
     async (runtime: RuntimeCapabilities | null) => {
       if (!runtime) {
         params.hydratedRef.current = false;
-        setBootstrapError('无法确认当前登录状态，请刷新页面后重试。');
+        setBootstrapError('无法确认登录状态，请刷新重试。');
         setBootstrapMode('blocked');
         finishSplash();
         return runtime;
@@ -208,10 +208,10 @@ export function useAppBootstrap(params: UseAppBootstrapParams) {
         return;
       }
 
-      settings.addLog('info', '本地存储服务未启动，数据仅保存在浏览器中');
+      settings.addLog('info', '本地存储未启动，数据将保存在此浏览器。');
       if (!import.meta.env.DEV) {
         params.hydratedRef.current = false;
-        setBootstrapError('无法连接服务端，已阻止进入工作区。');
+        setBootstrapError('无法进入工作区，请重试连接。');
         setBootstrapMode('blocked');
         finishSplash();
         return;
@@ -232,7 +232,7 @@ export function useAppBootstrap(params: UseAppBootstrapParams) {
     setRuntimeCapabilities(runtime);
     if (!runtime && bootstrapMode !== 'browser-only') {
       params.hydratedRef.current = false;
-      setBootstrapError('无法确认当前登录状态，请刷新页面后重试。');
+      setBootstrapError('无法确认登录状态，请刷新重试。');
       setBootstrapMode('blocked');
     } else if (runtime) {
       setBootstrapError(null);

@@ -89,7 +89,7 @@ export function ResultGenerationDetails({
                 onClick={() => onBackfillReferences && void act(() => onBackfillReferences(record))}
               >
                 <ArrowSquareOut size={12} />
-                回填到画布
+                添加到画布
               </PanelButton>
             )
           }

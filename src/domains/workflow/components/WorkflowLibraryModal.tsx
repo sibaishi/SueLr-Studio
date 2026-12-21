@@ -106,7 +106,7 @@ export default function WorkflowLibraryModal({
     const success = await onRenameWorkflow(workflowId, nextName);
     setPendingWorkflowId(null);
     if (!success) {
-      setErrorMessage('重命名没有完成，请稍后重试。');
+      setErrorMessage('重命名失败，请重试。');
       return;
     }
     setEditingWorkflowId(null);
@@ -128,7 +128,7 @@ export default function WorkflowLibraryModal({
     const success = await onDeleteWorkflow(workflow.id);
     setPendingWorkflowId(null);
     if (!success) {
-      setErrorMessage('删除没有完成，请稍后重试。');
+      setErrorMessage('删除失败，请重试。');
       return;
     }
     setErrorMessage('');

@@ -82,7 +82,7 @@ export function useStorageAndBackend({ addLog, projectBusy, services }: UseStora
       const next = await services.saveStorageSettings(nextPath);
       setStorageSettings(next);
       setStoragePathDraft(next.customRoot || '');
-      addLog('success', '存储路径已保存，重启后端后生效');
+      addLog('success', '保存位置已更新，重启本地服务后生效');
     } catch (error) {
       addLog('error', error instanceof Error ? error.message : String(error));
     } finally {
@@ -111,7 +111,7 @@ export function useStorageAndBackend({ addLog, projectBusy, services }: UseStora
       const next = await services.resetStorageSettings();
       setStorageSettings(next);
       setStoragePathDraft('');
-      addLog('success', '存储路径已恢复默认，重启后端后生效');
+      addLog('success', '已恢复默认位置，重启本地服务后生效');
     } catch (error) {
       addLog('error', error instanceof Error ? error.message : String(error));
     } finally {
@@ -143,7 +143,7 @@ export function useStorageAndBackend({ addLog, projectBusy, services }: UseStora
 
   const restartBackend = async () => {
     if (projectBusy) {
-      const message = '当前项目仍在运行，请等待任务结束后再重启后端。';
+      const message = '工作流仍在运行，请在结束后重启本地服务。';
       addLog('warn', message);
       toast(message, 'error');
       return;
@@ -152,8 +152,8 @@ export function useStorageAndBackend({ addLog, projectBusy, services }: UseStora
     setBackendRestarting(true);
     try {
       const previousStatus = await services.getBackendStatus().catch(() => null);
-      addLog('info', '正在重启后端...');
-      toast('正在重启后端...', 'info');
+      addLog('info', '正在重启本地服务…');
+      toast('正在重启本地服务…', 'info');
 
       const result = await services.restartBackendRequest();
 

@@ -65,7 +65,7 @@ export async function execute(
           }
 
           if (aiItems.length > 0) {
-            sendProgress?.('正在保存...');
+            sendProgress?.('正在保存生成结果…', { nodeProgress: { phase: 'saving' } });
             const savedResult = await materializeContentForOutput(aiItems.length === 1 ? aiItems[0] : aiItems, {
               prefix: 'io',
               scope: apiConfig.scope,
@@ -89,7 +89,7 @@ export async function execute(
           }
 
           // No AI items at all — pass through without saving
-          sendProgress?.('正在展示...');
+          sendProgress?.('正在准备显示收到的内容…', { nodeProgress: { phase: 'displaying' } });
           return finalize({ result: raw });
         }
       }
@@ -99,10 +99,10 @@ export async function execute(
       const hasAiSource =
         Array.isArray(sourceTypes) && sourceTypes.some((t) => typeof t === 'string' && AI_NODE_TYPES.test(t));
       if (!hasAiSource) {
-        sendProgress?.('正在展示...');
+        sendProgress?.('正在准备显示收到的内容…', { nodeProgress: { phase: 'displaying' } });
         return finalize({ result: raw });
       }
-      sendProgress?.('正在保存...');
+      sendProgress?.('正在保存生成结果…', { nodeProgress: { phase: 'saving' } });
       const rawSaveResult = await materializeContentForOutput(raw, {
         prefix: 'io',
         scope: apiConfig.scope,
@@ -121,7 +121,7 @@ export async function execute(
 
   if (hasUpstream) {
     const sourceTypes: unknown = (inputs as Record<string, unknown>)._inputTypes;
-    sendProgress?.('正在接收上游数据...');
+    sendProgress?.('正在接收节点输入…', { nodeProgress: { phase: 'receiving' } });
 
     if (Array.isArray(upstreamValue) && Array.isArray(sourceTypes)) {
       // Multi-input: only save AI-generated items to disk; pass others through as-is
@@ -142,7 +142,7 @@ export async function execute(
         savedPaths: [],
       };
       if (aiItems.length > 0) {
-        sendProgress?.('正在保存 AI 生成内容...');
+        sendProgress?.('正在保存生成结果…', { nodeProgress: { phase: 'saving' } });
         const raw = aiItems.length === 1 ? aiItems[0] : aiItems;
         savedResult = await materializeContentForOutput(raw, {
           prefix: 'io',
@@ -173,7 +173,7 @@ export async function execute(
     const isAi = typeof singleType === 'string' && AI_NODE_TYPES.test(singleType);
 
     if (isAi) {
-      sendProgress?.('正在保存并展示...');
+      sendProgress?.('正在保存生成结果…', { nodeProgress: { phase: 'saving' } });
       const aiSingleResult = await materializeContentForOutput(upstreamValue, {
         prefix: 'io',
         scope: apiConfig.scope,
@@ -187,7 +187,7 @@ export async function execute(
     }
 
     // Non-AI upstream: pass through without saving
-    sendProgress?.('正在展示...');
+    sendProgress?.('正在准备显示收到的内容…', { nodeProgress: { phase: 'displaying' } });
     return finalize({ result: upstreamValue });
   }
 

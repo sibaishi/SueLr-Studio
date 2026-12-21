@@ -542,8 +542,8 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
                 <button
                   type="button"
                   className="workflow-io-thumbnail-board nodrag nopan"
-                  aria-label="画板编辑图片"
-                  title="在图像工作室中编辑"
+                  aria-label="在图像工作室编辑"
+                  title="在图像工作室编辑"
                   onClick={(event) => {
                     event.stopPropagation();
                     directEditFileRef.current = image.file;
@@ -625,8 +625,8 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
                     <button
                       type="button"
                       className="workflow-io-thumbnail-board nodrag nopan"
-                      aria-label={`画板编辑图片 ${idx + 1}`}
-                      title="在画板中编辑"
+                      aria-label={`在图像工作室编辑图片 ${idx + 1}`}
+                      title="在图像工作室编辑"
                       onClick={(event) => {
                         event.stopPropagation();
                         directEditFileRef.current = image.file;

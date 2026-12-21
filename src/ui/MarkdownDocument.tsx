@@ -234,7 +234,7 @@ function JsonPreview({ source }: { source: string }) {
   if (!parsed.ok) {
     return (
       <div className="ui-md__preview-notice" role="status">
-        <span>JSON 格式无法解析：{parsed.message}</span>
+        <span>JSON 格式有误：{parsed.message}</span>
       </div>
     );
   }
@@ -249,7 +249,7 @@ function JsonPreview({ source }: { source: string }) {
 function CsvTablePreview({ source, delimiter }: { source: string; delimiter: ',' | '\t' }) {
   const rows = useMemo(() => parseCsvRows(source, delimiter), [source, delimiter]);
   if (rows.length === 0) {
-    return <div className="ui-md__preview-notice">暂无可预览的数据行</div>;
+    return <div className="ui-md__preview-notice">没有可预览的行</div>;
   }
 
   const [header, ...body] = rows;
@@ -380,7 +380,7 @@ function CodeBlockCard({
                 type="button"
                 className={`ui-md__code-btn ${wrap ? 'is-active' : ''}`}
                 onClick={() => setWrap((prev) => !prev)}
-                title={wrap ? '关闭自动换行' : '开启自动换行'}
+                title={wrap ? '关闭换行' : '开启换行'}
               >
                 <TextAlignLeft size={12} aria-hidden="true" />
                 <span>{wrap ? '已换行' : '不换行'}</span>

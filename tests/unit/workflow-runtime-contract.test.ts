@@ -17,6 +17,7 @@ describe('workflow runtime patch contracts', () => {
         'nodeExecutionStartedAt',
         'nodeExecutionStartedCounts',
         'nodeExecutionTime',
+        'nodeRunProgress',
         'nodeWarnings',
         'workflowWarningMessage',
       ].sort(),

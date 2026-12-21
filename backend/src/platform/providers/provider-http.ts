@@ -78,7 +78,7 @@ export function formatVideoProviderStatus(status: number, phase: 'submit' | 'pol
   const action = phase === 'submit' ? '提交视频生成任务' : '查询视频生成状态';
   const hint = new Map([
     [400, '请核对供应商支持的模型、请求参数和素材格式'],
-    [401, '请核对连接的 API Key'],
+    [401, '请核对连接的 API 密钥'],
     [403, '请核对模型权限和账户状态'],
     [404, '请核对视频接口路径和任务 ID'],
     [422, '请核对素材与视频参数是否符合模型限制'],

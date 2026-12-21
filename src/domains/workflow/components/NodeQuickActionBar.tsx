@@ -667,10 +667,10 @@ export default function NodeQuickActionBar() {
                   className="node-quick-action-bar__btn"
                   disabled={isBusy || isExecuting}
                   onClick={() => void deriveSingleImageEnhancement('upscale')}
-                  title="一键派生下游 2x 高清放大节点并运行"
+                  title="新建节点并运行 AI 放大 2×"
                 >
                   <ArrowsOutSimple size={13} weight="bold" aria-hidden="true" />
-                  <span>放大</span>
+                  <span>AI 放大 2×</span>
                 </button>
                 <button
                   type="button"

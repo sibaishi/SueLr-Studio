@@ -1,5 +1,6 @@
 import { ApiError, getApiErrorMessage, toApiError } from './errors';
 import type { ApiEnvelope, ApiErrorPayload, ApiResult } from './types';
+import { formatValidationMessage } from './validationMessage';
 
 type RequestOptions = RequestInit & {
   timeoutMs?: number;
@@ -39,13 +40,17 @@ export function normalizeEnvelope<T>(payload: ApiEnvelope<T> | null): ApiResult<
   }
 
   const errorPayload = extractErrorPayload(payload.error);
+  const message = getApiErrorMessage(payload.error, '请求失败');
+  const displayMessage = errorPayload?.code === 'VALIDATION_ERROR' ? formatValidationMessage(message) : message;
 
   return {
     success: payload.success,
     data: payload.data,
-    error: payload.success ? undefined : getApiErrorMessage(payload.error, '请求失败'),
+    error: payload.success ? undefined : displayMessage,
     errorCode: payload.success ? undefined : errorPayload?.code,
-    errorDetails: payload.success ? undefined : errorPayload?.details,
+    errorDetails: payload.success
+      ? undefined
+      : (errorPayload?.details ?? (displayMessage === message ? undefined : { message })),
   };
 }
 

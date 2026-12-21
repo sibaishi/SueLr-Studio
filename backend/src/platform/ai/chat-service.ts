@@ -100,7 +100,7 @@ export async function runChatCompletion({
       `模型「${model}」未开启原生联网，请在设置的模型库中开启后重试`,
     );
   }
-  if (!apiKey) throw new Error(`${cleanText('未配置')} API Key`);
+  if (!apiKey) throw new Error(`${cleanText('未配置')} API 密钥`);
 
   const nativeWebSearch = modelSupportsSearch && webSearch !== false;
   const normalizedMessages = normalizeChatMessagesForUpstream(messages, scope);

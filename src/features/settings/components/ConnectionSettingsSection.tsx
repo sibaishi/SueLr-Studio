@@ -17,6 +17,7 @@ export function ConnectionSettingsSection({ T, actions, view }: Props) {
   const hasApiKey = Boolean(view.apiKey || view.activeConfig?.apiKeySet);
   const activeConfigName = view.activeConfig?.name || '未命名配置';
 
+  const modelEntry = view.connectionModelEntry;
   return (
     <div className="settings-section-stack">
       <SectionCard
@@ -58,9 +59,9 @@ export function ConnectionSettingsSection({ T, actions, view }: Props) {
               <FieldLabel>认证状态</FieldLabel>
               <div
                 className="settings-muted-card settings-auth-status-box"
-                title={hasApiKey ? '已设置 API Key，可以开始连接测试' : '还没有提供 API Key'}
+                title={hasApiKey ? '已填写 API 密钥' : '未填写 API 密钥'}
               >
-                {hasApiKey ? '已设置 API Key，可以开始连接测试' : '还没有提供 API Key'}
+                {hasApiKey ? '已填写 API 密钥' : '未填写 API 密钥'}
               </div>
             </div>
           </div>
@@ -69,10 +70,16 @@ export function ConnectionSettingsSection({ T, actions, view }: Props) {
             <Button
               small
               label="测试连接"
+              disabled={view.connectionStatus === 'testing'}
               onClick={() => void actions.testConnection()}
               data-testid="settings-test-connection"
             />
             <ConnectionTestStatus status={view.connectionStatus} result={view.connectionResult} />
+            {modelEntry && (
+              <Button small variant="secondary" onClick={() => actions.openModels(modelEntry)}>
+                {modelEntry === 'import' ? '导入模型' : '手动添加模型'}
+              </Button>
+            )}
             <Button small label="添加配置" onClick={actions.addConfig} accent={T.green} />
             {view.apiConfigs.length > 1 && (
               <Button small label="删除当前" variant="danger" onClick={() => setConfirmDeleteOpen(true)} />
@@ -88,7 +95,7 @@ export function ConnectionSettingsSection({ T, actions, view }: Props) {
         </div>
       </SectionCard>
 
-      <SectionCard title="连接参数" description="基础地址和密钥是大多数模型能力的入口。">
+      <SectionCard title="连接参数" description="填写服务商提供的接口地址和 API 密钥。">
         <div className="settings-card-stack">
           <div data-testid="settings-base-url-field">
             <FieldLabel>接口地址</FieldLabel>
@@ -100,26 +107,22 @@ export function ConnectionSettingsSection({ T, actions, view }: Props) {
               value={view.apiKey}
               onChange={actions.setConnectionApiKey}
               type="password"
-              placeholder={view.activeConfig?.apiKeySet ? '已保存，留空则继续使用' : 'sk-...'}
+              placeholder={view.activeConfig?.apiKeySet ? '留空沿用已保存的密钥' : 'sk-...'}
             />
           </div>
           {(!view.base || !hasApiKey) && (
             <EmptyStateCard
-              title="连接信息还不完整"
-              body="测试连接前需要先补齐接口地址和 API 密钥。"
-              action={
-                view.base
-                  ? '当前还缺少 API 密钥，填写后即可校验模型发现能力。'
-                  : '先填写可访问的接口地址，再补充 API 密钥并执行连接测试。'
-              }
+              title="连接信息未填写完整"
+              body="请填写接口地址和 API 密钥。"
+              action={view.base ? '填写 API 密钥后可测试连接。' : '填写接口地址和 API 密钥后测试连接。'}
             />
           )}
         </div>
       </SectionCard>
 
       <SectionCard
-        title="Provider 适配"
-        description="对接非标准 OpenAI 兼容接口时，在这里微调请求协议。"
+        title="服务商适配"
+        description="用于需要特殊配置的 OpenAI 兼容接口。"
         action={<Gear size={14} color={T.text3} />}
       >
         <div className="settings-card-stack">
@@ -132,8 +135,8 @@ export function ConnectionSettingsSection({ T, actions, view }: Props) {
                 data-testid="settings-provider-auth-type"
               >
                 <option value="bearer">Bearer Token</option>
-                <option value="api-key">API Key Header</option>
-                <option value="custom">自定义 Header</option>
+                <option value="api-key">API 密钥请求头</option>
+                <option value="custom">自定义请求头</option>
               </Select>
             </div>
             <div>
@@ -149,14 +152,14 @@ export function ConnectionSettingsSection({ T, actions, view }: Props) {
           {view.providerConfig.authType === 'custom' && (
             <div className="settings-field-grid-2">
               <div>
-                <FieldLabel>Header 名称</FieldLabel>
+                <FieldLabel>请求头名称</FieldLabel>
                 <TextInput
                   value={view.providerConfig.customHeaderName ?? ''}
                   onChange={actions.setProviderCustomHeaderName}
                 />
               </div>
               <div>
-                <FieldLabel>Header 前缀</FieldLabel>
+                <FieldLabel>请求头前缀</FieldLabel>
                 <TextInput value={view.providerConfig.customPrefix ?? ''} onChange={actions.setProviderCustomPrefix} />
               </div>
             </div>
@@ -172,7 +175,7 @@ export function ConnectionSettingsSection({ T, actions, view }: Props) {
               />
             </div>
             <div>
-              <FieldLabel>图像响应头等待上限（毫秒）</FieldLabel>
+              <FieldLabel>图像响应头超时（毫秒）</FieldLabel>
               <TextInput
                 value={String(view.providerConfig.imageTimeoutMs)}
                 onChange={actions.setProviderImageTimeoutMs}
@@ -191,11 +194,11 @@ export function ConnectionSettingsSection({ T, actions, view }: Props) {
           {view.activeConfig && (
             <div className="settings-toggle-row">
               <div>
-                <FieldLabel>参考图自动优化</FieldLabel>
+                <FieldLabel>自动优化参考图</FieldLabel>
                 <div className="settings-helper-copy">图生图发送前缩小大图，长边最多 2048 像素。原始素材保留。</div>
               </div>
               <ToggleSwitch
-                aria-label="参考图自动优化"
+                aria-label="自动优化参考图"
                 checked={view.providerConfig.optimizeImageReferences !== false}
                 onChange={(checked) => actions.updateProviderConfig({ optimizeImageReferences: checked })}
               />

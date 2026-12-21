@@ -53,8 +53,8 @@ export function AgentGenerationCard({
                     <button
                       type="button"
                       className="agent-backfill-trigger"
-                      title={`将 ${name} 回填到画布`}
-                      aria-label={`回填到画布：${name}`}
+                      title={`将 ${name} 添加到画布`}
+                      aria-label={`添加到画布：${name}`}
                       onClick={(event) => {
                         event.stopPropagation();
                         window.dispatchEvent(
@@ -64,7 +64,7 @@ export function AgentGenerationCard({
                         );
                       }}
                     >
-                      回填到画布
+                      添加到画布
                     </button>
                     <button
                       type="button"
@@ -103,6 +103,16 @@ export function AgentCanvasPlanCard({
 }) {
   const planData = message.plan;
   if (!planData) return null;
+
+  const { operations } = planData.changes;
+  const runsWorkflow = operations.some(({ kind }) => kind === 'run');
+  const clearsCanvas = operations.some(({ kind }) => kind === 'clear');
+  const removedNodes = operations.filter(({ kind }) => kind === 'remove').length;
+  const destructiveEffect = clearsCanvas
+    ? '将清空画布上的全部节点和连线'
+    : removedNodes > 0
+      ? `将删除方案中列出的 ${removedNodes} 个节点`
+      : '';
 
   const refLabels = new Map<string, string>();
   for (const op of planData.changes.operations) {
@@ -177,6 +187,12 @@ export function AgentCanvasPlanCard({
           </li>
         ))}
       </ol>
+      {!planData.applied && destructiveEffect && (
+        <p>
+          {destructiveEffect}
+          {runsWorkflow ? '，然后运行工作流。' : '。'}
+        </p>
+      )}
       <PanelButton
         disabled={
           busy ||
@@ -189,8 +205,8 @@ export function AgentCanvasPlanCard({
           ? !planData.textWriteFixed && planData.changes.operations.every(({ kind }) => kind === 'update')
             ? '重新应用'
             : '已应用'
-          : planData.changes.operations.some(({ kind }) => kind === 'run')
-            ? '确认并运行'
+          : runsWorkflow
+            ? '应用并运行'
             : '应用到画布'}
       </PanelButton>
     </AgentPlanCard>

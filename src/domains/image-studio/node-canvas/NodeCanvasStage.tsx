@@ -32,6 +32,7 @@ interface NodeCanvasStageProps {
   src?: string;
   isSketch: boolean;
   error: string;
+  errorDetail?: string;
   isCanvasEditorAvailable: boolean;
   isDrawing: boolean;
   imageDimensions: CanvasDimensions | null;
@@ -100,6 +101,7 @@ export function NodeCanvasStage({
   src,
   isSketch,
   error,
+  errorDetail,
   isCanvasEditorAvailable,
   isDrawing,
   imageDimensions,
@@ -492,7 +494,13 @@ export function NodeCanvasStage({
             </div>
           )
         ) : (
-          <div className="node-canvas-editor-modal__loading">{error ? '无法打开源图' : '正在加载源图...'}</div>
+          <div className="node-canvas-editor-modal__loading">{error ? error : '正在加载源图…'}</div>
+        )}
+        {errorDetail && (
+          <details className="node-canvas-editor-modal__size-help">
+            <summary>尺寸限制</summary>
+            <p>{errorDetail}</p>
+          </details>
         )}
       </div>
 
@@ -520,8 +528,8 @@ export function NodeCanvasStage({
               <button
                 type="button"
                 className="studio-zoom-pill__btn"
-                aria-label="缩小"
-                title="缩小"
+                aria-label="缩小预览"
+                title="缩小预览"
                 disabled={isDrawing}
                 onClick={onZoomOut}
               >
@@ -540,8 +548,8 @@ export function NodeCanvasStage({
               <button
                 type="button"
                 className="studio-zoom-pill__btn"
-                aria-label="放大"
-                title="放大"
+                aria-label="放大预览"
+                title="放大预览"
                 disabled={isDrawing}
                 onClick={onZoomIn}
               >

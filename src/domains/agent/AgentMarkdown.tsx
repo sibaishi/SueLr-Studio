@@ -52,7 +52,7 @@ function CodeBlock({ source, language }: { source: string; language?: string }) 
         <CopySourceButton source={source} label={isMarkdown ? '复制 Markdown 原文' : '复制代码'} />
         {isMarkdown && (
           <button type="button" onClick={() => downloadMarkdown(source, '弧光文档.md')}>
-            下载文档 .md
+            下载 Markdown
           </button>
         )}
       </div>
@@ -124,7 +124,7 @@ export default memo(function AgentMarkdown({ source }: { source: string }) {
         <div className="agent-markdown__toolbar agent-markdown__reply-actions">
           <CopySourceButton source={source} label="复制回复原文" />
           <button type="button" onClick={() => downloadMarkdown(source, '弧光回复.md')}>
-            下载回复 .md
+            下载回复（Markdown）
           </button>
         </div>
       )}

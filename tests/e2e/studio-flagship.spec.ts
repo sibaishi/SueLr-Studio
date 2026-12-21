@@ -49,7 +49,7 @@ test.describe('studio flagship regression suite', () => {
 
     const skipButton = page.getByTestId('onboarding-skip');
     await expect(skipButton).toBeVisible({ timeout: 10_000 });
-    await expect(skipButton).toContainText('我稍后再配置');
+    await expect(skipButton).toContainText('先进入工作区');
 
     const skipBox = await skipButton.boundingBox();
     expect(skipBox).not.toBeNull();
@@ -144,7 +144,7 @@ test.describe('studio flagship regression suite', () => {
 
     const blocker = page.getByTestId('bootstrap-blocker');
     await expect(blocker).toBeVisible({ timeout: 10_000 });
-    await expect(blocker).toContainText('无法连接到本地服务');
+    await expect(blocker).toContainText('无法连接本地服务');
     expect(pageErrors).toHaveLength(0);
   });
 });

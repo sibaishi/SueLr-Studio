@@ -11,6 +11,7 @@ import {
 } from '@phosphor-icons/react';
 import { APP_VERSION } from '@/domains/workflow/lib/constants';
 import type { WorkflowDocument } from '@/domains/workflow/lib/store';
+import { formatPrimaryShortcut } from '@/shared/runtime/shortcutLabel';
 import { useAppUpdater } from '@/shared/runtime/useAppUpdater';
 import { IconButton as StatusbarIconButton } from '@/ui/CanvasPrimitives';
 import { GlassSurface } from '@/ui/GlassSurface';
@@ -91,14 +92,14 @@ export default function StatusBar({
           <StatusbarIconButton
             icon={<ArrowCounterClockwise size={15} />}
             label="撤销"
-            title="撤销（Ctrl+Z）"
+            title={`撤销（${formatPrimaryShortcut('Z')}）`}
             onClick={onUndo}
             disabled={!canUndo}
           />
           <StatusbarIconButton
             icon={<ArrowClockwise size={15} />}
             label="重做"
-            title="重做（Ctrl+Shift+Z）"
+            title={`重做（${formatPrimaryShortcut('Z', true)}）`}
             onClick={onRedo}
             disabled={!canRedo}
           />
@@ -132,7 +133,7 @@ export default function StatusBar({
           <StatusbarIconButton
             icon={<FloppyDisk size={15} />}
             label="保存"
-            title="保存（Ctrl+S）"
+            title={`保存（${formatPrimaryShortcut('S')}）`}
             onClick={onSave}
             disabled={isSavingWorkflow}
             active={hasUnsavedChanges}

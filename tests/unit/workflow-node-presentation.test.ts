@@ -35,8 +35,8 @@ describe('shared workflow node presentation', () => {
     expect(markup).toContain('data-locked="true"');
     expect(markup).toContain('data-selected="true"');
     expect(markup).toContain('已禁用');
-    expect(markup).toContain('出错 0.0s');
-    expect(markup).toContain('title="出错：模型未配置"');
+    expect(markup).toContain('失败 0.0s');
+    expect(markup).toContain('title="失败：模型未配置"');
   });
 
   it('shows execution errors instead of a stale warning', () => {
@@ -91,7 +91,7 @@ describe('current registered node structures', () => {
       }),
     );
     expect(markup).toContain('node-v2-appendix-bar');
-    expect(markup).toContain('执行到此节点');
+    expect(markup).toContain('运行到此节点');
     expect(markup).not.toContain('workflow-node-header');
     const content = markup.indexOf('flow-node-v2__frame');
     expect(markup.indexOf('node-v2-appendix-bar')).toBeLessThan(content);
