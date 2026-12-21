@@ -508,7 +508,6 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
   const isLegacyMixed = hasContent && !isPureImage && !isPureText && !isPureVideo && !isPureAudio;
 
   const renderImageCard = () => {
-    // Single image: full-bleed studio presentation!
     if (images.length === 1) {
       const image = images[0];
       const canMove = Boolean(canEditSource && image.file);

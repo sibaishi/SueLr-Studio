@@ -500,7 +500,6 @@
 .workflow-image-preview {
   width: 100%;
   height: 100%;
-  object-fit: contain;
   cursor: pointer;
 }
 
@@ -580,6 +579,7 @@
   background: transparent;
 }
 .workflow-image-preview img {
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: contain;
@@ -593,9 +593,6 @@
   overflow: hidden;
   background: var(--node-card-bg-soft);
   border: 1px solid var(--node-card-line);
-}
-.workflow-image-preview[data-thumbnail="true"] img {
-  object-fit: cover;
 }
 .workflow-io-thumbnail {
   position: relative;

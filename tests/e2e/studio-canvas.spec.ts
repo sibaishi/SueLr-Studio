@@ -292,7 +292,68 @@ test('节点操作面板可脱离为可拖动缩放的浮窗并停靠回画布�
   expect(floatedAgain.x + floatedAgain.width).toBeLessThan(visibleCanvas.x + visibleCanvas.width);
 });
 
-test('节点保留真实进度，结果栏显示当前节点和部分失败', async ({ page }) => {
+test('IO 和 AI 节点按原比例完整预览横图和竖图', async ({ page }) => {
+  const image = (width: number, height: number) =>
+    `data:image/svg+xml,${encodeURIComponent(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="orange"/></svg>`,
+    )}`;
+  const wide = image(480, 120);
+  const tall = image(120, 480);
+
+  await page.addInitScript(() => localStorage.setItem('suelr_onboarding_dismissed', 'true'));
+  await page.goto('/');
+  await page.getByTestId('workflow-import-file').setInputFiles({
+    name: 'image-fit.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({
+      id: 'image-fit', name: '图片适配测试', version: 1, settings: {}, edges: [],
+      nodes: [
+        { id: 'wide-io', type: 'io', position: { x: 0, y: 0 }, data: { content: [wide] } },
+        { id: 'tall-io', type: 'io', position: { x: 0, y: 320 }, data: { content: [tall] } },
+        { id: 'grid-io', type: 'io', position: { x: 320, y: 0 }, data: { content: [wide, tall] } },
+        { id: 'output-ai', type: 'ai', position: { x: 320, y: 320 }, data: { mode: 'image' } },
+      ],
+    })),
+  });
+  await page.getByRole('dialog', { name: '工作流导入结果' }).getByRole('button', { name: '关闭', exact: true }).click();
+  await page.getByRole('button', { name: 'image-fit，未保存', exact: true }).click();
+  await page.getByRole('button', { name: 'Fit View', exact: true }).click();
+
+  const node = (id: string) => page.locator(`.react-flow__node[data-id="${id}"]`);
+  for (const [id, expectedSize] of [['wide-io', [480, 120]], ['tall-io', [120, 480]]] as const) {
+    const preview = node(id).locator('.workflow-io-single-image img');
+    await expect(preview).toBeVisible();
+    await expect.poll(() => preview.evaluate((element: HTMLImageElement) =>
+      [element.naturalWidth, element.naturalHeight],
+    )).toEqual(expectedSize);
+    await expect(preview).toHaveCSS('object-fit', 'contain');
+    await expect(preview).toHaveCSS('object-position', '50% 50%');
+  }
+
+  const ioTiles = node('grid-io').locator('.workflow-io-thumbnail img');
+  await expect(ioTiles).toHaveCount(2);
+  for (const tile of await ioTiles.all()) await expect(tile).toHaveCSS('object-fit', 'contain');
+
+  // Supply completed outputs directly, without calling a model.
+  await page.evaluate(async ({ moduleUrl, images }) => {
+    const { useWorkflowStore } = await import(moduleUrl);
+    useWorkflowStore.getState().patchNodeOutput('output-ai', { result: images });
+  }, { moduleUrl: '/src/domains/workflow/lib/store.ts', images: [wide, tall] });
+  const ai = node('output-ai');
+  const output = ai.locator('.workflow-image-preview img');
+  await expect(output).toHaveAttribute('src', wide);
+  await expect(output).toHaveCSS('object-fit', 'contain');
+  await ai.getByRole('button', { name: '下一张图片' }).click();
+  await expect(output).toHaveAttribute('src', tall);
+  await expect(output).toHaveCSS('object-fit', 'contain');
+  await ai.getByRole('button', { name: '切换为网格视图' }).click();
+  const aiTiles = ai.locator('.ai-image-grid__item img');
+  await expect(aiTiles).toHaveCount(2);
+  for (const tile of await aiTiles.all()) await expect(tile).toHaveCSS('object-fit', 'contain');
+});
+
+test('窄节点显示实时计时并保留真实进度，结果栏显示部分失败', async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 720 });
   await page.addInitScript(() => {
     localStorage.setItem('suelr_onboarding_dismissed', 'true');
     const originalFetch = window.fetch.bind(window);
@@ -324,7 +385,7 @@ test('节点保留真实进度，结果栏显示当前节点和部分失败', as
     buffer: Buffer.from(JSON.stringify({
       id: 'run-progress', name: '运行进度测试', version: 1, settings: {},
       nodes: ['source', 'render', 'output'].map((id, index) => ({
-        id, type: 'io', position: { x: index * 340, y: 20 },
+        id, type: 'io', width: 280, height: 280, position: { x: index * 340, y: 20 },
         data: { text: '示例输入', ...(id === 'render' ? { label: '处理素材' } : {}) },
       })),
       edges: [['source', 'render'], ['render', 'output']].map(([source, target]) => ({
@@ -344,7 +405,9 @@ test('节点保留真实进度，结果栏显示当前节点和部分失败', as
   }, { event, data, done });
   await emit('workflow_run_started', { runId: 'run-progress', source: 'draft', snapshotVersion: 1 });
   await emit('workflow_node_completed', { nodeId: 'source', duration: 10, outputs: { result: '示例输入' } });
-  await emit('workflow_node_started', { nodeId: 'render', nodeType: 'io', index: 1, total: 3 });
+  await emit('workflow_node_started', {
+    nodeId: 'render', nodeType: 'io', index: 1, total: 3, startedAt: Date.now() - 15_000,
+  });
 
   const node = page.locator('.react-flow__node[data-id="render"]');
   const panel = page.locator('.workflow-results__summary');
@@ -352,17 +415,57 @@ test('节点保留真实进度，结果栏显示当前节点和部分失败', as
   await expect(panel).toContainText('1/3 步');
   await emit('workflow_node_progress', { nodeId: 'render', message: '比例偏差超过 1%' });
   const meter = node.getByRole('progressbar');
+  const phase = node.locator('.node-run-progress__phase');
+  const elapsed = node.locator('time');
+  const value = node.locator('.node-run-progress__value');
+  await expect(node).toHaveCSS('width', '280px');
+  await expect(phase).toHaveText('准备中');
+  await expect(elapsed).toHaveText(/^已用 \d+ 秒$/);
+  const elapsedSeconds = async () => Number((await elapsed.getAttribute('datetime'))?.match(/^PT(\d+)S$/)?.[1]);
+  const startSeconds = await elapsedSeconds();
+  expect(startSeconds).toBeGreaterThanOrEqual(15);
+  await expect.poll(elapsedSeconds).toBeGreaterThan(startSeconds);
+  await expect(value).toBeEmpty();
   await expect(meter).not.toHaveAttribute('aria-valuenow', /./);
+  const emptyBar = (await meter.boundingBox())!;
+
+  const phaseBox = (await phase.boundingBox())!;
+  const timeBox = (await elapsed.boundingBox())!;
+  expect(phaseBox.y).toBeCloseTo(timeBox.y, 1);
+  expect(phaseBox.x + phaseBox.width).toBeLessThan(timeBox.x);
+  expect(await phase.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  expect(timeBox.x + timeBox.width).toBeCloseTo(emptyBar.x + emptyBar.width, 1);
 
   await emit('workflow_node_progress', { nodeId: 'render', nodeProgress: { phase: 'generating', percent: 25 } });
   await expect(meter).toHaveAttribute('aria-valuenow', '25');
+  await expect(value).toHaveText('25%');
+  const valueBox = (await value.boundingBox())!;
+  expect(valueBox.y).toBeGreaterThan(emptyBar.y + emptyBar.height);
+  await expect(value).toHaveCSS('text-align', 'center');
+
   await emit('workflow_node_progress', { nodeId: 'render', nodeProgress: { phase: 'waiting' } });
-  await expect(meter).toHaveAttribute('aria-valuenow', '25');
+  const waitSeconds = await elapsedSeconds();
+  await expect.poll(elapsedSeconds).toBeGreaterThan(waitSeconds);
+  await expect(value).toHaveText('25%');
+  expect((await meter.boundingBox())?.y).toBeCloseTo(emptyBar.y, 1);
+
+  await emit('workflow_node_progress', { nodeId: 'render', nodeProgress: { phase: 'batch', completed: 2, total: 5 } });
+  await expect(value).toHaveText('2/5 项');
+  await emit('workflow_node_progress', { nodeId: 'render', nodeProgress: { phase: 'waiting' } });
+  await expect(value).toHaveText('2/5 项');
+  await expect(meter).toHaveAttribute('aria-valuenow', '40');
+  expect((await meter.boundingBox())?.y).toBeCloseTo(emptyBar.y, 1);
+
+  await emit('workflow_node_progress', { nodeId: 'render', nodeProgress: { phase: 'saving' } });
+  await expect(phase).toHaveText('保存结果');
+  await expect(value).toBeEmpty();
+  expect((await meter.boundingBox())?.y).toBeCloseTo(emptyBar.y, 1);
 
   await emit('workflow_node_failed', { nodeId: 'render', error: '测试节点失败' });
   await emit('workflow_run_failed', {
     error: '测试节点失败', successCount: 1, failCount: 1, totalSteps: 3, totalDuration: 1000,
   }, true);
+  await expect(elapsed).toHaveCount(0);
   await expect(panel).toContainText('部分失败');
   await expect(panel).toContainText('成功 1 步 · 失败 1 步 · 未完成 1 步');
 

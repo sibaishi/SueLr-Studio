@@ -545,6 +545,7 @@ describe('workflow store execution actions', () => {
   });
 
   it('reconnects to a still-running execution status and settles completed runs', async () => {
+    const startedAt = Date.now() - 30_000;
     const addExecutionLog = vi.fn();
     const harness = createWorkflowStoreHarness({
       currentRunId: 'run_sync',
@@ -564,6 +565,7 @@ describe('workflow store execution actions', () => {
         successCount: 1,
         activeNodeProgress: { live: { phase: 'generating', percent: 25 } },
         completedNodeIds: ['done'],
+        activeNodeStartedAt: { live: startedAt },
       },
     });
 
@@ -575,6 +577,7 @@ describe('workflow store execution actions', () => {
       executionProgress: { current: 1, total: 2 },
       nodeExecStatus: { done: 'success', live: 'running' },
       nodeRunProgress: { live: { phase: 'generating', percent: 25 } },
+      nodeExecutionStartedAt: { live: startedAt },
     });
 
     vi.mocked(api.fetchExecutionStatus).mockResolvedValueOnce({

@@ -78,6 +78,7 @@ export function V2WorkflowNodeShell({
   const runProgress = useWorkflowStore((state) => state.nodeRunProgress[id]);
   const execError = useWorkflowStore((state) => state.nodeErrors[id]);
   const execTime = useWorkflowStore((state) => state.nodeExecutionTime[id]);
+  const execStartedAt = useWorkflowStore((state) => state.nodeExecutionStartedAt[id]);
   const nodeOutputs = useWorkflowStore((state) => state.nodeOutputs[id]);
   const isLocked = useWorkflowStore((state) => isNodeLockedWithAncestors(id, state.nodes));
   const parentId = useWorkflowStore(
@@ -324,7 +325,7 @@ export function V2WorkflowNodeShell({
       }
     >
       {isRunning ? (
-        <WorkflowNodeProgress progress={runProgress} />
+        <WorkflowNodeProgress progress={runProgress} startedAt={execStartedAt} />
       ) : (
         <NodeContent
           type={type}

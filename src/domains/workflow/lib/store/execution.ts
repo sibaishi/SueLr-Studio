@@ -499,6 +499,7 @@ function restoreRunningProgress(
     totalSteps?: number;
     successCount?: number;
     activeNodeProgress?: Record<string, WorkflowNodeProgress>;
+    activeNodeStartedAt?: Record<string, number>;
     completedNodeIds?: string[];
   },
 ): Partial<WorkflowState> {
@@ -509,7 +510,8 @@ function restoreRunningProgress(
   for (const node of state.nodes) {
     if (Object.hasOwn(status.activeNodeProgress, node.id)) {
       nodeExecStatus[node.id] = 'running';
-      nodeExecutionStartedAt[node.id] ??= Date.now();
+      nodeExecutionStartedAt[node.id] =
+        status.activeNodeStartedAt?.[node.id] ?? nodeExecutionStartedAt[node.id] ?? Date.now();
     } else if (completedIds.has(node.id)) {
       nodeExecStatus[node.id] = 'success';
     } else if (nodeExecStatus[node.id] === 'running') {
@@ -1057,7 +1059,7 @@ export function createWorkflowExecutionActions(
             },
             nodeExecutionStartedAt: {
               ...currentDoc.nodeExecutionStartedAt,
-              [data.nodeId]: currentDoc.nodeExecutionStartedAt[data.nodeId] || Date.now(),
+              [data.nodeId]: currentDoc.nodeExecutionStartedAt[data.nodeId] ?? data.startedAt ?? Date.now(),
             },
             nodeExecutionTime: {
               ...currentDoc.nodeExecutionTime,

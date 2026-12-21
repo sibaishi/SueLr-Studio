@@ -58,13 +58,15 @@ type RunStatus = PlainObject & {
   error?: string;
 };
 
+type ActiveNodeExecution = { startedAt: number; progress: WorkflowNodeProgress };
+
 type RunningExecution = {
   runId: string;
   workflowId: string;
   source: string;
   snapshotVersion: number;
   abortController: AbortController;
-  activeNodeProgress: Map<string, WorkflowNodeProgress>;
+  activeNodes: Map<string, ActiveNodeExecution>;
   completedNodes: Set<string>;
   totalSteps: number;
 };
@@ -267,7 +269,8 @@ export class ExecutionService {
       totalSteps: run.totalSteps,
       successCount: run.completedNodes.size,
       completedNodeIds: [...run.completedNodes],
-      activeNodeProgress: Object.fromEntries(run.activeNodeProgress),
+      activeNodeProgress: Object.fromEntries(Array.from(run.activeNodes, ([id, node]) => [id, node.progress])),
+      activeNodeStartedAt: Object.fromEntries(Array.from(run.activeNodes, ([id, node]) => [id, node.startedAt])),
     };
   }
 
@@ -357,14 +360,14 @@ export class ExecutionService {
     ).length;
     const completedNodes = new Set<string>();
     const failedNodes = new Set<string>();
-    const activeNodeProgress = new Map<string, WorkflowNodeProgress>();
+    const activeNodes = new Map<string, ActiveNodeExecution>();
     this.runningExecutions.set(snapshot.runId, {
       runId: snapshot.runId,
       workflowId,
       source: snapshot.source,
       snapshotVersion: snapshot.snapshotVersion,
       abortController,
-      activeNodeProgress,
+      activeNodes,
       completedNodes,
       totalSteps,
     });
@@ -425,25 +428,20 @@ export class ExecutionService {
       let data = rawData;
       runLogger.log(event, buildRunLogData(event, data));
       const nodeId = typeof data.nodeId === 'string' ? data.nodeId : undefined;
-      if (nodeId && event === WORKFLOW_SSE_EVENTS.NODE_STARTED && !activeNodeProgress.has(nodeId)) {
-        activeNodeProgress.set(nodeId, { phase: 'preparing' });
+      const activeNode = nodeId ? activeNodes.get(nodeId) : undefined;
+      if (nodeId && event === WORKFLOW_SSE_EVENTS.NODE_STARTED) {
+        const node: ActiveNodeExecution = activeNode ?? { startedAt: Date.now(), progress: { phase: 'preparing' } };
+        activeNodes.set(nodeId, node);
+        data = { ...data, startedAt: node.startedAt };
       }
-      if (
-        nodeId &&
-        event === WORKFLOW_SSE_EVENTS.NODE_PROGRESS &&
-        activeNodeProgress.has(nodeId) &&
-        data.nodeProgress
-      ) {
-        const progress = updateNodeRunProgress(
-          activeNodeProgress.get(nodeId),
-          data.nodeProgress as WorkflowNodeProgress,
-        );
-        if (progress) activeNodeProgress.set(nodeId, progress);
+      if (activeNode && event === WORKFLOW_SSE_EVENTS.NODE_PROGRESS && data.nodeProgress) {
+        const progress = updateNodeRunProgress(activeNode.progress, data.nodeProgress as WorkflowNodeProgress);
+        if (progress) activeNode.progress = progress;
       }
       if (event === WORKFLOW_SSE_EVENTS.NODE_COMPLETED) {
         if (nodeId) {
           completedNodes.add(nodeId);
-          activeNodeProgress.delete(nodeId);
+          activeNodes.delete(nodeId);
         }
         collectExecutionOutputUrls(data.outputs, outputs);
         const completedNodeId = cleanString(data.nodeId, 120);
@@ -456,7 +454,7 @@ export class ExecutionService {
         }
       }
       if (nodeId && event === WORKFLOW_SSE_EVENTS.NODE_FAILED) {
-        activeNodeProgress.delete(nodeId);
+        activeNodes.delete(nodeId);
         if (!data.interrupted) {
           failedNodes.add(nodeId);
           if (history.failures.length < 100) {

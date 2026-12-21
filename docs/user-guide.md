@@ -179,6 +179,8 @@ npm run electron:dist
 - the desktop app is single-window by design
 - launching the packaged app a second time should focus the existing window instead of opening a second main window
 
+关闭最后一个窗口会退出桌面应用。
+
 桌面版会尝试发送工作流完成或失败的系统通知，点击通知可聚焦窗口。macOS 版需要已签名的应用及系统通知权限；未签名的本地构建可能无法显示通知。通知不可用不影响工作流结果，可在画布运行记录中查看。
 
 Default local addresses:
@@ -263,7 +265,7 @@ The node parameter panel docks at the bottom center. Drag its top edge to change
 
 To use a hand-drawn reference, click **绘制草图** on an empty IO node with no incoming connection. Choose a canvas ratio preset or enter a custom width and height (64–2048 px per side), then click **应用尺寸**. Resizing keeps the drawing centered and scales it down proportionally if needed. You can undo or redo a size change. Pressure-sensitive pens vary the brush width as you draw when the device supplies pressure to the app. Draw on the white canvas and click **保存到 IO 节点** to upload the PNG at the applied size. Connect that IO node and a prompt to an image generation node with a model that accepts reference images.
 
-大图预览支持滚轮和顶部 **放大预览**、**缩小预览** 按钮。放大后可拖动图片查看局部，点击缩放百分比可恢复适应窗口。百分比以适应窗口时的显示大小为基准。
+AI 和 IO 节点中的图片会按原比例完整显示，长宽比不同时会留边。双击图片可打开大图。大图预览支持滚轮和顶部 **放大预览**、**缩小预览** 按钮。放大后可拖动图片查看局部，点击缩放百分比可恢复适应窗口。百分比以适应窗口时的显示大小为基准。
 
 从 IO 或 AI 节点打开大图后，在底部选择 **调色**、**修图**、**AI 增强** 或 **切拼·提取**。单图操作使用当前显示的图片，图层融合与多图拼图使用预览中的多张图片。选择 AI 增强项目会打开设置，可选择模型、填写提示词并调整对应参数。点击 **开始执行** 后才会创建并运行 AI 节点，取消可返回大图。画布多选的虚拟换装与人物换脸也在确认设置后执行。
 
@@ -543,7 +545,7 @@ AI 能力节点的文本、图像、视频和 Midjourney 模式使用统一的�
 ## 首次运行、运行历史和迁移
 
 - 点击「执行」后，画布会先检查 AI 节点的连接、模型配置以及内置模板中需要上传参考图的起始 IO 节点（如「商品棚拍精修验收」「模特换装与多视角」「详情页抠图与分层」「风格反推系列创作」「电影布光情绪探索」）。展开结果栏中的校验提示，可选择对应节点，或直接打开「连接」「模型」设置。发现的模型仍需手动导入并启用。连接成功但服务未返回模型列表时，可手动添加模型。设置的「已填写连接信息」表示连接字段已填写，可在「连接」中测试供应商。
-- 运行时，节点显示当前阶段，有可量化的进度时会显示百分比或批量项数。「结果与经过」会显示当前运行的节点和已完成的步数。部分节点失败时，面板会列出成功、失败和未完成的步数。
+- 运行时，节点在进度条上方左侧显示当前阶段，右侧显示已用时间。有真实进度时，百分比或批量项数会居中显示在进度条下方。「结果与经过」会显示当前运行的节点和已完成的步数。部分节点失败时，面板会列出成功、失败和未完成的步数。
 - 「结果与经过 → 历史」按当前工作流显示最近 30 次运行。新记录会保存到本地数据目录，包含状态、耗时、节点错误、起始 IO 的文本摘要和文件链接，以及已保存的产物。后端重启后，正在运行的记录会标记为中断。临时素材随原有清理规则过期。
 - 视频结果下载遇到可重试错误时，应用会重试取回。视频结果右上角的下载按钮可保存当前产物。对于可查询的异步任务，如果自动取回仍失败，可在运行历史中点击「取回视频」，使用原连接查询原任务，视频成功保存后可从该记录下载。供应商必须仍保留任务结果。原工作流的下游节点不会自动重新运行。
 - 导出含本地素材的工作流时，会列出依赖文件，可选择「连同素材导出（ZIP）」或「仅导出工作流（JSON）」。如果工作流还引用临时结果或不支持打包的文件，导出面板会列出原因。导入 ZIP 会复制媒体到当前数据目录并更新引用。工作流包支持上传接口可接受的图片、视频和音频，压缩包体积上限为 500 MB。普通 JSON 仍可导入，缺失的本地引用会列在导入提示中。

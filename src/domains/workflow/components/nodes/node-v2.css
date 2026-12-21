@@ -445,7 +445,7 @@
 .ai-image-grid__item img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   display: block;
 }
 
@@ -669,7 +669,7 @@
   border-color: var(--node-color, var(--color-accent));
 }
 
-/* Full-bleed single image IO & refined audio/text/mixed cards */
+/* Single image IO and audio/text/mixed cards */
 .io-content-surface {
   position: relative;
 }
@@ -681,23 +681,6 @@
   height: 100%;
   min-height: 0;
   overflow: hidden;
-}
-
-.workflow-io-single-image .workflow-image-preview {
-  display: block;
-  width: 100%;
-  height: 100%;
-  padding: 0;
-  border: 0;
-  background: transparent;
-}
-
-.workflow-io-single-image .workflow-image-preview img,
-.workflow-ai-output-item--fill .workflow-image-preview img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
 }
 
 .workflow-io-single-image:hover .workflow-io-item-drag-handle {

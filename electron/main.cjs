@@ -183,6 +183,7 @@ app.whenReady().then(async () => {
   }
 
   app.on('activate', () => {
+    if (!backendServer || shuttingDownBackend || relaunching) return;
     if (BrowserWindow.getAllWindows().length === 0) {
       createWindow(backend.url);
     } else {
@@ -197,16 +198,20 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
-    app.quit();
-  }
+  app.quit();
 });
 
 app.on('before-quit', (event) => {
-  if (!backendServer || shuttingDownBackend) return;
+  if (shuttingDownBackend) {
+    event.preventDefault();
+    return;
+  }
+  if (!backendServer) return;
+
   event.preventDefault();
   shuttingDownBackend = true;
   void stopBackendGracefully().finally(() => {
+    shuttingDownBackend = false;
     app.quit();
   });
 });

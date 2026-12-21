@@ -497,27 +497,40 @@
 }
 
 .node-run-progress {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1.5em 3px 1.5em;
+  align-content: center;
   gap: var(--ui-space-2);
   flex: 1;
   min-width: 0;
   padding: var(--ui-space-3);
-}
-.node-run-progress__message {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--ui-space-2);
   color: var(--t-text2);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   line-height: 1.5;
 }
+.node-run-progress__message {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--ui-space-2);
+}
+.node-run-progress__phase,
+.node-run-progress__value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.node-run-progress__elapsed {
+  white-space: nowrap;
+}
+.node-run-progress__value {
+  text-align: center;
+}
 .node-run-progress__track {
   position: relative;
   overflow: hidden;
-  height: 3px;
   border-radius: 999px;
   background: var(--t-border);
 }

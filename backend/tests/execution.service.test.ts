@@ -251,6 +251,12 @@ test('ExecutionService retains partial results and excludes interrupted sibling 
     const running = service.getStatus(started.runId);
     assert.equal(running.successCount, 1);
     assert.deepEqual(running.activeNodeProgress.interrupted, { phase: 'generating', percent: 25 });
+    const { data: nodeStarted } = parseSseEvents(res.chunks).find(({ event, data }) =>
+      event === 'workflow_node_started' && data.nodeId === 'interrupted',
+    );
+    assert.ok(nodeStarted.startedAt > 0);
+    assert.equal(running.activeNodeStartedAt.interrupted, nodeStarted.startedAt);
+    assert.equal(running.activeNodeStartedAt.source, undefined);
   } finally {
     release.resolve();
     await execution;

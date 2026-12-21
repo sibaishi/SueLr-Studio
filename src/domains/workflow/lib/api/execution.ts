@@ -4,7 +4,7 @@ import { normalizeEnvelope } from '@/shared/api/client';
 import type { WorkflowExecutionSummary, WorkflowNodeProgress } from '@/shared/workflow/execution-progress';
 
 export interface SSECallbacks {
-  onNodeStart?: (data: { nodeId: string; nodeType: string; index: number; total: number }) => void;
+  onNodeStart?: (data: { nodeId: string; nodeType: string; index: number; total: number; startedAt?: number }) => void;
   onNodeProgress?: (data: {
     nodeId: string;
     progress: number;
@@ -202,6 +202,7 @@ export async function fetchExecutionStatus(runId: string) {
     failCount?: number;
     totalSteps?: number;
     activeNodeProgress?: Record<string, WorkflowNodeProgress>;
+    activeNodeStartedAt?: Record<string, number>;
     completedNodeIds?: string[];
     error?: string;
   }>(`/execute/runs/${runId}/status`);

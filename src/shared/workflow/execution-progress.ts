@@ -50,6 +50,7 @@ export function updateNodeRunProgress(
   }
 
   // Polling emits a wait message on each attempt. It does not restart generation.
-  if (previous?.phase === phase || (previous?.phase === 'generating' && phase === 'waiting')) return previous;
+  if (previous?.phase === phase) return previous;
+  if (phase === 'waiting' && (previous?.phase === 'generating' || previous?.phase === 'batch')) return previous;
   return { phase };
 }
