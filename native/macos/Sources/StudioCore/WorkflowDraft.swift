@@ -550,17 +550,108 @@ public struct WorkflowDraft: Sendable {
         return (node, created)
     }
 
+    /// Creates a new node at `position` and connects it upstream into `targetNodeId` (`newNode -> targetNodeId`),
+    /// used when dragging a wire out from a node's left INPUT port onto blank canvas.
+    @discardableResult
+    public mutating func addNodeAndConnectToTarget(
+        target targetNodeId: String,
+        type: String,
+        position: WorkflowPosition,
+        label: String? = nil,
+        ioKind: IONodeKind? = nil,
+        aiMode: AIPrimaryMode? = nil,
+        snapToGrid: Bool = true
+    ) throws -> (node: WorkflowNode, edge: WorkflowEdge) {
+        let normalized = type.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard ["ai", "io"].contains(normalized) else { throw CanvasEditError.unsupportedNodeType(type) }
+        guard preview.document.nodes.contains(where: { $0.id == targetNodeId }) else {
+            throw CanvasEditError.missingNode(targetNodeId)
+        }
+        let snapped = CanvasTopologyHelper.snap(position, enabled: snapToGrid)
+        let id = "node_\(UUID().uuidString.prefix(8).lowercased())"
+        let defaultLabel = label ?? (normalized == "ai" ? "AI" : "IO")
+        var data: [String: JSONValue] = ["label": .string(defaultLabel)]
+        if normalized == "io" {
+            data["text"] = .string("")
+            if let ioKind { data["ioKind"] = .string(ioKind.rawValue) }
+        } else if normalized == "ai", let aiMode {
+            data["mode"] = .string(aiMode.rawValue)
+            data[aiMode == .chat ? "systemPrompt" : "prompt"] = .string("")
+        }
+        let node = WorkflowNode(
+            id: id,
+            type: normalized,
+            version: 1,
+            position: snapped,
+            data: data,
+            ui: ["width": .double(280), "height": .double(260)]
+        )
+        var nextNodes = preview.document.nodes
+        nextNodes.append(node)
+        try CanvasTopologyHelper.validateConnection(
+            source: node.id,
+            sourceHandle: "result",
+            target: targetNodeId,
+            targetHandle: "input",
+            nodes: nextNodes,
+            edges: preview.document.edges
+        )
+        let edge = WorkflowEdge(
+            id: "edge_\(UUID().uuidString.prefix(8).lowercased())",
+            source: node.id,
+            target: targetNodeId,
+            sourceHandle: "result",
+            targetHandle: "input"
+        )
+        var nextEdges = preview.document.edges
+        nextEdges.append(edge)
+        commitGraph(nodes: nextNodes, edges: nextEdges)
+        return (node, edge)
+    }
+
+    /// Reorders incoming upstream slots/edges for an AI or downstream IO node within a specific modality
+    /// (`image`, `text`, `video`, `audio`), updating `data.inputOrder[kind]` and syncing `@imageN` prompt bindings when applicable.
+    public mutating func reorderIncomingSlots(
+        for nodeId: String,
+        kind: IONodeKind,
+        orderedEdgeOrSlotIds: [String]
+    ) throws {
+        guard canEdit(nodeId), let idx = nodeIndex(nodeId) else { throw CanvasEditError.locked }
+        let doc = preview.document
+        let node = doc.nodes[idx]
+        guard node.normalizedType == "ai" || node.normalizedType == "io" else { return }
+        guard orderedEdgeOrSlotIds.count >= 2 else { return }
+
+        let beforeRefs = (try? doc.referenceImages(for: node)) ?? []
+        var nextDoc = doc
+        var updated = node
+        var orderObj = updated.data["inputOrder"]?.objectValue ?? [:]
+        orderObj[kind.rawValue] = .array(orderedEdgeOrSlotIds.map { .string($0) })
+        updated.data["inputOrder"] = .object(orderObj)
+        nextDoc.nodes[idx] = updated
+
+        if kind == .image && node.normalizedType == "ai" {
+            let afterRefs = (try? nextDoc.referenceImages(for: updated)) ?? []
+            if !beforeRefs.isEmpty && beforeRefs.count == afterRefs.count {
+                for field in ["prompt", "systemPrompt"] {
+                    try? PromptBindings.update(&updated, field: field, text: updated.data[field]?.stringValue ?? "", previous: beforeRefs, current: afterRefs, reordering: true)
+                }
+                nextDoc.nodes[idx] = updated
+            }
+        }
+        commitGraph(nodes: nextDoc.nodes)
+    }
+
     /// Reorders incoming upstream edges for an AI node (updates `data.inputOrder` and keeps `@imageN` prompt bindings synchronized).
     public mutating func reorderIncomingEdges(for nodeId: String, from: Int, to: Int) throws {
         guard canEdit(nodeId), let idx = nodeIndex(nodeId) else { throw CanvasEditError.locked }
         let doc = preview.document
         let node = doc.nodes[idx]
-        guard node.normalizedType == "ai" else { return }
+        guard node.normalizedType == "ai" || node.normalizedType == "io" else { return }
 
         let incomingEdges = doc.edges.filter { $0.target == nodeId }
         guard incomingEdges.count >= 2 else { return }
 
-        // Resolve current edge order
         var orderedIds = incomingEdges.map(\.id)
         if let existing = node.data["inputOrder"]?.objectValue?["image"]?.arrayValue?.compactMap(\.stringValue), !existing.isEmpty {
             let valid = existing.filter { orderedIds.contains($0) }
@@ -569,25 +660,9 @@ public struct WorkflowDraft: Sendable {
         }
         guard orderedIds.indices.contains(from), orderedIds.indices.contains(to), from != to else { return }
 
-        let beforeRefs = (try? doc.referenceImages(for: node)) ?? []
         let moved = orderedIds.remove(at: from)
         orderedIds.insert(moved, at: to)
-
-        var nextDoc = doc
-        var updated = node
-        var orderObj = updated.data["inputOrder"]?.objectValue ?? [:]
-        orderObj["image"] = .array(orderedIds.map { .string($0) })
-        updated.data["inputOrder"] = .object(orderObj)
-        nextDoc.nodes[idx] = updated
-
-        let afterRefs = (try? nextDoc.referenceImages(for: updated)) ?? []
-        if !beforeRefs.isEmpty && beforeRefs.count == afterRefs.count {
-            for field in ["prompt", "systemPrompt"] {
-                try? PromptBindings.update(&updated, field: field, text: updated.data[field]?.stringValue ?? "", previous: beforeRefs, current: afterRefs, reordering: true)
-            }
-            nextDoc.nodes[idx] = updated
-        }
-        commitGraph(nodes: nextDoc.nodes)
+        try reorderIncomingSlots(for: nodeId, kind: .image, orderedEdgeOrSlotIds: orderedIds)
     }
 
     /// Backfills recorded generation parameters from a historical result back onto an AI node in one undoable step.
@@ -1453,9 +1528,18 @@ public struct WorkflowDraft: Sendable {
         }
         guard from != to else { return }
 
-        if source.ioKind == .image || (try? source.imageFiles()) != nil {
-            try reorderImages(id, from: from, to: to)
-            return
+        // If all direct downstream targets are strictly pure-image AI nodes, use atomic prompt-binding sync;
+        // otherwise still allow reordering attachments safely (e.g. when connected to downstream IO, video AI, or mixed-input AI)!
+        if (try? source.imageFiles()) != nil {
+            let targets = Set(document.edges.filter { $0.source == id }.map(\.target))
+            let allStrictImageAI = !targets.isEmpty && targets.allSatisfy { tid in
+                guard let tNode = document.nodes.first(where: { $0.id == tid }) else { return false }
+                return (try? document.referenceImages(for: tNode)) != nil
+            }
+            if allStrictImageAI || targets.isEmpty {
+                try reorderImages(id, from: from, to: to)
+                return
+            }
         }
 
         var nodes = document.nodes
@@ -1469,9 +1553,15 @@ public struct WorkflowDraft: Sendable {
         guard node.normalizedType == "ai" else { throw ImageEditError.unsupported }
         let field = node.promptField
         guard text != (node.data[field]?.stringValue ?? "") else { return }
-        let images = (try? preview.document.referenceImages(for: node)) ?? []
+
         var updated = node
-        try PromptBindings.update(&updated, field: field, text: text, previous: images, current: images, reordering: false)
+        if let images = try? preview.document.referenceImages(for: node) {
+            try PromptBindings.update(&updated, field: field, text: text, previous: images, current: images, reordering: false)
+        } else {
+            // Mixed-modality or non-image upstream inputs (text / video / audio / upstream AI):
+            // Store prompt text directly without failing strict image-only binding check.
+            updated.data[field] = .string(text)
+        }
         var nodes = preview.document.nodes
         nodes[index] = updated
         commitGraph(nodes: nodes)

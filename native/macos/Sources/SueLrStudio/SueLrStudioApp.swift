@@ -48,7 +48,11 @@ struct CanvasNodeResultPreview {
     let latestImage: NSImage?
     let latestImages: [NSImage]
     let latestText: String?
+    let texts: [String]
+    let videos: [(url: String, name: String)]
+    let audios: [(url: String, name: String)]
     let latestKind: IONodeKind?
+    let liveBundle: ResolvedNodeMediaBundle?
 }
 
 struct NodeQuickMediaSummary {
@@ -94,6 +98,7 @@ final class WorkspaceViewModel: ObservableObject {
     @Published var showingShortcutHelp = false
     @Published var nodePickerCanvasPosition: WorkflowPosition?
     @Published var nodePickerSourceNodeId: String?
+    @Published var nodePickerTargetNodeId: String?
     @Published var nodePickerBatchSourceIds: Set<String>?
     @Published var selectedNodeScreenRect: CGRect?
     @Published var visibleCanvasRect: CGRect = .zero
@@ -546,11 +551,13 @@ final class WorkspaceViewModel: ObservableObject {
     func openCenteredNodePicker(
         at canvasPosition: WorkflowPosition? = nil,
         connectingFrom sourceNodeId: String? = nil,
+        connectingTo targetNodeId: String? = nil,
         connectingBatch batchSourceIds: Set<String>? = nil
     ) {
         guard !busy else { return }
         let count = preview?.document.nodes.count ?? 0
         nodePickerSourceNodeId = sourceNodeId
+        nodePickerTargetNodeId = targetNodeId
         nodePickerBatchSourceIds = batchSourceIds
         nodePickerCanvasPosition = canvasPosition ?? WorkflowPosition(
             x: 160 + Double(count % 4) * 320,
@@ -561,12 +568,14 @@ final class WorkspaceViewModel: ObservableObject {
     func dismissNodePicker() {
         nodePickerCanvasPosition = nil
         nodePickerSourceNodeId = nil
+        nodePickerTargetNodeId = nil
         nodePickerBatchSourceIds = nil
     }
 
     func addPickedNode(type: String) {
         guard let pos = nodePickerCanvasPosition else { return }
         let sourceId = nodePickerSourceNodeId
+        let targetId = nodePickerTargetNodeId
         let batchIds = nodePickerBatchSourceIds
         dismissNodePicker()
         if let batchIds, !batchIds.isEmpty {
@@ -584,6 +593,18 @@ final class WorkspaceViewModel: ObservableObject {
         } else if let sourceId {
             do {
                 if let created = try draft?.addNodeAndConnect(from: sourceId, type: type, position: pos, snapToGrid: snapToGrid) {
+                    selectedNodeIds = [created.node.id]
+                    selectedEdgeId = nil
+                    errorMessage = nil
+                    syncActiveTabMetadata()
+                    scheduleAutoDraftSave()
+                }
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        } else if let targetId {
+            do {
+                if let created = try draft?.addNodeAndConnectToTarget(target: targetId, type: type, position: pos, snapToGrid: snapToGrid) {
                     selectedNodeIds = [created.node.id]
                     selectedEdgeId = nil
                     errorMessage = nil
@@ -796,12 +817,116 @@ final class WorkspaceViewModel: ObservableObject {
         scheduleAutoDraftSave()
     }
 
+    func upstreamBundle(for nodeId: String) -> ResolvedNodeMediaBundle {
+        guard let doc = preview?.document else {
+            return ResolvedNodeMediaBundle(hasUpstream: false, slots: [])
+        }
+        return WorkflowUpstreamResolver.resolveUpstream(for: nodeId, in: doc, results: results)
+    }
+
+    func ioContentBundle(for node: WorkflowNode) -> ResolvedNodeMediaBundle {
+        guard let doc = preview?.document else {
+            return ResolvedNodeMediaBundle(hasUpstream: false, slots: [])
+        }
+        return WorkflowUpstreamResolver.resolveIONodeContent(for: node, in: doc, results: results)
+    }
+
+    func reorderIncomingSlots(for nodeId: String, kind: IONodeKind, orderedIds: [String]) {
+        guard canEdit(nodeId) else { return }
+        do {
+            try draft?.reorderIncomingSlots(for: nodeId, kind: kind, orderedEdgeOrSlotIds: orderedIds)
+            errorMessage = nil
+            scheduleAutoDraftSave()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     func reorderAIIncomingEdges(for nodeId: String, from: Int, to: Int) {
         guard canEdit(nodeId) else { return }
         do {
             try draft?.reorderIncomingEdges(for: nodeId, from: from, to: to)
             errorMessage = nil
             scheduleAutoDraftSave()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func openSlotPreview(_ slot: ResolvedUpstreamSlot, onNodeId nodeId: String) {
+        switch slot.kind {
+        case .text:
+            openTextWorkspace(
+                for: nodeId,
+                fieldKind: .outputText(slot.value),
+                title: "\(slot.displayName) · 文本预览",
+                readOnly: true
+            )
+        case .image:
+            let gallery = buildImageWorkspaceGallery(for: nodeId)
+            let idx = gallery.firstIndex(where: { $0.url == slot.value }) ?? 0
+            if !gallery.isEmpty {
+                imageWorkspaceContext = NodeImageWorkspaceContext(
+                    nodeId: nodeId,
+                    nodeLabel: preview?.document.nodes.first(where: { $0.id == nodeId })?.label ?? slot.displayName,
+                    initialIndex: idx
+                )
+                return
+            }
+            let data = draft?.assetsByURL[slot.value]?.data ?? outputMediaByURL[slot.value]
+            previewItem = MediaPreviewItem(title: slot.displayName, mimeType: "image/png", kind: .image, data: data, text: nil)
+        case .video, .audio:
+            let data = draft?.assetsByURL[slot.value]?.data ?? outputMediaByURL[slot.value]
+            let mime = WorkflowArchiveInspector.resolveMimeType(fileName: slot.displayName, rawType: nil)
+                ?? (slot.kind == .video ? "video/mp4" : "audio/mpeg")
+            if let data {
+                previewItem = MediaPreviewItem(title: slot.displayName, mimeType: mime, kind: slot.kind, data: data, text: nil)
+            } else if let client = apiClient, WorkflowInspector.isLocalAssetURL(slot.value) {
+                Task { [weak self] in
+                    if let fetched = try? await client.fetchMediaData(relativeAPIPath: slot.value) {
+                        self?.outputMediaByURL[slot.value] = fetched
+                        self?.previewItem = MediaPreviewItem(title: slot.displayName, mimeType: mime, kind: slot.kind, data: fetched, text: nil)
+                    }
+                }
+            } else {
+                errorMessage = "尚未缓存媒体文件「\(slot.displayName)」。"
+            }
+        }
+    }
+
+    func handleCanvasFileDrop(urls: [URL], at canvasPoint: WorkflowPosition, targetNodeId: String?) {
+        guard !busy, !urls.isEmpty else { return }
+        // Check if dropping a workflow JSON/ZIP onto blank canvas
+        if targetNodeId == nil, urls.count == 1 {
+            let ext = urls[0].pathExtension.lowercased()
+            if ext == "json" || ext == "zip" {
+                openCopy(from: urls[0])
+                return
+            }
+        }
+        if let targetNodeId, let targetNode = preview?.document.nodes.first(where: { $0.id == targetNodeId }) {
+            if targetNode.normalizedType == "io", canEdit(targetNodeId),
+               let doc = preview?.document, !targetNode.hasUpstreamInput(in: doc) {
+                importFilesIntoIO(targetNodeId, urls: urls)
+                return
+            }
+            if targetNode.normalizedType == "ai", canEdit(targetNodeId) {
+                dropFilesOntoAINode(targetNodeId, urls: urls)
+                return
+            }
+        }
+        // Drop onto blank canvas -> create a new IO node right at the drop coordinate
+        if draft == nil {
+            draft = WorkflowDraft.blank(name: "未命名工作流")
+            sourceFileName = "未命名工作流.json"
+        }
+        do {
+            let label = urls.count == 1 ? urls[0].deletingPathExtension().lastPathComponent : "素材 (\(urls.count))"
+            if let created = try draft?.addNode(type: "io", position: canvasPoint, label: label, snapToGrid: snapToGrid) {
+                selectedNodeIds = [created.id]
+                selectedEdgeId = nil
+                importFilesIntoIO(created.id, urls: urls)
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -1067,6 +1192,16 @@ final class WorkspaceViewModel: ObservableObject {
             let data = draft?.assetsByURL[file.url]?.data
             let img = data.flatMap(NSImage.init(data:)) ?? thumbnails[file.url]
             items.append(ImageWorkspaceGalleryItem(id: "io-\(idx)-\(file.url)", title: file.name, url: file.url, data: data, image: img))
+        }
+
+        // Downstream IO live upstream images (even before executing!)
+        if node.normalizedType == "io", let doc = preview?.document {
+            let bundle = WorkflowUpstreamResolver.resolveIONodeContent(for: node, in: doc, results: results)
+            for (idx, slot) in bundle.images.enumerated() where !slot.value.isEmpty && seenURLs.insert(slot.value).inserted {
+                let data = draft?.assetsByURL[slot.value]?.data ?? outputMediaByURL[slot.value]
+                let img = data.flatMap(NSImage.init(data:)) ?? thumbnails[slot.value] ?? outputThumbnails[slot.value]
+                items.append(ImageWorkspaceGalleryItem(id: "up-\(idx)-\(slot.id)", title: slot.displayName, url: slot.value, data: data, image: img))
+            }
         }
         return items
     }
@@ -1731,27 +1866,97 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func canvasResultPreviews() -> [String: CanvasNodeResultPreview] {
-        guard let nodes = preview?.document.nodes else { return [:] }
+        guard let doc = preview?.document else { return [:] }
         var map: [String: CanvasNodeResultPreview] = [:]
-        for node in nodes {
+        for node in doc.nodes where node.normalizedType != "group" {
             let versions = results.versions(for: node.id)
-            guard !versions.isEmpty, let active = results.activeVersion(for: node.id) else { continue }
+            let active = results.activeVersion(for: node.id)
+
             var latestImg: NSImage?
             var latestImgs: [NSImage] = []
-            var latestText: String?
+            var texts: [String] = []
+            var videos: [(url: String, name: String)] = []
+            var audios: [(url: String, name: String)] = []
             var latestKind: IONodeKind?
+            var liveBundle: ResolvedNodeMediaBundle?
+
+            if node.normalizedType == "io" {
+                let bundle = WorkflowUpstreamResolver.resolveIONodeContent(for: node, in: doc, results: results)
+                liveBundle = bundle
+                if bundle.hasUpstream && !bundle.isEmpty {
+                    for slot in bundle.slots {
+                        if latestKind == nil { latestKind = slot.kind }
+                        switch slot.kind {
+                        case .image:
+                            let cachedImg: NSImage? = thumbnails[slot.value] ?? outputThumbnails[slot.value]
+                            let fallbackData: Data? = draft?.assetsByURL[slot.value]?.data ?? outputMediaByURL[slot.value]
+                            if let img = cachedImg ?? fallbackData.flatMap({ NSImage(data: $0) }) {
+                                if latestImg == nil { latestImg = img }
+                                latestImgs.append(img)
+                            }
+                        case .text:
+                            if !slot.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                texts.append(slot.value)
+                            }
+                        case .video:
+                            videos.append((url: slot.value, name: slot.displayName))
+                        case .audio:
+                            audios.append((url: slot.value, name: slot.displayName))
+                        }
+                    }
+                    let activeIdxInList = active.flatMap { act in versions.firstIndex(where: { $0.id == act.id }) } ?? 0
+                    map[node.id] = CanvasNodeResultPreview(
+                        versionCount: versions.count,
+                        activeVersionIndex: max(1, versions.count - activeIdxInList),
+                        activeItemCount: bundle.slots.count,
+                        latestImage: latestImg,
+                        latestImages: latestImgs,
+                        latestText: texts.first,
+                        texts: texts,
+                        videos: videos,
+                        audios: audios,
+                        latestKind: latestKind,
+                        liveBundle: bundle
+                    )
+                    continue
+                }
+            }
+
+            guard !versions.isEmpty, let active else {
+                if let bundle = liveBundle, !bundle.isEmpty {
+                    map[node.id] = CanvasNodeResultPreview(
+                        versionCount: 0,
+                        activeVersionIndex: 0,
+                        activeItemCount: bundle.slots.count,
+                        latestImage: nil,
+                        latestImages: [],
+                        latestText: bundle.texts.first?.value,
+                        texts: bundle.texts.map(\.value),
+                        videos: bundle.videos.map { ($0.value, $0.displayName) },
+                        audios: bundle.audios.map { ($0.value, $0.displayName) },
+                        latestKind: bundle.distinctKinds.first,
+                        liveBundle: bundle
+                    )
+                }
+                continue
+            }
+
             for item in active.items {
                 if latestKind == nil { latestKind = item.kind }
                 switch item {
                 case .image(_, let url):
-                    if let img = outputThumbnails[url] {
+                    if let img = outputThumbnails[url] ?? outputMediaByURL[url].flatMap(NSImage.init(data:)) {
                         if latestImg == nil { latestImg = img }
                         latestImgs.append(img)
                     }
                 case .text(_, let content):
-                    if latestText == nil { latestText = content }
-                case .video(_, let url), .audio(_, let url):
-                    if latestText == nil { latestText = URL(string: url)?.lastPathComponent ?? url }
+                    if !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        texts.append(content)
+                    }
+                case .video(_, let url):
+                    videos.append((url: url, name: URL(string: url)?.lastPathComponent ?? "视频"))
+                case .audio(_, let url):
+                    audios.append((url: url, name: URL(string: url)?.lastPathComponent ?? "音频"))
                 }
             }
             let activeIdxInList = versions.firstIndex(where: { $0.id == active.id }) ?? 0
@@ -1762,8 +1967,12 @@ final class WorkspaceViewModel: ObservableObject {
                 activeItemCount: active.items.count,
                 latestImage: latestImg,
                 latestImages: latestImgs,
-                latestText: latestText,
-                latestKind: latestKind
+                latestText: texts.first,
+                texts: texts,
+                videos: videos,
+                audios: audios,
+                latestKind: latestKind,
+                liveBundle: liveBundle
             )
         }
         return map

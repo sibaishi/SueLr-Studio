@@ -700,6 +700,85 @@ struct StudioCoreChecksRunner {
         await run("M2 Image Studio: inpaint/outpaint mask pixel alignment & non-destructive .sstudio round-trip") {
             try checkM2InpaintOutpaintMasksAndProjectRoundTrip()
         }
+        await run("Multi-modality IO/AI upstream resolution, mixed prompt editing, reverse wiring & safe drag reorder") {
+            var draft = WorkflowDraft.blank(name: "多模态汇聚回归")
+            let txtA = try draft.addNode(type: "io", position: WorkflowPosition(x: 40, y: 40), label: "文本A", ioKind: .text)
+            try draft.updateIOText(txtA.id, text: "第一段描述")
+            let txtB = try draft.addNode(type: "io", position: WorkflowPosition(x: 40, y: 180), label: "文本B", ioKind: .text)
+            try draft.updateIOText(txtB.id, text: "第二段描述")
+
+            let imgIO = try draft.addNode(type: "io", position: WorkflowPosition(x: 40, y: 320), label: "双图IO", ioKind: .image)
+            let png1 = try ImageStudioCodec.encodePNG(ImageStudioCodec.makeEmptyImage(width: 16, height: 16, fill: ImageStudioColor(r: 1, g: 0, b: 0)))
+            let png2 = try ImageStudioCodec.encodePNG(ImageStudioCodec.makeEmptyImage(width: 16, height: 16, fill: ImageStudioColor(r: 0, g: 1, b: 0)))
+            try draft.addAttachments(to: imgIO.id, inputs: [
+                try ImportedMediaInput.fromData(png1, fileName: "a.png", preferredMimeType: "image/png"),
+                try ImportedMediaInput.fromData(png2, fileName: "b.png", preferredMimeType: "image/png"),
+            ])
+
+            let vidIO = try draft.addNode(type: "io", position: WorkflowPosition(x: 40, y: 460), label: "视频IO", ioKind: .video)
+            try draft.addAttachments(to: vidIO.id, inputs: [
+                try ImportedMediaInput.fromData(Data([0, 0, 0, 24, 102, 116, 121, 112]), fileName: "clip.mp4", preferredMimeType: "video/mp4"),
+            ])
+
+            let audIO = try draft.addNode(type: "io", position: WorkflowPosition(x: 40, y: 600), label: "音频IO", ioKind: .audio)
+            try draft.addAttachments(to: audIO.id, inputs: [
+                try ImportedMediaInput.fromData(Data([73, 68, 51, 3, 0]), fileName: "voice.mp3", preferredMimeType: "audio/mpeg"),
+            ])
+
+            // 1. Downstream IO receives ALL 4 modalities simultaneously (2 images + 2 texts + 1 video + 1 audio)
+            let downIO = try draft.addNode(type: "io", position: WorkflowPosition(x: 420, y: 240), label: "汇聚IO")
+            _ = try draft.connect(source: txtA.id, target: downIO.id)
+            _ = try draft.connect(source: txtB.id, target: downIO.id)
+            _ = try draft.connect(source: imgIO.id, target: downIO.id)
+            _ = try draft.connect(source: vidIO.id, target: downIO.id)
+            _ = try draft.connect(source: audIO.id, target: downIO.id)
+
+            let downNode = draft.preview.document.nodes.first(where: { $0.id == downIO.id })!
+            let downBundle = WorkflowUpstreamResolver.resolveIONodeContent(for: downNode, in: draft.preview.document, results: WorkflowResultsStore())
+            try expectEqual(downBundle.images.count, 2, "downstream IO receives both images")
+            try expectEqual(downBundle.texts.count, 2, "downstream IO receives both texts (not only one!)")
+            try expectEqual(downBundle.videos.count, 1, "downstream IO receives video")
+            try expectEqual(downBundle.audios.count, 1, "downstream IO receives audio")
+            try expect(downBundle.isMixed, "downstream IO recognized as mixed multi-modality")
+            try expectEqual(downBundle.summaryBadge, "2图·2文·1视频·1音频", "downstream IO summary badge includes all modalities")
+
+            // 2. Reordering attachments in imgIO connected to downstream IO succeeds without throwing unsupported!
+            let firstBefore = draft.preview.document.nodes.first(where: { $0.id == imgIO.id })!.attachments[0].name
+            try draft.reorderAttachments(imgIO.id, from: 0, to: 1)
+            let firstAfter = draft.preview.document.nodes.first(where: { $0.id == imgIO.id })!.attachments[0].name
+            try expect(firstBefore != firstAfter, "reorderAttachments works even when connected to downstream IO")
+
+            // 3. AI node receiving mixed Image + Text + Video + Audio resolves ALL slots & saves prompt cleanly
+            let mixedAI = try draft.addNode(type: "ai", position: WorkflowPosition(x: 420, y: 520), label: "混合AI", aiMode: .video)
+            _ = try draft.connect(source: imgIO.id, target: mixedAI.id)
+            _ = try draft.connect(source: txtA.id, target: mixedAI.id)
+            _ = try draft.connect(source: txtB.id, target: mixedAI.id)
+            _ = try draft.connect(source: vidIO.id, target: mixedAI.id)
+            _ = try draft.connect(source: audIO.id, target: mixedAI.id)
+
+            let aiBundle = WorkflowUpstreamResolver.resolveUpstream(for: mixedAI.id, in: draft.preview.document, results: WorkflowResultsStore())
+            try expectEqual(aiBundle.images.count, 2, "mixed Video AI resolves 2 images")
+            try expectEqual(aiBundle.texts.count, 2, "mixed Video AI resolves 2 texts")
+            try expectEqual(aiBundle.videos.count, 1, "mixed Video AI resolves 1 video")
+            try expectEqual(aiBundle.audios.count, 1, "mixed Video AI resolves 1 audio")
+            try expectEqual(aiBundle.texts[0].promptToken, "@text1", "text slot 1 token")
+            try expectEqual(aiBundle.texts[1].promptToken, "@text2", "text slot 2 token")
+
+            try draft.updatePrompt(mixedAI.id, text: "结合 @image1 和 @text1 以及 @video1 生成视频")
+            let savedPrompt = draft.preview.document.nodes.first(where: { $0.id == mixedAI.id })?.data["prompt"]?.stringValue
+            try expectEqual(savedPrompt, "结合 @image1 和 @text1 以及 @video1 生成视频", "mixed-input AI saves prompt cleanly")
+
+            // 4. Per-modality drag reorder updates text slot order cleanly
+            let reversedTextIds = aiBundle.texts.reversed().map(\.id)
+            try draft.reorderIncomingSlots(for: mixedAI.id, kind: .text, orderedEdgeOrSlotIds: reversedTextIds)
+            let reorderedBundle = WorkflowUpstreamResolver.resolveUpstream(for: mixedAI.id, in: draft.preview.document, results: WorkflowResultsStore())
+            try expectEqual(reorderedBundle.texts[0].value, "第二段描述", "per-modality inputOrder reorders texts")
+
+            // 5. Reverse wire drag from input port onto blank canvas creates upstream node -> target
+            let rev = try draft.addNodeAndConnectToTarget(target: mixedAI.id, type: "io", position: WorkflowPosition(x: 0, y: 0), label: "反向接入IO")
+            try expectEqual(rev.edge.source, rev.node.id, "reverse wire connects new node as source")
+            try expectEqual(rev.edge.target, mixedAI.id, "reverse wire connects target node as destination")
+        }
 
         print("\nStudioCoreChecks summary: \(passed) passed, \(failed) failed.")
         if failed > 0 {

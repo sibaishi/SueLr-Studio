@@ -46,6 +46,8 @@ struct WorkflowCanvasView: NSViewRepresentable {
     let onDoubleClickNode: (String) -> Void
     let onDoubleClickBlank: (WorkflowPosition) -> Void
     let onDropWireOnBlank: (String, WorkflowPosition) -> Void
+    let onDropReverseWireOnBlank: (String, WorkflowPosition) -> Void
+    let onDropFilesOnCanvas: ([URL], WorkflowPosition, String?) -> Void
     let onConnectBatch: (Set<String>, String) -> Void
     let onDropBatchWireOnBlank: (Set<String>, WorkflowPosition) -> Void
     let onAssignNodesToGroup: (Set<String>, String) -> Void
@@ -86,6 +88,8 @@ struct WorkflowCanvasView: NSViewRepresentable {
         nsView.onDoubleClickNode = onDoubleClickNode
         nsView.onDoubleClickBlank = onDoubleClickBlank
         nsView.onDropWireOnBlank = onDropWireOnBlank
+        nsView.onDropReverseWireOnBlank = onDropReverseWireOnBlank
+        nsView.onDropFilesOnCanvas = onDropFilesOnCanvas
         nsView.onConnectBatch = onConnectBatch
         nsView.onDropBatchWireOnBlank = onDropBatchWireOnBlank
         nsView.onAssignNodesToGroup = onAssignNodesToGroup
@@ -141,6 +145,8 @@ final class WorkflowCanvasNSView: NSView {
     var onDoubleClickNode: ((String) -> Void)?
     var onDoubleClickBlank: ((WorkflowPosition) -> Void)?
     var onDropWireOnBlank: ((String, WorkflowPosition) -> Void)?
+    var onDropReverseWireOnBlank: ((String, WorkflowPosition) -> Void)?
+    var onDropFilesOnCanvas: (([URL], WorkflowPosition, String?) -> Void)?
     var onConnectBatch: ((Set<String>, String) -> Void)?
     var onDropBatchWireOnBlank: ((Set<String>, WorkflowPosition) -> Void)?
     var onAssignNodesToGroup: ((Set<String>, String) -> Void)?
@@ -193,7 +199,8 @@ final class WorkflowCanvasNSView: NSView {
         var current: [String: WorkflowPosition]
     }
     private struct WireDrag {
-        let sourceNodeId: String
+        let anchorNodeId: String
+        let startedFromInput: Bool
         let startPoint: CGPoint
         var currentPoint: CGPoint
         var hoveredTargetId: String?
@@ -224,6 +231,10 @@ final class WorkflowCanvasNSView: NSView {
 
     private var drag: MultiDrag?
     private var wireDrag: WireDrag?
+    private var edgeCutTrail: [CGPoint] = []
+    private var edgeCutRemovedIds: Set<String> = []
+    private var fileDropCanvasPoint: CGPoint?
+    private var fileDropTargetNodeId: String?
     private var marquee: MarqueeDrag?
     private var lastPanLocation: CGPoint?
     private var spacePressed = false
@@ -267,6 +278,7 @@ final class WorkflowCanvasNSView: NSView {
         super.init(frame: frameRect)
         let magnify = NSMagnificationGestureRecognizer(target: self, action: #selector(handleMagnify(_:)))
         addGestureRecognizer(magnify)
+        registerForDraggedTypes([.fileURL, .png, .tiff])
     }
 
     required init?(coder: NSCoder) {
@@ -556,6 +568,19 @@ final class WorkflowCanvasNSView: NSView {
         var nextHoverNodeId: String?
         var desiredCursor: NSCursor = spacePressed ? .openHand : .arrow
 
+        // 00. Option (⌥) + Left-Click / Drag = Edge Knife Slicer (exact Electron useFlowEdgeCutting.ts!)
+        if event.modifierFlags.contains(.option), let nodes = preview?.document.nodes {
+            let rects = computeAbsoluteRects(nodes: nodes)
+            edgeCutTrail = [canvasPoint]
+            edgeCutRemovedIds = []
+            if let edge = hitTestEdge(at: canvasPoint, rects: rects) {
+                edgeCutRemovedIds.insert(edge.id)
+                onDisconnectEdge?(edge.id)
+            }
+            needsDisplay = true
+            return
+        }
+
         if let nodes = preview?.document.nodes {
             let rects = computeAbsoluteRects(nodes: nodes)
             nextHoverPort = hitTestPort(at: canvasPoint, nodes: nodes, rects: rects)
@@ -650,6 +675,19 @@ final class WorkflowCanvasNSView: NSView {
             return
         }
 
+        // 00. Option (⌥) + Left-Click / Drag = Edge Knife Slicer (exact Electron useFlowEdgeCutting.ts!)
+        if event.modifierFlags.contains(.option), let nodes = preview?.document.nodes {
+            let rects = computeAbsoluteRects(nodes: nodes)
+            edgeCutTrail = [canvasPoint]
+            edgeCutRemovedIds = []
+            if let edge = hitTestEdge(at: canvasPoint, rects: rects) {
+                edgeCutRemovedIds.insert(edge.id)
+                onDisconnectEdge?(edge.id)
+            }
+            needsDisplay = true
+            return
+        }
+
         if let nodes = preview?.document.nodes {
             let rects = computeAbsoluteRects(nodes: nodes)
 
@@ -711,13 +749,14 @@ final class WorkflowCanvasNSView: NSView {
                 return
             }
 
-            // 1. Output port drag-to-connect
+            // 1. Bidirectional Port drag-to-connect (BOTH right output port AND left input port!)
             if let port = hitTestPort(at: canvasPoint, nodes: nodes, rects: rects),
-               port.isOutput,
                let rect = rects[port.nodeId] {
+                let startPt = port.isOutput ? outputPortPoint(for: rect) : inputPortPoint(for: rect)
                 wireDrag = WireDrag(
-                    sourceNodeId: port.nodeId,
-                    startPoint: outputPortPoint(for: rect),
+                    anchorNodeId: port.nodeId,
+                    startedFromInput: !port.isOutput,
+                    startPoint: startPt,
                     currentPoint: canvasPoint,
                     hoveredTargetId: nil,
                     invalidReason: nil
@@ -816,6 +855,17 @@ final class WorkflowCanvasNSView: NSView {
 
         let canvasPoint = toCanvasPoint(current)
 
+        if !edgeCutTrail.isEmpty {
+            let prev = edgeCutTrail.last ?? canvasPoint
+            edgeCutTrail.append(canvasPoint)
+            if let doc = preview?.document {
+                let rects = computeAbsoluteRects(nodes: doc.nodes)
+                cutEdgesAlongSegment(from: prev, to: canvasPoint, rects: rects)
+            }
+            needsDisplay = true
+            return
+        }
+
         if var bWire = batchWireDrag {
             bWire.currentPoint = canvasPoint
             bWire.hoveredTargetId = nil
@@ -849,14 +899,17 @@ final class WorkflowCanvasNSView: NSView {
                 let rects = computeAbsoluteRects(nodes: doc.nodes)
                 for node in doc.nodes.reversed() where node.isSupportedType {
                     guard let rect = rects[node.id] else { continue }
-                    let nearPort = distance(canvasPoint, inputPortPoint(for: rect)) <= portHitRadius / max(0.45, zoomScale)
+                    let targetPort = wire.startedFromInput ? outputPortPoint(for: rect) : inputPortPoint(for: rect)
+                    let nearPort = distance(canvasPoint, targetPort) <= portHitRadius / max(0.45, zoomScale)
                     if rect.insetBy(dx: -8, dy: -4).contains(canvasPoint) || nearPort {
                         wire.hoveredTargetId = node.id
+                        let srcId = wire.startedFromInput ? node.id : wire.anchorNodeId
+                        let dstId = wire.startedFromInput ? wire.anchorNodeId : node.id
                         do {
                             try CanvasTopologyHelper.validateConnection(
-                                source: wire.sourceNodeId,
+                                source: srcId,
                                 sourceHandle: "result",
-                                target: node.id,
+                                target: dstId,
                                 targetHandle: "input",
                                 nodes: doc.nodes,
                                 edges: doc.edges
@@ -903,7 +956,20 @@ final class WorkflowCanvasNSView: NSView {
         if var box = marquee {
             box.currentCanvas = canvasPoint
             marquee = box
-            if let nodes = preview?.document.nodes {
+            // 00. Option (⌥) + Left-Click / Drag = Edge Knife Slicer (exact Electron useFlowEdgeCutting.ts!)
+        if event.modifierFlags.contains(.option), let nodes = preview?.document.nodes {
+            let rects = computeAbsoluteRects(nodes: nodes)
+            edgeCutTrail = [canvasPoint]
+            edgeCutRemovedIds = []
+            if let edge = hitTestEdge(at: canvasPoint, rects: rects) {
+                edgeCutRemovedIds.insert(edge.id)
+                onDisconnectEdge?(edge.id)
+            }
+            needsDisplay = true
+            return
+        }
+
+        if let nodes = preview?.document.nodes {
                 let rects = computeAbsoluteRects(nodes: nodes)
                 let boxRect = box.rect
                 let hits = Set(nodes.filter { node in
@@ -918,12 +984,28 @@ final class WorkflowCanvasNSView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if !edgeCutTrail.isEmpty {
+            edgeCutTrail = []
+            edgeCutRemovedIds = []
+            needsDisplay = true
+            return
+        }
+
         if let wire = wireDrag {
-            if let targetId = wire.hoveredTargetId, wire.invalidReason == nil {
-                onConnect?(wire.sourceNodeId, targetId)
+            if let hoveredId = wire.hoveredTargetId, wire.invalidReason == nil {
+                if wire.startedFromInput {
+                    onConnect?(hoveredId, wire.anchorNodeId)
+                } else {
+                    onConnect?(wire.anchorNodeId, hoveredId)
+                }
             } else if wire.hoveredTargetId == nil && distance(wire.startPoint, wire.currentPoint) > 28 {
-                let dropPos = WorkflowPosition(x: Double(wire.currentPoint.x), y: Double(wire.currentPoint.y - 90))
-                onDropWireOnBlank?(wire.sourceNodeId, dropPos)
+                if wire.startedFromInput {
+                    let dropPos = WorkflowPosition(x: Double(wire.currentPoint.x - 280), y: Double(wire.currentPoint.y - 90))
+                    onDropReverseWireOnBlank?(wire.anchorNodeId, dropPos)
+                } else {
+                    let dropPos = WorkflowPosition(x: Double(wire.currentPoint.x), y: Double(wire.currentPoint.y - 90))
+                    onDropWireOnBlank?(wire.anchorNodeId, dropPos)
+                }
             }
         }
         wireDrag = nil
@@ -1336,11 +1418,11 @@ final class WorkflowCanvasNSView: NSView {
             }
         }
 
-        // 5. Live wire drag preview + validation pill
+        // 5. Live wire drag preview + validation pill (supports forward output->input AND reverse input->output!)
         if let wire = wireDrag {
             let endPoint: CGPoint
             if let targetId = wire.hoveredTargetId, let targetRect = rects[targetId] {
-                endPoint = inputPortPoint(for: targetRect)
+                endPoint = wire.startedFromInput ? outputPortPoint(for: targetRect) : inputPortPoint(for: targetRect)
             } else {
                 endPoint = wire.currentPoint
             }
@@ -1352,9 +1434,11 @@ final class WorkflowCanvasNSView: NSView {
             } else {
                 wireColor = palette.accentNS
             }
+            let drawFrom = wire.startedFromInput ? endPoint : wire.startPoint
+            let drawTo = wire.startedFromInput ? wire.startPoint : endPoint
             drawEdge(
-                from: wire.startPoint,
-                to: endPoint,
+                from: drawFrom,
+                to: drawTo,
                 isSelected: true,
                 isPreview: true,
                 overrideColor: wireColor,
@@ -1367,6 +1451,36 @@ final class WorkflowCanvasNSView: NSView {
                     bgColor: palette.dangerNS,
                     textColor: .white
                 )
+            }
+        }
+
+        // 5a. Option+Drag edge-cutting knife trail
+        if edgeCutTrail.count >= 2 {
+            let trail = NSBezierPath()
+            trail.move(to: edgeCutTrail[0])
+            for pt in edgeCutTrail.dropFirst() {
+                trail.line(to: pt)
+            }
+            palette.dangerNS.withAlphaComponent(0.92).setStroke()
+            trail.lineWidth = 2.4 / max(0.5, zoomScale)
+            trail.lineCapStyle = .round
+            trail.lineJoinStyle = .round
+            trail.setLineDash([6, 4], count: 2, phase: 0)
+            trail.stroke()
+        }
+
+        // 5aa. Finder file-drop target highlight
+        if let dropPt = fileDropCanvasPoint {
+            if let targetId = fileDropTargetNodeId, let r = rects[targetId] {
+                let p = NSBezierPath(roundedRect: r.insetBy(dx: -4, dy: -4), xRadius: 18, yRadius: 18)
+                palette.accentNS.withAlphaComponent(0.14).setFill()
+                p.fill()
+                palette.accentNS.setStroke()
+                p.lineWidth = 2.4
+                p.stroke()
+                drawFloatingPill(text: "松手导入到此节点", at: CGPoint(x: r.minX + 10, y: r.minY - 26), bgColor: palette.accentNS, textColor: .white)
+            } else {
+                drawFloatingPill(text: "松手在此处新建 IO 素材节点", at: CGPoint(x: dropPt.x + 12, y: dropPt.y - 16), bgColor: palette.accentNS, textColor: .white)
             }
         }
 
@@ -1746,9 +1860,14 @@ final class WorkflowCanvasNSView: NSView {
         let locked = node.data["locked"]?.boolValue == true
         let statusPill = statusPillDescriptor(locked: locked, disabled: disabled, runState: runState, palette: palette)
         let hasUpstream = preview.map { node.hasUpstreamInput(in: $0.document) } ?? false
-        let metaText = statusPill == nil
-            ? node.compactHeaderMetaBadge(hasUpstream: hasUpstream, outputCount: resultPreview?.activeItemCount ?? 0)
-            : ""
+        let liveBundle = resultPreview?.liveBundle
+        let metaText: String = {
+            guard statusPill == nil else { return "" }
+            if let bundle = liveBundle, !bundle.isEmpty, (bundle.isMixed || !bundle.videos.isEmpty || !bundle.audios.isEmpty || bundle.texts.count > 1 || bundle.hasUpstream) {
+                return bundle.summaryBadge
+            }
+            return node.compactHeaderMetaBadge(hasUpstream: hasUpstream, outputCount: resultPreview?.activeItemCount ?? 0)
+        }()
         let reservedRight: CGFloat = statusPill != nil ? 76 : (metaText.isEmpty ? 12 : 98)
 
         let titleParagraph = NSMutableParagraphStyle()
@@ -1793,7 +1912,7 @@ final class WorkflowCanvasNSView: NSView {
         divider.lineWidth = 0.8
         divider.stroke()
 
-        // Art-First Full-Bleed Card Body (zero redundant chip rows eating height!)
+        // Art-First Full-Bleed Card Body (supports ALL modalities: single/multi images, video, audio, multiple texts & mixed multi-type!)
         let bodyRect = CGRect(
             x: rect.minX + 8,
             y: rect.minY + headerHeight + 8,
@@ -1802,43 +1921,96 @@ final class WorkflowCanvasNSView: NSView {
         )
         let attachments = node.attachments
         let resultImages = resultPreview?.latestImages ?? []
+        let resultTexts = resultPreview?.texts ?? []
+        let resultVideos = resultPreview?.videos ?? []
+        let resultAudios = resultPreview?.audios ?? []
 
-        if !attachments.isEmpty {
-            if attachments.count == 1 {
-                drawRoundedImage(thumbnailCache[attachments[0].url], in: bodyRect, cornerRadius: 11, palette: palette, aspectFit: true)
-                drawIndexTag("#1", in: bodyRect)
+        // Determine if IO node holds mixed modalities or non-image media (video / audio / multi-text)
+        let imageAttachments = attachments.filter { ($0.kind.flatMap(IONodeKind.init(rawValue:)) ?? WorkflowNode.classifyURLKind($0.url)) == .image }
+        let videoAttachments = attachments.filter { ($0.kind.flatMap(IONodeKind.init(rawValue:)) ?? WorkflowNode.classifyURLKind($0.url)) == .video }
+        let audioAttachments = attachments.filter { ($0.kind.flatMap(IONodeKind.init(rawValue:)) ?? WorkflowNode.classifyURLKind($0.url)) == .audio }
+        let ownTrimmedText = node.ioText.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let combinedImages: [NSImage?] = !imageAttachments.isEmpty
+            ? imageAttachments.map { thumbnailCache[$0.url] }
+            : resultImages.map { Optional($0) }
+        let combinedTexts: [String] = !resultTexts.isEmpty
+            ? resultTexts
+            : (node.normalizedType == "io" && !ownTrimmedText.isEmpty ? [ownTrimmedText] : [])
+        let combinedVideos: [(url: String, name: String)] = !videoAttachments.isEmpty
+            ? videoAttachments.map { ($0.url, $0.name) }
+            : resultVideos
+        let combinedAudios: [(url: String, name: String)] = !audioAttachments.isEmpty
+            ? audioAttachments.map { ($0.url, $0.name) }
+            : resultAudios
+
+        let activeModalityCount =
+            (combinedImages.isEmpty ? 0 : 1)
+            + (combinedTexts.isEmpty ? 0 : 1)
+            + (combinedVideos.isEmpty ? 0 : 1)
+            + (combinedAudios.isEmpty ? 0 : 1)
+
+        if activeModalityCount > 1 {
+            // Mixed multi-type card (e.g. downstream IO or mixed IO receiving images + texts + videos + audios simultaneously!)
+            drawMixedModalityBody(
+                images: combinedImages,
+                texts: combinedTexts,
+                videos: combinedVideos,
+                audios: combinedAudios,
+                in: bodyRect,
+                palette: palette,
+                node: node,
+                modalityColor: modalityColor
+            )
+        } else if !combinedImages.isEmpty {
+            if combinedImages.count == 1 {
+                drawRoundedImage(combinedImages[0], in: bodyRect, cornerRadius: 11, palette: palette, aspectFit: true)
+                if !imageAttachments.isEmpty {
+                    drawIndexTag("#1", in: bodyRect)
+                }
             } else {
+                let isSubsetSelectable = node.normalizedType == "ai" && imageAttachments.isEmpty && (resultPreview?.activeItemCount ?? 0) > 1
                 drawImageGrid(
-                    images: attachments.prefix(4).map { thumbnailCache[$0.url] },
+                    images: Array(combinedImages.prefix(4)),
                     in: bodyRect,
                     palette: palette,
                     node: node,
-                    isOutputSubsetSelectable: false,
-                    totalOutputCount: attachments.count,
+                    isOutputSubsetSelectable: isSubsetSelectable,
+                    totalOutputCount: max(combinedImages.count, resultPreview?.activeItemCount ?? combinedImages.count),
                     modalityColor: modalityColor
                 )
             }
-        } else if !resultImages.isEmpty, let res = resultPreview {
-            if resultImages.count == 1 {
-                drawRoundedImage(resultImages[0], in: bodyRect, cornerRadius: 11, palette: palette, aspectFit: true)
-            } else {
-                drawImageGrid(
-                    images: Array(resultImages.prefix(4)),
-                    in: bodyRect,
-                    palette: palette,
-                    node: node,
-                    isOutputSubsetSelectable: node.normalizedType == "ai" && res.activeItemCount > 1,
-                    totalOutputCount: res.activeItemCount,
-                    modalityColor: modalityColor
-                )
-            }
-            if res.versionCount >= 1 {
+            if let res = resultPreview, res.versionCount >= 1 && imageAttachments.isEmpty {
                 let vText = res.versionCount > 1 ? "v\(res.activeVersionIndex)/\(res.versionCount) ▾" : "v1"
                 let vRect = drawInteractiveVersionPill(vText, in: bodyRect, clickable: res.versionCount > 1)
                 if res.versionCount > 1 {
                     versionPillRects[node.id] = vRect
                 }
             }
+        } else if !combinedVideos.isEmpty {
+            drawMediaListCard(
+                kind: .video,
+                items: combinedVideos,
+                in: bodyRect,
+                palette: palette
+            )
+            if let res = resultPreview, res.versionCount > 1 {
+                let vRect = drawInteractiveVersionPill("v\(res.activeVersionIndex)/\(res.versionCount) ▾", in: bodyRect, clickable: true)
+                versionPillRects[node.id] = vRect
+            }
+        } else if !combinedAudios.isEmpty {
+            drawMediaListCard(
+                kind: .audio,
+                items: combinedAudios,
+                in: bodyRect,
+                palette: palette
+            )
+            if let res = resultPreview, res.versionCount > 1 {
+                let vRect = drawInteractiveVersionPill("v\(res.activeVersionIndex)/\(res.versionCount) ▾", in: bodyRect, clickable: true)
+                versionPillRects[node.id] = vRect
+            }
+        } else if node.normalizedType == "io" && combinedTexts.count > 1 {
+            drawMultiTextBody(texts: combinedTexts, in: bodyRect, palette: palette)
         } else {
             let hasInlineTextResult = (resultPreview?.latestText?.isEmpty == false) && bodyRect.height >= 48
             let textReserve: CGFloat = hasInlineTextResult ? min(96, bodyRect.height * 0.56) : 0
@@ -1859,7 +2031,6 @@ final class WorkflowCanvasNSView: NSView {
                     withAttributes: bodyAttrs
                 )
             } else if !hasInlineTextResult {
-                // Minimalist gallery empty-state placeholder
                 let hintText: String = {
                     if node.normalizedType == "ai" {
                         return node.explicitAIMode == nil ? "选中后在底部选择节点类型" : "点击底部面板输入提示词"
@@ -1916,14 +2087,15 @@ final class WorkflowCanvasNSView: NSView {
             }
         }
 
-        // Input & Output Ports with Hover Highlight
+        // Input & Output Ports with Hover Highlight (highlights input on forward drag, output on reverse drag!)
         if node.isSupportedType {
+            let reverseDrag = wireDrag?.startedFromInput == true
             drawPort(
                 center: inputPortPoint(for: rect),
                 nodeId: node.id,
                 isOutput: false,
-                isValidTarget: isValidConnectionTarget,
-                isInvalidTarget: isInvalidConnectionTarget,
+                isValidTarget: !reverseDrag && isValidConnectionTarget,
+                isInvalidTarget: !reverseDrag && isInvalidConnectionTarget,
                 modalityColor: modalityColor,
                 palette: palette
             )
@@ -1931,8 +2103,8 @@ final class WorkflowCanvasNSView: NSView {
                 center: outputPortPoint(for: rect),
                 nodeId: node.id,
                 isOutput: true,
-                isValidTarget: false,
-                isInvalidTarget: false,
+                isValidTarget: reverseDrag && isValidConnectionTarget,
+                isInvalidTarget: reverseDrag && isInvalidConnectionTarget,
                 modalityColor: modalityColor,
                 palette: palette
             )
@@ -2317,6 +2489,275 @@ final class WorkflowCanvasNSView: NSView {
         NSColor.black.withAlphaComponent(0.66).setFill()
         path.fill()
         (text as NSString).draw(at: CGPoint(x: tagRect.minX + 4, y: tagRect.minY + 1.5), withAttributes: attrs)
+    }
+
+    // MARK: - Multi-Modality Card Body Renderers (Video / Audio / Multi-Text / Mixed Downstream IO)
+
+    private func drawMediaListCard(
+        kind: IONodeKind,
+        items: [(url: String, name: String)],
+        in rect: CGRect,
+        palette: StudioPalette
+    ) {
+        let tint: NSColor = kind == .video
+            ? NSColor(srgbRed: 0.961, green: 0.620, blue: 0.043, alpha: 1)
+            : NSColor(srgbRed: 0.063, green: 0.725, blue: 0.506, alpha: 1)
+        let symbol = kind == .video ? "film.fill" : "waveform"
+
+        let bg = NSBezierPath(roundedRect: rect, xRadius: 11, yRadius: 11)
+        tint.withAlphaComponent(isDark ? 0.14 : 0.10).setFill()
+        bg.fill()
+        tint.withAlphaComponent(0.32).setStroke()
+        bg.lineWidth = 0.9
+        bg.stroke()
+
+        let visibleCount = min(items.count, 3)
+        let rowH: CGFloat = min(44, max(28, (rect.height - 16) / CGFloat(max(1, visibleCount)) - 5))
+        var y = rect.minY + 8
+        for (idx, item) in items.prefix(3).enumerated() {
+            let rowRect = CGRect(x: rect.minX + 8, y: y, width: rect.width - 16, height: rowH)
+            let rowPath = NSBezierPath(roundedRect: rowRect, xRadius: 8, yRadius: 8)
+            palette.nodeCardBgNS.withAlphaComponent(0.85).setFill()
+            rowPath.fill()
+
+            if let symImg = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 13, weight: .semibold)) {
+                let tinted = tintSymbolImage(symImg, color: tint)
+                tinted.draw(in: CGRect(x: rowRect.minX + 8, y: rowRect.midY - tinted.size.height / 2, width: tinted.size.width, height: tinted.size.height))
+            }
+
+            let para = NSMutableParagraphStyle()
+            para.lineBreakMode = .byTruncatingMiddle
+            let titleAttrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+                .foregroundColor: palette.nodeInkNS,
+                .paragraphStyle: para,
+            ]
+            let label = items.count > 1 ? "#\(idx + 1) \(item.name)" : item.name
+            (label as NSString).draw(
+                in: CGRect(x: rowRect.minX + 30, y: rowRect.midY - 7, width: max(20, rowRect.width - 38), height: 15),
+                withAttributes: titleAttrs
+            )
+            y += rowH + 5
+        }
+
+        if items.count > 3 {
+            drawIndexTag("+\(items.count - 3) \(kind.title)", in: CGRect(x: rect.maxX - 66, y: rect.maxY - 24, width: 62, height: 20))
+        }
+    }
+
+    private func drawMultiTextBody(texts: [String], in rect: CGRect, palette: StudioPalette) {
+        let visible = min(texts.count, 3)
+        let gap: CGFloat = 5
+        let itemH = max(32, (rect.height - gap * CGFloat(visible - 1)) / CGFloat(visible))
+        var y = rect.minY
+        for (idx, txt) in texts.prefix(3).enumerated() {
+            let box = CGRect(x: rect.minX, y: y, width: rect.width, height: itemH)
+            let p = NSBezierPath(roundedRect: box, xRadius: 9, yRadius: 9)
+            palette.nodeCardSoftNS.setFill()
+            p.fill()
+            palette.nodeBorderNS.setStroke()
+            p.lineWidth = 0.8
+            p.stroke()
+
+            let para = NSMutableParagraphStyle()
+            para.lineBreakMode = .byTruncatingTail
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 10.5),
+                .foregroundColor: palette.nodeInkNS,
+                .paragraphStyle: para,
+            ]
+            ("#\(idx + 1)  \(txt)" as NSString).draw(in: box.insetBy(dx: 8, dy: 5), withAttributes: attrs)
+            y += itemH + gap
+        }
+    }
+
+    private func drawMixedModalityBody(
+        images: [NSImage?],
+        texts: [String],
+        videos: [(url: String, name: String)],
+        audios: [(url: String, name: String)],
+        in rect: CGRect,
+        palette: StudioPalette,
+        node: WorkflowNode,
+        modalityColor: NSColor
+    ) {
+        var cursorY = rect.minY
+        let remainingBottom = rect.maxY
+
+        // 1. Compact image strip at top if images exist
+        if !images.isEmpty {
+            let imgH = min(rect.height * 0.46, 94)
+            let imgArea = CGRect(x: rect.minX, y: cursorY, width: rect.width, height: imgH)
+            let show = min(images.count, 3)
+            let gap: CGFloat = 4
+            let cellW = (imgArea.width - gap * CGFloat(show - 1)) / CGFloat(show)
+            for idx in 0..<show {
+                let cell = CGRect(x: imgArea.minX + CGFloat(idx) * (cellW + gap), y: imgArea.minY, width: cellW, height: imgArea.height)
+                drawRoundedImage(images[idx], in: cell, cornerRadius: 8, palette: palette, aspectFit: false)
+                drawIndexTag("图\(idx + 1)", in: cell)
+            }
+            cursorY += imgH + 6
+        }
+
+        // 2. Text preview block (shows count if multiple texts)
+        if !texts.isEmpty && cursorY + 26 <= remainingBottom {
+            let mediaReserve: CGFloat = (!videos.isEmpty || !audios.isEmpty) ? 32 : 0
+            let txtH = max(28, min(68, remainingBottom - cursorY - mediaReserve))
+            let txtRect = CGRect(x: rect.minX, y: cursorY, width: rect.width, height: txtH)
+            let p = NSBezierPath(roundedRect: txtRect, xRadius: 8, yRadius: 8)
+            NSColor(srgbRed: 0.231, green: 0.510, blue: 0.965, alpha: isDark ? 0.15 : 0.10).setFill()
+            p.fill()
+            let para = NSMutableParagraphStyle()
+            para.lineBreakMode = .byTruncatingTail
+            let previewStr = texts.count > 1
+                ? "[\(texts.count) 段文本] " + texts.prefix(2).joined(separator: " / ")
+                : texts[0]
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 10.5),
+                .foregroundColor: palette.nodeInkNS,
+                .paragraphStyle: para,
+            ]
+            (previewStr as NSString).draw(in: txtRect.insetBy(dx: 7, dy: 5), withAttributes: attrs)
+            cursorY += txtH + 5
+        }
+
+        // 3. Video & Audio compact badges row at bottom
+        if (!videos.isEmpty || !audios.isEmpty) && cursorY + 20 <= remainingBottom {
+            let rowH = min(28, remainingBottom - cursorY)
+            var x = rect.minX
+            if !videos.isEmpty {
+                let w = audios.isEmpty ? rect.width : (rect.width - 5) / 2
+                let vRect = CGRect(x: x, y: cursorY, width: w, height: rowH)
+                let vp = NSBezierPath(roundedRect: vRect, xRadius: 7, yRadius: 7)
+                NSColor(srgbRed: 0.961, green: 0.620, blue: 0.043, alpha: 0.18).setFill()
+                vp.fill()
+                let label = "🎬 \(videos.count) 视频 · \(videos[0].name)"
+                let para = NSMutableParagraphStyle()
+                para.lineBreakMode = .byTruncatingTail
+                (label as NSString).draw(
+                    in: vRect.insetBy(dx: 6, dy: 5),
+                    withAttributes: [.font: NSFont.systemFont(ofSize: 10, weight: .medium), .foregroundColor: palette.nodeInkNS, .paragraphStyle: para]
+                )
+                x += w + 5
+            }
+            if !audios.isEmpty {
+                let w = rect.maxX - x
+                let aRect = CGRect(x: x, y: cursorY, width: max(40, w), height: rowH)
+                let ap = NSBezierPath(roundedRect: aRect, xRadius: 7, yRadius: 7)
+                NSColor(srgbRed: 0.063, green: 0.725, blue: 0.506, alpha: 0.18).setFill()
+                ap.fill()
+                let label = "🎵 \(audios.count) 音频 · \(audios[0].name)"
+                let para = NSMutableParagraphStyle()
+                para.lineBreakMode = .byTruncatingTail
+                (label as NSString).draw(
+                    in: aRect.insetBy(dx: 6, dy: 5),
+                    withAttributes: [.font: NSFont.systemFont(ofSize: 10, weight: .medium), .foregroundColor: palette.nodeInkNS, .paragraphStyle: para]
+                )
+            }
+        }
+    }
+
+    // MARK: - Option+Drag Edge Knife Intersection Helper
+
+    private func cutEdgesAlongSegment(from p1: CGPoint, to p2: CGPoint, rects: [String: CGRect]) {
+        guard let edges = preview?.document.edges else { return }
+        for edge in edges where !edgeCutRemovedIds.contains(edge.id) {
+            guard let srcRect = rects[edge.source], let dstRect = rects[edge.target] else { continue }
+            let start = outputPortPoint(for: srcRect)
+            let end = inputPortPoint(for: dstRect)
+            let deltaX = max(56, abs(end.x - start.x) * 0.45)
+            let c1 = CGPoint(x: start.x + deltaX, y: start.y)
+            let c2 = CGPoint(x: end.x - deltaX, y: end.y)
+
+            var prevSample = start
+            var hit = false
+            for step in 1...20 {
+                let t = CGFloat(step) / 20.0
+                let mt = 1 - t
+                let bx = mt * mt * mt * start.x + 3 * mt * mt * t * c1.x + 3 * mt * t * t * c2.x + t * t * t * end.x
+                let by = mt * mt * mt * start.y + 3 * mt * mt * t * c1.y + 3 * mt * t * t * c2.y + t * t * t * end.y
+                let sample = CGPoint(x: bx, y: by)
+                if segmentsIntersect(p1, p2, prevSample, sample) || distance(p2, sample) <= 10.0 / max(0.5, zoomScale) {
+                    hit = true
+                    break
+                }
+                prevSample = sample
+            }
+            if hit {
+                edgeCutRemovedIds.insert(edge.id)
+                onDisconnectEdge?(edge.id)
+            }
+        }
+    }
+
+    private func segmentsIntersect(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint, _ d: CGPoint) -> Bool {
+        func cross(_ o: CGPoint, _ p: CGPoint, _ q: CGPoint) -> CGFloat {
+            (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x)
+        }
+        let d1 = cross(a, b, c)
+        let d2 = cross(a, b, d)
+        let d3 = cross(c, d, a)
+        let d4 = cross(c, d, b)
+        return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))
+    }
+
+    // MARK: - Native Finder Drag-and-Drop onto Canvas (NSDraggingDestination)
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        updateFileDropHighlight(sender)
+        return .copy
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        updateFileDropHighlight(sender)
+        return .copy
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        fileDropCanvasPoint = nil
+        fileDropTargetNodeId = nil
+        needsDisplay = true
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let local = convert(sender.draggingLocation, from: nil)
+        let canvasPoint = toCanvasPoint(local)
+        let targetNodeId = fileDropTargetNodeId
+        fileDropCanvasPoint = nil
+        fileDropTargetNodeId = nil
+        needsDisplay = true
+
+        let pb = sender.draggingPasteboard
+        var urls: [URL] = []
+        if let objs = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] {
+            urls = objs
+        }
+        if urls.isEmpty, let imgData = pb.data(forType: .png) ?? pb.data(forType: .tiff) {
+            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("drop-\(UUID().uuidString.prefix(8)).png")
+            if let nsImg = NSImage(data: imgData), let tiff = nsImg.tiffRepresentation,
+               let rep = NSBitmapImageRep(data: tiff), let png = rep.representation(using: .png, properties: [:]) {
+                try? png.write(to: tmp)
+                urls = [tmp]
+            }
+        }
+        guard !urls.isEmpty else { return false }
+        onDropFilesOnCanvas?(urls, WorkflowPosition(x: Double(canvasPoint.x - 140), y: Double(canvasPoint.y - 100)), targetNodeId)
+        return true
+    }
+
+    private func updateFileDropHighlight(_ sender: NSDraggingInfo) {
+        let local = convert(sender.draggingLocation, from: nil)
+        let canvasPoint = toCanvasPoint(local)
+        fileDropCanvasPoint = canvasPoint
+        if let nodes = preview?.document.nodes {
+            let rects = computeAbsoluteRects(nodes: nodes)
+            let hit = hitTestNode(at: canvasPoint, nodes: nodes, rects: rects)
+            fileDropTargetNodeId = (hit?.normalizedType == "io" || hit?.normalizedType == "ai") ? hit?.id : nil
+        } else {
+            fileDropTargetNodeId = nil
+        }
+        needsDisplay = true
     }
 }
 

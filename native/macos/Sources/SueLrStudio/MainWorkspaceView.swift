@@ -66,6 +66,8 @@ struct MainWorkspaceView: View {
                     onDoubleClickNode: { nodeId in model.openNodeFullscreenWorkspace(for: nodeId) },
                     onDoubleClickBlank: { pos in model.openCenteredNodePicker(at: pos) },
                     onDropWireOnBlank: { sourceId, pos in model.openCenteredNodePicker(at: pos, connectingFrom: sourceId) },
+                    onDropReverseWireOnBlank: { targetId, pos in model.openCenteredNodePicker(at: pos, connectingTo: targetId) },
+                    onDropFilesOnCanvas: { urls, pos, targetId in model.handleCanvasFileDrop(urls: urls, at: pos, targetNodeId: targetId) },
                     onConnectBatch: { sources, target in model.connectBatch(sources: sources, target: target) },
                     onDropBatchWireOnBlank: { sources, pos in model.openCenteredNodePicker(at: pos, connectingBatch: sources) },
                     onAssignNodesToGroup: { ids, groupId in model.assignNodesToGroup(ids, groupId: groupId) },

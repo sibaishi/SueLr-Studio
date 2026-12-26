@@ -13,12 +13,15 @@ struct NodePickerOverlay: View {
     }
 
     private var isWireConnection: Bool {
-        model.nodePickerSourceNodeId != nil || (model.nodePickerBatchSourceIds?.isEmpty == false)
+        model.nodePickerSourceNodeId != nil || model.nodePickerTargetNodeId != nil || (model.nodePickerBatchSourceIds?.isEmpty == false)
     }
 
     private var pickerTitle: String {
         if let batch = model.nodePickerBatchSourceIds, !batch.isEmpty {
             return "将 \(batch.count) 个节点连接到新节点"
+        }
+        if model.nodePickerTargetNodeId != nil {
+            return "新建上游节点并连入"
         }
         return model.nodePickerSourceNodeId != nil ? "连接到新节点" : "添加节点"
     }
@@ -1448,8 +1451,10 @@ struct ShortcutHelpSheet: View {
 
     private let sections: [(title: String, items: [(String, String)])] = [
         ("画布与节点编辑", [
-            ("添加节点", "双击空白画布 / 拖线至空白"),
+            ("添加节点", "双击空白画布 / 正反向拖线至空白"),
+            ("割断 / 断开连线", "⌥ + 拖动划过连线 / ⌥ + 点击连线"),
             ("原地重命名节点", "双击节点顶栏标题"),
+            ("拖入本地素材", "从访达直接拖入画布或节点"),
             ("分组所选节点", "⌥G"),
             ("复制 / 粘贴节点", "⌃C / ⌃V"),
             ("锁定 / 解锁所选节点", "⌘L"),
@@ -1458,7 +1463,8 @@ struct ShortcutHelpSheet: View {
         ]),
         ("执行与节点大窗", [
             ("运行工作流", "⌃⇧⏎"),
-            ("打开大图工作室 / 全屏文本", "双击节点卡片主体"),
+            ("打开图像工作室 / 绘制草图", "⇧⌘E"),
+            ("打开大图预览 / 全屏文本", "双击节点卡片主体"),
             ("展开 / 收起结果抽屉", "⌘P"),
             ("文本大窗查找", "⌘F"),
         ]),

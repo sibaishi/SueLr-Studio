@@ -55,6 +55,7 @@ private struct AiBottomStylePanel: View {
     @State private var showRatioPopover = false
     @State private var showTaskPopover = false
     @State private var showPromptToolsPopover = false
+    @State private var draggingSlotId: String?
 
     private var palette: StudioPalette {
         StudioPalette(isDark: model.isDarkAppearance)
@@ -66,6 +67,10 @@ private struct AiBottomStylePanel: View {
 
     private var references: [ReferenceImage] {
         (try? model.preview?.document.referenceImages(for: node)) ?? []
+    }
+
+    private var upstreamBundle: ResolvedNodeMediaBundle {
+        model.upstreamBundle(for: node.id)
     }
 
     private var canEdit: Bool {
@@ -155,44 +160,54 @@ private struct AiBottomStylePanel: View {
         let currentPrompt = node.data[node.promptField]?.stringValue ?? ""
 
         return VStack(spacing: 6) {
-            // Live `@` mention popover right above the composer when user types `@`
-            if showAtMenu && !references.isEmpty {
+            // Live `@` mention popover right above the composer when user types `@` (supports ALL modalities: image/text/video/audio!)
+            if showAtMenu && !upstreamBundle.isEmpty {
                 FloatingPillSurface(isDark: model.isDarkAppearance, cornerRadius: 14) {
-                    HStack(spacing: 8) {
-                        Text("插入参考图：").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                        ForEach(Array(references.enumerated()), id: \.element.id) { index, ref in
-                            let token = node.imageToken(index)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            Text("插入上游引用：").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                            ForEach(upstreamBundle.slots) { slot in
+                                let token = slot.promptToken(for: node)
+                                let tint = slotColor(for: slot.kind)
+                                Button {
+                                    showAtMenu = false
+                                    insertTokenRequest = InsertTokenRequest(token: token, replaceTrailingAt: true)
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        if slot.kind == .image, let img = model.thumbnails[slot.value] ?? model.outputThumbnails[slot.value] {
+                                            Image(nsImage: img)
+                                                .resizable()
+                                                .scaledToFill()
+                                                .frame(width: 22, height: 22)
+                                                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                        } else {
+                                            Image(systemName: slotSymbol(for: slot.kind))
+                                                .font(.system(size: 11, weight: .semibold))
+                                                .foregroundStyle(tint)
+                                                .frame(width: 20, height: 20)
+                                                .background(tint.opacity(0.14))
+                                                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                        }
+                                        Text(token).font(.caption.monospaced().weight(.semibold)).foregroundStyle(tint)
+                                        Text(slot.displayName).font(.caption2).foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: 92)
+                                    }
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 4)
+                                    .background(tint.opacity(0.12))
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
                             Button {
                                 showAtMenu = false
-                                insertTokenRequest = InsertTokenRequest(token: token, replaceTrailingAt: true)
                             } label: {
-                                HStack(spacing: 5) {
-                                    if let img = model.thumbnails[ref.file.url] {
-                                        Image(nsImage: img)
-                                            .resizable()
-                                            .scaledToFill()
-                                            .frame(width: 22, height: 22)
-                                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                                    }
-                                    Text(token).font(.caption.monospaced().weight(.semibold)).foregroundStyle(modalityColor)
-                                    Text(ref.file.name).font(.caption2).foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: 90)
-                                }
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 4)
-                                .background(modalityColor.opacity(0.12))
-                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                Image(systemName: "xmark").font(.caption2).foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
                         }
-                        Button {
-                            showAtMenu = false
-                        } label: {
-                            Image(systemName: "xmark").font(.caption2).foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
                 }
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
@@ -227,38 +242,54 @@ private struct AiBottomStylePanel: View {
                     )
                     .help(isFloating ? "拖动移动浮动面板" : "上下拖动调整面板高度")
 
-                    // Top attachment & identity row
+                    // Top attachment & identity row (shows ALL connected upstream modalities: image/text/video/audio + drag-to-reorder!)
                     HStack(spacing: 8) {
-                        if !references.isEmpty {
-                            let multiSourceEdges = (model.preview?.document.edges.filter { $0.target == node.id } ?? []).count >= 2
+                        if !upstreamBundle.isEmpty {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 6) {
-                                    ForEach(Array(references.enumerated()), id: \.element.id) { index, ref in
-                                        let token = node.imageToken(index)
-                                        HStack(spacing: 3) {
+                                    ForEach(upstreamBundle.slots) { slot in
+                                        let token = slot.promptToken(for: node)
+                                        let tint = slotColor(for: slot.kind)
+                                        let sameKindSlots = upstreamBundle.slots.filter { $0.kind == slot.kind }
+                                        let isDraggingThis = draggingSlotId == slot.id
+
+                                        HStack(spacing: 4) {
                                             Button {
                                                 insertTokenRequest = InsertTokenRequest(token: token, replaceTrailingAt: false)
                                             } label: {
                                                 HStack(spacing: 5) {
-                                                    if let img = model.thumbnails[ref.file.url] {
+                                                    if slot.kind == .image, let img = model.thumbnails[slot.value] ?? model.outputThumbnails[slot.value] {
                                                         Image(nsImage: img)
                                                             .resizable()
                                                             .scaledToFill()
                                                             .frame(width: 22, height: 22)
                                                             .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                                    } else {
+                                                        Image(systemName: slotSymbol(for: slot.kind))
+                                                            .font(.system(size: 10.5, weight: .semibold))
+                                                            .foregroundStyle(tint)
+                                                            .frame(width: 20, height: 20)
+                                                            .background(tint.opacity(0.16))
+                                                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                                                     }
                                                     Text(token)
                                                         .font(.caption2.monospaced().weight(.semibold))
-                                                        .foregroundStyle(modalityColor)
+                                                        .foregroundStyle(tint)
+                                                    if slot.kind != .image {
+                                                        Text(slot.displayName)
+                                                            .font(.caption2)
+                                                            .foregroundStyle(.secondary)
+                                                            .lineLimit(1)
+                                                            .frame(maxWidth: 68)
+                                                    }
                                                 }
                                             }
                                             .buttonStyle(.plain)
-                                            .help("点击在光标处插入 \(token)（\(ref.file.name)）")
-                                            .accessibilityLabel("插入参考图引用 \(token)")
+                                            .help("点击插入 \(token)（\(slot.displayName)）；同类型卡片可拖动排序")
 
-                                            if multiSourceEdges && index > 0 {
+                                            if sameKindSlots.count >= 2 && slot.typeIndex > 0 {
                                                 Button {
-                                                    model.reorderAIIncomingEdges(for: node.id, from: index, to: index - 1)
+                                                    moveSlot(slot, within: sameKindSlots, by: -1)
                                                 } label: {
                                                     Image(systemName: "chevron.left").font(.system(size: 8.5, weight: .bold))
                                                 }
@@ -267,9 +298,9 @@ private struct AiBottomStylePanel: View {
                                                 .disabled(!canEdit)
                                                 .help("前移输入顺序")
                                             }
-                                            if multiSourceEdges && index < references.count - 1 {
+                                            if sameKindSlots.count >= 2 && slot.typeIndex < sameKindSlots.count - 1 {
                                                 Button {
-                                                    model.reorderAIIncomingEdges(for: node.id, from: index, to: index + 1)
+                                                    moveSlot(slot, within: sameKindSlots, by: 1)
                                                 } label: {
                                                     Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .bold))
                                                 }
@@ -281,12 +312,28 @@ private struct AiBottomStylePanel: View {
                                         }
                                         .padding(.horizontal, 6)
                                         .padding(.vertical, 3)
-                                        .background(modalityColor.opacity(0.12))
+                                        .background(tint.opacity(isDraggingThis ? 0.24 : 0.12))
                                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .stroke(isDraggingThis ? tint : Color.clear, lineWidth: 1.2)
+                                        )
+                                        .onDrag {
+                                            draggingSlotId = slot.id
+                                            return NSItemProvider(object: slot.id as NSString)
+                                        }
+                                        .onDrop(of: [.plainText], delegate: UpstreamSlotDropDelegate(
+                                            targetSlot: slot,
+                                            allSlots: upstreamBundle.slots,
+                                            draggingSlotId: $draggingSlotId,
+                                            canEdit: canEdit
+                                        ) { kind, newOrder in
+                                            model.reorderIncomingSlots(for: node.id, kind: kind, orderedIds: newOrder)
+                                        })
                                     }
                                 }
                             }
-                            .frame(maxHeight: 30)
+                            .frame(maxHeight: 32)
                         } else {
                             HStack(spacing: 6) {
                                 Circle().fill(modalityColor).frame(width: 8, height: 8)
@@ -386,7 +433,7 @@ private struct AiBottomStylePanel: View {
                             highlightColor: StudioPalette.modalityNSColor(for: node),
                             insertRequest: $insertTokenRequest,
                             onAtTyped: {
-                                if !references.isEmpty {
+                                if !upstreamBundle.isEmpty {
                                     showAtMenu = true
                                 }
                             },
@@ -959,6 +1006,34 @@ private struct AiBottomStylePanel: View {
         .disabled(!canEdit)
     }
 
+    private func slotColor(for kind: IONodeKind) -> Color {
+        switch kind {
+        case .image: return Color(red: 0.545, green: 0.361, blue: 0.965)
+        case .text: return Color(red: 0.231, green: 0.510, blue: 0.965)
+        case .video: return Color(red: 0.961, green: 0.620, blue: 0.043)
+        case .audio: return Color(red: 0.063, green: 0.725, blue: 0.506)
+        }
+    }
+
+    private func slotSymbol(for kind: IONodeKind) -> String {
+        switch kind {
+        case .image: return "photo"
+        case .text: return "text.alignleft"
+        case .video: return "film"
+        case .audio: return "waveform"
+        }
+    }
+
+    private func moveSlot(_ slot: ResolvedUpstreamSlot, within group: [ResolvedUpstreamSlot], by delta: Int) {
+        guard let idx = group.firstIndex(where: { $0.id == slot.id }) else { return }
+        let target = idx + delta
+        guard group.indices.contains(target) else { return }
+        var ids = group.map(\.id)
+        let moved = ids.remove(at: idx)
+        ids.insert(moved, at: target)
+        model.reorderIncomingSlots(for: node.id, kind: slot.kind, orderedIds: ids)
+    }
+
     private func handleAIPanelDrop(_ providers: [NSItemProvider]) -> Bool {
         let aiId = node.id
         var handled = false
@@ -988,6 +1063,8 @@ private struct IoBottomStylePanel: View {
     @State private var fetchURLInput = ""
     @State private var fetchingURL = false
     @State private var fetchNotice: String?
+    @State private var draggingAttachmentIndex: Int?
+    @State private var draggingDownstreamSlotId: String?
 
     private var palette: StudioPalette {
         StudioPalette(isDark: model.isDarkAppearance)
@@ -1134,6 +1211,29 @@ private struct IoBottomStylePanel: View {
                 if isEditableIO {
                     if !files.isEmpty {
                         mediaStrip(files: files)
+                        if !node.ioText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            HStack(spacing: 8) {
+                                Image(systemName: "text.alignleft").font(.caption).foregroundStyle(.blue)
+                                Text(node.ioText)
+                                    .font(.caption)
+                                    .lineLimit(2)
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Button("编辑文本") {
+                                    model.openTextWorkspace(
+                                        for: node.id,
+                                        fieldKind: .ioText,
+                                        title: "\(node.label) · 文本编辑",
+                                        readOnly: !canEdit
+                                    )
+                                }
+                                .controlSize(.mini)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Color.secondary.opacity(0.06))
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
                     } else {
                         // Unified empty/text input: type directly OR drop any image/video/audio/text file!
                         ZStack(alignment: .topLeading) {
@@ -1161,9 +1261,6 @@ private struct IoBottomStylePanel: View {
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
                                 .stroke(isDropTargeted ? palette.accent : palette.hairlineBorder, lineWidth: isDropTargeted ? 1.5 : 1)
                         )
-                        .onDrop(of: [.fileURL, .image], isTargeted: $isDropTargeted) { providers in
-                            handleDrop(providers)
-                        }
                     }
                 } else {
                     downstreamOutputStrip(files: files)
@@ -1174,9 +1271,12 @@ private struct IoBottomStylePanel: View {
         }
         .overlay(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .stroke(modalityColor.opacity(0.28), lineWidth: 1)
+                .stroke(isDropTargeted ? palette.accent : modalityColor.opacity(0.28), lineWidth: isDropTargeted ? 2 : 1)
         )
-        .frame(maxWidth: 740)
+        .onDrop(of: [.fileURL, .image], isTargeted: $isDropTargeted) { providers in
+            isEditableIO ? handleDrop(providers) : false
+        }
+        .frame(maxWidth: 760)
         .onAppear { textDraft = node.ioText }
         .onChange(of: node.id) { _, _ in textDraft = node.ioText }
         .onChange(of: node.ioText) { _, newVal in
@@ -1189,6 +1289,9 @@ private struct IoBottomStylePanel: View {
             HStack(spacing: 10) {
                 ForEach(Array(files.enumerated()), id: \.offset) { index, file in
                     let kind = file.kind.flatMap(IONodeKind.init(rawValue:)) ?? WorkflowNode.classifyURLKind(file.url)
+                    let isDraggingThis = draggingAttachmentIndex == index
+                    let kindTint: Color = kind == .video ? .orange : (kind == .audio ? .green : palette.accent)
+
                     VStack(spacing: 4) {
                         ZStack(alignment: .topLeading) {
                             Button {
@@ -1198,21 +1301,30 @@ private struct IoBottomStylePanel: View {
                                     model.openPreview(for: file)
                                 }
                             } label: {
-                                if let img = model.thumbnails[file.url] {
+                                if kind == .image, let img = model.thumbnails[file.url] {
                                     Image(nsImage: img)
                                         .resizable()
                                         .scaledToFill()
-                                        .frame(width: 76, height: 56)
+                                        .frame(width: 82, height: 58)
                                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                                 } else {
-                                    Image(systemName: kind == .video ? "film" : (kind == .audio ? "waveform" : "photo"))
-                                        .frame(width: 76, height: 56)
-                                        .background(Color.secondary.opacity(0.14))
-                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    VStack(spacing: 3) {
+                                        Image(systemName: kind == .video ? "film.fill" : (kind == .audio ? "waveform" : "photo"))
+                                            .font(.system(size: 16, weight: .semibold))
+                                            .foregroundStyle(kindTint)
+                                        Text(file.name)
+                                            .font(.system(size: 9))
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                            .padding(.horizontal, 4)
+                                    }
+                                    .frame(width: 82, height: 58)
+                                    .background(kindTint.opacity(0.14))
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                                 }
                             }
                             .buttonStyle(.plain)
-                            .help("预览 \(file.name)")
+                            .help("预览 \(file.name)（可按住拖动排序）")
 
                             Text("#\(index + 1)")
                                 .font(.system(size: 9, weight: .bold).monospaced())
@@ -1265,8 +1377,23 @@ private struct IoBottomStylePanel: View {
                         }
                     }
                     .padding(6)
-                    .background(Color.secondary.opacity(0.08))
+                    .background(isDraggingThis ? palette.accent.opacity(0.18) : Color.secondary.opacity(0.08))
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(isDraggingThis ? palette.accent : Color.clear, lineWidth: 1.5)
+                    )
+                    .onDrag {
+                        draggingAttachmentIndex = index
+                        return NSItemProvider(object: "io-att-\(index)" as NSString)
+                    }
+                    .onDrop(of: [.plainText], delegate: AttachmentReorderDropDelegate(
+                        targetIndex: index,
+                        draggingIndex: $draggingAttachmentIndex,
+                        canEdit: canEdit
+                    ) { fromIdx, toIdx in
+                        model.reorderImages(node.id, from: fromIdx, to: toIdx)
+                    })
                 }
             }
         }
@@ -1277,44 +1404,128 @@ private struct IoBottomStylePanel: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .stroke(isDropTargeted ? palette.accent : palette.hairlineBorder, lineWidth: isDropTargeted ? 1.5 : 1)
         )
-        .onDrop(of: [.fileURL, .image], isTargeted: $isDropTargeted) { providers in
-            handleDrop(providers)
-        }
     }
 
     private func downstreamOutputStrip(files: [WorkflowFileAttachment]) -> some View {
-        HStack(spacing: 10) {
-            if !model.results.versions(for: node.id).isEmpty {
-                Text("已接收 \(model.results.versions(for: node.id).count) 个版本生成结果")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button("打开大图工作室 / 全屏查看") {
-                    model.openNodeFullscreenWorkspace(for: node.id)
+        let bundle = model.ioContentBundle(for: node)
+        return VStack(alignment: .leading, spacing: 8) {
+            if !bundle.isEmpty {
+                HStack(spacing: 8) {
+                    Text("已汇聚上游输入：\(bundle.summaryBadge)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    if bundle.slots.count > 1 {
+                        Text("（同类型卡片支持拖动排序）")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if !bundle.images.isEmpty {
+                        Button("图像工作室") {
+                            model.openImageStudio(for: node.id, initialTab: .draw)
+                        }
+                        .controlSize(.small)
+                    }
+                    Button("全屏查看") {
+                        model.openNodeFullscreenWorkspace(for: node.id)
+                    }
+                    .controlSize(.small)
                 }
-                .controlSize(.small)
-            } else if !node.ioText.isEmpty {
-                Text(node.ioText)
-                    .font(.caption)
-                    .lineLimit(3)
-                    .textSelection(.enabled)
-                Spacer()
-                Button("全屏查看") {
-                    model.openNodeFullscreenWorkspace(for: node.id)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(bundle.slots) { slot in
+                            let tint: Color = switch slot.kind {
+                            case .image: Color(red: 0.545, green: 0.361, blue: 0.965)
+                            case .text: Color(red: 0.231, green: 0.510, blue: 0.965)
+                            case .video: Color(red: 0.961, green: 0.620, blue: 0.043)
+                            case .audio: Color(red: 0.063, green: 0.725, blue: 0.506)
+                            }
+                            let isDragging = draggingDownstreamSlotId == slot.id
+
+                            Button {
+                                model.openSlotPreview(slot, onNodeId: node.id)
+                            } label: {
+                                Group {
+                                    if slot.kind == .image, let img = model.thumbnails[slot.value] ?? model.outputThumbnails[slot.value] {
+                                        ZStack(alignment: .topLeading) {
+                                            Image(nsImage: img)
+                                                .resizable()
+                                                .scaledToFill()
+                                                .frame(width: 86, height: 62)
+                                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                            Text("图#\(slot.typeIndex + 1)")
+                                                .font(.system(size: 9, weight: .bold))
+                                                .foregroundStyle(.white)
+                                                .padding(.horizontal, 5)
+                                                .padding(.vertical, 1.5)
+                                                .background(Color.black.opacity(0.68))
+                                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                                .padding(4)
+                                        }
+                                    } else if slot.kind == .text {
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            HStack(spacing: 4) {
+                                                Image(systemName: "text.alignleft").font(.system(size: 10, weight: .semibold)).foregroundStyle(tint)
+                                                Text("文本#\(slot.typeIndex + 1)")
+                                                    .font(.system(size: 9.5, weight: .semibold))
+                                                    .foregroundStyle(tint)
+                                            }
+                                            Text(slot.value)
+                                                .font(.system(size: 10.5))
+                                                .foregroundStyle(.primary)
+                                                .lineLimit(2)
+                                                .multilineTextAlignment(.leading)
+                                        }
+                                        .padding(7)
+                                        .frame(width: 146, height: 62, alignment: .topLeading)
+                                        .background(tint.opacity(0.10))
+                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    } else {
+                                        VStack(spacing: 4) {
+                                            Image(systemName: slot.kind == .video ? "film.fill" : "waveform")
+                                                .font(.system(size: 16, weight: .semibold))
+                                                .foregroundStyle(tint)
+                                            Text("\(slot.kind.title)#\(slot.typeIndex + 1) · \(slot.displayName)")
+                                                .font(.system(size: 9.5))
+                                                .foregroundStyle(.primary)
+                                                .lineLimit(1)
+                                        }
+                                        .padding(6)
+                                        .frame(width: 112, height: 62)
+                                        .background(tint.opacity(0.12))
+                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    }
+                                }
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .stroke(isDragging ? tint : tint.opacity(0.28), lineWidth: isDragging ? 1.8 : 0.8)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .help("点击预览「\(slot.displayName)」，同类型卡片可拖动排序")
+                            .onDrag {
+                                draggingDownstreamSlotId = slot.id
+                                return NSItemProvider(object: slot.id as NSString)
+                            }
+                            .onDrop(of: [.plainText], delegate: UpstreamSlotDropDelegate(
+                                targetSlot: slot,
+                                allSlots: bundle.slots,
+                                draggingSlotId: $draggingDownstreamSlotId,
+                                canEdit: canEdit
+                            ) { kind, newOrder in
+                                model.reorderIncomingSlots(for: node.id, kind: kind, orderedIds: newOrder)
+                            })
+                        }
+                    }
                 }
-                .controlSize(.small)
-            } else if !files.isEmpty {
-                Text("已包含 \(files.count) 个文件")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             } else {
-                Text("运行工作流后，上游输出将自动汇总到此 IO 节点。")
+                Text("连接上游节点（文本 / 图片 / 视频 / 音频）或运行工作流后，所有结果将同时汇聚显示在此处。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .padding(.vertical, 6)
             }
-            Spacer()
         }
-        .padding(.vertical, 6)
     }
 
     private func performFetchURL() {
@@ -1579,5 +1790,63 @@ private struct InlinePromptComposer: NSViewRepresentable {
             guard let tv = textView else { return }
             parent.onCommit(tv.string)
         }
+    }
+}
+
+// MARK: - Live Drag-and-Drop Reorder Delegates (IO Media Strip & AI/IO Upstream Chips)
+
+private struct AttachmentReorderDropDelegate: DropDelegate {
+    let targetIndex: Int
+    @Binding var draggingIndex: Int?
+    let canEdit: Bool
+    let onReorder: (Int, Int) -> Void
+
+    func dropEntered(info: DropInfo) {
+        guard canEdit, let from = draggingIndex, from != targetIndex else { return }
+        onReorder(from, targetIndex)
+        draggingIndex = targetIndex
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: canEdit ? .move : .forbidden)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        draggingIndex = nil
+        return true
+    }
+}
+
+private struct UpstreamSlotDropDelegate: DropDelegate {
+    let targetSlot: ResolvedUpstreamSlot
+    let allSlots: [ResolvedUpstreamSlot]
+    @Binding var draggingSlotId: String?
+    let canEdit: Bool
+    let onReorder: (IONodeKind, [String]) -> Void
+
+    func dropEntered(info: DropInfo) {
+        guard canEdit,
+              let dragId = draggingSlotId,
+              dragId != targetSlot.id,
+              let dragged = allSlots.first(where: { $0.id == dragId }),
+              dragged.kind == targetSlot.kind else { return }
+
+        let group = allSlots.filter { $0.kind == targetSlot.kind }
+        var ids = group.map(\.id)
+        guard let fromIdx = ids.firstIndex(of: dragId),
+              let toIdx = ids.firstIndex(of: targetSlot.id),
+              fromIdx != toIdx else { return }
+        let moved = ids.remove(at: fromIdx)
+        ids.insert(moved, at: toIdx)
+        onReorder(targetSlot.kind, ids)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: canEdit ? .move : .forbidden)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        draggingSlotId = nil
+        return true
     }
 }
