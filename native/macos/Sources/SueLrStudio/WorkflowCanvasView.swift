@@ -2,12 +2,15 @@ import AppKit
 import StudioCore
 import SwiftUI
 
-/// High-DPI AppKit canvas for read-only workflow preview with trackpad pan/zoom and light/dark palettes.
+/// High-DPI AppKit canvas for workflow copies with trackpad pan/zoom and light/dark palettes.
 struct WorkflowCanvasView: NSViewRepresentable {
+    let draftID: UUID?
     let preview: WorkflowImportPreview?
     let thumbnails: [String: NSImage]
     let selectedNodeId: String?
     let isDark: Bool
+    let canMove: (String) -> Bool
+    let onMove: (String, WorkflowPosition) -> Void
     let onSelectNode: (String?) -> Void
 
     func makeNSView(context: Context) -> WorkflowCanvasNSView {
@@ -17,8 +20,11 @@ struct WorkflowCanvasView: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: WorkflowCanvasNSView, context: Context) {
+        nsView.canMove = canMove
+        nsView.onMove = onMove
         nsView.onSelectNode = onSelectNode
         nsView.update(
+            draftID: draftID,
             preview: preview,
             thumbnails: thumbnails,
             selectedNodeId: selectedNodeId,
@@ -28,6 +34,16 @@ struct WorkflowCanvasView: NSViewRepresentable {
 }
 
 final class WorkflowCanvasNSView: NSView {
+    var canMove: ((String) -> Bool)?
+    var onMove: ((String, WorkflowPosition) -> Void)?
+    private var draftID: UUID?
+    private struct NodeDrag {
+        let id: String
+        let start: CGPoint
+        let original: WorkflowPosition
+        var position: WorkflowPosition
+    }
+    private var drag: NodeDrag?
     var onSelectNode: ((String?) -> Void)?
 
     private var preview: WorkflowImportPreview?
@@ -54,18 +70,23 @@ final class WorkflowCanvasNSView: NSView {
     }
 
     func update(
+        draftID: UUID?,
         preview: WorkflowImportPreview?,
         thumbnails: [String: NSImage],
         selectedNodeId: String?,
         isDark: Bool
     ) {
-        let documentChanged = self.preview?.document.id != preview?.document.id
+        if self.draftID != draftID {
+            self.draftID = draftID
+            fitOnLayout = true
+            drag = nil
+            lastDragLocation = nil
+        }
         self.preview = preview
         self.selectedNodeId = selectedNodeId
         self.isDark = isDark
 
         thumbnailCache = thumbnails
-        if documentChanged { fitOnLayout = true }
         needsDisplay = true
     }
 
@@ -104,6 +125,8 @@ final class WorkflowCanvasNSView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         let local = convert(event.locationInWindow, from: nil)
+        drag = nil
+        lastDragLocation = nil
         let canvasPoint = toCanvasPoint(local)
 
         if let nodes = preview?.document.nodes {
@@ -113,6 +136,9 @@ final class WorkflowCanvasNSView: NSView {
             let groups = nodes.filter { $0.normalizedType == "group" }.reversed()
             for node in Array(nonGroups) + Array(groups) {
                 if let rect = rects[node.id], rect.contains(canvasPoint) {
+                    if canMove?(node.id) == true {
+                        drag = NodeDrag(id: node.id, start: canvasPoint, original: node.position, position: node.position)
+                    }
                     selectedNodeId = node.id
                     onSelectNode?(node.id)
                     needsDisplay = true
@@ -129,8 +155,17 @@ final class WorkflowCanvasNSView: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         fitOnLayout = false
-        guard let last = lastDragLocation else { return }
         let current = convert(event.locationInWindow, from: nil)
+        if let drag {
+            let point = toCanvasPoint(current)
+            self.drag?.position = WorkflowPosition(
+                x: drag.original.x + (point.x - drag.start.x),
+                y: drag.original.y + (point.y - drag.start.y)
+            )
+            needsDisplay = true
+            return
+        }
+        guard let last = lastDragLocation else { return }
         panOffset.x += current.x - last.x
         panOffset.y += current.y - last.y
         lastDragLocation = current
@@ -138,6 +173,9 @@ final class WorkflowCanvasNSView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if let drag, drag.position != drag.original { onMove?(drag.id, drag.position) }
+        drag = nil
+        needsDisplay = true
         lastDragLocation = nil
     }
 
@@ -153,11 +191,12 @@ final class WorkflowCanvasNSView: NSView {
         var rects: [String: CGRect] = [:]
 
         func resolveOrigin(_ node: WorkflowNode, depth: Int = 0) -> CGPoint {
+            let position = drag.flatMap { $0.id == node.id ? $0.position : nil } ?? node.position
             guard depth < 16, let parentId = node.parentId, let parent = byId[parentId] else {
-                return CGPoint(x: node.position.x, y: node.position.y)
+                return CGPoint(x: position.x, y: position.y)
             }
             let parentOrigin = resolveOrigin(parent, depth: depth + 1)
-            return CGPoint(x: parentOrigin.x + node.position.x, y: parentOrigin.y + node.position.y)
+            return CGPoint(x: parentOrigin.x + position.x, y: parentOrigin.y + position.y)
         }
 
         for node in nodes {
@@ -235,7 +274,7 @@ final class WorkflowCanvasNSView: NSView {
     }
 
     private func drawEmptyPlaceholder() {
-        let text = "按 ⌘O 选择工作流 JSON 或便携 ZIP 进行只读预览"
+        let text = "按 ⌘O 打开工作流 JSON 或便携 ZIP 副本"
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 15, weight: .medium),
             .foregroundColor: isDark ? NSColor.secondaryLabelColor : NSColor.secondaryLabelColor,

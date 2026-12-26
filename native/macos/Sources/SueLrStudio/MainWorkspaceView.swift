@@ -15,18 +15,24 @@ struct MainWorkspaceView: View {
                 Divider()
                 HSplitView {
                     WorkflowCanvasView(
+                        draftID: model.draft?.id,
                         preview: model.preview,
                         thumbnails: model.thumbnails,
                         selectedNodeId: model.selectedNodeId,
                         isDark: model.isDarkAppearance,
+                        canMove: model.canEdit,
+                        onMove: model.move,
                         onSelectNode: { nodeId in
                             model.selectedNodeId = nodeId
                         }
                     )
-                    .accessibilityLabel("工作流只读预览画布")
+                    .accessibilityLabel("工作流画布")
 
                     if let node = model.selectedNode {
-                        NodeInspectorPane(node: node, embeddedURLs: Set(model.orderedAssets.map(\.url)))
+                        NodeInspectorPane(
+                            node: node, embeddedURLs: Set(model.orderedAssets.map(\.url)),
+                            canEdit: model.canEdit(node.id), rename: model.renameSelected
+                        )
                             .frame(minWidth: 260, idealWidth: 300, maxWidth: 380)
                     }
                 }
@@ -37,16 +43,21 @@ struct MainWorkspaceView: View {
     private var topToolbar: some View {
         HStack(spacing: 12) {
             Button(action: model.openImportPanel) {
-                Label("只读导入预览", systemImage: "doc.badge.plus")
+                Label("打开", systemImage: "doc.badge.plus")
             }
-            .accessibilityLabel("打开工作流 JSON 或 ZIP 只读预览")
+            .accessibilityLabel("打开工作流 JSON 或 ZIP 副本")
+            .disabled(model.busy)
+            Button("撤销", systemImage: "arrow.uturn.backward", action: model.undo)
+                .labelStyle(.iconOnly).disabled(!model.canUndo).help("撤销 ⌘Z")
+            Button("重做", systemImage: "arrow.uturn.forward", action: model.redo)
+                .labelStyle(.iconOnly).disabled(!model.canRedo).help("重做 ⇧⌘Z")
 
             if let stage = model.loading {
                 ProgressView().controlSize(.small)
                 Text(stage).lineLimit(1)
                 Button("取消", action: model.cancelImport)
             } else if let sourceFileName = model.sourceFileName {
-                Text(sourceFileName)
+                Text(sourceFileName + (model.draft?.isModified == true ? " · 已编辑" : ""))
                     .font(.headline)
                     .lineLimit(1)
             } else {
@@ -56,9 +67,9 @@ struct MainWorkspaceView: View {
 
             Spacer()
 
-            Text("隔离存储：\(MacNativeStorageLayout.nativeAppSupportDirectoryName)")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            Button(model.saving ? "保存中…" : "另存副本", action: model.saveCopy)
+                .disabled(!model.canSave)
+                .help("另存副本 ⇧⌘S")
 
             Button {
                 model.isDarkAppearance.toggle()
@@ -92,7 +103,7 @@ private struct ImportSummarySidebar: View {
             }
 
             if let errorMessage = model.errorMessage {
-                Section("导入校验失败") {
+                Section("操作失败") {
                     Text(errorMessage)
                         .foregroundStyle(.red)
                         .font(.callout)
@@ -100,7 +111,7 @@ private struct ImportSummarySidebar: View {
             }
 
             if let preview = model.preview {
-                Section("工作流摘要（只读）") {
+                Section("工作流摘要") {
                     LabeledContent("名称", value: preview.document.name)
                     LabeledContent("节点数", value: "\(preview.nodeCount)")
                     LabeledContent("分组数", value: "\(preview.groupCount)")
@@ -158,12 +169,17 @@ private struct ImportSummarySidebar: View {
 private struct NodeInspectorPane: View {
     let node: WorkflowNode
     let embeddedURLs: Set<String>
+    let canEdit: Bool
+    let rename: () -> Void
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text(node.label)
-                    .font(.title3.bold())
+                HStack {
+                    Text(node.label).font(.title3.bold())
+                    Spacer()
+                    Button("重命名", action: rename).disabled(!canEdit)
+                }
                 Text("ID：\(node.id) · 类型：\(node.normalizedType)")
                     .font(.caption.monospaced())
                     .foregroundStyle(.secondary)

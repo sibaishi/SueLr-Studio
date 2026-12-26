@@ -17,6 +17,7 @@ public struct InspectedArchiveAsset: Sendable, Equatable, Identifiable {
 }
 
 public struct WorkflowArchivePreview: Sendable, Equatable {
+    let entries: [String: ZipArchiveEntry]
     public let workflowPreview: WorkflowImportPreview
     public let assets: [InspectedArchiveAsset]
 
@@ -147,6 +148,7 @@ public enum WorkflowArchiveInspector {
         let finalPreview = try WorkflowInspector.inspectJSONData(workflowEntry.data, resolvedAssetURLs: resolvedURLs)
 
         return WorkflowArchivePreview(
+            entries: entries,
             workflowPreview: finalPreview,
             assets: inspectedAssets
         )

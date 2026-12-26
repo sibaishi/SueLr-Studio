@@ -43,8 +43,10 @@ public struct WorkflowNode: Sendable, Equatable, Codable, Identifiable {
         Self.canonicalSupportedTypes.contains(normalizedType)
     }
 
+    var nameKey: String { normalizedType == "group" ? "title" : "label" }
+
     public var label: String {
-        if let text = data["label"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+        if let text = (data[nameKey] ?? data["label"])?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
             return text
         }
         return id
@@ -257,7 +259,7 @@ public struct WorkflowImportIssue: Sendable, Equatable, Identifiable {
 }
 
 public struct WorkflowImportPreview: Sendable, Equatable {
-    public let document: WorkflowDocument
+    public internal(set) var document: WorkflowDocument
     public let nodeCount: Int
     public let groupCount: Int
     public let edgeCount: Int

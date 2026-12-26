@@ -243,6 +243,99 @@ struct StudioCoreChecksRunner {
             }
         }
 
+        await run("draft history, locked groups, unknown fields and exclusive JSON export") {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+            let copy = url.deletingPathExtension().appendingPathExtension("copy.json")
+            defer {
+                try? FileManager.default.removeItem(at: url)
+                try? FileManager.default.removeItem(at: copy)
+            }
+            let raw = Data("""
+            {"id":"doc","name":"原件","nodes":[
+                {"id":"g","type":"group","data":{"title":"分组","other":null},"position":{"x":1,"y":2,"z":5}},
+                {"id":"a","type":"io","ui":{"parentId":"g"},"data":{"label":"输入"}},
+                {"id":"b","type":"group","data":{"locked":true}},
+                {"id":"c","type":"io","parentId":"b"},
+                {"id":"d","type":"future","extension":[1,null,3]},
+                {"id":"e","type":"group","parentId":"e"}
+            ],"edges":[],"future":9007199254740993}
+            """.utf8)
+            try raw.write(to: url)
+            var draft = WorkflowDraft(try WorkflowImport.read(url))
+            for id in ["b", "c", "d", "e", "missing"] {
+                try expect(!draft.canEdit(id), "locked, unknown or cyclic parent")
+                draft.move(id, to: WorkflowPosition(x: 8, y: 7))
+                draft.rename(id, to: "拒绝")
+            }
+            draft.rename("a", to: " ")
+            draft.rename("a", to: "/api/files/ghost.png")
+            draft.move("a", to: WorkflowPosition(x: .nan))
+            try expect(!draft.canUndo && !draft.isModified, "invalid changes must be ignored")
+            draft.rename("g", to: "  海报  ")
+            draft.move("g", to: WorkflowPosition(x: 10, y: 12))
+            draft.undo()
+            try expectEqual(draft.preview.document.nodes[0].position.x, 1, "undo position")
+            draft.undo()
+            try expect(!draft.isModified && draft.canRedo, "undo back to initial state")
+            draft.redo()
+            draft.redo()
+            try draft.writeCopy(to: copy)
+            draft.markSaved()
+            draft.undo()
+            try expect(draft.isModified, "undo across saved state")
+            draft.redo()
+            try expect(!draft.isModified, "redo to saved state")
+            draft.undo()
+            draft.rename("a", to: "新输入")
+            try expect(!draft.canRedo, "new edit truncates redo")
+            for existing in [url, copy] {
+                do {
+                    try draft.writeCopy(to: existing)
+                    throw CheckFailure(description: "overwrote an existing file")
+                } catch POSIXError.EEXIST {}
+            }
+            try expectEqual(try Data(contentsOf: url), raw, "original unchanged")
+            let saved = try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: copy))
+            let group = saved["nodes"]?.arrayValue?.first
+            try expectEqual(group?["data"]?["title"], .string("海报"), "group title")
+            try expectEqual(group?["data"]?["other"], .null, "explicit null")
+            try expectEqual(group?["position"]?["z"], .int(5), "position extension")
+            try expectEqual(saved["future"], .int(9007199254740993), "large integer")
+            try expect(saved["settings"] == nil, "no synthetic defaults")
+            try expectEqual(saved["nodes"]?.arrayValue?[4]["extension"], .array([.int(1), .null, .int(3)]), "unknown node")
+        }
+
+        await run("portable edited copy preserves manifest, media, edges, and prompt slots") {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".zip")
+            let copy = url.deletingPathExtension().appendingPathExtension("copy.zip")
+            defer {
+                try? FileManager.default.removeItem(at: url)
+                try? FileManager.default.removeItem(at: copy)
+            }
+            let dual = try loadSharedCompatSamples()["dualReferenceWorkflow"]!
+            let manifest = try JSONEncoder().encode(dual["archiveAssets"]!)
+            let raw = buildTestZip([
+                TestZipEntryInput(name: "workflow.json", data: try JSONEncoder().encode(dual["workflow"]!)),
+                TestZipEntryInput(name: "assets.json", data: manifest),
+                TestZipEntryInput(name: "assets/1-compat-ref-a.png", data: samplePNGBytes),
+                TestZipEntryInput(name: "assets/2-compat-ref-b.png", data: samplePNGBytes + Data([1])),
+            ])
+            try raw.write(to: url)
+            let source = try WorkflowImport.read(url)
+            var draft = WorkflowDraft(source)
+            let node = source.preview.document.nodes[0]
+            draft.rename(node.id, to: "素材副本")
+            draft.move(node.id, to: WorkflowPosition(x: 125, y: 300))
+            try draft.writeCopy(to: copy)
+            let saved = try WorkflowImport.read(copy)
+            try expectEqual(saved.assets, source.assets, "assets and order")
+            try expectEqual(saved.preview.document, draft.preview.document, "full workflow")
+            try expectEqual(saved.preview.document.nodes.first?.label, "素材副本", "new name")
+            try expectEqual(try ZipArchiveReader.readEntries(from: Data(contentsOf: copy))["assets.json"]?.data,
+                            manifest, "unmodified manifest")
+            try expectEqual(try Data(contentsOf: url), raw, "original unchanged")
+        }
+
         await run("dual-reference ZIP read-only inspection (Store + Deflate) preserves attachment order and promptRefs") {
             let samples = try loadSharedCompatSamples()
             let dual = samples["dualReferenceWorkflow"]!

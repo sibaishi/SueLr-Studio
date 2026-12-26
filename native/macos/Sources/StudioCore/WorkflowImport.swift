@@ -3,6 +3,8 @@ import ImageIO
 
 /// Each import owns its thumbnails, even when the document and attachment IDs are reused.
 public struct WorkflowImport: Sendable {
+    let sourceJSON: Data
+    let archiveEntries: [String: ZipArchiveEntry]?
     public let preview: WorkflowImportPreview
     public let assets: [InspectedArchiveAsset]
     public let thumbnails: [String: CGImage]
@@ -15,18 +17,21 @@ public struct WorkflowImport: Sendable {
         guard info.isRegularFile == true else { throw CocoaError(.fileReadUnsupportedScheme) }
         guard let size = info.fileSize, size <= limit else { throw ZipArchiveError.sizeLimitExceeded }
         progress("正在读取工作流…")
-        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        let data = try Data(contentsOf: url, options: isZip ? .mappedIfSafe : .uncached)
         guard data.count <= limit else { throw ZipArchiveError.sizeLimitExceeded }
         try Task.checkCancellation()
         progress(isZip ? "正在解压并核对素材…" : "正在检查节点与连线…")
         let preview: WorkflowImportPreview
         let assets: [InspectedArchiveAsset]
+        let entries: [String: ZipArchiveEntry]?
         if isZip {
             let archive = try WorkflowArchiveInspector.inspectArchiveData(data)
+            entries = archive.entries
             preview = archive.workflowPreview
             assets = archive.assets
         } else {
             preview = try WorkflowInspector.inspectJSONData(data)
+            entries = nil
             assets = []
         }
         var thumbnails: [String: CGImage] = [:]
@@ -45,6 +50,9 @@ public struct WorkflowImport: Sendable {
             }
         }
         try Task.checkCancellation()
-        return Self(preview: preview, assets: assets, thumbnails: thumbnails)
+        return Self(
+            sourceJSON: entries?["workflow.json"]?.data ?? data, archiveEntries: entries,
+            preview: preview, assets: assets, thumbnails: thumbnails
+        )
     }
 }

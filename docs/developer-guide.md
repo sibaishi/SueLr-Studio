@@ -912,3 +912,9 @@ Updated 2026-11-22 (supersedes the earlier sectional catalogue notes): the multi
 Swift 包使用 macOS 14+ 与 Swift 6。前台 WorkspaceViewModel 管理请求代次、取消和预览状态。StudioCore 的 WorkflowImport 在后台读取、校验节点唯一性、逐项解包并用 Image I/O 缩小图片。每次成功导入整体替换预览与缩略图，旧请求不会覆盖新结果。视口在首次加载时适配文档，手动平移或缩放后保留用户选择。
 
 只有受管引擎开启 APP_EXIT_ON_STDIN_CLOSE。父进程退出导致管道关闭时，后端停止服务。握手后继续排空日志管道。开发环境可运行 npm run native:build 与 npm run native:test，真实的包内引擎检查需使用 npm run native:pack 生成的应用。独立的 native-macos CI 任务覆盖 Swift 构建、核心检查、引擎联调与脱离源码目录的应用包检查。普通 npm run check 继续面向三平台。
+
+### Mac 原生客户端 M1 副本编辑（2026-12-26）
+
+StudioCore 的 `WorkflowDraft` 持有一次导入的快照。AppKit 只在拖动结束时提交父坐标系内的位置。节点名称用 `data.label`，分组用 `data.title`。历史记录只记录被编辑节点的前后状态。检查锁定状态时沿父链向上查找，父链循环、缺失或包含未知节点时禁止编辑。当前编辑范围保持节点 ID、拓扑和素材引用不变。后续增加附件或提示词编辑时，必须重新校验引用和清单。
+
+另存时在后台对原始 JSON 对象应用名称与坐标变化，保留缺省字段、未知扩展和显式 null。ZIP 使用 `ZipCopyWriter` 按 Store 格式和 CRC-32 写出，复用已校验的清单与素材字节。输出受原解包大小上限约束。在目标目录创建临时文件，关闭后通过 `renamex_np` 的 `RENAME_EXCL` 原子提交。失败时清理临时文件并保留编辑状态。执行 `npm run native:test` 可验证编辑、撤销、保存点和往返。

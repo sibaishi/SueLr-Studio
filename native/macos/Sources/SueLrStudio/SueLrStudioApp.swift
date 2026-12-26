@@ -5,7 +5,82 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class WorkspaceViewModel: ObservableObject {
-    @Published var preview: WorkflowImportPreview?
+    @Published var draft: WorkflowDraft?
+    @Published var saving = false
+    var preview: WorkflowImportPreview? { draft?.preview }
+    var busy: Bool { loading != nil || saving }
+    var canUndo: Bool { !busy && draft?.canUndo == true }
+    var canRedo: Bool { !busy && draft?.canRedo == true }
+    var canSave: Bool { !busy && draft != nil }
+
+    func undo() { if canUndo { draft?.undo() } }
+    func redo() { if canRedo { draft?.redo() } }
+    func canEdit(_ id: String) -> Bool { !busy && draft?.canEdit(id) == true }
+    func move(_ id: String, to position: WorkflowPosition) {
+        if canEdit(id) { draft?.move(id, to: position) }
+    }
+
+    func renameSelected() {
+        guard let node = selectedNode, canEdit(node.id) else { return }
+        let panel = NSAlert()
+        panel.messageText = "重命名节点"
+        let input = NSTextField(string: node.label)
+        input.frame = NSRect(x: 0, y: 0, width: 280, height: 24)
+        panel.accessoryView = input
+        panel.window.initialFirstResponder = input
+        panel.addButton(withTitle: "确定")
+        panel.addButton(withTitle: "取消")
+        if panel.runModal() == .alertFirstButtonReturn {
+            let name = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, !WorkflowInspector.isLocalAssetURL(name),
+                  !WorkflowInspector.isLocalAssetURL(node.label) else {
+                errorMessage = "名称不能为空，素材路径也不能用作节点名称。"
+                return
+            }
+            errorMessage = nil
+            draft?.rename(node.id, to: name)
+        }
+    }
+
+    func confirmDiscard() -> Bool {
+        if saving {
+            NSSound.beep()
+            return false
+        }
+        guard draft?.isModified == true else { return true }
+        let panel = NSAlert()
+        panel.messageText = "放弃尚未保存的修改？"
+        panel.informativeText = "选择“继续编辑”后，可按 ⇧⌘S 另存副本。"
+        panel.addButton(withTitle: "继续编辑")
+        panel.addButton(withTitle: "放弃修改").hasDestructiveAction = true
+        return panel.runModal() == .alertSecondButtonReturn
+    }
+
+    func saveCopy() {
+        guard let draft, canSave, let sourceFileName else { return }
+        let panel = NSSavePanel()
+        panel.title = "另存工作流副本"
+        panel.message = "请选择新文件名，已有文件将受到保护。"
+        panel.allowedContentTypes = draft.isArchive ? [.zip] : [.json]
+        let stem = (sourceFileName as NSString).deletingPathExtension
+        panel.nameFieldStringValue = stem + "-副本" + (draft.isArchive ? ".zip" : ".json")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        saving = true
+        errorMessage = nil
+        Task {
+            defer { saving = false }
+            do {
+                try await Task.detached(priority: .userInitiated) { try draft.writeCopy(to: url) }.value
+                self.draft?.markSaved()
+                self.sourceFileName = url.lastPathComponent
+            } catch POSIXError.EEXIST {
+                errorMessage = "文件已存在。请换一个名称另存副本。"
+            } catch {
+                errorMessage = "无法另存副本。" + error.localizedDescription
+            }
+        }
+    }
+
     @Published var thumbnails: [String: NSImage] = [:]
     @Published var loading: String?
     @Published var engineStatus = "未连接"
@@ -46,15 +121,16 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func openImportPanel() {
+        guard !busy else { return }
         let panel = NSOpenPanel()
-        panel.title = "只读导入工作流预览（JSON / ZIP）"
+        panel.title = "打开工作流副本（JSON / ZIP）"
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = [.json, .zip]
 
         if panel.runModal() == .OK, let url = panel.url {
-            loadReadOnlyPreview(from: url)
+            openCopy(from: url)
         }
     }
 
@@ -65,7 +141,8 @@ final class WorkspaceViewModel: ObservableObject {
         loading = nil
     }
 
-    func loadReadOnlyPreview(from fileURL: URL) {
+    func openCopy(from fileURL: URL) {
+        guard confirmDiscard() else { return }
         cancelImport()
         let id = requestID
         errorMessage = nil
@@ -84,7 +161,7 @@ final class WorkspaceViewModel: ObservableObject {
                     try await worker.value
                 } onCancel: { worker.cancel() }
                 guard let self, self.requestID == id else { return }
-                self.preview = result.preview
+                self.draft = WorkflowDraft(result)
                 self.orderedAssets = result.assets
                 self.thumbnails = result.thumbnails.mapValues { NSImage(cgImage: $0, size: .zero) }
                 self.sourceFileName = fileURL.lastPathComponent
@@ -104,6 +181,18 @@ final class WorkspaceViewModel: ObservableObject {
 }
 
 final class NativeAppDelegate: NSObject, NSApplicationDelegate {
+    weak var model: WorkspaceViewModel?
+    var reopen: (() -> Void)?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if model?.confirmDiscard() == false {
+            reopen?()
+            return .terminateCancel
+        }
+        model?.shutdown()
+        return .terminateNow
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
@@ -117,27 +206,42 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct SueLrStudioApp: App {
     @NSApplicationDelegateAdaptor(NativeAppDelegate.self) private var appDelegate
+    @Environment(\.openWindow) private var openWindow
     @StateObject private var model = WorkspaceViewModel()
 
     var body: some Scene {
-        WindowGroup("SueLr Studio for Mac（只读预览）") {
+        Window("SueLr Studio for Mac", id: "workspace") {
             MainWorkspaceView(model: model)
-                .onDisappear { model.shutdown() }
+                .onAppear {
+                    appDelegate.model = model
+                    appDelegate.reopen = { [openWindow] in openWindow(id: "workspace") }
+                }
                 .preferredColorScheme(model.isDarkAppearance ? .dark : .light)
                 .frame(minWidth: 1024, minHeight: 680)
         }
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("只读导入工作流（JSON / ZIP）…") {
+                Button("打开工作流副本（JSON / ZIP）…") {
                     model.openImportPanel()
                 }
                 .keyboardShortcut("o", modifiers: [.command])
+                .disabled(model.busy)
+            }
+            CommandGroup(replacing: .saveItem) {
+                Button("另存副本…", action: model.saveCopy)
+                    .keyboardShortcut("s", modifiers: [.shift, .command])
+                    .disabled(!model.canSave)
+            }
+            CommandGroup(replacing: .undoRedo) {
+                Button("撤销", action: model.undo).keyboardShortcut("z").disabled(!model.canUndo)
+                Button("重做", action: model.redo)
+                    .keyboardShortcut("z", modifiers: [.shift, .command]).disabled(!model.canRedo)
             }
             CommandMenu("工作流") {
-                Button("分组所选节点（待 M1 开放编辑）") {}
+                Button("分组所选节点（待开放）") {}
                     .keyboardShortcut("g", modifiers: [.option])
                     .disabled(true)
-                Button("运行工作流（待 M1 开放执行）") {}
+                Button("运行工作流（待开放）") {}
                     .keyboardShortcut(.return, modifiers: [.control, .shift])
                     .disabled(true)
             }
