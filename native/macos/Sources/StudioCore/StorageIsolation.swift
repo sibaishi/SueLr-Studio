@@ -55,6 +55,7 @@ public struct MacNativeStorageLayout: Sendable, Equatable {
         for key in ["APP_STORAGE_DIR", "APP_FRONTEND_DIST", "APP_EMBEDDED_BACKEND", "NODE_OPTIONS", "NODE_PATH"] {
             env.removeValue(forKey: key)
         }
+        env["APP_NATIVE_SESSION_KEYS"] = "1"
         env["APP_EXIT_ON_STDIN_CLOSE"] = "1"
         env["APP_HOST"] = "127.0.0.1"
         env["APP_PORT"] = "0"

@@ -35,6 +35,9 @@ struct MainWorkspaceView: View {
                 }
             }
         }
+        .sheet(isPresented: $model.showingModelSettings) {
+            ModelSettingsView(model: model).interactiveDismissDisabled()
+        }
     }
 
     private var topToolbar: some View {
@@ -64,6 +67,8 @@ struct MainWorkspaceView: View {
 
             Spacer()
 
+            Button("模型设置", systemImage: "slider.horizontal.3") { model.showingModelSettings = true }
+                .disabled(model.busy).help("模型设置 ⌘,")
             Button(model.saving ? "保存中…" : "另存副本", action: model.saveCopy)
                 .disabled(!model.canSave)
                 .help("另存副本 ⇧⌘S")
@@ -89,7 +94,8 @@ private struct ImportSummarySidebar: View {
             Section("数据隔离状态") {
                 LabeledContent("本地引擎", value: model.engineStatus)
                 Button("检查引擎连接") { Task { await model.connectEngine() } }
-                    .disabled(model.engineStatus == "连接中…")
+                    .disabled(model.checkingEngine)
+                if let error = model.catalogError { Text(error).font(.caption).foregroundStyle(.orange) }
                 LabeledContent("独立目录", value: MacNativeStorageLayout.nativeAppSupportDirectoryName)
                 LabeledContent(
                     "原 Electron 库",
@@ -187,6 +193,8 @@ private struct NodeInspectorPane: View {
                     .foregroundStyle(.secondary)
 
                 if node.normalizedType == "ai" {
+                    Divider()
+                    NodeModelPicker(model: model, node: node)
                     Divider()
                     HStack {
                         Text(node.promptField == "systemPrompt" ? "系统提示词" : "提示词").font(.headline)

@@ -8,8 +8,13 @@ final class WorkspaceViewModel: ObservableObject {
     @Published var draft: WorkflowDraft?
     @Published var saving = false
     @Published var editingPrompt = false
+    @Published var showingModelSettings = false
+    @Published private(set) var catalog = ModelCatalog()
+    @Published private(set) var checkingEngine = false
+    @Published private(set) var catalogError: String?
+    private(set) var settingsService: ModelSettingsService?
     var preview: WorkflowImportPreview? { draft?.preview }
-    var busy: Bool { loading != nil || saving || editingPrompt }
+    var busy: Bool { loading != nil || saving || editingPrompt || showingModelSettings }
     var canUndo: Bool { !busy && draft?.canUndo == true }
     var canRedo: Bool { !busy && draft?.canRedo == true }
     var canSave: Bool { !busy && draft != nil }
@@ -54,7 +59,7 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func confirmDiscard() -> Bool {
-        if saving || editingPrompt {
+        if saving || editingPrompt || showingModelSettings {
             NSSound.beep()
             return false
         }
@@ -97,20 +102,53 @@ final class WorkspaceViewModel: ObservableObject {
     @Published var engineStatus = "未连接"
     private var importTask: Task<Void, Never>?
     private var requestID = UUID()
-    private let engine = EngineProcess()
-    private var checkingEngine = false
+    private let engine: EngineProcess
+    private let providerKeys: any ProviderKeyStore
 
     func connectEngine() async {
         guard !checkingEngine else { return }
         checkingEngine = true
+        catalogError = nil
         defer { checkingEngine = false }
         engineStatus = "连接中…"
         do {
-            let connection = try await engine.startBundled(storageLayout: storageLayout)
+            let connection: RunningEngineConnection
+            if let current = engine.currentConnection, !current.isExternalDebugEngine {
+                connection = current
+            } else {
+                connection = try await engine.startBundled(storageLayout: storageLayout)
+            }
+            let client = StudioAPIClient(baseURL: connection.baseURL, sessionToken: connection.sessionToken,
+                                         session: URLSession(configuration: .ephemeral))
+            let status = try await client.fetchStatus()
+            guard status.processInstanceId == connection.processInstanceId, status.sessionAuthEnabled == true else {
+                throw StudioAPIError.handshakeMismatch
+            }
+            let service = ModelSettingsService(client: client, keys: providerKeys)
+            let loaded = try await service.load()
+            settingsService = service
+            catalog = loaded
             engineStatus = "已连接 · 端口 " + String(connection.port)
         } catch {
-            engineStatus = error.localizedDescription
+            settingsService = nil
+            catalog = ModelCatalog()
+            engineStatus = "未连接"
+            catalogError = error.localizedDescription
+            if (error as? URLError)?.code == .cannotConnectToHost { engine.stop() }
         }
+    }
+
+    func applyCatalog(_ value: ModelCatalog) {
+        catalog = value
+        catalogError = nil
+    }
+
+    func chooseModel(_ id: String, for node: String) {
+        guard canEdit(node) else { return }
+        do {
+            try draft?.selectModel(id, for: node, catalog: catalog)
+            errorMessage = nil
+        } catch { errorMessage = error.localizedDescription }
     }
 
     func shutdown() {
@@ -126,7 +164,10 @@ final class WorkspaceViewModel: ObservableObject {
 
     let storageLayout: MacNativeStorageLayout
 
-    init(storageLayout: MacNativeStorageLayout = .defaultLayout()) {
+    init(storageLayout: MacNativeStorageLayout = .defaultLayout(), engine: EngineProcess = EngineProcess(),
+         providerKeys: any ProviderKeyStore = KeychainProviderKeys()) {
+        self.engine = engine
+        self.providerKeys = providerKeys
         self.storageLayout = storageLayout
         self.legacyLibrary = storageLayout.probeLegacyElectronLibrary()
     }
@@ -231,6 +272,10 @@ struct SueLrStudioApp: App {
                 .frame(minWidth: 1024, minHeight: 680)
         }
         .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("模型设置…") { model.showingModelSettings = true }
+                    .keyboardShortcut(",").disabled(model.busy)
+            }
             CommandGroup(replacing: .newItem) {
                 Button("打开工作流副本（JSON / ZIP）…") {
                     model.openImportPanel()
@@ -245,11 +290,11 @@ struct SueLrStudioApp: App {
             }
             CommandGroup(replacing: .undoRedo) {
                 Button("撤销") {
-                    if model.editingPrompt { NSApp.keyWindow?.undoManager?.undo() } else { model.undo() }
-                }.keyboardShortcut("z").disabled(!model.editingPrompt && !model.canUndo)
+                    if model.editingPrompt || model.showingModelSettings { NSApp.keyWindow?.undoManager?.undo() } else { model.undo() }
+                }.keyboardShortcut("z").disabled(!model.editingPrompt && !model.showingModelSettings && !model.canUndo)
                 Button("重做") {
-                    if model.editingPrompt { NSApp.keyWindow?.undoManager?.redo() } else { model.redo() }
-                }.keyboardShortcut("z", modifiers: [.shift, .command]).disabled(!model.editingPrompt && !model.canRedo)
+                    if model.editingPrompt || model.showingModelSettings { NSApp.keyWindow?.undoManager?.redo() } else { model.redo() }
+                }.keyboardShortcut("z", modifiers: [.shift, .command]).disabled(!model.editingPrompt && !model.showingModelSettings && !model.canRedo)
             }
             CommandMenu("工作流") {
                 Button("分组所选节点（待开放）") {}

@@ -21,6 +21,9 @@ router.post(
   validateBody(validateDiscoverModelsBody),
   settingsController.discoverModels.bind(settingsController),
 );
+if (process.env.APP_NATIVE_SESSION_KEYS === '1') {
+  router.post('/session-keys', settingsController.restoreNativeCredentials.bind(settingsController));
+}
 router.get('/studio', settingsController.getStudioSettings.bind(settingsController));
 router.put(
   '/studio',

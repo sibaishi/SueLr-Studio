@@ -89,7 +89,7 @@ public enum StudioAPIError: Error, LocalizedError, Equatable {
 public struct StudioAPIClient: Sendable {
     public let baseURL: URL
     public let sessionToken: String?
-    private let session: URLSession
+    let session: URLSession
 
     public init(baseURL: URL, sessionToken: String?, session: URLSession = .shared) {
         self.baseURL = baseURL

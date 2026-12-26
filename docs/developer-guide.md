@@ -924,3 +924,11 @@ StudioCore 的 `WorkflowDraft` 持有一次导入的快照。AppKit 只在拖动
 `WorkflowImages.swift` 读取 Electron 的 `content`、`_fileIds`、`_fileKinds`、`_fileNames` 及 `_fileOrder`，同时兼容样本的 `files`。按 IO 文件顺序和 AI 的 `inputOrder` 解析直接输入。换序同步移动平行数组并保留文件 ID。暂不推断动态输入、间接端口、无稳定 ID 的旧版内容或混合媒体的编号。
 
 `PromptBindings.swift` 使用 UTF-16 偏移量，兼容 `@imageN` 的 `offset/id` 与 `@图N` 的 `start/slotId`。按连线与文件 ID 更新 `promptRefs`、旧 `promptImageRefs` 和 `systemPromptRefs`。换序先计算所有受影响节点，全部成功后才追加一条历史。另存时复查本地素材引用集合，ZIP 清单与素材内容保持不变。核心测试入口迁至 `StudioCoreChecksRunner.swift`，运行命令仍为 `npm run native:test`。
+
+### Mac 原生客户端 M1 模型设置与供应商连接（2026-12-26）
+
+- `SueLrStudio/ModelSettingsView.swift` 负责连接草稿、发现列表、项目模型编辑和节点选择器。仅显式导入或手动添加会创建项目模型。`StudioCore/ModelCatalog.swift` 按连接启用状态、已恢复的密钥、项目模型配置和节点模式过滤。图片模式可选 Midjourney，选中后写入对应运行模式。
+- `ModelSettingsService` 通过独立引擎的 `/api/settings/studio` 读写配置，通过 `/api/settings/test-api` 测试列表。原生会话限制列表请求同源、禁止重定向，保留后端的地址安全检查。保存密钥时先写入新的钥匙串项，配置保存后再删除旧项。设置文件仅存随机引用 `nativeKeyId`，钥匙串记录绑定连接 ID、地址和引用。
+- `MacNativeStorageLayout` 对托管引擎设置 `APP_NATIVE_SESSION_KEYS=1`。引擎开启会话认证后，`POST /api/settings/session-keys` 校验全部记录再替换内存中的密钥集合。进程重启时由客户端恢复。常规 Electron 和 Web 后端不注册该路由。缺失密钥时保留项目配置并隐藏相应选项。
+- `WorkflowDraft.selectModel` 将 `连接ID::模型ID`、运行模式及 `_modeModels` 作为同一步历史记录，保留其他模式的选择。切换到图片上限更低的模型时会检查现有直接输入。未知路由不会自动替换。
+- `npm run native:test` 包含 `StudioCoreChecks/ModelSettingsChecks.swift`，使用临时目录、内存密钥存储、真实托管引擎和回环地址模拟供应商。覆盖认证、显式导入、设置与副本无明文密钥、重启恢复、密钥轮换及删除。

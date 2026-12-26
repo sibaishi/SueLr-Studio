@@ -64,3 +64,22 @@ export const validateStudioSettingsBody = zodValidator(studioSettingsUpdateSchem
 export const validateStorageSettingsBody = zodValidator(
   plainObjectSchema('请求体必须为对象').pipe(storageSettingsUpdateSchema),
 );
+
+export const validateNativeCredentials = zodValidator(
+  z
+    .object({
+      credentials: z
+        .array(
+          z
+            .object({
+              id: z.string().trim().min(1).max(120),
+              base: z.string().trim().min(1).max(2000),
+              nativeKeyId: z.string().uuid(),
+              apiKey: z.string().trim().min(1).max(4000),
+            })
+            .strict(),
+        )
+        .max(256),
+    })
+    .strict(),
+);

@@ -1,6 +1,7 @@
 import { successEnvelope } from '../../app/http/envelope.ts';
 import type { RequestScope } from '../../platform/runtime/request-scope.ts';
 import type { NextFunctionLike, PlainObject } from '../types.ts';
+import { validateNativeCredentials } from './settings.schema.ts';
 import { settingsService } from './settings.service.ts';
 
 type SettingsRequest = {
@@ -39,6 +40,15 @@ export class SettingsController {
         ...successEnvelope(settingsService.resetSettings(_req.scope)),
         message: '已恢复默认设置。工作流本身未被修改。',
       });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  restoreNativeCredentials(req: SettingsRequest, res: SettingsResponse, next: NextFunctionLike) {
+    try {
+      const { credentials } = validateNativeCredentials(req.body);
+      res.json(successEnvelope(settingsService.restoreNativeCredentials(credentials, req.scope)));
     } catch (error) {
       next(error);
     }

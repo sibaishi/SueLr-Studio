@@ -563,6 +563,11 @@ struct StudioCoreChecksRunner {
             try expect(engine.currentConnection == nil, "connection cleared on stop")
         }
 
+        await run("native provider discovery, explicit project models, routing and session recovery") {
+            guard let node = findNodeExecutable() else { throw CheckFailure(description: "Node executable not found") }
+            try await checkModelSettings(node: node, backend: repoRootURL().appendingPathComponent("backend/server.ts"))
+        }
+
         print("\nStudioCoreChecks summary: \(passed) passed, \(failed) failed.")
         if failed > 0 {
             exit(1)

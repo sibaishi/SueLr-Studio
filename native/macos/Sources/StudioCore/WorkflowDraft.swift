@@ -69,6 +69,28 @@ public struct WorkflowDraft: Sendable {
         edit(id) { $0.position = position }
     }
 
+    public mutating func selectModel(_ route: String, for id: String, catalog: ModelCatalog) throws {
+        guard canEdit(id), let index = indices[id], preview.document.nodes[index].normalizedType == "ai" else {
+            throw ModelSettingsError.message("无法修改这个节点的模型。")
+        }
+        let node = preview.document.nodes[index]
+        guard let option = catalog.options(for: node).first(where: { $0.id == route }) else {
+            throw ModelSettingsError.message("模型不可用，请检查连接、启用状态和节点类型。")
+        }
+        guard node.data["model"]?.stringValue != route else { return }
+        var updated = node
+        updated.data["model"] = .string(route)
+        updated.data["mode"] = .string(option.kind.rawValue)
+        var modes = node.data["_modeModels"]?.objectValue ?? [:]
+        modes[option.kind.category] = .string(route)
+        updated.data["_modeModels"] = .object(modes)
+        if option.kind.category == "image", let images = try? preview.document.referenceImages(for: node),
+           images.count > 9, (try? preview.document.referenceImages(for: updated)) == nil {
+            throw ModelSettingsError.message("新模型最多支持 9 张参考图，请先减少输入图片。")
+        }
+        commit([Edit(index: index, before: node, after: updated)])
+    }
+
     private mutating func edit(_ id: String, change: (inout WorkflowNode) -> Void) {
         guard let index = indices[id], canEdit(id) else { return }
         let before = preview.document.nodes[index]

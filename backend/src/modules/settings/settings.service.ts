@@ -92,6 +92,13 @@ export class SettingsService {
     }
   }
 
+  restoreNativeCredentials(
+    credentials: Parameters<typeof settingsRepository.restoreNativeCredentials>[0],
+    scope?: RequestScope,
+  ) {
+    return this.repository.restoreNativeCredentials(credentials, scope);
+  }
+
   getStudioSettings(scope?: RequestScope) {
     try {
       return this.repository.buildStudioSettingsResponse(this.repository.readSettings(scope));

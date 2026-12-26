@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { DEFAULT_IMAGE_TIMEOUT_MS } from '../../../../src/shared/workflow/image-timeouts.ts';
-import { ProviderError, ValidationError } from '../../app/errors/index.ts';
+import { AppError, ProviderError, ValidationError } from '../../app/errors/index.ts';
+import { isSessionAuthEnabled } from '../../app/middleware/session-auth.ts';
 import {
   categorizeLegacyModel,
   migrateProjectModels,
@@ -60,6 +61,7 @@ export type SettingsConfigEntry = {
   id: string;
   name: string;
   label?: string;
+  nativeKeyId?: string;
   base: string;
   apiKey: string;
   enabled?: boolean;
@@ -238,7 +240,7 @@ function isModelCategory(value: unknown): value is ModelCategory {
 function createDefaultRuntimeConfig(): SettingsConfigEntry {
   return {
     id: 'default',
-    name: 'Default',
+    name: nativeSessionEnabled() ? '默认连接' : 'Default',
     base: 'https://api.openai.com/v1',
     apiKey: '',
     models: [],
@@ -320,7 +322,10 @@ function sanitizeApiConfig(value: unknown): SettingsConfigEntry | null {
     id,
     name: cleanOptionalString(value.name, 80),
     base: cleanOptionalString(value.base, 2000),
-    apiKey: cleanOptionalString(value.apiKey, 4000),
+    ...(nativeSessionEnabled() && typeof value.nativeKeyId === 'string'
+      ? { nativeKeyId: cleanOptionalString(value.nativeKeyId, 64) }
+      : {}),
+    apiKey: nativeSessionEnabled() ? '' : cleanOptionalString(value.apiKey, 4000),
     enabled: value.enabled !== false,
     models: Array.isArray(value.models)
       ? value.models
@@ -599,7 +604,10 @@ function ensureSettings(): void {
   migrateLegacyStorageIfNeeded();
   const existing = readJsonFile<unknown>(STORAGE_PATHS.settingsFile, null);
   if (!existing) {
-    writeJsonFile(STORAGE_PATHS.settingsFile, migrateLegacySettings());
+    writeJsonFile(
+      STORAGE_PATHS.settingsFile,
+      nativeSessionEnabled() ? sanitizeSettingsShape({}) : migrateLegacySettings(),
+    );
     return;
   }
 
@@ -616,12 +624,28 @@ function getActiveRuntimeConfig(settings: StudioSettings = readSettingsInternal(
   return configs.find((config) => config.id === activeId) || configs[0] || null;
 }
 
+// Secrets restored by the authenticated Mac client live only in this engine process.
+function nativeSessionEnabled(): boolean {
+  return process.env.APP_NATIVE_SESSION_KEYS === '1' && isSessionAuthEnabled();
+}
+
+type NativeCredential = { id: string; base: string; nativeKeyId: string; apiKey: string };
+let nativeCredentials = new Map<string, NativeCredential>();
+
+function runtimeConnection(config: SettingsConfigEntry): SettingsConfigEntry {
+  if (!nativeSessionEnabled()) return config;
+  const key = nativeCredentials.get(config.id);
+  if (config.enabled === false || !key || key.base !== config.base || key.nativeKeyId !== config.nativeKeyId)
+    return config;
+  return { ...config, apiKey: key.apiKey };
+}
+
 function buildRuntimeApiConfigInternal(overrides: PlainObject = {}, scope?: RequestScope): RuntimeApiConfig {
   const settings = readSettingsForScope(scope);
   const effectiveOutboundProxy = sanitizeOutboundProxy(settings.runtime?.outboundProxy);
   configureOutboundProxy(effectiveOutboundProxy);
-  const overrideConfigs = sanitizeApiConfigList(overrides.configs);
-  const storedConfigs = settings.runtime.configs || [];
+  const overrideConfigs = nativeSessionEnabled() ? [] : sanitizeApiConfigList(overrides.configs);
+  const storedConfigs = settings.runtime.configs.map(runtimeConnection);
   const configs =
     overrideConfigs.length > 0
       ? overrideConfigs.map((config) => {
@@ -643,12 +667,15 @@ function buildRuntimeApiConfigInternal(overrides: PlainObject = {}, scope?: Requ
     ...(isPlainObject(overrides.providerConfig) ? overrides.providerConfig : {}),
   });
   const projectModels = normalizeProjectModels(overrides.projectModels || active?.projectModels || []);
+  const baseUrl = cleanOptionalString(overrides.baseUrl, 2000) || active?.base || 'https://api.openai.com/v1';
+  const canUseStoredKey =
+    !nativeSessionEnabled() || (active?.base === baseUrl && (!requestedConfigId || active.id === requestedConfigId));
 
   return {
-    apiKey: cleanSecretOverride(overrides.apiKey, 4000) || active?.apiKey || '',
+    apiKey: cleanSecretOverride(overrides.apiKey, 4000) || (canUseStoredKey && active?.apiKey) || '',
     outboundProxy: effectiveOutboundProxy,
     workflowExecution: settings.workflow.concurrency,
-    baseUrl: cleanOptionalString(overrides.baseUrl, 2000) || active?.base || 'https://api.openai.com/v1',
+    baseUrl,
     projectModels,
     providerConfig,
     configId: active?.id || '',
@@ -739,6 +766,26 @@ function writeSettingsForScope(settings: StudioSettings, scope?: RequestScope): 
 }
 
 export class SettingsRepository {
+  restoreNativeCredentials(credentials: NativeCredential[], scope?: RequestScope) {
+    if (!nativeSessionEnabled()) throw new AppError(403, 'NATIVE_SESSION_REQUIRED', '需要原生应用会话');
+    const configs = this.readSettings(scope).runtime.configs;
+    const next = new Map<string, NativeCredential>();
+    for (const item of credentials) {
+      const config = configs.find((entry) => entry.id === item.id);
+      if (
+        !config?.enabled ||
+        config.nativeKeyId !== item.nativeKeyId ||
+        config.base !== item.base ||
+        next.has(item.id)
+      ) {
+        throw new ValidationError('NATIVE_CONNECTION_CHANGED', '连接已变化，请重新加载设置');
+      }
+      next.set(item.id, item);
+    }
+    nativeCredentials = next;
+    return { restored: next.size };
+  }
+
   readStorageSettings() {
     return getEffectiveStorageRootInfo();
   }
@@ -907,22 +954,27 @@ export class SettingsRepository {
       throw new ValidationError('SETTINGS_API_KEY_REQUIRED', '请先在 Studio 设置页配置 API 密钥');
     }
 
-    await assertSafeProviderBaseUrl(baseUrl || 'https://api.openai.com/v1', 'Base URL');
+    const providerBase = baseUrl || 'https://api.openai.com/v1';
+    await assertSafeProviderBaseUrl(providerBase, 'Base URL');
 
     const sanitizedProviderConfig = sanitizeProviderConfig(providerConfig || DEFAULT_PROVIDER_CONFIG);
     const adapter = getProviderAdapter();
     const request = adapter.buildRawRequest({
       apiKey,
       providerConfig: sanitizedProviderConfig,
-      baseUrl: baseUrl || 'https://api.openai.com/v1',
+      baseUrl: providerBase,
       endpoint: providerConfig?.modelsEndpoint || '/models',
       signal: AbortSignal.timeout(15000),
     });
     await assertSafeProviderBaseUrl(request.url, 'Models Endpoint URL');
+    if (nativeSessionEnabled() && new URL(request.url).origin !== new URL(providerBase).origin) {
+      throw new ValidationError('NATIVE_CONNECTION_CHANGED', '模型接口必须与连接地址同源');
+    }
     const { 'Content-Type': _ignoredContentType, ...headersWithoutContentType } = request.options.headers;
     const requestOptions: RequestInit = {
       ...request.options,
       headers: headersWithoutContentType,
+      ...(nativeSessionEnabled() ? { redirect: 'error' } : {}),
     };
 
     let response: Response;
