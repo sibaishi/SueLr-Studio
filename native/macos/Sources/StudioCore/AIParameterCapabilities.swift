@@ -313,6 +313,14 @@ extension WorkflowNode {
         data["mode"]?.stringValue ?? "chat"
     }
 
+    /// Returns nil when an AI node was newly added without selecting a modality yet.
+    public var explicitAIMode: AIPrimaryMode? {
+        guard normalizedType == "ai" else { return nil }
+        guard let raw = data["mode"]?.stringValue?.lowercased(), !raw.isEmpty else { return nil }
+        if raw == "midjourney" { return .image }
+        return AIPrimaryMode(rawValue: raw)
+    }
+
     public var aiPrimaryMode: AIPrimaryMode {
         let mode = aiRuntimeMode
         if mode == "midjourney" { return .image }

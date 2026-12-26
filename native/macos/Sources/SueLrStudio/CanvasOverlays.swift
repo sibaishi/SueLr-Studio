@@ -2,7 +2,7 @@ import AppKit
 import StudioCore
 import SwiftUI
 
-// MARK: - Centered Node Picker Overlay (Double-Click Blank Canvas or Left-Dock "+")
+// MARK: - True 2-Node Picker Overlay (Double-Click Blank Canvas, Left-Dock "+", or Drag Wire to Blank)
 
 struct NodePickerOverlay: View {
     @ObservedObject var model: WorkspaceViewModel
@@ -12,22 +12,26 @@ struct NodePickerOverlay: View {
         StudioPalette(isDark: model.isDarkAppearance)
     }
 
+    private var isWireConnection: Bool {
+        model.nodePickerSourceNodeId != nil
+    }
+
     var body: some View {
         ZStack {
-            Color.black.opacity(model.isDarkAppearance ? 0.28 : 0.14)
+            Color.black.opacity(model.isDarkAppearance ? 0.24 : 0.12)
                 .ignoresSafeArea()
                 .onTapGesture {
-                    model.nodePickerCanvasPosition = nil
+                    model.dismissNodePicker()
                 }
 
             FloatingPillSurface(isDark: model.isDarkAppearance, cornerRadius: 20) {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        Text("添加节点")
+                        Text(isWireConnection ? "连接到新节点" : "添加节点")
                             .font(.headline)
                         Spacer()
                         Button {
-                            model.nodePickerCanvasPosition = nil
+                            model.dismissNodePicker()
                         } label: {
                             Image(systemName: "xmark")
                                 .font(.caption.weight(.semibold))
@@ -38,81 +42,178 @@ struct NodePickerOverlay: View {
                         .accessibilityLabel("关闭添加节点面板")
                     }
 
-                    HStack(alignment: .top, spacing: 14) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("AI 生成")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                            pickerRow(title: "AI 对话", subtitle: "文本、分析与联网检索", symbol: "text.bubble", color: Color(red: 0.231, green: 0.510, blue: 0.965)) {
-                                model.addCanvasNode(type: "ai", at: canvasPosition, label: "AI 对话", aiMode: .chat)
-                            }
-                            pickerRow(title: "AI 生图", subtitle: "文生图、多图参考编辑", symbol: "sparkles.rectangle.stack", color: Color(red: 0.545, green: 0.361, blue: 0.965)) {
-                                model.addCanvasNode(type: "ai", at: canvasPosition, label: "AI 生图", aiMode: .image)
-                            }
-                            pickerRow(title: "AI 视频", subtitle: "图生视频、首尾帧运镜", symbol: "film", color: Color(red: 0.961, green: 0.620, blue: 0.043)) {
-                                model.addCanvasNode(type: "ai", at: canvasPosition, label: "AI 视频", aiMode: .video)
-                            }
-                            pickerRow(title: "AI 音频", subtitle: "语音合成与配音", symbol: "waveform", color: Color(red: 0.063, green: 0.725, blue: 0.506)) {
-                                model.addCanvasNode(type: "ai", at: canvasPosition, label: "AI 音频", aiMode: .audio)
+                    VStack(spacing: 8) {
+                        nodeChoiceCard(
+                            title: "AI 节点",
+                            subtitle: "统一 AI 生成节点，选中后自由选择对话 / 图像 / 视频 / 音频",
+                            symbol: "sparkles",
+                            tint: Color(red: 0.545, green: 0.361, blue: 0.965)
+                        ) {
+                            model.addPickedNode(type: "ai")
+                        }
+
+                        nodeChoiceCard(
+                            title: "IO 节点",
+                            subtitle: "统一输入/输出节点，自动适配文本、图片、视频、音频或承接上游结果",
+                            symbol: "tray.and.arrow.down.fill",
+                            tint: Color(red: 0.369, green: 0.361, blue: 0.902)
+                        ) {
+                            model.addPickedNode(type: "io")
+                        }
+
+                        if !isWireConnection {
+                            Divider().padding(.vertical, 2)
+                            nodeChoiceCard(
+                                title: "新建节点组",
+                                subtitle: "组织和收纳相关节点，支持折叠、标记色与整体拖拽（也可用 ⌥G 建组）",
+                                symbol: "rectangle.3.group",
+                                tint: Color.secondary
+                            ) {
+                                model.addPickedNode(type: "group")
                             }
                         }
-                        .frame(width: 210)
-
-                        Rectangle()
-                            .fill(palette.hairlineBorder)
-                            .frame(width: 1)
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("输入 / 输出 (IO)")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                            pickerRow(title: "图片输入", subtitle: "拖入、粘贴参考图并排序", symbol: "photo", color: Color(red: 0.545, green: 0.361, blue: 0.965)) {
-                                model.addCanvasNode(type: "io", at: canvasPosition, label: "图片输入", ioKind: .image)
-                            }
-                            pickerRow(title: "文本输入", subtitle: "编写正文或导入文本文档", symbol: "doc.text", color: Color(red: 0.231, green: 0.510, blue: 0.965)) {
-                                model.addCanvasNode(type: "io", at: canvasPosition, label: "文本输入", ioKind: .text)
-                            }
-                            pickerRow(title: "视频输入", subtitle: "作为参考视频接入下游", symbol: "film", color: Color(red: 0.961, green: 0.620, blue: 0.043)) {
-                                model.addCanvasNode(type: "io", at: canvasPosition, label: "视频输入", ioKind: .video)
-                            }
-                            pickerRow(title: "音频输入", subtitle: "上传参考音轨或人声", symbol: "waveform", color: Color(red: 0.063, green: 0.725, blue: 0.506)) {
-                                model.addCanvasNode(type: "io", at: canvasPosition, label: "音频输入", ioKind: .audio)
-                            }
-                            pickerRow(title: "输出展示", subtitle: "承接上游产物统一预览", symbol: "square.stack.3d.up", color: Color(red: 0.369, green: 0.361, blue: 0.902)) {
-                                model.addCanvasNode(type: "io", at: canvasPosition, label: "输出节点")
-                            }
-                        }
-                        .frame(width: 210)
                     }
+                    .frame(width: 340)
                 }
-                .padding(18)
+                .padding(16)
             }
             .fixedSize()
         }
     }
 
-    private func pickerRow(title: String, subtitle: String, symbol: String, color: Color, action: @escaping () -> Void) -> some View {
+    private func nodeChoiceCard(
+        title: String,
+        subtitle: String,
+        symbol: String,
+        tint: Color,
+        action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 Image(systemName: symbol)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(color)
-                    .frame(width: 30, height: 30)
-                    .background(color.opacity(0.14))
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.callout.weight(.medium)).foregroundStyle(.primary)
-                    Text(subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: 36, height: 36)
+                    .background(tint.opacity(0.14))
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
             .background(Color.secondary.opacity(0.06))
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(palette.hairlineBorder, lineWidth: 0.8)
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Arrange Layout & Alignment Popover (mirrors ArrangeLayoutPopover.tsx)
+
+struct ArrangeLayoutPopover: View {
+    @ObservedObject var model: WorkspaceViewModel
+    @State private var onlySelected = false
+
+    private var palette: StudioPalette {
+        StudioPalette(isDark: model.isDarkAppearance)
+    }
+
+    var body: some View {
+        let canScopeSelected = model.selectedNodeIds.count >= 2
+        FloatingPillSurface(isDark: model.isDarkAppearance, cornerRadius: 16) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("整理布局")
+                        .font(.caption.weight(.semibold))
+                    Spacer()
+                    if canScopeSelected {
+                        Picker("范围", selection: $onlySelected) {
+                            Text("全部").tag(false)
+                            Text("所选").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(width: 96)
+                    }
+                }
+
+                VStack(spacing: 4) {
+                    ForEach(CanvasLayoutMode.allCases, id: \.self) { mode in
+                        Button {
+                            model.autoArrangeCanvas(mode: mode, onlySelected: onlySelected && canScopeSelected)
+                            model.showingArrangePopover = false
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: mode == .flow ? "arrow.right.to.line.compact" : (mode == .compact ? "rectangle.compress.vertical" : "square.grid.2x2"))
+                                    .font(.caption)
+                                    .foregroundStyle(palette.accent)
+                                    .frame(width: 24, height: 24)
+                                    .background(palette.accent.opacity(0.12))
+                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(mode.title).font(.caption.weight(.semibold)).foregroundStyle(.primary)
+                                    Text(mode.subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .background(Color.secondary.opacity(0.06))
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                if canScopeSelected {
+                    Divider()
+                    Text("多选对齐与分布（已选 \(model.selectedNodeIds.count)）")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 4) {
+                        alignBtn(.alignLeft, symbol: "align.horizontal.left")
+                        alignBtn(.alignCenterX, symbol: "align.horizontal.center")
+                        alignBtn(.alignRight, symbol: "align.horizontal.right")
+                        alignBtn(.distributeX, symbol: "distribute.horizontal.center")
+                        alignBtn(.alignTop, symbol: "align.vertical.top")
+                        alignBtn(.alignCenterY, symbol: "align.vertical.center")
+                        alignBtn(.alignBottom, symbol: "align.vertical.bottom")
+                        alignBtn(.distributeY, symbol: "distribute.vertical.center")
+                    }
+                }
+            }
+            .padding(12)
+        }
+        .frame(width: 248)
+    }
+
+    private func alignBtn(_ action: NodeAlignAction, symbol: String) -> some View {
+        Button {
+            model.alignSelectedNodes(action)
+        } label: {
+            Image(systemName: symbol)
+                .font(.caption)
+                .frame(maxWidth: .infinity)
+                .frame(height: 26)
+                .background(Color.secondary.opacity(0.09))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .help(action.title)
+        .accessibilityLabel(action.title)
     }
 }
 
@@ -124,12 +225,57 @@ struct SelectedNodeActionBar: View {
 
     var body: some View {
         let locked = node.data["locked"]?.boolValue == true
+        let disabledNode = node.data["disabled"]?.boolValue == true
         let canEdit = model.canEdit(node.id)
         let accent = StudioPalette.modalityColor(for: node)
+        let palette = StudioPalette(isDark: model.isDarkAppearance)
 
         FloatingPillSurface(isDark: model.isDarkAppearance, cornerRadius: 999) {
             HStack(spacing: 4) {
-                actionBtn(symbol: locked ? "lock.fill" : "lock.open", help: locked ? "解锁节点 ⌘L" : "锁定节点 ⌘L", tint: locked ? StudioPalette(isDark: model.isDarkAppearance).warning : .primary) {
+                if node.normalizedType != "group" {
+                    actionBtn(
+                        symbol: disabledNode ? "eye.slash.fill" : "eye",
+                        help: disabledNode ? "启用节点" : "禁用节点（执行时透传跳过）",
+                        tint: disabledNode ? palette.warning : .primary,
+                        disabled: !canEdit
+                    ) {
+                        model.toggleDisableSelection()
+                    }
+                } else {
+                    let collapsed = node.data["collapsed"]?.boolValue == true
+                    actionBtn(
+                        symbol: collapsed ? "chevron.down.circle" : "chevron.up.circle",
+                        help: collapsed ? "展开节点组" : "折叠节点组",
+                        disabled: !canEdit
+                    ) {
+                        model.toggleGroupCollapsed(node.id)
+                    }
+                    HStack(spacing: 4) {
+                        ForEach(StudioPalette.groupColorPresets, id: \.id) { preset in
+                            let currentColor = node.data["groupColor"]?.stringValue ?? "neutral"
+                            Button {
+                                model.setGroupColor(node.id, color: preset.id)
+                            } label: {
+                                Circle()
+                                    .fill(Color(nsColor: preset.color))
+                                    .frame(width: 11, height: 11)
+                                    .overlay(
+                                        Circle().stroke(Color.white, lineWidth: currentColor == preset.id ? 1.6 : 0)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!canEdit)
+                            .help("标记色：\(preset.title)")
+                        }
+                    }
+                    .padding(.horizontal, 4)
+                }
+
+                actionBtn(
+                    symbol: locked ? "lock.fill" : "lock.open",
+                    help: locked ? "解锁节点 ⌘L" : "锁定节点 ⌘L",
+                    tint: locked ? palette.warning : .primary
+                ) {
                     model.toggleLockSelection()
                 }
                 actionBtn(symbol: "pencil", help: "重命名节点", disabled: !canEdit) {
@@ -143,12 +289,12 @@ struct SelectedNodeActionBar: View {
                         model.ungroupSelected()
                     }
                 }
-                actionBtn(symbol: "trash", help: "删除节点", tint: StudioPalette(isDark: model.isDarkAppearance).danger, disabled: !canEdit) {
+                actionBtn(symbol: "trash", help: "删除节点", tint: palette.danger, disabled: !canEdit) {
                     model.deleteSelection()
                 }
                 if node.normalizedType != "group" {
                     Rectangle()
-                        .fill(StudioPalette(isDark: model.isDarkAppearance).hairlineBorder)
+                        .fill(palette.hairlineBorder)
                         .frame(width: 1, height: 14)
                         .padding(.horizontal, 2)
                     Button {
@@ -183,7 +329,7 @@ struct SelectedNodeActionBar: View {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(disabled ? Color.secondary.opacity(0.4) : tint)
-                .frame(width: 26, height: 24)
+                .frame(width: 24, height: 24)
         }
         .buttonStyle(.plain)
         .disabled(disabled)
@@ -389,7 +535,6 @@ struct WorkflowLibrarySheet: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    // Current workflow issues / asset relink if any
                     if let preview = model.preview, !preview.issues.isEmpty {
                         InspectorCard(isDark: model.isDarkAppearance) {
                             Label("当前工作流诊断（\(preview.issues.count)）", systemImage: "exclamationmark.triangle.fill")
@@ -497,5 +642,59 @@ struct WorkflowLibrarySheet: View {
             .padding(.vertical, 12)
         }
         .frame(width: 720, height: 520)
+    }
+}
+
+// MARK: - Shortcut Cheat Sheet Modal
+
+struct ShortcutHelpSheet: View {
+    let onDismiss: () -> Void
+
+    private let items: [(String, String)] = [
+        ("运行工作流", "⌃⇧⏎"),
+        ("分组所选节点", "⌥G"),
+        ("复制 / 粘贴节点", "⌃C / ⌃V"),
+        ("删除所选节点或连线", "Delete"),
+        ("撤销 / 重做", "⌘Z / ⇧⌘Z"),
+        ("锁定 / 解锁所选节点", "⌘L"),
+        ("保存本地项目 / 另存副本", "⌘S / ⇧⌘S"),
+        ("新建 / 打开工作流", "⌘N / ⌘O"),
+        ("打开工作流库", "⌘K"),
+        ("展开 / 收起结果抽屉", "⌘P"),
+        ("适配画布 / 重置 100%", "⌘0 / ⌥⌘0"),
+        ("放大 / 缩小画布", "⌘+ / ⌘-"),
+        ("模型与供应商设置", "⌘,"),
+        ("切换深浅主题", "⇧⌘T"),
+        ("添加节点", "双击空白画布 / 拖线至空白"),
+        ("画布平移", "双指滑动 / 空格+拖动 / 中键"),
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label("快捷键与手势速查", systemImage: "keyboard")
+                    .font(.title3.bold())
+                Spacer()
+                Button("关闭", action: onDismiss)
+                    .keyboardShortcut(.cancelAction)
+            }
+            Divider()
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)], spacing: 10) {
+                ForEach(items, id: \.0) { title, keys in
+                    HStack {
+                        Text(title).font(.callout)
+                        Spacer()
+                        Text(keys)
+                            .font(.caption.monospaced().weight(.semibold))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color.secondary.opacity(0.14))
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 620)
     }
 }

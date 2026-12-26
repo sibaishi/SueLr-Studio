@@ -1,6 +1,52 @@
 import Foundation
 import ImageIO
 
+public enum CanvasLayoutMode: String, CaseIterable, Sendable {
+    case flow
+    case compact
+    case grid
+
+    public var title: String {
+        switch self {
+        case .flow: "标准流程"
+        case .compact: "紧凑流程"
+        case .grid: "规整网格"
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .flow: "按上下游依赖分层，留白舒展"
+        case .compact: "更紧凑的列距与行距，适合大画布"
+        case .grid: "统一行列网格排布，便于集中浏览"
+        }
+    }
+}
+
+public enum NodeAlignAction: String, CaseIterable, Sendable {
+    case alignLeft
+    case alignCenterX
+    case alignRight
+    case alignTop
+    case alignCenterY
+    case alignBottom
+    case distributeX
+    case distributeY
+
+    public var title: String {
+        switch self {
+        case .alignLeft: "左对齐"
+        case .alignCenterX: "水平居中"
+        case .alignRight: "右对齐"
+        case .alignTop: "顶对齐"
+        case .alignCenterY: "垂直居中"
+        case .alignBottom: "底对齐"
+        case .distributeX: "水平等距"
+        case .distributeY: "垂直等距"
+        }
+    }
+}
+
 /// Full graph draft supporting atomic node/edge/IO/AI edits, undo/redo, and lossless round-trip serialization.
 public struct WorkflowDraft: Sendable {
     public let id = UUID()
@@ -225,13 +271,13 @@ public struct WorkflowDraft: Sendable {
 
         switch normalized {
         case "io":
-            data["label"] = .string(label ?? "IO 节点")
+            data["label"] = .string(label ?? "IO")
             if let ioKind { data["ioKind"] = .string(ioKind.rawValue) }
             ui["width"] = .int(280)
             ui["height"] = .int(180)
         case "ai":
-            data["label"] = .string(label ?? "AI 节点")
-            data["mode"] = .string((aiMode ?? .image).rawValue)
+            data["label"] = .string(label ?? "AI")
+            if let aiMode { data["mode"] = .string(aiMode.rawValue) }
             data["model"] = .string("")
             ui["width"] = .int(280)
             ui["height"] = .int(180)
@@ -248,6 +294,249 @@ public struct WorkflowDraft: Sendable {
         nodes.append(node)
         commitGraph(nodes: nodes)
         return node
+    }
+
+    /// Atomically creates a new node and connects `sourceNodeId` -> new node in a single undo step.
+    @discardableResult
+    public mutating func addNodeAndConnect(
+        from sourceNodeId: String,
+        type: String,
+        position: WorkflowPosition,
+        label: String? = nil,
+        snapToGrid: Bool = true
+    ) throws -> (node: WorkflowNode, edge: WorkflowEdge) {
+        let normalized = type == "aiV3" ? "ai" : type
+        guard normalized == "ai" || normalized == "io" else {
+            throw CanvasEditError.unsupportedNodeType(type)
+        }
+        guard canEdit(sourceNodeId) else { throw CanvasEditError.locked }
+        let pos = CanvasTopologyHelper.snap(position, enabled: snapToGrid)
+        let newId = "\(normalized)_\(UUID().uuidString.prefix(8).lowercased())"
+        var data: [String: JSONValue] = [:]
+        if normalized == "io" {
+            data["label"] = .string(label ?? "IO")
+        } else {
+            data["label"] = .string(label ?? "AI")
+            data["model"] = .string("")
+        }
+        let ui: [String: JSONValue] = ["width": .int(280), "height": .int(180)]
+        let node = WorkflowNode(id: newId, type: normalized, version: 1, position: pos, data: data, ui: ui)
+        let nextNodes = preview.document.nodes + [node]
+        try CanvasTopologyHelper.validateConnection(
+            source: sourceNodeId,
+            sourceHandle: "result",
+            target: newId,
+            targetHandle: "input",
+            nodes: nextNodes,
+            edges: preview.document.edges
+        )
+        let edge = WorkflowEdge(
+            id: "edge_\(UUID().uuidString.prefix(8).lowercased())",
+            source: sourceNodeId,
+            target: newId,
+            sourceHandle: "result",
+            targetHandle: "input"
+        )
+        commitGraph(nodes: nextNodes, edges: preview.document.edges + [edge])
+        return (node, edge)
+    }
+
+    public mutating func resizeNode(_ id: String, width: Double, height: Double, snapToGrid: Bool = true) {
+        guard width.isFinite, height.isFinite else { return }
+        let minW = 220.0
+        let minH = 130.0
+        let snappedW = snapToGrid ? max(minW, (width / CanvasTopologyHelper.gridSize).rounded() * CanvasTopologyHelper.gridSize) : max(minW, width)
+        let snappedH = snapToGrid ? max(minH, (height / CanvasTopologyHelper.gridSize).rounded() * CanvasTopologyHelper.gridSize) : max(minH, height)
+        editNode(id) { node in
+            node.ui["width"] = .int(Int64(snappedW.rounded()))
+            node.ui["height"] = .int(Int64(snappedH.rounded()))
+        }
+    }
+
+    public mutating func setDisabled(_ ids: Set<String>, disabled: Bool) {
+        var nodes = preview.document.nodes
+        var changed = false
+        for id in ids {
+            guard canEdit(id), let idx = nodes.firstIndex(where: { $0.id == id }) else { continue }
+            let currentlyDisabled = nodes[idx].data["disabled"]?.boolValue == true
+            guard currentlyDisabled != disabled else { continue }
+            if disabled {
+                nodes[idx].data["disabled"] = .bool(true)
+            } else {
+                nodes[idx].data.removeValue(forKey: "disabled")
+            }
+            changed = true
+        }
+        if changed { commitGraph(nodes: nodes) }
+    }
+
+    public mutating func setGroupCollapsed(_ id: String, collapsed: Bool) {
+        editNode(id) { node in
+            guard node.normalizedType == "group" else { return }
+            if collapsed {
+                node.data["collapsed"] = .bool(true)
+            } else {
+                node.data.removeValue(forKey: "collapsed")
+            }
+        }
+    }
+
+    public mutating func setGroupColor(_ id: String, color: String?) {
+        editNode(id) { node in
+            guard node.normalizedType == "group" else { return }
+            if let color, !color.isEmpty, color != "neutral" {
+                node.data["groupColor"] = .string(color)
+            } else {
+                node.data.removeValue(forKey: "groupColor")
+            }
+        }
+    }
+
+    public mutating func autoArrange(mode: CanvasLayoutMode, selectedIds: Set<String>? = nil) {
+        var nodes = preview.document.nodes
+        let edges = preview.document.edges
+        let scopeIds: Set<String>
+        if let selectedIds, selectedIds.count >= 2 {
+            scopeIds = selectedIds
+        } else {
+            scopeIds = Set(nodes.filter { $0.parentId == nil }.map(\.id))
+        }
+        let targetIndices = nodes.indices.filter { scopeIds.contains(nodes[$0].id) && canEdit(nodes[$0].id) }
+        guard targetIndices.count >= 2 else { return }
+
+        let colGap: Double = mode == .compact ? 40 : 80
+        let rowGap: Double = mode == .compact ? 24 : 40
+        let targetIdSet = Set(targetIndices.map { nodes[$0].id })
+
+        if mode == .grid {
+            let cols = max(2, min(4, Int(ceil(sqrt(Double(targetIndices.count))))))
+            let sorted = targetIndices.sorted {
+                if abs(nodes[$0].position.y - nodes[$1].position.y) > 40 {
+                    return nodes[$0].position.y < nodes[$1].position.y
+                }
+                return nodes[$0].position.x < nodes[$1].position.x
+            }
+            let originX = sorted.map { nodes[$0].position.x }.min() ?? 60
+            let originY = sorted.map { nodes[$0].position.y }.min() ?? 60
+            var curY = originY
+            var row = 0
+            while row * cols < sorted.count {
+                var curX = originX
+                var maxH = 0.0
+                for c in 0..<cols {
+                    let i = row * cols + c
+                    guard i < sorted.count else { break }
+                    let idx = sorted[i]
+                    nodes[idx].position = CanvasTopologyHelper.snap(WorkflowPosition(x: curX, y: curY), enabled: true)
+                    curX += nodes[idx].width + colGap
+                    maxH = max(maxH, nodes[idx].height)
+                }
+                curY += maxH + rowGap
+                row += 1
+            }
+            commitGraph(nodes: nodes)
+            return
+        }
+
+        // Topological layered flow layout (Kahn's layering)
+        var inDegree: [String: Int] = [:]
+        var outgoing: [String: [String]] = [:]
+        for id in targetIdSet { inDegree[id] = 0 }
+        for edge in edges where targetIdSet.contains(edge.source) && targetIdSet.contains(edge.target) && edge.source != edge.target {
+            outgoing[edge.source, default: []].append(edge.target)
+            inDegree[edge.target, default: 0] += 1
+        }
+        var layerOf: [String: Int] = [:]
+        var queue = targetIdSet.filter { (inDegree[$0] ?? 0) == 0 }.sorted()
+        for id in queue { layerOf[id] = 0 }
+        while !queue.isEmpty {
+            let cur = queue.removeFirst()
+            let curLayer = layerOf[cur] ?? 0
+            for nxt in outgoing[cur] ?? [] {
+                layerOf[nxt] = max(layerOf[nxt] ?? 0, curLayer + 1)
+                inDegree[nxt, default: 0] -= 1
+                if inDegree[nxt] == 0 { queue.append(nxt) }
+            }
+        }
+        for id in targetIdSet where layerOf[id] == nil {
+            layerOf[id] = 0
+        }
+
+        var columns: [Int: [Int]] = [:]
+        for idx in targetIndices {
+            columns[layerOf[nodes[idx].id] ?? 0, default: []].append(idx)
+        }
+        let originX = targetIndices.map { nodes[$0].position.x }.min() ?? 60
+        let originY = targetIndices.map { nodes[$0].position.y }.min() ?? 60
+        var curX = originX
+        for layer in columns.keys.sorted() {
+            let colIndices = (columns[layer] ?? []).sorted { nodes[$0].position.y < nodes[$1].position.y }
+            var curY = originY
+            var maxW = 0.0
+            for idx in colIndices {
+                nodes[idx].position = CanvasTopologyHelper.snap(WorkflowPosition(x: curX, y: curY), enabled: true)
+                curY += nodes[idx].height + rowGap
+                maxW = max(maxW, nodes[idx].width)
+            }
+            curX += maxW + colGap
+        }
+        commitGraph(nodes: nodes)
+    }
+
+    public mutating func alignNodes(_ ids: Set<String>, action: NodeAlignAction) {
+        var nodes = preview.document.nodes
+        let indices = nodes.indices.filter { ids.contains(nodes[$0].id) && canEdit(nodes[$0].id) }
+        guard indices.count >= 2 else { return }
+
+        switch action {
+        case .alignLeft:
+            let minX = indices.map { nodes[$0].position.x }.min() ?? 0
+            for i in indices { nodes[i].position.x = minX }
+        case .alignCenterX:
+            let minX = indices.map { nodes[$0].position.x }.min() ?? 0
+            let maxX = indices.map { nodes[$0].position.x + nodes[$0].width }.max() ?? 0
+            let midX = (minX + maxX) / 2
+            for i in indices { nodes[i].position.x = midX - nodes[i].width / 2 }
+        case .alignRight:
+            let maxX = indices.map { nodes[$0].position.x + nodes[$0].width }.max() ?? 0
+            for i in indices { nodes[i].position.x = maxX - nodes[i].width }
+        case .alignTop:
+            let minY = indices.map { nodes[$0].position.y }.min() ?? 0
+            for i in indices { nodes[i].position.y = minY }
+        case .alignCenterY:
+            let minY = indices.map { nodes[$0].position.y }.min() ?? 0
+            let maxY = indices.map { nodes[$0].position.y + nodes[$0].height }.max() ?? 0
+            let midY = (minY + maxY) / 2
+            for i in indices { nodes[i].position.y = midY - nodes[i].height / 2 }
+        case .alignBottom:
+            let maxY = indices.map { nodes[$0].position.y + nodes[$0].height }.max() ?? 0
+            for i in indices { nodes[i].position.y = maxY - nodes[i].height }
+        case .distributeX:
+            guard indices.count >= 3 else { return }
+            let sorted = indices.sorted { nodes[$0].position.x < nodes[$1].position.x }
+            let first = nodes[sorted.first!].position.x
+            let lastRight = nodes[sorted.last!].position.x + nodes[sorted.last!].width
+            let totalW = sorted.reduce(0.0) { $0 + nodes[$1].width }
+            let gap = max(20.0, (lastRight - first - totalW) / Double(sorted.count - 1))
+            var curX = first
+            for i in sorted {
+                nodes[i].position.x = curX
+                curX += nodes[i].width + gap
+            }
+        case .distributeY:
+            guard indices.count >= 3 else { return }
+            let sorted = indices.sorted { nodes[$0].position.y < nodes[$1].position.y }
+            let first = nodes[sorted.first!].position.y
+            let lastBottom = nodes[sorted.last!].position.y + nodes[sorted.last!].height
+            let totalH = sorted.reduce(0.0) { $0 + nodes[$1].height }
+            let gap = max(20.0, (lastBottom - first - totalH) / Double(sorted.count - 1))
+            var curY = first
+            for i in sorted {
+                nodes[i].position.y = curY
+                curY += nodes[i].height + gap
+            }
+        }
+        commitGraph(nodes: nodes)
     }
 
     public mutating func removeNodes(_ ids: Set<String>) throws {

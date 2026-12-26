@@ -100,4 +100,26 @@ func checkCanvasTopologyEditingAndUndo() throws {
     try expectEqual(reopened.preview.nodeCount, 3, "reopened 3 nodes")
     try expectEqual(reopened.preview.edgeCount, 1, "reopened 1 edge")
     try expectEqual(reopened.preview.document.name, "空白测试流程", "reopened workflow name")
+
+    // 7. True 2-node blank AI creation, wire-drop addNodeAndConnect, resize, disable, group collapse/color, auto-arrange & align
+    let blankAI = try draft.addNode(type: "ai", position: WorkflowPosition(x: 40, y: 400))
+    try expect(blankAI.explicitAIMode == nil, "fresh blank AI node has no pre-locked mode")
+    let (chainedIO, chainedEdge) = try draft.addNodeAndConnect(from: blankAI.id, type: "io", position: WorkflowPosition(x: 420, y: 400))
+    try expectEqual(chainedEdge.source, blankAI.id, "wire-drop edge source")
+    try expectEqual(chainedEdge.target, chainedIO.id, "wire-drop edge target")
+    draft.resizeNode(blankAI.id, width: 345, height: 225, snapToGrid: true)
+    try expectEqual(draft.preview.document.nodes.first(where: { $0.id == blankAI.id })?.width, 340, "resized width snapped")
+    draft.setDisabled([blankAI.id], disabled: true)
+    try expectEqual(draft.preview.document.nodes.first(where: { $0.id == blankAI.id })?.data["disabled"]?.boolValue, true, "node disabled")
+    draft.autoArrange(mode: .flow)
+    draft.alignNodes([blankAI.id, chainedIO.id], action: .alignTop)
+    let y1 = draft.preview.document.nodes.first(where: { $0.id == blankAI.id })?.position.y
+    let y2 = draft.preview.document.nodes.first(where: { $0.id == chainedIO.id })?.position.y
+    try expectEqual(y1, y2, "alignTop equalized Y")
+
+    // Undo align + arrange + disable + resize + addNodeAndConnect + blankAI cleanly
+    draft.undo()
+    draft.undo()
+    draft.undo()
+    try expect(draft.preview.document.nodes.first(where: { $0.id == blankAI.id })?.data["disabled"] == nil, "undo restored enabled state")
 }

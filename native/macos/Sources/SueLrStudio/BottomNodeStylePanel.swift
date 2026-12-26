@@ -4,7 +4,10 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Iconic SueLr Studio bottom-centered floating parameter & inline prompt dock.
-/// Appears only when a node (or multi-selection) is active; deselecting the canvas cleanly hides it.
+/// Supports true 2-node workflow:
+/// - Blank AI node -> 4-card AiBlankModeMenu; Typed AI node -> inline prompt with `@` trigger + compact capability bar
+/// - Unified IO node -> automatically adapts to typed text or dropped/pasted media, or displays upstream outputs
+/// - Top drag handle adjusts panel height cleanly
 struct BottomNodeStylePanel: View {
     @ObservedObject var model: WorkspaceViewModel
 
@@ -23,13 +26,15 @@ struct BottomNodeStylePanel: View {
     }
 }
 
-// MARK: - AI Bottom Style Panel (mirrors AiStylePanel + WorkflowStylePanelShell)
+// MARK: - AI Bottom Style Panel (mirrors AiBlankModeMenu + AiStylePanel)
 
 private struct AiBottomStylePanel: View {
     @ObservedObject var model: WorkspaceViewModel
     let node: WorkflowNode
     @State private var promptDraft: String = ""
     @State private var insertTokenRequest: InsertTokenRequest?
+    @State private var showAtMenu = false
+    @State private var composerHeight: CGFloat = 82
 
     private var palette: StudioPalette {
         StudioPalette(isDark: model.isDarkAppearance)
@@ -48,186 +53,327 @@ private struct AiBottomStylePanel: View {
     }
 
     var body: some View {
+        if node.explicitAIMode == nil {
+            blankAIModeMenu
+        } else {
+            typedAIPanel
+        }
+    }
+
+    // Blank untyped AI node -> 4-modality selector menu (exact mirror of AiBlankModeMenu.tsx!)
+    private var blankAIModeMenu: some View {
+        let counts = model.modelCountsByMode()
+        let cards: [(mode: AIPrimaryMode, title: String, desc: String, symbol: String, color: Color)] = [
+            (.chat, "文本对话", "问答、文案、分镜与视觉分析", "text.bubble", Color(red: 0.231, green: 0.510, blue: 0.965)),
+            (.image, "图像生成", "文生图、多图参考编辑与风格化", "sparkles.rectangle.stack", Color(red: 0.545, green: 0.361, blue: 0.965)),
+            (.video, "视频生成", "图生视频、首尾帧运镜与原生音轨", "film", Color(red: 0.961, green: 0.620, blue: 0.043)),
+            (.audio, "音频合成", "语音合成、旁白与角色配音", "waveform", Color(red: 0.063, green: 0.725, blue: 0.506)),
+        ]
+
+        return FloatingPillSurface(isDark: model.isDarkAppearance, cornerRadius: 20) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("选择 AI 节点类型")
+                        .font(.callout.weight(.semibold))
+                    Text("可用模型会随类型自动切换，后续可随时更改。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                    ForEach(cards, id: \.mode) { card in
+                        let cnt = counts[card.mode] ?? 0
+                        Button {
+                            model.switchAIMode(node.id, to: card.mode)
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: card.symbol)
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(card.color)
+                                    .frame(width: 34, height: 34)
+                                    .background(card.color.opacity(0.14))
+                                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 6) {
+                                        Text(card.title).font(.callout.weight(.semibold)).foregroundStyle(.primary)
+                                        Text(cnt > 0 ? "\(cnt) 模型" : "未启用")
+                                            .font(.caption2.weight(.medium))
+                                            .foregroundStyle(cnt > 0 ? card.color : .secondary)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 1.5)
+                                            .background((cnt > 0 ? card.color : Color.secondary).opacity(0.12))
+                                            .clipShape(Capsule())
+                                    }
+                                    Text(card.desc)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .background(Color.secondary.opacity(0.06))
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(palette.hairlineBorder, lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!canEdit)
+                    }
+                }
+            }
+            .padding(14)
+        }
+        .frame(maxWidth: 660)
+    }
+
+    private var typedAIPanel: some View {
         let warnings = node.incompatibleAIParameters()
         let currentPrompt = node.data[node.promptField]?.stringValue ?? ""
 
-        FloatingPillSurface(isDark: model.isDarkAppearance, cornerRadius: 20) {
-            VStack(alignment: .leading, spacing: 10) {
-                // Top attachment & identity row
-                HStack(spacing: 8) {
-                    if !references.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 6) {
-                                ForEach(Array(references.enumerated()), id: \.element.id) { index, ref in
-                                    let token = node.imageToken(index)
-                                    Button {
-                                        insertTokenRequest = InsertTokenRequest(token: token)
-                                    } label: {
-                                        HStack(spacing: 5) {
-                                            if let img = model.thumbnails[ref.file.url] {
-                                                Image(nsImage: img)
-                                                    .resizable()
-                                                    .scaledToFill()
-                                                    .frame(width: 22, height: 22)
-                                                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                                            }
-                                            Text(token)
-                                                .font(.caption2.monospaced().weight(.semibold))
-                                                .foregroundStyle(modalityColor)
-                                        }
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 3)
-                                        .background(modalityColor.opacity(0.12))
-                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        return VStack(spacing: 6) {
+            // Live `@` mention popover right above the composer when user types `@`
+            if showAtMenu && !references.isEmpty {
+                FloatingPillSurface(isDark: model.isDarkAppearance, cornerRadius: 14) {
+                    HStack(spacing: 8) {
+                        Text("插入参考图：").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                        ForEach(Array(references.enumerated()), id: \.element.id) { index, ref in
+                            let token = node.imageToken(index)
+                            Button {
+                                showAtMenu = false
+                                insertTokenRequest = InsertTokenRequest(token: token, replaceTrailingAt: true)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    if let img = model.thumbnails[ref.file.url] {
+                                        Image(nsImage: img)
+                                            .resizable()
+                                            .scaledToFill()
+                                            .frame(width: 22, height: 22)
+                                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                                     }
-                                    .buttonStyle(.plain)
-                                    .help("点击在光标处插入 \(token)（\(ref.file.name)）")
-                                    .accessibilityLabel("插入参考图引用 \(token)")
+                                    Text(token).font(.caption.monospaced().weight(.semibold)).foregroundStyle(modalityColor)
+                                    Text(ref.file.name).font(.caption2).foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: 90)
+                                }
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 4)
+                                .background(modalityColor.opacity(0.12))
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Button {
+                            showAtMenu = false
+                        } label: {
+                            Image(systemName: "xmark").font(.caption2).foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                }
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+
+            FloatingPillSurface(isDark: model.isDarkAppearance, cornerRadius: 20) {
+                VStack(alignment: .leading, spacing: 9) {
+                    // Draggable top resize handle (mirrors WorkflowStylePanelShell)
+                    HStack {
+                        Spacer()
+                        Capsule()
+                            .fill(Color.secondary.opacity(0.32))
+                            .frame(width: 36, height: 4)
+                        Spacer()
+                    }
+                    .padding(.top, 4)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture()
+                            .onChanged { value in
+                                composerHeight = min(220, max(58, composerHeight - value.translation.height * 0.35))
+                            }
+                    )
+                    .help("上下拖动调整面板高度")
+
+                    // Top attachment & identity row
+                    HStack(spacing: 8) {
+                        if !references.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(Array(references.enumerated()), id: \.element.id) { index, ref in
+                                        let token = node.imageToken(index)
+                                        Button {
+                                            insertTokenRequest = InsertTokenRequest(token: token, replaceTrailingAt: false)
+                                        } label: {
+                                            HStack(spacing: 5) {
+                                                if let img = model.thumbnails[ref.file.url] {
+                                                    Image(nsImage: img)
+                                                        .resizable()
+                                                        .scaledToFill()
+                                                        .frame(width: 22, height: 22)
+                                                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                                }
+                                                Text(token)
+                                                    .font(.caption2.monospaced().weight(.semibold))
+                                                    .foregroundStyle(modalityColor)
+                                            }
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 3)
+                                            .background(modalityColor.opacity(0.12))
+                                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        }
+                                        .buttonStyle(.plain)
+                                        .help("点击在光标处插入 \(token)（\(ref.file.name)）")
+                                        .accessibilityLabel("插入参考图引用 \(token)")
+                                    }
                                 }
                             }
+                            .frame(maxHeight: 30)
+                        } else {
+                            HStack(spacing: 6) {
+                                Circle().fill(modalityColor).frame(width: 8, height: 8)
+                                Text(node.label)
+                                    .font(.caption.weight(.semibold))
+                                    .lineLimit(1)
+                                Text("· \(StudioPalette.modalityTag(for: node))")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
-                        .frame(maxHeight: 30)
-                    } else {
-                        HStack(spacing: 6) {
-                            Circle().fill(modalityColor).frame(width: 8, height: 8)
-                            Text(node.label)
-                                .font(.caption.weight(.semibold))
-                                .lineLimit(1)
-                            Text("· \(StudioPalette.modalityTag(for: node))")
-                                .font(.caption2)
+
+                        Spacer(minLength: 6)
+
+                        if !warnings.isEmpty {
+                            Button {
+                                model.resetIncompatibleAIParameters(node.id)
+                            } label: {
+                                Label("重置 \(warnings.count) 项不兼容", systemImage: "exclamationmark.triangle.fill")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(palette.warning)
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(palette.warning.opacity(0.14))
+                            .clipShape(Capsule())
+                            .disabled(!canEdit)
+                            .help(warnings.map(\.message).joined(separator: "\n"))
+                        }
+
+                        if !model.results.versions(for: node.id).isEmpty {
+                            Button {
+                                model.openResultComparison(for: node.id)
+                            } label: {
+                                Label("结果 (\(model.results.versions(for: node.id).count))", systemImage: "photo.stack")
+                                    .font(.caption2.weight(.medium))
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.secondary.opacity(0.12))
+                            .clipShape(Capsule())
+                            .help("打开历史结果与滑动/并排对比")
+                        }
+
+                        Button {
+                            model.editingPrompt = true
+                        } label: {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.caption)
                                 .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    Spacer(minLength: 6)
-
-                    if !warnings.isEmpty {
-                        Button {
-                            model.resetIncompatibleAIParameters(node.id)
-                        } label: {
-                            Label("重置 \(warnings.count) 项不兼容参数", systemImage: "exclamationmark.triangle.fill")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(palette.warning)
+                                .frame(width: 24, height: 24)
                         }
                         .buttonStyle(.plain)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(palette.warning.opacity(0.14))
-                        .clipShape(Capsule())
                         .disabled(!canEdit)
-                        .help(warnings.map(\.message).joined(separator: "\n"))
+                        .help("展开大窗提示词编辑器")
                     }
 
-                    if !model.results.versions(for: node.id).isEmpty {
+                    // Inline multi-line prompt composer with `@` trigger
+                    ZStack(alignment: .topLeading) {
+                        if promptDraft.isEmpty {
+                            Text(promptPlaceholder)
+                                .font(.system(size: 13.5))
+                                .foregroundStyle(.secondary.opacity(0.65))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 10)
+                                .allowsHitTesting(false)
+                        }
+                        InlinePromptComposer(
+                            text: $promptDraft,
+                            editable: canEdit,
+                            isDark: model.isDarkAppearance,
+                            insertRequest: $insertTokenRequest,
+                            onAtTyped: {
+                                if !references.isEmpty {
+                                    showAtMenu = true
+                                }
+                            },
+                            onDismissAt: {
+                                showAtMenu = false
+                            },
+                            onCommit: { newText in
+                                model.updatePromptInline(node.id, text: newText)
+                            }
+                        )
+                    }
+                    .frame(height: composerHeight)
+                    .background(model.isDarkAppearance ? Color.black.opacity(0.24) : Color.black.opacity(0.035))
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(palette.hairlineBorder, lineWidth: 1)
+                    )
+
+                    // Compact bottom controls bar
+                    HStack(spacing: 8) {
+                        modeSwitcherPill
+                        modelSelectorPill
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                inlineCapabilityPills
+                            }
+                        }
+
+                        Spacer(minLength: 4)
+
                         Button {
-                            model.openResultComparison(for: node.id)
+                            model.updatePromptInline(node.id, text: promptDraft)
+                            model.runWorkflow(targetNodeId: node.id)
                         } label: {
-                            Label("结果 (\(model.results.versions(for: node.id).count))", systemImage: "photo.stack")
-                                .font(.caption2.weight(.medium))
+                            HStack(spacing: 5) {
+                                Image(systemName: "play.fill").font(.caption2)
+                                Text("生成").font(.caption.weight(.semibold))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(model.canRunWorkflow ? modalityColor : Color.secondary.opacity(0.45))
+                            .clipShape(Capsule())
                         }
                         .buttonStyle(.plain)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color.secondary.opacity(0.12))
-                        .clipShape(Capsule())
-                        .help("打开历史结果与并排对比")
+                        .disabled(!model.canRunWorkflow)
+                        .help("运行至此节点")
                     }
-
-                    Button {
-                        model.editingPrompt = true
-                    } label: {
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .frame(width: 24, height: 24)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!canEdit)
-                    .help("展开大窗提示词编辑器")
-                    .accessibilityLabel("展开大窗提示词编辑器")
                 }
-
-                // Inline multi-line prompt composer (direct editing on canvas!)
-                ZStack(alignment: .topLeading) {
-                    if promptDraft.isEmpty {
-                        Text(promptPlaceholder)
-                            .font(.system(size: 13.5))
-                            .foregroundStyle(.secondary.opacity(0.65))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 10)
-                            .allowsHitTesting(false)
-                    }
-                    InlinePromptComposer(
-                        text: $promptDraft,
-                        editable: canEdit,
-                        isDark: model.isDarkAppearance,
-                        insertRequest: $insertTokenRequest,
-                        onCommit: { newText in
-                            model.updatePromptInline(node.id, text: newText)
-                        }
-                    )
-                }
-                .frame(minHeight: 68, maxHeight: 112)
-                .background(model.isDarkAppearance ? Color.black.opacity(0.24) : Color.black.opacity(0.035))
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(palette.hairlineBorder, lineWidth: 1)
-                )
-
-                // Compact bottom controls bar (Mode · Model · Capability Pills · Run)
-                HStack(spacing: 8) {
-                    modeSwitcherPill
-                    modelSelectorPill
-
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            inlineCapabilityPills
-                        }
-                    }
-
-                    Spacer(minLength: 4)
-
-                    Button {
-                        model.updatePromptInline(node.id, text: promptDraft)
-                        model.runWorkflow(targetNodeId: node.id)
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "play.fill")
-                                .font(.caption2)
-                            Text("生成")
-                                .font(.caption.weight(.semibold))
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(model.canRunWorkflow ? modalityColor : Color.secondary.opacity(0.45))
-                        .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!model.canRunWorkflow)
-                    .help("运行至此节点")
-                    .accessibilityLabel("运行当前 AI 节点")
-                }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 12)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(modalityColor.opacity(0.28), lineWidth: 1)
+            )
+            .frame(maxWidth: 760)
         }
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .stroke(modalityColor.opacity(0.28), lineWidth: 1)
-        )
-        .frame(maxWidth: 760)
-        .onAppear {
-            promptDraft = currentPrompt
-        }
+        .onAppear { promptDraft = currentPrompt }
         .onChange(of: node.id) { _, _ in
             promptDraft = node.data[node.promptField]?.stringValue ?? ""
+            showAtMenu = false
         }
         .onChange(of: currentPrompt) { _, newValue in
-            if promptDraft != newValue {
-                promptDraft = newValue
-            }
+            if promptDraft != newValue { promptDraft = newValue }
         }
         .sheet(isPresented: $model.editingPrompt) {
             PromptEditor(model: model, node: node, references: references)
@@ -237,23 +383,26 @@ private struct AiBottomStylePanel: View {
 
     private var promptPlaceholder: String {
         switch node.aiPrimaryMode {
-        case .chat: return "输入系统提示词，点击上方参考图插入引用…"
-        case .image: return "输入图像提示词，点击上方参考图插入 @image1…"
-        case .video: return "描述画面与运镜，点击上方参考图插入引用…"
+        case .chat: return "输入系统提示词，键入 @ 引用上游素材…"
+        case .image: return "输入图像提示词，键入 @ 引用上游参考图…"
+        case .video: return "描述画面与运镜，键入 @ 引用上游素材…"
         case .audio: return "输入要合成的语音文本…"
         }
     }
 
     private var modeSwitcherPill: some View {
-        Menu {
+        let counts = model.modelCountsByMode()
+        return Menu {
             ForEach(AIPrimaryMode.allCases, id: \.self) { mode in
+                let cnt = counts[mode] ?? 0
                 Button {
                     model.switchAIMode(node.id, to: mode)
                 } label: {
+                    let text = "\(mode.title)（\(cnt > 0 ? "\(cnt) 模型" : "未启用")）"
                     if mode == node.aiPrimaryMode {
-                        Label(mode.title, systemImage: "checkmark")
+                        Label(text, systemImage: "checkmark")
                     } else {
-                        Text(mode.title)
+                        Text(text)
                     }
                 }
             }
@@ -273,8 +422,7 @@ private struct AiBottomStylePanel: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .disabled(!canEdit)
-        .help("切换 AI 生成模式")
-        .accessibilityLabel("当前模式 \(node.aiPrimaryMode.title)，点击切换")
+        .help("切换 AI 节点类型")
     }
 
     private var modelSelectorPill: some View {
@@ -325,7 +473,6 @@ private struct AiBottomStylePanel: View {
         .menuIndicator(.hidden)
         .disabled(!canEdit)
         .help(current.map { "\($0.label) · 接口：\($0.endpointLabel)" } ?? "选择已启用的项目模型")
-        .accessibilityLabel("选择模型，当前 \(title)")
     }
 
     @ViewBuilder
@@ -519,7 +666,7 @@ private struct AiBottomStylePanel: View {
     }
 }
 
-// MARK: - IO Bottom Style Panel (mirrors IoStylePanel)
+// MARK: - Unified IO Bottom Style Panel (Auto-Adapts to Text or Media!)
 
 private struct IoBottomStylePanel: View {
     @ObservedObject var model: WorkspaceViewModel
@@ -546,7 +693,6 @@ private struct IoBottomStylePanel: View {
 
     var body: some View {
         let files = node.attachments
-        let activeKind = node.ioKind ?? (files.isEmpty ? .text : .image)
 
         FloatingPillSurface(isDark: model.isDarkAppearance, cornerRadius: 20) {
             VStack(alignment: .leading, spacing: 10) {
@@ -555,73 +701,76 @@ private struct IoBottomStylePanel: View {
                     Text(node.label)
                         .font(.caption.weight(.semibold))
                         .lineLimit(1)
-
-                    if isEditableIO {
-                        Picker("IO 类型", selection: Binding(
-                            get: { activeKind },
-                            set: { model.switchIOKind(node.id, to: $0) }
-                        )) {
-                            ForEach(IONodeKind.allCases, id: \.self) { kind in
-                                Text(kind.title).tag(kind)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(maxWidth: 210)
-                        .disabled(!canEdit)
-                    } else {
-                        Text("· 接收上游输出")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
+                    Text(isEditableIO ? "· \(StudioPalette.modalityTag(for: node))" : "· 承接上游输出")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
 
                     Spacer()
 
-                    if isEditableIO && activeKind != .text {
-                        Button("添加文件", systemImage: "plus") {
+                    if isEditableIO {
+                        Button("添加文件", systemImage: "paperclip") {
                             model.pickFilesForIO(node.id)
                         }
                         .controlSize(.small)
                         .disabled(!canEdit)
 
-                        if activeKind == .image {
-                            Button("粘贴图片", systemImage: "doc.on.clipboard") {
-                                model.pasteImageIntoIO(node.id)
-                            }
-                            .controlSize(.small)
-                            .disabled(!canEdit)
-                        }
-                    } else if isEditableIO && activeKind == .text {
-                        Button("导入文本…") {
-                            model.pickFilesForIO(node.id)
+                        Button("粘贴图片", systemImage: "doc.on.clipboard") {
+                            model.pasteImageIntoIO(node.id)
                         }
                         .controlSize(.small)
                         .disabled(!canEdit)
+
+                        if !files.isEmpty || !node.ioText.isEmpty {
+                            Menu {
+                                ForEach(IONodeKind.allCases, id: \.self) { kind in
+                                    Button("切换为\(kind.title)") {
+                                        model.switchIOKind(node.id, to: kind)
+                                    }
+                                }
+                            } label: {
+                                Text("切换类型")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .menuStyle(.borderlessButton)
+                            .disabled(!canEdit)
+                        }
                     }
                 }
 
                 if isEditableIO {
-                    if activeKind == .text {
-                        TextEditor(text: $textDraft)
-                            .font(.body)
-                            .scrollContentBackground(.hidden)
-                            .padding(8)
-                            .frame(minHeight: 72, maxHeight: 112)
-                            .background(model.isDarkAppearance ? Color.black.opacity(0.24) : Color.black.opacity(0.035))
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .stroke(isDropTargeted ? palette.accent : palette.hairlineBorder, lineWidth: isDropTargeted ? 1.5 : 1)
-                            )
-                            .disabled(!canEdit)
-                            .onChange(of: textDraft) { _, newValue in
-                                model.updateIOText(node.id, text: newValue)
-                            }
-                            .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
-                                handleDrop(providers)
-                            }
+                    if !files.isEmpty {
+                        mediaStrip(files: files)
                     } else {
-                        mediaStrip(files: files, activeKind: activeKind)
+                        // Unified empty/text input: type directly OR drop any image/video/audio/text file!
+                        ZStack(alignment: .topLeading) {
+                            if textDraft.isEmpty {
+                                Text("直接输入文本，或将图片 / 视频 / 音频文件拖入此处、点击右上角「添加文件」/「粘贴图片」…")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(.secondary.opacity(0.68))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 10)
+                                    .allowsHitTesting(false)
+                            }
+                            TextEditor(text: $textDraft)
+                                .font(.body)
+                                .scrollContentBackground(.hidden)
+                                .padding(6)
+                                .disabled(!canEdit)
+                                .onChange(of: textDraft) { _, newValue in
+                                    model.updateIOText(node.id, text: newValue)
+                                }
+                        }
+                        .frame(minHeight: 74, maxHeight: 112)
+                        .background(isDropTargeted ? palette.accent.opacity(0.14) : (model.isDarkAppearance ? Color.black.opacity(0.24) : Color.black.opacity(0.035)))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(isDropTargeted ? palette.accent : palette.hairlineBorder, lineWidth: isDropTargeted ? 1.5 : 1)
+                        )
+                        .onDrop(of: [.fileURL, .image], isTargeted: $isDropTargeted) { providers in
+                            handleDrop(providers)
+                        }
                     }
                 } else {
                     downstreamOutputStrip(files: files)
@@ -642,99 +791,85 @@ private struct IoBottomStylePanel: View {
         }
     }
 
-    private func mediaStrip(files: [WorkflowFileAttachment], activeKind: IONodeKind) -> some View {
-        Group {
-            if files.isEmpty {
-                HStack(spacing: 10) {
-                    Image(systemName: activeKind == .image ? "photo.on.rectangle.angled" : (activeKind == .video ? "film" : "waveform"))
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
-                    Text("将\(activeKind.title)拖入此处，或点击右上角「添加文件」/「粘贴图片」")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 22)
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
-                        ForEach(Array(files.enumerated()), id: \.offset) { index, file in
-                            VStack(spacing: 4) {
-                                ZStack(alignment: .topLeading) {
-                                    Button {
-                                        model.openPreview(for: file)
-                                    } label: {
-                                        if let img = model.thumbnails[file.url] {
-                                            Image(nsImage: img)
-                                                .resizable()
-                                                .scaledToFill()
-                                                .frame(width: 72, height: 54)
-                                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                        } else {
-                                            Image(systemName: activeKind == .video ? "film" : (activeKind == .audio ? "waveform" : "photo"))
-                                                .frame(width: 72, height: 54)
-                                                .background(Color.secondary.opacity(0.14))
-                                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                        }
-                                    }
-                                    .buttonStyle(.plain)
-                                    .help("预览 \(file.name)")
-
-                                    Text("#\(index + 1)")
-                                        .font(.system(size: 9, weight: .bold).monospaced())
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 5)
-                                        .padding(.vertical, 1.5)
-                                        .background(Color.black.opacity(0.68))
-                                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                                        .padding(4)
-                                }
-
-                                HStack(spacing: 4) {
-                                    if files.count > 1 {
-                                        Button {
-                                            model.reorderImages(node.id, from: index, to: index - 1)
-                                        } label: {
-                                            Image(systemName: "chevron.left").font(.caption2)
-                                        }
-                                        .buttonStyle(.plain)
-                                        .disabled(!canEdit || index == 0)
-                                        .help("前移")
-
-                                        Button {
-                                            model.reorderImages(node.id, from: index, to: index + 1)
-                                        } label: {
-                                            Image(systemName: "chevron.right").font(.caption2)
-                                        }
-                                        .buttonStyle(.plain)
-                                        .disabled(!canEdit || index == files.count - 1)
-                                        .help("后移")
-                                    }
-
-                                    Button {
-                                        model.replaceAttachmentForIO(node.id, at: index)
-                                    } label: {
-                                        Image(systemName: "arrow.triangle.2.circlepath").font(.caption2)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .disabled(!canEdit)
-                                    .help("替换素材")
-
-                                    Button(role: .destructive) {
-                                        model.removeAttachmentForIO(node.id, at: index)
-                                    } label: {
-                                        Image(systemName: "trash").font(.caption2)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .disabled(!canEdit)
-                                    .help("删除素材")
+    private func mediaStrip(files: [WorkflowFileAttachment]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(Array(files.enumerated()), id: \.offset) { index, file in
+                    let kind = file.kind.flatMap(IONodeKind.init(rawValue:)) ?? WorkflowNode.classifyURLKind(file.url)
+                    VStack(spacing: 4) {
+                        ZStack(alignment: .topLeading) {
+                            Button {
+                                model.openPreview(for: file)
+                            } label: {
+                                if let img = model.thumbnails[file.url] {
+                                    Image(nsImage: img)
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(width: 76, height: 56)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                } else {
+                                    Image(systemName: kind == .video ? "film" : (kind == .audio ? "waveform" : "photo"))
+                                        .frame(width: 76, height: 56)
+                                        .background(Color.secondary.opacity(0.14))
+                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                                 }
                             }
-                            .padding(6)
-                            .background(Color.secondary.opacity(0.08))
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .buttonStyle(.plain)
+                            .help("预览 \(file.name)")
+
+                            Text("#\(index + 1)")
+                                .font(.system(size: 9, weight: .bold).monospaced())
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(Color.black.opacity(0.68))
+                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                .padding(4)
+                        }
+
+                        HStack(spacing: 4) {
+                            if files.count > 1 {
+                                Button {
+                                    model.reorderImages(node.id, from: index, to: index - 1)
+                                } label: {
+                                    Image(systemName: "chevron.left").font(.caption2)
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(!canEdit || index == 0)
+                                .help("前移")
+
+                                Button {
+                                    model.reorderImages(node.id, from: index, to: index + 1)
+                                } label: {
+                                    Image(systemName: "chevron.right").font(.caption2)
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(!canEdit || index == files.count - 1)
+                                .help("后移")
+                            }
+
+                            Button {
+                                model.replaceAttachmentForIO(node.id, at: index)
+                            } label: {
+                                Image(systemName: "arrow.triangle.2.circlepath").font(.caption2)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!canEdit)
+                            .help("替换素材")
+
+                            Button(role: .destructive) {
+                                model.removeAttachmentForIO(node.id, at: index)
+                            } label: {
+                                Image(systemName: "trash").font(.caption2)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!canEdit)
+                            .help("删除素材")
                         }
                     }
+                    .padding(6)
+                    .background(Color.secondary.opacity(0.08))
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
             }
         }
@@ -771,7 +906,7 @@ private struct IoBottomStylePanel: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
-                Text("运行工作流后，上游输出将自动汇总到此节点。")
+                Text("运行工作流后，上游输出将自动汇总到此 IO 节点。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -815,21 +950,26 @@ private struct GroupBottomStylePanel: View {
 
     var body: some View {
         let locked = node.data["locked"]?.boolValue == true
+        let collapsed = node.data["collapsed"]?.boolValue == true
+        let canEdit = model.canEdit(node.id)
         FloatingPillSurface(isDark: model.isDarkAppearance, cornerRadius: 999) {
             HStack(spacing: 12) {
                 Label(node.label, systemImage: "rectangle.3.group")
                     .font(.caption.weight(.semibold))
+                Button(collapsed ? "展开" : "折叠") { model.toggleGroupCollapsed(node.id) }
+                    .controlSize(.small)
+                    .disabled(!canEdit)
                 Button("重命名") { model.renameNode(node.id) }
                     .controlSize(.small)
-                    .disabled(!model.canEdit(node.id))
+                    .disabled(!canEdit)
                 Button(locked ? "解锁" : "锁定") { model.toggleLockSelection() }
                     .controlSize(.small)
                 Button("解组") { model.ungroupSelected() }
                     .controlSize(.small)
-                    .disabled(!model.canEdit(node.id))
+                    .disabled(!canEdit)
                 Button("删除", role: .destructive) { model.deleteSelection() }
                     .controlSize(.small)
-                    .disabled(!model.canEdit(node.id))
+                    .disabled(!canEdit)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
@@ -849,6 +989,9 @@ private struct MultiSelectionBottomBar: View {
                 Button("分组 (⌥G)", systemImage: "rectangle.3.group", action: model.groupSelection)
                     .controlSize(.small)
                     .disabled(model.busy)
+                Button("启用/禁用", systemImage: "eye.slash", action: model.toggleDisableSelection)
+                    .controlSize(.small)
+                    .disabled(model.busy)
                 Button("锁定/解锁", systemImage: "lock", action: model.toggleLockSelection)
                     .controlSize(.small)
                     .disabled(model.busy)
@@ -865,11 +1008,12 @@ private struct MultiSelectionBottomBar: View {
     }
 }
 
-// MARK: - Inline NSTextView Composer with Cursor-Aware Reference Insertion
+// MARK: - Inline NSTextView Composer with `@` Trigger & Cursor-Aware Reference Insertion
 
 private struct InsertTokenRequest: Equatable {
     let id = UUID()
     let token: String
+    let replaceTrailingAt: Bool
 }
 
 private struct InlinePromptComposer: NSViewRepresentable {
@@ -877,6 +1021,8 @@ private struct InlinePromptComposer: NSViewRepresentable {
     let editable: Bool
     let isDark: Bool
     @Binding var insertRequest: InsertTokenRequest?
+    let onAtTyped: () -> Void
+    let onDismissAt: () -> Void
     let onCommit: (String) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -915,8 +1061,14 @@ private struct InlinePromptComposer: NSViewRepresentable {
         if let req = insertRequest, req.id != context.coordinator.lastInsertID {
             context.coordinator.lastInsertID = req.id
             tv.window?.makeFirstResponder(tv)
-            let range = tv.selectedRange()
+            var range = tv.selectedRange()
             let body = tv.string as NSString
+            if req.replaceTrailingAt && range.location > 0 && range.length == 0 {
+                let prevChar = body.substring(with: NSRange(location: range.location - 1, length: 1))
+                if prevChar == "@" {
+                    range = NSRange(location: range.location - 1, length: 1)
+                }
+            }
             let left = range.location > 0 ? body.substring(to: range.location).last : nil
             let right = NSMaxRange(range) < body.length ? body.substring(from: NSMaxRange(range)).first : nil
             func needsSpace(_ ch: Character?) -> Bool {
@@ -948,6 +1100,18 @@ private struct InlinePromptComposer: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard let tv = textView else { return }
             let val = tv.string
+            let loc = tv.selectedRange().location
+            if loc > 0 {
+                let ns = val as NSString
+                let prev = ns.substring(with: NSRange(location: loc - 1, length: 1))
+                if prev == "@" {
+                    parent.onAtTyped()
+                } else if prev == " " || prev == "\n" {
+                    parent.onDismissAt()
+                }
+            } else {
+                parent.onDismissAt()
+            }
             parent.text = val
             debounceWork?.cancel()
             let work = DispatchWorkItem { [weak self] in
@@ -959,6 +1123,7 @@ private struct InlinePromptComposer: NSViewRepresentable {
 
         func textDidEndEditing(_ notification: Notification) {
             debounceWork?.cancel()
+            parent.onDismissAt()
             guard let tv = textView else { return }
             parent.onCommit(tv.string)
         }

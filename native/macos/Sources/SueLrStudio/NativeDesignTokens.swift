@@ -143,10 +143,14 @@ struct StudioPalette {
 
     static func modalityNSColor(for node: WorkflowNode) -> NSColor {
         if node.normalizedType == "group" {
-            return NSColor(srgbRed: 0.557, green: 0.557, blue: 0.576, alpha: 1) // #8E8E93
+            return groupMarkerNSColor(for: node.data["groupColor"]?.stringValue)
+                ?? NSColor(srgbRed: 0.557, green: 0.557, blue: 0.576, alpha: 1) // #8E8E93
         }
         if node.normalizedType == "ai" {
-            switch node.aiPrimaryMode {
+            guard let mode = node.explicitAIMode else {
+                return NSColor(srgbRed: 0.486, green: 0.361, blue: 0.965, alpha: 1) // untyped AI violet-indigo
+            }
+            switch mode {
             case .chat:  return NSColor(srgbRed: 0.231, green: 0.510, blue: 0.965, alpha: 1) // #3B82F6
             case .image: return NSColor(srgbRed: 0.545, green: 0.361, blue: 0.965, alpha: 1) // #8B5CF6
             case .video: return NSColor(srgbRed: 0.961, green: 0.620, blue: 0.043, alpha: 1) // #F59E0B
@@ -164,14 +168,29 @@ struct StudioPalette {
         return NSColor(srgbRed: 0.369, green: 0.361, blue: 0.902, alpha: 1) // #5E5CE6
     }
 
+    static let groupColorPresets: [(id: String, title: String, color: NSColor)] = [
+        ("neutral", "默认", NSColor(srgbRed: 0.557, green: 0.557, blue: 0.576, alpha: 1)),
+        ("blue", "海蓝", NSColor(srgbRed: 0.231, green: 0.510, blue: 0.965, alpha: 1)),
+        ("purple", "星紫", NSColor(srgbRed: 0.545, green: 0.361, blue: 0.965, alpha: 1)),
+        ("amber", "琥珀", NSColor(srgbRed: 0.961, green: 0.620, blue: 0.043, alpha: 1)),
+        ("emerald", "翡翠", NSColor(srgbRed: 0.063, green: 0.725, blue: 0.506, alpha: 1)),
+        ("rose", "绯红", NSColor(srgbRed: 0.957, green: 0.247, blue: 0.369, alpha: 1)),
+    ]
+
+    static func groupMarkerNSColor(for id: String?) -> NSColor? {
+        guard let id, id != "neutral" else { return nil }
+        return groupColorPresets.first(where: { $0.id == id })?.color
+    }
+
     static func modalityColor(for node: WorkflowNode) -> Color {
         Color(nsColor: modalityNSColor(for: node))
     }
 
     static func modalityTag(for node: WorkflowNode) -> String {
-        if node.normalizedType == "group" { return "分组" }
+        if node.normalizedType == "group" { return "节点组" }
         if node.normalizedType == "ai" {
-            switch node.aiPrimaryMode {
+            guard let mode = node.explicitAIMode else { return "AI" }
+            switch mode {
             case .chat: return "文本 AI"
             case .image: return node.aiRuntimeMode == "midjourney" ? "MJ 图像" : "图像 AI"
             case .video: return "视频 AI"
@@ -187,7 +206,8 @@ struct StudioPalette {
     static func modalitySymbol(for node: WorkflowNode) -> String {
         if node.normalizedType == "group" { return "rectangle.3.group" }
         if node.normalizedType == "ai" {
-            switch node.aiPrimaryMode {
+            guard let mode = node.explicitAIMode else { return "sparkles" }
+            switch mode {
             case .chat: return "text.bubble"
             case .image: return "sparkles.rectangle.stack"
             case .video: return "film"

@@ -67,6 +67,27 @@ public struct WorkflowResultsStore: Sendable, Codable, Equatable {
         selectedVersionByNode[nodeId] = versionId
     }
 
+    public mutating func deleteVersion(_ versionId: String, for nodeId: String) {
+        guard var list = versionsByNode[nodeId] else { return }
+        list.removeAll { $0.id == versionId }
+        if list.isEmpty {
+            versionsByNode.removeValue(forKey: nodeId)
+            selectedVersionByNode.removeValue(forKey: nodeId)
+        } else {
+            versionsByNode[nodeId] = list
+            if selectedVersionByNode[nodeId] == versionId {
+                selectedVersionByNode[nodeId] = list[0].id
+            }
+        }
+    }
+
+    public mutating func clearOtherVersions(keeping versionId: String, for nodeId: String) {
+        guard let list = versionsByNode[nodeId],
+              let keep = list.first(where: { $0.id == versionId }) else { return }
+        versionsByNode[nodeId] = [keep]
+        selectedVersionByNode[nodeId] = keep.id
+    }
+
     public func allMediaURLs() -> [String] {
         var seen = Set<String>()
         var urls: [String] = []

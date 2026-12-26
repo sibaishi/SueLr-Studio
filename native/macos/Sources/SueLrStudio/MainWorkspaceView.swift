@@ -56,6 +56,8 @@ struct MainWorkspaceView: View {
                     onRenameNode: { nodeId in model.renameNode(nodeId) },
                     onOpenNodeResults: { nodeId in model.openResultComparison(for: nodeId) },
                     onDoubleClickBlank: { pos in model.openCenteredNodePicker(at: pos) },
+                    onDropWireOnBlank: { sourceId, pos in model.openCenteredNodePicker(at: pos, connectingFrom: sourceId) },
+                    onResizeNode: { id, w, h in model.resizeNode(id, width: w, height: h) },
                     onSelectedNodeRectChange: { rect in model.selectedNodeScreenRect = rect },
                     onZoomChange: { pct in
                         if model.canvasZoomPercent != pct {
@@ -101,9 +103,13 @@ struct MainWorkspaceView: View {
                     Spacer()
                 }
 
-                // 4. Left-edge vertical floating toolbar (mirrors FloatingToolbar.tsx)
-                HStack {
+                // 4. Left-edge vertical floating toolbar + Arrange popover
+                HStack(alignment: .center, spacing: 10) {
                     leftFloatingToolbar
+                    if model.showingArrangePopover {
+                        ArrangeLayoutPopover(model: model)
+                            .transition(.opacity.combined(with: .move(edge: .leading)))
+                    }
                     Spacer()
                 }
                 .padding(.leading, 16)
@@ -155,6 +161,11 @@ struct MainWorkspaceView: View {
         .sheet(item: $model.comparisonContext) { ctx in
             ResultComparisonSheet(model: model, context: ctx) {
                 model.comparisonContext = nil
+            }
+        }
+        .sheet(isPresented: $model.showingShortcutHelp) {
+            ShortcutHelpSheet {
+                model.showingShortcutHelp = false
             }
         }
     }
@@ -353,6 +364,16 @@ struct MainWorkspaceView: View {
                 }
 
                 toolBtn(
+                    symbol: "rectangle.3.group.bubble.left",
+                    help: "整理布局与对齐",
+                    active: model.showingArrangePopover
+                ) {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        model.showingArrangePopover.toggle()
+                    }
+                }
+
+                toolBtn(
                     symbol: "arrow.up.left.and.arrow.down.right",
                     help: "适配画布内容 ⌘0"
                 ) {
@@ -452,6 +473,10 @@ struct MainWorkspaceView: View {
                 }
 
                 statusSep
+
+                statusBtn(symbol: "keyboard", help: "快捷键与手势速查") {
+                    model.showingShortcutHelp = true
+                }
 
                 Text("SueLr Studio \(model.appVersionLabel)")
                     .font(.caption2.weight(.medium))

@@ -46,7 +46,10 @@ final class WorkspaceViewModel: ObservableObject {
     @Published var comparisonContext: ResultComparisonContext?
     @Published var showingWorkflowLibrary = false
     @Published var showingResultsDrawer = false
+    @Published var showingArrangePopover = false
+    @Published var showingShortcutHelp = false
     @Published var nodePickerCanvasPosition: WorkflowPosition?
+    @Published var nodePickerSourceNodeId: String?
     @Published var selectedNodeScreenRect: CGRect?
     @Published var canvasZoomPercent = 100
     @Published var canvasCommand: CanvasViewportCommand?
@@ -367,13 +370,102 @@ final class WorkspaceViewModel: ObservableObject {
         }
     }
 
-    func openCenteredNodePicker(at canvasPosition: WorkflowPosition? = nil) {
+    func openCenteredNodePicker(at canvasPosition: WorkflowPosition? = nil, connectingFrom sourceNodeId: String? = nil) {
         guard !busy else { return }
         let count = preview?.document.nodes.count ?? 0
+        nodePickerSourceNodeId = sourceNodeId
         nodePickerCanvasPosition = canvasPosition ?? WorkflowPosition(
             x: 160 + Double(count % 4) * 320,
             y: 140 + Double(count / 4) * 220
         )
+    }
+
+    func dismissNodePicker() {
+        nodePickerCanvasPosition = nil
+        nodePickerSourceNodeId = nil
+    }
+
+    func addPickedNode(type: String) {
+        guard let pos = nodePickerCanvasPosition else { return }
+        let sourceId = nodePickerSourceNodeId
+        dismissNodePicker()
+        if let sourceId {
+            do {
+                if let created = try draft?.addNodeAndConnect(from: sourceId, type: type, position: pos, snapToGrid: snapToGrid) {
+                    selectedNodeIds = [created.node.id]
+                    selectedEdgeId = nil
+                    errorMessage = nil
+                    scheduleAutoDraftSave()
+                }
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        } else {
+            addCanvasNode(type: type, at: pos)
+        }
+    }
+
+    func resizeNode(_ id: String, width: Double, height: Double) {
+        guard canEdit(id) else { return }
+        draft?.resizeNode(id, width: width, height: height, snapToGrid: snapToGrid)
+        scheduleAutoDraftSave()
+    }
+
+    func toggleDisableSelection() {
+        guard !busy, !selectedNodeIds.isEmpty, let preview else { return }
+        let anyEnabled = selectedNodeIds.contains { id in
+            preview.document.nodes.first(where: { $0.id == id })?.data["disabled"]?.boolValue != true
+        }
+        draft?.setDisabled(selectedNodeIds, disabled: anyEnabled)
+        scheduleAutoDraftSave()
+    }
+
+    func toggleGroupCollapsed(_ id: String) {
+        guard canEdit(id), let node = preview?.document.nodes.first(where: { $0.id == id }) else { return }
+        let collapsed = node.data["collapsed"]?.boolValue == true
+        draft?.setGroupCollapsed(id, collapsed: !collapsed)
+        scheduleAutoDraftSave()
+    }
+
+    func setGroupColor(_ id: String, color: String?) {
+        guard canEdit(id) else { return }
+        draft?.setGroupColor(id, color: color)
+        scheduleAutoDraftSave()
+    }
+
+    func autoArrangeCanvas(mode: CanvasLayoutMode, onlySelected: Bool = false) {
+        guard !busy else { return }
+        let scope: Set<String>? = onlySelected && selectedNodeIds.count >= 2 ? selectedNodeIds : nil
+        draft?.autoArrange(mode: mode, selectedIds: scope)
+        scheduleAutoDraftSave()
+        triggerCanvasCommand(.fitToContent)
+    }
+
+    func alignSelectedNodes(_ action: NodeAlignAction) {
+        guard !busy, selectedNodeIds.count >= 2 else { return }
+        draft?.alignNodes(selectedNodeIds, action: action)
+        scheduleAutoDraftSave()
+    }
+
+    func deleteResultVersion(_ versionId: String, for nodeId: String) {
+        results.deleteVersion(versionId, for: nodeId)
+        scheduleAutoDraftSave()
+    }
+
+    func clearOtherResultVersions(keeping versionId: String, for nodeId: String) {
+        results.clearOtherVersions(keeping: versionId, for: nodeId)
+        scheduleAutoDraftSave()
+    }
+
+    func modelCountsByMode() -> [AIPrimaryMode: Int] {
+        var counts: [AIPrimaryMode: Int] = [.chat: 0, .image: 0, .video: 0, .audio: 0]
+        let dummy = WorkflowNode(id: "_probe", type: "ai", version: 1, position: WorkflowPosition(x: 0, y: 0), data: [:], ui: [:])
+        for mode in AIPrimaryMode.allCases {
+            var probe = dummy
+            probe.data["mode"] = .string(mode.rawValue)
+            counts[mode] = catalog.options(for: probe).count
+        }
+        return counts
     }
 
     func openResultComparison(for nodeId: String, initialVersionId: String? = nil, itemIndex: Int = 0) {
@@ -1365,11 +1457,14 @@ struct SueLrStudioApp: App {
                 }.keyboardShortcut("z", modifiers: [.shift, .command]).disabled(!model.editingPrompt && !model.showingModelSettings && !model.canRedo)
             }
             CommandMenu("工作流") {
-                Button("添加输入节点 (IO)") { model.addCanvasNode(type: "io", label: "输入节点", ioKind: .image) }
+                Button("添加 AI 节点") { model.addCanvasNode(type: "ai") }
                     .disabled(model.busy)
-                Button("添加 AI 节点") { model.addCanvasNode(type: "ai", label: "AI 节点", aiMode: .image) }
+                Button("添加 IO 节点") { model.addCanvasNode(type: "io") }
                     .disabled(model.busy)
-                Button("添加输出节点 (IO)") { model.addCanvasNode(type: "io", label: "输出节点") }
+                Button("新建节点组") { model.addCanvasNode(type: "group") }
+                    .disabled(model.busy)
+                Divider()
+                Button("整理布局（标准流程）") { model.autoArrangeCanvas(mode: .flow) }
                     .disabled(model.busy)
                 Divider()
                 Button("复制所选节点") { model.copySelection() }

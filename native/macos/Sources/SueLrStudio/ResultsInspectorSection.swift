@@ -96,8 +96,29 @@ struct ResultsInspectorSection: View {
                         Label(versions.count >= 2 ? "对比" : "大图", systemImage: versions.count >= 2 ? "square.split.2x1" : "arrow.up.left.and.arrow.down.right")
                     }
                     .controlSize(.small)
-                    .help(versions.count >= 2 ? "打开多版本并排对比预览" : "打开大图预览与参数抽屉")
-                    .accessibilityLabel(versions.count >= 2 ? "打开多版本并排对比预览" : "打开大图预览")
+                    .help(versions.count >= 2 ? "打开多版本并排/滑动对比预览" : "打开大图预览与参数抽屉")
+                    .accessibilityLabel(versions.count >= 2 ? "打开多版本对比预览" : "打开大图预览")
+
+                    if let active {
+                        Menu {
+                            Button("删除当前版本", role: .destructive) {
+                                model.deleteResultVersion(active.id, for: node.id)
+                            }
+                            if versions.count > 1 {
+                                Button("仅保留当前版本（清除其他 \(versions.count - 1) 版）", role: .destructive) {
+                                    model.clearOtherResultVersions(keeping: active.id, for: node.id)
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .help("版本管理")
+                        .accessibilityLabel("版本管理菜单")
+                    }
                 }
 
                 if let active {

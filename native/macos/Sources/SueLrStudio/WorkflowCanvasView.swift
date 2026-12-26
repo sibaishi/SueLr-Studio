@@ -36,6 +36,8 @@ struct WorkflowCanvasView: NSViewRepresentable {
     let onRenameNode: (String) -> Void
     let onOpenNodeResults: (String) -> Void
     let onDoubleClickBlank: (WorkflowPosition) -> Void
+    let onDropWireOnBlank: (String, WorkflowPosition) -> Void
+    let onResizeNode: (String, Double, Double) -> Void
     let onSelectedNodeRectChange: (CGRect?) -> Void
     let onZoomChange: (Int) -> Void
 
@@ -63,6 +65,8 @@ struct WorkflowCanvasView: NSViewRepresentable {
         nsView.onRenameNode = onRenameNode
         nsView.onOpenNodeResults = onOpenNodeResults
         nsView.onDoubleClickBlank = onDoubleClickBlank
+        nsView.onDropWireOnBlank = onDropWireOnBlank
+        nsView.onResizeNode = onResizeNode
         nsView.onSelectedNodeRectChange = onSelectedNodeRectChange
         nsView.onZoomChange = onZoomChange
         nsView.update(
@@ -100,10 +104,22 @@ final class WorkflowCanvasNSView: NSView {
     var onRenameNode: ((String) -> Void)?
     var onOpenNodeResults: ((String) -> Void)?
     var onDoubleClickBlank: ((WorkflowPosition) -> Void)?
+    var onDropWireOnBlank: ((String, WorkflowPosition) -> Void)?
+    var onResizeNode: ((String, Double, Double) -> Void)?
     var onSelectedNodeRectChange: ((CGRect?) -> Void)?
     var onZoomChange: ((Int) -> Void)?
 
+    private struct ResizeDrag {
+        let nodeId: String
+        let startCanvas: CGPoint
+        let origWidth: CGFloat
+        let origHeight: CGFloat
+        var currentWidth: CGFloat
+        var currentHeight: CGFloat
+    }
+
     private var lastReportedAnchorRect: CGRect?
+    private var resizeDrag: ResizeDrag?
 
     private var draftID: UUID?
     private var lastCommandID: UUID?
@@ -215,6 +231,7 @@ final class WorkflowCanvasNSView: NSView {
             self.draftID = draftID
             fitOnLayout = true
             drag = nil
+            resizeDrag = nil
             wireDrag = nil
             marquee = nil
             lastPanLocation = nil
@@ -491,6 +508,7 @@ final class WorkflowCanvasNSView: NSView {
         window?.makeFirstResponder(self)
         let local = convert(event.locationInWindow, from: nil)
         drag = nil
+        resizeDrag = nil
         wireDrag = nil
         marquee = nil
         lastPanLocation = nil
@@ -508,6 +526,26 @@ final class WorkflowCanvasNSView: NSView {
 
         if let nodes = preview?.document.nodes {
             let rects = computeAbsoluteRects(nodes: nodes)
+
+            // 0. Bottom-right corner resize grip for single selected unlocked node
+            if selectedNodeIds.count == 1,
+               let selId = selectedNodeIds.first,
+               canMove?(selId) == true,
+               let rect = rects[selId] {
+                let gripRect = CGRect(x: rect.maxX - 18, y: rect.maxY - 18, width: 22, height: 22)
+                if gripRect.contains(canvasPoint) {
+                    resizeDrag = ResizeDrag(
+                        nodeId: selId,
+                        startCanvas: canvasPoint,
+                        origWidth: rect.width,
+                        origHeight: rect.height,
+                        currentWidth: rect.width,
+                        currentHeight: rect.height
+                    )
+                    needsDisplay = true
+                    return
+                }
+            }
 
             // 1. Output port drag-to-connect
             if let port = hitTestPort(at: canvasPoint, nodes: nodes, rects: rects),
@@ -648,6 +686,18 @@ final class WorkflowCanvasNSView: NSView {
             return
         }
 
+        if var resize = resizeDrag {
+            let dx = canvasPoint.x - resize.startCanvas.x
+            let dy = canvasPoint.y - resize.startCanvas.y
+            let rawW = max(220, resize.origWidth + dx)
+            let rawH = max(130, resize.origHeight + dy)
+            resize.currentWidth = snapToGrid ? (rawW / 20.0).rounded() * 20.0 : rawW
+            resize.currentHeight = snapToGrid ? (rawH / 20.0).rounded() * 20.0 : rawH
+            resizeDrag = resize
+            needsDisplay = true
+            return
+        }
+
         if let activeDrag = drag {
             let dx = canvasPoint.x - activeDrag.startCanvas.x
             let dy = canvasPoint.y - activeDrag.startCanvas.y
@@ -680,10 +730,22 @@ final class WorkflowCanvasNSView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        if let wire = wireDrag, let targetId = wire.hoveredTargetId, wire.invalidReason == nil {
-            onConnect?(wire.sourceNodeId, targetId)
+        if let wire = wireDrag {
+            if let targetId = wire.hoveredTargetId, wire.invalidReason == nil {
+                onConnect?(wire.sourceNodeId, targetId)
+            } else if wire.hoveredTargetId == nil && distance(wire.startPoint, wire.currentPoint) > 28 {
+                let dropPos = WorkflowPosition(x: Double(wire.currentPoint.x), y: Double(wire.currentPoint.y - 90))
+                onDropWireOnBlank?(wire.sourceNodeId, dropPos)
+            }
         }
         wireDrag = nil
+
+        if let resize = resizeDrag {
+            if abs(resize.currentWidth - resize.origWidth) > 1 || abs(resize.currentHeight - resize.origHeight) > 1 {
+                onResizeNode?(resize.nodeId, Double(resize.currentWidth), Double(resize.currentHeight))
+            }
+        }
+        resizeDrag = nil
 
         if let activeDrag = drag {
             let moved = activeDrag.current.filter { id, pos in
@@ -809,27 +871,10 @@ final class WorkflowCanvasNSView: NSView {
             return menu
         }
 
-        // 3. Empty canvas context menu
-        let ioSub = NSMenu()
-        ioSub.addItem(makeMenuItem("文本输入 (IO)", action: #selector(ctxAddIOText)))
-        ioSub.addItem(makeMenuItem("图片输入 (IO)", action: #selector(ctxAddIOImage)))
-        ioSub.addItem(makeMenuItem("视频输入 (IO)", action: #selector(ctxAddIOVideo)))
-        ioSub.addItem(makeMenuItem("音频输入 (IO)", action: #selector(ctxAddIOAudio)))
-        ioSub.addItem(.separator())
-        ioSub.addItem(makeMenuItem("输出节点 (IO)", action: #selector(ctxAddIOOutput)))
-        let ioRoot = NSMenuItem(title: "在此处添加 IO 节点", action: nil, keyEquivalent: "")
-        ioRoot.submenu = ioSub
-        menu.addItem(ioRoot)
-
-        let aiSub = NSMenu()
-        aiSub.addItem(makeMenuItem("AI 对话", action: #selector(ctxAddAIChat)))
-        aiSub.addItem(makeMenuItem("AI 生图", action: #selector(ctxAddAIImage)))
-        aiSub.addItem(makeMenuItem("AI 视频", action: #selector(ctxAddAIVideo)))
-        aiSub.addItem(makeMenuItem("AI 音频", action: #selector(ctxAddAIAudio)))
-        let aiRoot = NSMenuItem(title: "在此处添加 AI 节点", action: nil, keyEquivalent: "")
-        aiRoot.submenu = aiSub
-        menu.addItem(aiRoot)
-
+        // 3. Empty canvas context menu (true 2-node SueLr Studio catalog!)
+        menu.addItem(makeMenuItem("在此处添加 AI 节点", action: #selector(ctxAddAI)))
+        menu.addItem(makeMenuItem("在此处添加 IO 节点", action: #selector(ctxAddIO)))
+        menu.addItem(makeMenuItem("在此处新建节点组", action: #selector(ctxAddGroup)))
         menu.addItem(.separator())
         menu.addItem(makeMenuItem("粘贴节点", action: #selector(ctxPaste)))
         menu.addItem(.separator())
@@ -852,15 +897,9 @@ final class WorkflowCanvasNSView: NSView {
         WorkflowPosition(x: Double(contextMenuCanvasPoint.x), y: Double(contextMenuCanvasPoint.y))
     }
 
-    @objc private func ctxAddIOText() { onAddNodeAt?("io", ctxPosition, "文本输入", .text, nil) }
-    @objc private func ctxAddIOImage() { onAddNodeAt?("io", ctxPosition, "图片输入", .image, nil) }
-    @objc private func ctxAddIOVideo() { onAddNodeAt?("io", ctxPosition, "视频输入", .video, nil) }
-    @objc private func ctxAddIOAudio() { onAddNodeAt?("io", ctxPosition, "音频输入", .audio, nil) }
-    @objc private func ctxAddIOOutput() { onAddNodeAt?("io", ctxPosition, "输出节点", nil, nil) }
-    @objc private func ctxAddAIChat() { onAddNodeAt?("ai", ctxPosition, "AI 对话", nil, .chat) }
-    @objc private func ctxAddAIImage() { onAddNodeAt?("ai", ctxPosition, "AI 生图", nil, .image) }
-    @objc private func ctxAddAIVideo() { onAddNodeAt?("ai", ctxPosition, "AI 视频", nil, .video) }
-    @objc private func ctxAddAIAudio() { onAddNodeAt?("ai", ctxPosition, "AI 音频", nil, .audio) }
+    @objc private func ctxAddAI() { onAddNodeAt?("ai", ctxPosition, nil, nil, nil) }
+    @objc private func ctxAddIO() { onAddNodeAt?("io", ctxPosition, nil, nil, nil) }
+    @objc private func ctxAddGroup() { onAddNodeAt?("group", ctxPosition, nil, nil, nil) }
     @objc private func ctxPaste() { onPasteSelection?() }
     @objc private func ctxCopy() { onCopySelection?() }
     @objc private func ctxDelete() { onDeleteSelection?() }
@@ -900,9 +939,41 @@ final class WorkflowCanvasNSView: NSView {
 
         for node in nodes {
             let origin = resolveOrigin(node)
-            rects[node.id] = CGRect(x: origin.x, y: origin.y, width: node.width, height: node.height)
+            let w: CGFloat
+            let h: CGFloat
+            if let resize = resizeDrag, resize.nodeId == node.id {
+                w = resize.currentWidth
+                h = resize.currentHeight
+            } else if node.normalizedType == "group" && node.data["collapsed"]?.boolValue == true {
+                w = max(220, min(node.width, 280))
+                h = 46
+            } else {
+                w = node.width
+                h = node.height
+            }
+            rects[node.id] = CGRect(x: origin.x, y: origin.y, width: w, height: h)
         }
         return rects
+    }
+
+    private func hiddenByCollapsedGroup(nodes: [WorkflowNode]) -> Set<String> {
+        let collapsedGroupIds = Set(nodes.filter { $0.normalizedType == "group" && $0.data["collapsed"]?.boolValue == true }.map(\.id))
+        guard !collapsedGroupIds.isEmpty else { return [] }
+        let byId = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
+        var hidden = Set<String>()
+        for node in nodes {
+            var cur = node.parentId
+            var depth = 0
+            while let pid = cur, depth < 16 {
+                if collapsedGroupIds.contains(pid) {
+                    hidden.insert(node.id)
+                    break
+                }
+                cur = byId[pid]?.parentId
+                depth += 1
+            }
+        }
+        return hidden
     }
 
     // MARK: - Drawing
@@ -942,10 +1013,13 @@ final class WorkflowCanvasNSView: NSView {
         ctx.translateBy(x: panOffset.x, y: panOffset.y)
         ctx.scaleBy(x: zoomScale, y: zoomScale)
 
+        let hiddenIds = hiddenByCollapsedGroup(nodes: preview.document.nodes)
+
         // 1. Groups
-        for node in preview.document.nodes where node.normalizedType == "group" {
+        for node in preview.document.nodes where node.normalizedType == "group" && !hiddenIds.contains(node.id) {
             if let rect = rects[node.id] {
-                drawGroup(node: node, rect: rect, isSelected: selectedNodeIds.contains(node.id), palette: palette)
+                let childCount = preview.document.nodes.filter { $0.parentId == node.id }.count
+                drawGroup(node: node, rect: rect, childCount: childCount, isSelected: selectedNodeIds.contains(node.id), palette: palette)
             }
         }
 
@@ -956,7 +1030,7 @@ final class WorkflowCanvasNSView: NSView {
 
         // 3. Edges
         let nodesById = Dictionary(uniqueKeysWithValues: preview.document.nodes.map { ($0.id, $0) })
-        for edge in preview.document.edges {
+        for edge in preview.document.edges where !hiddenIds.contains(edge.source) && !hiddenIds.contains(edge.target) {
             if let srcRect = rects[edge.source], let dstRect = rects[edge.target] {
                 let isSelected = edge.id == selectedEdgeId
                 let srcColor = nodesById[edge.source].map { StudioPalette.modalityNSColor(for: $0) }
@@ -972,7 +1046,7 @@ final class WorkflowCanvasNSView: NSView {
         }
 
         // 4. Node cards
-        for node in preview.document.nodes where node.normalizedType != "group" {
+        for node in preview.document.nodes where node.normalizedType != "group" && !hiddenIds.contains(node.id) {
             if let rect = rects[node.id] {
                 let isHoveredTarget = wireDrag?.hoveredTargetId == node.id
                 let isInvalidTarget = isHoveredTarget && wireDrag?.invalidReason != nil
@@ -1088,26 +1162,29 @@ final class WorkflowCanvasNSView: NSView {
         (subtitle as NSString).draw(at: CGPoint(x: bounds.midX - sSize.width / 2, y: cy + tSize.height + 8), withAttributes: subAttrs)
     }
 
-    private func drawGroup(node: WorkflowNode, rect: CGRect, isSelected: Bool, palette: StudioPalette) {
-        let path = NSBezierPath(roundedRect: rect, xRadius: 20, yRadius: 20)
-        palette.groupFillNS.setFill()
+    private func drawGroup(node: WorkflowNode, rect: CGRect, childCount: Int, isSelected: Bool, palette: StudioPalette) {
+        let collapsed = node.data["collapsed"]?.boolValue == true
+        let markerColor = StudioPalette.groupMarkerNSColor(for: node.data["groupColor"]?.stringValue)
+        let path = NSBezierPath(roundedRect: rect, xRadius: collapsed ? 14 : 20, yRadius: collapsed ? 14 : 20)
+        let fill = markerColor?.withAlphaComponent(isDark ? 0.16 : 0.12) ?? palette.groupFillNS
+        fill.setFill()
         path.fill()
 
-        let stroke = isSelected ? palette.accentNS : palette.groupBorderNS
+        let stroke = isSelected ? palette.accentNS : (markerColor?.withAlphaComponent(0.55) ?? palette.groupBorderNS)
         stroke.setStroke()
         path.lineWidth = isSelected ? 2.2 : 1.2
-        if !isSelected {
+        if !isSelected && !collapsed {
             path.setLineDash([6, 4], count: 2, phase: 0)
         }
         path.stroke()
 
         let locked = node.data["locked"]?.boolValue == true
-        let title = (locked ? "🔒 " : "") + node.label
+        let title = (locked ? "🔒 " : "") + (collapsed ? "▸ " : "") + node.label + (collapsed ? "（\(childCount) 节点）" : "")
         let titleAttrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 12.5, weight: .semibold),
             .foregroundColor: palette.nodeInkNS,
         ]
-        (title as NSString).draw(at: CGPoint(x: rect.minX + 14, y: rect.minY + 10), withAttributes: titleAttrs)
+        (title as NSString).draw(at: CGPoint(x: rect.minX + 14, y: rect.minY + (collapsed ? 14 : 10)), withAttributes: titleAttrs)
     }
 
     private func drawEdge(
@@ -1196,8 +1273,18 @@ final class WorkflowCanvasNSView: NSView {
         modalityColor.setFill()
         NSBezierPath(ovalIn: dotRect).fill()
 
+        let disabled = node.data["disabled"]?.boolValue == true
+        let cgCtx = NSGraphicsContext.current?.cgContext
+        if disabled {
+            cgCtx?.saveGState()
+            cgCtx?.setAlpha(0.58)
+        }
+        defer {
+            if disabled { cgCtx?.restoreGState() }
+        }
+
         let locked = node.data["locked"]?.boolValue == true
-        let statusPill = statusPillDescriptor(locked: locked, runState: runState, palette: palette)
+        let statusPill = statusPillDescriptor(locked: locked, disabled: disabled, runState: runState, palette: palette)
         let reservedRight: CGFloat = statusPill != nil ? 76 : 14
 
         let titleParagraph = NSMutableParagraphStyle()
@@ -1329,6 +1416,19 @@ final class WorkflowCanvasNSView: NSView {
             }
         }
 
+        // Corner resize grip on single selected unlocked node
+        if isSelected && selectedNodeIds.count == 1 && canMove?(node.id) == true {
+            let grip = NSBezierPath()
+            grip.move(to: CGPoint(x: rect.maxX - 13, y: rect.maxY - 6))
+            grip.line(to: CGPoint(x: rect.maxX - 6, y: rect.maxY - 13))
+            grip.move(to: CGPoint(x: rect.maxX - 9, y: rect.maxY - 6))
+            grip.line(to: CGPoint(x: rect.maxX - 6, y: rect.maxY - 9))
+            palette.nodeFaintNS.setStroke()
+            grip.lineWidth = 1.4
+            grip.lineCapStyle = .round
+            grip.stroke()
+        }
+
         // Input & Output Ports with Hover Highlight
         if node.isSupportedType {
             drawPort(
@@ -1393,9 +1493,11 @@ final class WorkflowCanvasNSView: NSView {
 
     private func statusPillDescriptor(
         locked: Bool,
+        disabled: Bool,
         runState: String?,
         palette: StudioPalette
     ) -> (text: String, color: NSColor)? {
+        if disabled { return ("⊘ 已禁用", palette.nodeFaintNS) }
         switch runState {
         case "running": return ("⏳ 运行中", palette.warningNS)
         case "failed": return ("✕ 失败", palette.dangerNS)
@@ -1494,7 +1596,7 @@ final class WorkflowCanvasNSView: NSView {
 
     private func reportSelectedNodeAnchor(rects: [String: CGRect]) {
         let nextAnchor: CGRect?
-        if drag == nil && wireDrag == nil && marquee == nil && lastPanLocation == nil,
+        if drag == nil && resizeDrag == nil && wireDrag == nil && marquee == nil && lastPanLocation == nil,
            selectedNodeIds.count == 1,
            let id = selectedNodeIds.first,
            let canvasRect = rects[id] {

@@ -174,7 +174,13 @@ struct MediaPreviewSheet: View {
     }
 }
 
-/// Multi-version result viewer & side-by-side comparison modal (with version filmstrip, parameter diff drawer, and keyboard navigation).
+enum ComparisonDisplayMode: String, CaseIterable {
+    case single = "单版本"
+    case sideBySide = "并排对比"
+    case slider = "滑动对比"
+}
+
+/// Multi-version result viewer & side-by-side / slider comparison modal.
 struct ResultComparisonSheet: View {
     @ObservedObject var model: WorkspaceViewModel
     let context: ResultComparisonContext
@@ -183,7 +189,8 @@ struct ResultComparisonSheet: View {
     @State private var primaryVersionId: String = ""
     @State private var compareVersionId: String = ""
     @State private var selectedItemIndex: Int = 0
-    @State private var compareMode: Bool = false
+    @State private var displayMode: ComparisonDisplayMode = .single
+    @State private var sliderRatio: CGFloat = 0.5
     @State private var showParameters: Bool = true
 
     private var versions: [GenerationResultVersion] {
@@ -217,7 +224,7 @@ struct ResultComparisonSheet: View {
                 }
                 if showParameters, let active = primaryVersion {
                     Divider()
-                    parameterDrawer(active: active, compare: compareMode ? compareVersion : nil)
+                    parameterDrawer(active: active, compare: displayMode != .single ? compareVersion : nil)
                         .frame(width: 260)
                         .background(palette.inspectorBackground)
                 }
@@ -246,14 +253,15 @@ struct ResultComparisonSheet: View {
             Spacer()
 
             if versions.count >= 2 {
-                Picker("浏览模式", selection: $compareMode) {
-                    Text("单版本").tag(false)
-                    Text("并排对比").tag(true)
+                Picker("浏览模式", selection: $displayMode) {
+                    ForEach(ComparisonDisplayMode.allCases, id: \.self) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 150)
-                .accessibilityLabel("切换单版本或并排对比模式")
+                .frame(width: 225)
+                .accessibilityLabel("切换单版本、并排对比或滑动对比模式")
             }
 
             Button {
@@ -289,7 +297,10 @@ struct ResultComparisonSheet: View {
 
     @ViewBuilder
     private var stageBody: some View {
-        if compareMode && versions.count >= 2 {
+        if displayMode == .slider && versions.count >= 2 {
+            sliderComparisonStage
+                .padding(14)
+        } else if displayMode == .sideBySide && versions.count >= 2 {
             HStack(spacing: 12) {
                 comparisonColumn(
                     title: "版本 A",
@@ -330,6 +341,95 @@ struct ResultComparisonSheet: View {
         } else {
             ContentUnavailableView("暂无可预览的生成结果", systemImage: "photo.on.rectangle")
         }
+    }
+
+    private var sliderComparisonStage: some View {
+        let itemA = primaryVersion?.items[safeIndex: selectedItemIndex] ?? primaryVersion?.items.first
+        let itemB = compareVersion?.items[safeIndex: selectedItemIndex] ?? compareVersion?.items.first
+        let imgA = resolveNSImage(for: itemA)
+        let imgB = resolveNSImage(for: itemB)
+
+        return VStack(spacing: 10) {
+            HStack(spacing: 12) {
+                Picker("左侧 A", selection: $primaryVersionId) {
+                    ForEach(versions) { ver in Text("A · " + versionTitle(for: ver)).tag(ver.id) }
+                }
+                .labelsHidden()
+                .frame(maxWidth: 190)
+                Spacer()
+                Text("拖动中线滑动对比").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Picker("右侧 B", selection: $compareVersionId) {
+                    ForEach(versions) { ver in Text("B · " + versionTitle(for: ver)).tag(ver.id) }
+                }
+                .labelsHidden()
+                .frame(maxWidth: 190)
+            }
+
+            if let imgA, let imgB {
+                GeometryReader { geo in
+                    let splitX = geo.size.width * sliderRatio
+                    ZStack(alignment: .leading) {
+                        Image(nsImage: imgB)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: geo.size.width, height: geo.size.height)
+
+                        Image(nsImage: imgA)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .mask(
+                                HStack(spacing: 0) {
+                                    Rectangle().frame(width: max(0, splitX))
+                                    Spacer(minLength: 0)
+                                }
+                            )
+
+                        // Interactive divider curtain
+                        Rectangle()
+                            .fill(Color.white)
+                            .frame(width: 2, height: geo.size.height)
+                            .shadow(color: .black.opacity(0.6), radius: 3)
+                            .position(x: splitX, y: geo.size.height / 2)
+
+                        Circle()
+                            .fill(Color.white)
+                            .frame(width: 28, height: 28)
+                            .overlay(
+                                Image(systemName: "arrow.left.and.right")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(.black)
+                            )
+                            .shadow(color: .black.opacity(0.45), radius: 5)
+                            .position(x: splitX, y: geo.size.height / 2)
+                    }
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { value in
+                                sliderRatio = min(0.98, max(0.02, value.location.x / max(1, geo.size.width)))
+                            }
+                    )
+                }
+                .background(palette.cardSurface)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(palette.hairlineBorder, lineWidth: 1)
+                )
+            } else {
+                ContentUnavailableView("滑动对比仅适用于图像版本", systemImage: "slider.horizontal.below.square.and.square.filled")
+            }
+        }
+    }
+
+    private func resolveNSImage(for item: GeneratedOutputItem?) -> NSImage? {
+        guard case .image(_, let url) = item else { return nil }
+        if let data = model.outputMediaByURL[url], let img = NSImage(data: data) {
+            return img
+        }
+        return model.outputThumbnails[url]
     }
 
     private func comparisonColumn(
