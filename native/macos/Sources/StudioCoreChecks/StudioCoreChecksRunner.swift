@@ -582,6 +582,65 @@ struct StudioCoreChecksRunner {
             guard let node = findNodeExecutable() else { throw CheckFailure(description: "Node executable not found") }
             try await checkM1FullAcceptanceScenario(node: node, backend: repoRootURL().appendingPathComponent("backend/server.ts"))
         }
+        await run("Wave 0 parity: storyboard expansion, text split/merge, selectedOutputIndices, header badges, mixed IO split") {
+            // 1. Storyboard JSON parsing & atomic expansion (standalone IO + linked AI)
+            let storyboardJSON = """
+            ```json
+            {
+              "shots": [
+                {"title": "雨夜街头", "scene": "霓虹小巷", "prompt": "cyberpunk rain street wide shot", "camera": "推镜", "duration": "3s"},
+                {"title": "主角回眸", "scene": "霓虹小巷", "prompt": "close-up protagonist looking back", "camera": "特写", "duration": "2s"}
+              ]
+            }
+            ```
+            """
+            let shots = WorkflowTextParser.parseStoryboardShots(storyboardJSON)
+            try expectEqual(shots.count, 2, "parsed 2 storyboard shots from fenced JSON")
+            try expectEqual(shots[0].title, "雨夜街头", "shot 1 title")
+            try expectEqual(shots[1].prompt, "close-up protagonist looking back", "shot 2 prompt")
+
+            var draft = WorkflowDraft.blank(name: "Wave0校验")
+            let srcTextNode = try draft.addNode(type: "io", position: WorkflowPosition(x: 100, y: 100), label: "分镜脚本", ioKind: .text)
+            try draft.updateIOText(srcTextNode.id, text: storyboardJSON)
+            let expanded = draft.expandStoryboard(from: srcTextNode.id, rawText: storyboardJSON, preferredImageModel: "cfg::flux")
+            try expectEqual(expanded.createdCount, 2, "expanded 2 shots")
+            try expectEqual(expanded.nodeIds.count, 4, "created 2 IO + 2 AI nodes")
+            // Ensure standalone shot IO cards have NO incoming edges from source!
+            let firstShotIOId = expanded.nodeIds[0]
+            try expect(draft.preview.document.edges.allSatisfy { $0.target != firstShotIOId }, "standalone shot IO must not have incoming edge")
+            // Atomic undo reverses entire expansion
+            draft.undo()
+            try expectEqual(draft.preview.document.nodes.count, 1, "undo removes all expanded storyboard nodes")
+
+            // 2. Text split & multi-text merge / deriveMergedAINode
+            let splitItems = WorkflowTextParser.splitTextItems("1. 第一段提示词\n2. 第二段提示词\n3. 第三段提示词")
+            try expectEqual(splitItems.count, 3, "split numbered list into 3 items")
+            let splitIds = draft.splitTextIntoIONodes(from: srcTextNode.id, rawText: "第一段\n\n第二段")
+            try expectEqual(splitIds.count, 2, "created 2 split IO nodes")
+            let mergedId = draft.mergeTextNodes(Set(splitIds), textsByNodeId: [:])
+            try expect(mergedId != nil, "merged 2 text nodes into one IO node")
+            let mergedAIId = draft.deriveMergedAINode(from: Set(splitIds), mode: .chat, modelId: "cfg::gpt")
+            try expect(mergedAIId != nil, "derived merged AI node")
+            let mergedAINode = draft.preview.document.nodes.first { $0.id == mergedAIId }
+            try expectEqual(mergedAINode?.data["systemPrompt"]?.stringValue, "@text1\n@text2", "auto-populated @text1/@text2 references")
+
+            // 3. selectedOutputIndices + compactHeaderMetaBadge protocol parity
+            let imgAI = try draft.addNode(type: "ai", position: WorkflowPosition(x: 400, y: 100), label: "生图节点", aiMode: .image)
+            try draft.updateAIParameters(imgAI.id, patch: [
+                "imageTaskMode": .string("remove-bg"),
+                "background": .string("transparent"),
+                "batchSeparator": .string("auto"),
+            ])
+            let removeBgNode = draft.preview.document.nodes.first { $0.id == imgAI.id }!
+            try expectEqual(removeBgNode.compactHeaderMetaBadge(hasUpstream: false, outputCount: 1), "抠图", "remove-bg header badge")
+            draft.setSelectedOutputIndices([0, 2], totalCount: 4, for: imgAI.id)
+            let subsetNode = draft.preview.document.nodes.first { $0.id == imgAI.id }!
+            try expectEqual(subsetNode.selectedOutputIndices(totalCount: 4), [0, 2], "selectedOutputIndices stored cleanly")
+            try expectEqual(subsetNode.compactHeaderMetaBadge(hasUpstream: false, outputCount: 4), "传 2/4", "subset header badge")
+            draft.setSelectedOutputIndices([0, 1, 2, 3], totalCount: 4, for: imgAI.id)
+            let allNode = draft.preview.document.nodes.first { $0.id == imgAI.id }!
+            try expect(allNode.selectedOutputIndices(totalCount: 4) == nil, "selecting all clears selectedOutputIndices")
+        }
 
         print("\nStudioCoreChecks summary: \(passed) passed, \(failed) failed.")
         if failed > 0 {

@@ -201,6 +201,19 @@ struct ResultsInspectorSection: View {
             }
 
             HStack(spacing: 8) {
+                if node.normalizedType == "ai" && version.items.count > 1 {
+                    let subset = node.selectedOutputIndices(totalCount: version.items.count)
+                    let isIncluded = subset == nil || subset?.contains(index) == true
+                    Button {
+                        model.toggleSelectedOutputIndex(index, totalCount: version.items.count, for: node.id)
+                    } label: {
+                        Image(systemName: isIncluded ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(isIncluded ? palette.accent : .secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help(isIncluded ? "当前下传给下游节点（点击取消）" : "当前跳过下传（点击勾选）")
+                }
+
                 Button(item.kind == .image ? "大图工作室" : (item.kind == .text ? "全屏阅读" : "预览"), systemImage: item.kind == .image ? "sparkles.rectangle.stack" : "eye") {
                     switch item {
                     case .image:

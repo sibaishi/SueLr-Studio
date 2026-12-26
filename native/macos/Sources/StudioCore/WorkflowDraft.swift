@@ -144,7 +144,7 @@ public struct WorkflowDraft: Sendable {
         preview = WorkflowInspector.buildPreview(document: doc, resolvedAssetURLs: Set(assetsByURL.keys))
     }
 
-    private mutating func commitGraph(name: String? = nil, nodes: [WorkflowNode]? = nil, edges: [WorkflowEdge]? = nil) {
+    mutating func commitGraph(name: String? = nil, nodes: [WorkflowNode]? = nil, edges: [WorkflowEdge]? = nil) {
         let before = currentState
         let after = GraphState(
             name: name ?? before.name,

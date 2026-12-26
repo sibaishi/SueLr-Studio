@@ -48,6 +48,7 @@ private struct AiBottomStylePanel: View {
     @State private var insertTokenRequest: InsertTokenRequest?
     @State private var showAtMenu = false
     @State private var composerHeight: CGFloat = 82
+    @State private var isDropTargeted = false
 
     private var palette: StudioPalette {
         StudioPalette(isDark: model.isDarkAppearance)
@@ -437,9 +438,12 @@ private struct AiBottomStylePanel: View {
             }
             .overlay(
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .stroke(modalityColor.opacity(0.28), lineWidth: 1)
+                    .stroke(isDropTargeted ? palette.accent : modalityColor.opacity(0.28), lineWidth: isDropTargeted ? 2 : 1)
             )
             .frame(maxWidth: 760)
+            .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+                handleAIPanelDrop(providers)
+            }
         }
         .onAppear { promptDraft = currentPrompt }
         .onChange(of: node.id) { _, _ in
@@ -609,51 +613,172 @@ private struct AiBottomStylePanel: View {
                 }
             }
 
-            // Advanced image task mode & batch orchestration
+            // Canonical Electron image task modes (matches backend/src/engine/nodes/ai/image.ts 100%)
             let taskMode = node.data["imageTaskMode"]?.stringValue ?? "generate"
-            let taskLabels: [(String, String)] = [
-                ("generate", "普通生图"),
-                ("cutout", "透明抠图"),
-                ("upscale", "超清放大"),
-                ("decompose", "图层拆分"),
-                ("relight", "电影重打光"),
+            let primaryTasks: [(String, String)] = [
+                ("generate", "文生 / 图生图"),
+                ("upscale", "高清放大"),
+                ("remove-bg", "智能抠图"),
             ]
-            let currentTaskTitle = taskLabels.first(where: { $0.0 == taskMode })?.1 ?? "普通生图"
-            compactMenuPill(title: taskMode == "generate" ? "高级任务" : currentTaskTitle) {
-                ForEach(taskLabels, id: \.0) { id, label in
-                    Button {
-                        var patch: [String: JSONValue?] = ["imageTaskMode": id == "generate" ? nil : .string(id)]
-                        if id == "cutout" { patch["transparentBackground"] = .bool(true) }
-                        if id == "upscale" && node.data["upscaleScale"] == nil { patch["upscaleScale"] = .int(2) }
-                        if id == "decompose" && node.data["decomposeLayerCount"] == nil { patch["decomposeLayerCount"] = .int(3) }
-                        model.updateAIParameters(node.id, patch: patch)
-                    } label: {
-                        if taskMode == id { Label(label, systemImage: "checkmark") } else { Text(label) }
+            let advancedTasks: [(String, String)] = [
+                ("relight", "AI 重打光"),
+                ("decompose", "拆分图层"),
+                ("multi-view", "多视角 / 三视图"),
+                ("scene-swap", "换背景 / 棚拍 / 换装"),
+                ("face-edit", "换脸 / 表情微调"),
+            ]
+            let studioTasks: [String: String] = ["inpaint": "局部重绘", "erase": "智能消除", "outpaint": "自由扩图"]
+            let allTaskTitles = Dictionary(uniqueKeysWithValues: primaryTasks + advancedTasks)
+            let currentTaskTitle = studioTasks[taskMode] ?? allTaskTitles[taskMode] ?? "文生 / 图生图"
+
+            if studioTasks[taskMode] != nil {
+                Button {
+                    model.updateAIParameters(node.id, patch: ["imageTaskMode": nil, "mask": nil])
+                } label: {
+                    Label("\(currentTaskTitle)（切回生图）", systemImage: "paintbrush.pointed")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.warning)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(palette.warning.opacity(0.14))
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(!canEdit)
+                .help("当前节点为画板蒙版任务，点击切换回普通生图")
+            }
+
+            compactMenuPill(title: taskMode == "generate" ? "任务: 生图" : currentTaskTitle) {
+                Section("常用图像任务") {
+                    ForEach(primaryTasks, id: \.0) { id, label in
+                        Button {
+                            var patch: [String: JSONValue?] = ["imageTaskMode": id == "generate" ? nil : .string(id)]
+                            if id == "remove-bg" {
+                                patch["background"] = .string("transparent")
+                                patch["output_format"] = .string("png")
+                            }
+                            if id == "upscale" {
+                                if node.data["upscaleScale"] == nil { patch["upscaleScale"] = .string("2x") }
+                                if node.data["upscaleMode"] == nil { patch["upscaleMode"] = .string("faithful") }
+                            }
+                            model.updateAIParameters(node.id, patch: patch)
+                        } label: {
+                            if taskMode == id { Label(label, systemImage: "checkmark") } else { Text(label) }
+                        }
+                    }
+                }
+                Section("高级图像任务") {
+                    ForEach(advancedTasks, id: \.0) { id, label in
+                        Button {
+                            var patch: [String: JSONValue?] = ["imageTaskMode": .string(id)]
+                            if id == "decompose" && node.data["layerCount"] == nil { patch["layerCount"] = .int(3) }
+                            if id == "multi-view" && node.data["multiViewPreset"] == nil { patch["multiViewPreset"] = .string("three-view") }
+                            if id == "scene-swap" && node.data["sceneSwapMode"] == nil { patch["sceneSwapMode"] = .string("replace-bg") }
+                            if id == "face-edit" && node.data["faceEditMode"] == nil { patch["faceEditMode"] = .string("expression") }
+                            if id == "relight" && node.data["relightConfig"] == nil {
+                                patch["relightConfig"] = .object([
+                                    "azimuth": .int(45), "elevation": .int(30), "colorTemp": .int(5500), "intensity": .int(75), "preset": .string("rembrandt"),
+                                ])
+                            }
+                            model.updateAIParameters(node.id, patch: patch)
+                        } label: {
+                            if taskMode == id { Label(label, systemImage: "checkmark") } else { Text(label) }
+                        }
                     }
                 }
             }
 
             if taskMode == "upscale" {
-                let scale = node.data["upscaleScale"]?.intValue ?? 2
-                compactMenuPill(title: "\(scale)x") {
-                    Button("2x") { model.updateAIParameters(node.id, patch: ["upscaleScale": .int(2)]) }
-                    Button("4x") { model.updateAIParameters(node.id, patch: ["upscaleScale": .int(4)]) }
+                let scale = node.data["upscaleScale"]?.stringValue ?? "2x"
+                let upMode = node.data["upscaleMode"]?.stringValue ?? "faithful"
+                compactMenuPill(title: scale) {
+                    Button("2x") { model.updateAIParameters(node.id, patch: ["upscaleScale": .string("2x")]) }
+                    Button("4x") { model.updateAIParameters(node.id, patch: ["upscaleScale": .string("4x")]) }
                 }
-            }
-            if taskMode == "decompose" {
-                let layers = node.data["decomposeLayerCount"]?.intValue ?? 3
+                compactMenuPill(title: upMode == "creative" ? "创意细节" : "忠实超分") {
+                    Button("忠实超分") { model.updateAIParameters(node.id, patch: ["upscaleMode": .string("faithful")]) }
+                    Button("创意细节") { model.updateAIParameters(node.id, patch: ["upscaleMode": .string("creative")]) }
+                }
+            } else if taskMode == "decompose" {
+                let layers = node.data["layerCount"]?.intValue ?? 3
                 compactMenuPill(title: "\(layers)层") {
                     ForEach(2...6, id: \.self) { cnt in
-                        Button("\(cnt) 层") { model.updateAIParameters(node.id, patch: ["decomposeLayerCount": .int(Int64(cnt))]) }
+                        Button("\(cnt) 层") { model.updateAIParameters(node.id, patch: ["layerCount": .int(Int64(cnt))]) }
+                    }
+                }
+            } else if taskMode == "multi-view" {
+                let mv = node.data["multiViewPreset"]?.stringValue ?? "three-view"
+                let mvLabels = [("three-view", "三视图"), ("turnaround", "四视角设定"), ("multi-angle", "多机位镜头")]
+                compactMenuPill(title: mvLabels.first(where: { $0.0 == mv })?.1 ?? "三视图") {
+                    ForEach(mvLabels, id: \.0) { id, label in
+                        Button(label) { model.updateAIParameters(node.id, patch: ["multiViewPreset": .string(id)]) }
+                    }
+                }
+            } else if taskMode == "scene-swap" {
+                let ss = node.data["sceneSwapMode"]?.stringValue ?? "replace-bg"
+                let ssLabels = [("replace-bg", "智能换背景"), ("ecommerce-studio", "电商棚拍"), ("virtual-tryon", "虚拟换装")]
+                compactMenuPill(title: ssLabels.first(where: { $0.0 == ss })?.1 ?? "智能换背景") {
+                    ForEach(ssLabels, id: \.0) { id, label in
+                        Button(label) { model.updateAIParameters(node.id, patch: ["sceneSwapMode": .string(id)]) }
+                    }
+                }
+            } else if taskMode == "face-edit" {
+                let fe = node.data["faceEditMode"]?.stringValue ?? "expression"
+                compactMenuPill(title: fe == "face-swap" ? "双图换脸" : "表情微调") {
+                    Button("表情微调") { model.updateAIParameters(node.id, patch: ["faceEditMode": .string("expression")]) }
+                    Button("双图换脸") { model.updateAIParameters(node.id, patch: ["faceEditMode": .string("face-swap")]) }
+                }
+                if fe == "expression" {
+                    let expr = node.data["expressionPreset"]?.stringValue ?? "smile"
+                    let exprLabels = [("smile", "微笑"), ("laugh", "大笑"), ("serious", "严肃"), ("surprised", "惊讶"), ("closed-eyes", "闭眼"), ("look-camera", "看镜头")]
+                    compactMenuPill(title: exprLabels.first(where: { $0.0 == expr })?.1 ?? "微笑") {
+                        ForEach(exprLabels, id: \.0) { id, label in
+                            Button(label) { model.updateAIParameters(node.id, patch: ["expressionPreset": .string(id)]) }
+                        }
+                    }
+                }
+            } else if taskMode == "relight" {
+                let preset = node.data["relightConfig"]?["preset"]?.stringValue ?? "rembrandt"
+                let relightPresets: [(id: String, label: String, az: Int64, el: Int64, temp: Int64, inten: Int64)] = [
+                    ("rembrandt", "伦勃朗戏剧光", 45, 30, 5200, 80),
+                    ("golden-hour", "黄金暖逆光", -140, 15, 3800, 85),
+                    ("cyber-neon", "双色霓虹光", 120, 10, 6800, 90),
+                    ("studio-soft", "商业棚拍柔光", 20, 45, 5600, 70),
+                ]
+                compactMenuPill(title: relightPresets.first(where: { $0.id == preset })?.label ?? "伦勃朗戏剧光") {
+                    ForEach(relightPresets, id: \.id) { p in
+                        Button(p.label) {
+                            model.updateAIParameters(node.id, patch: [
+                                "relightConfig": .object([
+                                    "azimuth": .int(p.az),
+                                    "elevation": .int(p.el),
+                                    "colorTemp": .int(p.temp),
+                                    "intensity": .int(p.inten),
+                                    "preset": .string(p.id),
+                                ]),
+                            ])
+                        }
                     }
                 }
             }
+
             let batchEnabled = node.data["batchMode"]?.boolValue == true
             compactTogglePill(title: "批量", symbol: "square.grid.2x2", active: batchEnabled) {
                 model.updateAIParameters(node.id, patch: [
                     "batchMode": batchEnabled ? nil : .bool(true),
-                    "batchSeparator": batchEnabled ? nil : .string(node.data["batchSeparator"]?.stringValue ?? "\\n\\n"),
+                    "batchSeparator": batchEnabled ? nil : .string(node.data["batchSeparator"]?.stringValue ?? "auto"),
                 ])
+            }
+            if batchEnabled {
+                let sep = node.data["batchSeparator"]?.stringValue ?? "auto"
+                let sepLabels = [("auto", "自动分项"), ("line", "按行"), ("blank-line", "空行"), ("json", "JSON")]
+                compactMenuPill(title: sepLabels.first(where: { $0.0 == sep })?.1 ?? "自动分项") {
+                    ForEach(sepLabels, id: \.0) { id, label in
+                        Button(label) {
+                            model.updateAIParameters(node.id, patch: ["batchSeparator": .string(id)])
+                        }
+                    }
+                }
             }
 
         case "midjourney":
@@ -813,6 +938,23 @@ private struct AiBottomStylePanel: View {
         .buttonStyle(.plain)
         .disabled(!canEdit)
     }
+
+    private func handleAIPanelDrop(_ providers: [NSItemProvider]) -> Bool {
+        let aiId = node.id
+        var handled = false
+        for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            handled = true
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                let url: URL? = (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) } ?? (item as? URL)
+                if let url {
+                    Task { @MainActor in
+                        model.dropFilesOntoAINode(aiId, urls: [url])
+                    }
+                }
+            }
+        }
+        return handled
+    }
 }
 
 // MARK: - Unified IO Bottom Style Panel (Auto-Adapts to Text or Media!)
@@ -927,6 +1069,15 @@ private struct IoBottomStylePanel: View {
                         .help(files.isEmpty ? "全屏编辑长文本与 Markdown" : "打开大图工作室（AI 增强 / 切拼 / 控制图）")
 
                         if !files.isEmpty || !node.ioText.isEmpty {
+                            let summary = model.nodeQuickMediaSummary(for: node.id)
+                            if summary.isMixedIO {
+                                Button("拆分混合", systemImage: "square.split.1x2") {
+                                    model.splitMixedIONode(node.id)
+                                }
+                                .controlSize(.small)
+                                .disabled(!canEdit)
+                                .help("将当前混合内容拆分为多个单一类型的独立 IO 节点")
+                            }
                             Menu {
                                 ForEach(IONodeKind.allCases, id: \.self) { kind in
                                     Button("切换为\(kind.title)") {

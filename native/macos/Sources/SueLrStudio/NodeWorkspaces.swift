@@ -89,7 +89,7 @@ struct NodeImageWorkspaceSheet: View {
             mode: .image,
             extraData: [
                 "imageTaskMode": .string("upscale"),
-                "upscaleScale": .int(2),
+                "upscaleScale": .string("2x"),
                 "upscaleMode": .string("faithful"),
                 "prompt": .string("忠实提升参考图清晰度与材质锐度，保持主体轮廓、配色与文字完全不变。"),
             ]
@@ -101,7 +101,7 @@ struct NodeImageWorkspaceSheet: View {
             mode: .image,
             extraData: [
                 "imageTaskMode": .string("upscale"),
-                "upscaleScale": .int(4),
+                "upscaleScale": .string("4x"),
                 "upscaleMode": .string("creative"),
                 "prompt": .string("4倍创意超清放大参考图，丰富材质纹理与光影细节，保持构图一致。"),
             ]
@@ -112,8 +112,8 @@ struct NodeImageWorkspaceSheet: View {
             symbol: "scissors",
             mode: .image,
             extraData: [
-                "imageTaskMode": .string("cutout"),
-                "transparentBackground": .bool(true),
+                "imageTaskMode": .string("remove-bg"),
+                "background": .string("transparent"),
                 "output_format": .string("png"),
                 "prompt": .string("精准抠出参考图主体，边缘干净无白边，输出透明背景 PNG。"),
             ]
@@ -237,6 +237,27 @@ struct NodeImageWorkspaceSheet: View {
             }
 
             if let item = currentItem {
+                if let node = model.preview?.document.nodes.first(where: { $0.id == context.nodeId }),
+                   node.normalizedType == "ai",
+                   let activeVer = model.results.activeVersion(for: node.id),
+                   activeVer.items.count > 1,
+                   let matchIdx = activeVer.items.firstIndex(where: { $0.mediaURL == item.url }) {
+                    let subset = node.selectedOutputIndices(totalCount: activeVer.items.count)
+                    let isIncluded = subset == nil || subset?.contains(matchIdx) == true
+                    Button {
+                        model.toggleSelectedOutputIndex(matchIdx, totalCount: activeVer.items.count, for: node.id)
+                    } label: {
+                        Label(
+                            isIncluded ? "下传此图" : "已跳过下传",
+                            systemImage: isIncluded ? "checkmark.circle.fill" : "circle"
+                        )
+                    }
+                    .controlSize(.small)
+                    .buttonStyle(.bordered)
+                    .tint(isIncluded ? palette.accent : .secondary)
+                    .help("勾选是否将当前图片传给下游节点（未全选时卡片顶栏显示「传 N/M」）")
+                }
+
                 Button("复制", systemImage: "doc.on.doc") {
                     copyImageToClipboard(item)
                 }

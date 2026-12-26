@@ -219,4 +219,25 @@ public struct StudioAPIClient: Sendable {
         let content = data["content"]?.stringValue ?? ""
         return (title, content)
     }
+
+    public func parseDocument(fileName: String, data: Data) async throws -> (text: String, format: String, charCount: Int) {
+        let res = try await postJSON(path: "/api/capabilities/parse-document", payload: [
+            "fileName": .string(fileName),
+            "dataBase64": .string(data.base64EncodedString()),
+        ])
+        let text = res["text"]?.stringValue ?? ""
+        let format = res["format"]?.stringValue ?? "text"
+        let charCount = res["charCount"]?.intValue ?? text.count
+        return (text, format, charCount)
+    }
+
+    public func transcribeAudio(mediaURL: String) async throws -> String {
+        let res = try await postJSON(path: "/api/capabilities/transcribe-audio", payload: [
+            "mediaUrl": .string(mediaURL),
+        ], timeout: 180)
+        guard let text = res["text"]?.stringValue, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw StudioAPIError.httpStatus(200, "未识别到语音文字内容")
+        }
+        return text
+    }
 }

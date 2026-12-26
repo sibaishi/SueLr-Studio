@@ -37,6 +37,7 @@ struct WorkflowCanvasView: NSViewRepresentable {
     let onRunToNode: (String) -> Void
     let onEditPrompt: (String) -> Void
     let onRenameNode: (String) -> Void
+    let onCommitInlineRename: (String, String) -> Void
     let onOpenNodeResults: (String) -> Void
     let onDoubleClickNode: (String) -> Void
     let onDoubleClickBlank: (WorkflowPosition) -> Void
@@ -73,6 +74,7 @@ struct WorkflowCanvasView: NSViewRepresentable {
         nsView.onRunToNode = onRunToNode
         nsView.onEditPrompt = onEditPrompt
         nsView.onRenameNode = onRenameNode
+        nsView.onCommitInlineRename = onCommitInlineRename
         nsView.onOpenNodeResults = onOpenNodeResults
         nsView.onDoubleClickNode = onDoubleClickNode
         nsView.onDoubleClickBlank = onDoubleClickBlank
@@ -122,6 +124,7 @@ final class WorkflowCanvasNSView: NSView {
     var onRunToNode: ((String) -> Void)?
     var onEditPrompt: ((String) -> Void)?
     var onRenameNode: ((String) -> Void)?
+    var onCommitInlineRename: ((String, String) -> Void)?
     var onOpenNodeResults: ((String) -> Void)?
     var onDoubleClickNode: ((String) -> Void)?
     var onDoubleClickBlank: ((WorkflowPosition) -> Void)?
@@ -144,14 +147,24 @@ final class WorkflowCanvasNSView: NSView {
         var invalidReason: String?
     }
 
+    private enum ResizeAxis {
+        case corner
+        case rightEdge
+        case bottomEdge
+    }
+
     private struct ResizeDrag {
         let nodeId: String
+        let axis: ResizeAxis
         let startCanvas: CGPoint
         let origWidth: CGFloat
         let origHeight: CGFloat
         var currentWidth: CGFloat
         var currentHeight: CGFloat
     }
+
+    private var inlineRenameField: NSTextField?
+    private var inlineRenameNodeId: String?
 
     private var lastReportedAnchorRect: CGRect?
     private var resizeDrag: ResizeDrag?
@@ -275,6 +288,7 @@ final class WorkflowCanvasNSView: NSView {
             self.draftID = draftID
             fitOnLayout = true
             drag = nil
+            endInlineRename(commit: false)
             resizeDrag = nil
             wireDrag = nil
             batchWireDrag = nil
@@ -567,6 +581,7 @@ final class WorkflowCanvasNSView: NSView {
         window?.makeFirstResponder(self)
         let local = convert(event.locationInWindow, from: nil)
         drag = nil
+        endInlineRename(commit: true)
         resizeDrag = nil
         wireDrag = nil
         batchWireDrag = nil
@@ -599,15 +614,21 @@ final class WorkflowCanvasNSView: NSView {
         if let nodes = preview?.document.nodes {
             let rects = computeAbsoluteRects(nodes: nodes)
 
-            // 0. Bottom-right corner resize grip for single selected unlocked node
+            // 0. Right-edge, bottom-edge, or bottom-right corner resize grip for single selected unlocked node
             if selectedNodeIds.count == 1,
                let selId = selectedNodeIds.first,
                canMove?(selId) == true,
                let rect = rects[selId] {
-                let gripRect = CGRect(x: rect.maxX - 18, y: rect.maxY - 18, width: 22, height: 22)
-                if gripRect.contains(canvasPoint) {
+                let cornerRect = CGRect(x: rect.maxX - 18, y: rect.maxY - 18, width: 22, height: 22)
+                let rightEdgeRect = CGRect(x: rect.maxX - 8, y: rect.minY + 24, width: 14, height: max(20, rect.height - 42))
+                let bottomEdgeRect = CGRect(x: rect.minX + 24, y: rect.maxY - 8, width: max(20, rect.width - 42), height: 14)
+                let axis: ResizeAxis? = cornerRect.contains(canvasPoint)
+                    ? .corner
+                    : (rightEdgeRect.contains(canvasPoint) ? .rightEdge : (bottomEdgeRect.contains(canvasPoint) ? .bottomEdge : nil))
+                if let axis {
                     resizeDrag = ResizeDrag(
                         nodeId: selId,
+                        axis: axis,
                         startCanvas: canvasPoint,
                         origWidth: rect.width,
                         origHeight: rect.height,
@@ -665,10 +686,20 @@ final class WorkflowCanvasNSView: NSView {
                 onSelectEdge?(nil)
                 onSelectNodes?(nextSelection)
 
-                // Double-click ergonomics: open node-card fullscreen workspace (Image Workspace / Text Markdown Workspace / Media Player)
-                if event.clickCount == 2, node.normalizedType != "group" {
-                    onDoubleClickNode?(node.id)
-                    return
+                // Double-click ergonomics:
+                // - Header bar (top 34px) -> crisp inline title rename directly on the node card!
+                // - Node card body -> open node-card fullscreen workspace (Image Workspace / Text Markdown Workspace / Media Player)
+                if event.clickCount == 2 {
+                    if let rect = rects[node.id],
+                       canvasPoint.y <= rect.minY + 34,
+                       canMove?(node.id) == true {
+                        beginInlineRename(for: node, nodeRect: rect)
+                        return
+                    }
+                    if node.normalizedType != "group" {
+                        onDoubleClickNode?(node.id)
+                        return
+                    }
                 }
 
                 // Multi-node drag
@@ -793,8 +824,8 @@ final class WorkflowCanvasNSView: NSView {
         if var resize = resizeDrag {
             let dx = canvasPoint.x - resize.startCanvas.x
             let dy = canvasPoint.y - resize.startCanvas.y
-            let rawW = max(220, resize.origWidth + dx)
-            let rawH = max(130, resize.origHeight + dy)
+            let rawW = resize.axis == .bottomEdge ? resize.origWidth : max(220, resize.origWidth + dx)
+            let rawH = resize.axis == .rightEdge ? resize.origHeight : max(130, resize.origHeight + dy)
             resize.currentWidth = snapToGrid ? (rawW / 20.0).rounded() * 20.0 : rawW
             resize.currentHeight = snapToGrid ? (rawH / 20.0).rounded() * 20.0 : rawH
             resizeDrag = resize
@@ -1602,7 +1633,11 @@ final class WorkflowCanvasNSView: NSView {
 
         let locked = node.data["locked"]?.boolValue == true
         let statusPill = statusPillDescriptor(locked: locked, disabled: disabled, runState: runState, palette: palette)
-        let reservedRight: CGFloat = statusPill != nil ? 76 : 14
+        let hasUpstream = preview.map { node.hasUpstreamInput(in: $0.document) } ?? false
+        let metaText = statusPill == nil
+            ? node.compactHeaderMetaBadge(hasUpstream: hasUpstream, outputCount: resultPreview?.activeItemCount ?? 0)
+            : ""
+        let reservedRight: CGFloat = statusPill != nil ? 76 : (metaText.isEmpty ? 14 : 96)
 
         let titleParagraph = NSMutableParagraphStyle()
         titleParagraph.lineBreakMode = .byTruncatingTail
@@ -1622,6 +1657,19 @@ final class WorkflowCanvasNSView: NSView {
                 rightEdge: rect.maxX - 10,
                 y: rect.minY + 8,
                 tint: pill.color
+            )
+        } else if !metaText.isEmpty {
+            let metaPara = NSMutableParagraphStyle()
+            metaPara.alignment = .right
+            metaPara.lineBreakMode = .byTruncatingTail
+            let metaAttrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 10.5, weight: .medium),
+                .foregroundColor: metaText.hasPrefix("传 ") ? palette.accentNS : palette.nodeFaintNS,
+                .paragraphStyle: metaPara,
+            ]
+            (metaText as NSString).draw(
+                in: CGRect(x: rect.maxX - 94, y: rect.minY + 10, width: 82, height: 16),
+                withAttributes: metaAttrs
             )
         }
 
@@ -1994,6 +2042,41 @@ final class WorkflowCanvasNSView: NSView {
         clipPath.stroke()
     }
 
+    private func beginInlineRename(for node: WorkflowNode, nodeRect: CGRect) {
+        endInlineRename(commit: false)
+        let viewRect = CGRect(
+            x: (nodeRect.minX + 24) * zoomScale + panOffset.x,
+            y: (nodeRect.minY + 5) * zoomScale + panOffset.y,
+            width: max(110, (nodeRect.width - 42) * zoomScale),
+            height: max(22, 24 * zoomScale)
+        )
+        let field = NSTextField(frame: viewRect)
+        field.stringValue = node.label
+        field.font = .systemFont(ofSize: max(11, 12.5 * zoomScale), weight: .semibold)
+        field.isBezeled = true
+        field.bezelStyle = .roundedBezel
+        field.focusRingType = .default
+        field.delegate = self
+        addSubview(field)
+        inlineRenameField = field
+        inlineRenameNodeId = node.id
+        window?.makeFirstResponder(field)
+        field.selectText(nil)
+    }
+
+    private func endInlineRename(commit: Bool) {
+        guard let field = inlineRenameField, let nodeId = inlineRenameNodeId else { return }
+        let value = field.stringValue
+        inlineRenameField = nil
+        inlineRenameNodeId = nil
+        field.removeFromSuperview()
+        if commit {
+            onCommitInlineRename?(nodeId, value)
+        }
+        window?.makeFirstResponder(self)
+        needsDisplay = true
+    }
+
     private func drawIndexTag(_ text: String, in thumbRect: CGRect) {
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedSystemFont(ofSize: 9.5, weight: .bold),
@@ -2005,5 +2088,23 @@ final class WorkflowCanvasNSView: NSView {
         NSColor.black.withAlphaComponent(0.66).setFill()
         path.fill()
         (text as NSString).draw(at: CGPoint(x: tagRect.minX + 4, y: tagRect.minY + 1.5), withAttributes: attrs)
+    }
+}
+
+extension WorkflowCanvasNSView: NSTextFieldDelegate {
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            endInlineRename(commit: true)
+            return true
+        }
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            endInlineRename(commit: false)
+            return true
+        }
+        return false
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) {
+        endInlineRename(commit: true)
     }
 }

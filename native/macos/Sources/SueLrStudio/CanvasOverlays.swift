@@ -224,6 +224,177 @@ struct ArrangeLayoutPopover: View {
     }
 }
 
+// MARK: - Contextual Business Quick Action Bar (mirrors NodeQuickActionBar.tsx)
+
+struct NodeQuickActionBar: View {
+    @ObservedObject var model: WorkspaceViewModel
+    @State private var busyMessage: String?
+    @State private var toastMessage: String?
+
+    private var palette: StudioPalette {
+        StudioPalette(isDark: model.isDarkAppearance)
+    }
+
+    var body: some View {
+        let selectedNodes = (model.preview?.document.nodes ?? []).filter {
+            model.selectedNodeIds.contains($0.id) && $0.normalizedType != "group"
+        }
+        let singleNode = selectedNodes.count == 1 ? selectedNodes[0] : nil
+        let isMulti = selectedNodes.count >= 2
+
+        let singleSummary = singleNode.map { model.nodeQuickMediaSummary(for: $0.id) }
+        let singleHasImages = (singleSummary?.images.isEmpty == false)
+        let singleHasTexts = (singleSummary?.texts.isEmpty == false)
+        let singleHasAV = (singleSummary?.audioOrVideoURLs.isEmpty == false)
+
+        let multiImageCount = isMulti ? selectedNodes.reduce(0) { $0 + model.buildImageWorkspaceGallery(for: $1.id).count } : 0
+        let multiTextCount = isMulti ? selectedNodes.filter { !model.nodeQuickMediaSummary(for: $0.id).texts.isEmpty }.count : 0
+
+        let shouldShow = (singleNode != nil && (singleHasImages || singleHasTexts || singleHasAV))
+            || (isMulti && (multiImageCount >= 2 || multiTextCount >= 2))
+
+        if shouldShow {
+            VStack(spacing: 6) {
+                FloatingPillSurface(isDark: model.isDarkAppearance, cornerRadius: 999) {
+                    HStack(spacing: 6) {
+                        // Multi-image contextual actions
+                        if isMulti && multiImageCount >= 2 {
+                            Text("已选 \(multiImageCount) 图")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.leading, 4)
+                            quickBtn(title: "多图拼图", symbol: "square.grid.3x3", accent: true, disabled: busyMessage != nil) {
+                                runAsync(busy: "正在拼接 \(multiImageCount) 张图片…") {
+                                    try await model.stitchSelectedImageNodes()
+                                }
+                            }
+                            quickBtn(title: "图层融合 (M2)", symbol: "square.stack.3d.up", disabled: true) {}
+                        }
+
+                        if isMulti && multiImageCount >= 2 && multiTextCount >= 2 {
+                            Divider().frame(height: 14)
+                        }
+
+                        // Multi-text contextual actions
+                        if isMulti && multiTextCount >= 2 {
+                            Text("已选 \(multiTextCount) 文本")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.leading, 4)
+                            quickBtn(title: "合并文本", symbol: "arrow.triangle.merge", disabled: model.busy) {
+                                model.mergeSelectedTextNodes()
+                            }
+                            quickBtn(title: "引用到 AI", symbol: "at", accent: true, disabled: model.busy) {
+                                model.deriveMergedAIFromSelectedTexts()
+                            }
+                        }
+
+                        // Single image node contextual actions
+                        if let node = singleNode, singleHasImages {
+                            quickBtn(title: "大图工作室", symbol: "sparkles.rectangle.stack", accent: true, disabled: busyMessage != nil) {
+                                model.openNodeFullscreenWorkspace(for: node.id)
+                            }
+                            quickBtn(title: "AI 放大 2×", symbol: "arrow.up.left.and.arrow.down.right", disabled: model.isRunning || busyMessage != nil) {
+                                model.runQuickSingleImageEnhancement(fromNodeId: node.id, kind: "upscale")
+                            }
+                            quickBtn(title: "智能抠图", symbol: "scissors", disabled: model.isRunning || busyMessage != nil) {
+                                model.runQuickSingleImageEnhancement(fromNodeId: node.id, kind: "remove-bg")
+                            }
+                            if let firstImg = singleSummary?.images.first {
+                                quickBtn(title: "切四宫格", symbol: "square.grid.2x2", disabled: busyMessage != nil) {
+                                    runAsync(busy: "正在切四宫格…") {
+                                        try await model.runImageSplitGrid(fromNodeId: node.id, imageItem: firstImg, rows: 2, cols: 2, label: "四宫格切图")
+                                    }
+                                }
+                            }
+                        }
+
+                        if singleNode != nil && singleHasImages && (singleHasTexts || singleHasAV) {
+                            Divider().frame(height: 14)
+                        }
+
+                        // Single text node contextual actions
+                        if let node = singleNode, singleHasTexts {
+                            if let shotCount = singleSummary?.storyboardShotCount, shotCount > 0 {
+                                quickBtn(title: "展开分镜 (\(shotCount) 镜)", symbol: "arrow.triangle.branch", accent: true, disabled: model.busy) {
+                                    model.expandStoryboardFromNode(node.id)
+                                }
+                            }
+                            quickBtn(title: "拆分为多节点", symbol: "list.bullet", disabled: model.busy) {
+                                model.splitTextFromNode(node.id)
+                            }
+                        }
+
+                        if singleNode != nil && singleHasTexts && singleHasAV {
+                            Divider().frame(height: 14)
+                        }
+
+                        // Single audio/video node contextual actions
+                        if let node = singleNode, singleHasAV {
+                            quickBtn(title: "音视频转文字", symbol: "waveform.and.mic", accent: !singleHasTexts, disabled: busyMessage != nil) {
+                                runAsync(busy: "正在转写音视频文字…") {
+                                    try await model.transcribeAudioFromNode(node.id)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                }
+
+                if let msg = busyMessage ?? toastMessage {
+                    FloatingPillSurface(isDark: model.isDarkAppearance, cornerRadius: 999) {
+                        HStack(spacing: 6) {
+                            if busyMessage != nil { ProgressView().controlSize(.mini) }
+                            Text(msg).font(.caption2.weight(.medium))
+                            if busyMessage == nil {
+                                Button {
+                                    toastMessage = nil
+                                } label: {
+                                    Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                    }
+                }
+            }
+            .transition(.opacity.combined(with: .move(edge: .top)))
+        }
+    }
+
+    private func quickBtn(title: String, symbol: String, accent: Bool = false, disabled: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: symbol).font(.system(size: 11, weight: .semibold))
+                Text(title).font(.caption.weight(.medium))
+            }
+            .foregroundStyle(disabled ? Color.secondary.opacity(0.45) : (accent ? .white : .primary))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4.5)
+            .background(accent && !disabled ? palette.accent : Color.secondary.opacity(0.11))
+            .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+    }
+
+    private func runAsync(busy: String, work: @escaping () async throws -> String) {
+        busyMessage = busy
+        toastMessage = nil
+        Task {
+            defer { busyMessage = nil }
+            do {
+                toastMessage = try await work()
+            } catch {
+                toastMessage = "失败：\(error.localizedDescription)"
+            }
+        }
+    }
+}
+
 // MARK: - Floating Node Action Bar (Anchored Directly Above Selected Node)
 
 struct SelectedNodeActionBar: View {

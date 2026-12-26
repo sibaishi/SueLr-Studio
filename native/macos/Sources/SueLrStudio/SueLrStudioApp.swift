@@ -31,9 +31,18 @@ struct ResultComparisonContext: Identifiable {
 
 struct CanvasNodeResultPreview {
     let versionCount: Int
+    let activeItemCount: Int
     let latestImage: NSImage?
     let latestText: String?
     let latestKind: IONodeKind?
+}
+
+struct NodeQuickMediaSummary {
+    let images: [ImageWorkspaceGalleryItem]
+    let texts: [String]
+    let audioOrVideoURLs: [(url: String, data: Data?, name: String)]
+    let storyboardShotCount: Int
+    let isMixedIO: Bool
 }
 
 struct WorkspaceTabItem: Identifiable {
@@ -1011,17 +1020,14 @@ final class WorkspaceViewModel: ObservableObject {
         }
         let sourceNode = preview?.document.nodes.first(where: { $0.id == sourceNodeId })
         let basePos = sourceNode?.position ?? WorkflowPosition(x: 160, y: 160)
-        let targetPos = WorkflowPosition(x: basePos.x + 340, y: basePos.y + 30)
+        let targetPos = WorkflowPosition(x: basePos.x + (sourceNode?.width ?? 280) + 120, y: basePos.y + 30)
 
-        let createdNodeId: String
-        if let sourceNode, canEdit(sourceNode.id),
-           let created = try? draft?.addNodeAndConnect(from: sourceNodeId, type: "io", position: targetPos, label: label, snapToGrid: snapToGrid) {
-            createdNodeId = created.node.id
-        } else if let created = try draft?.addNode(type: "io", position: targetPos, label: label, ioKind: .image, snapToGrid: snapToGrid) {
-            createdNodeId = created.id
-        } else {
+        // Derived own-data IO nodes intentionally do NOT connect an incoming edge from source,
+        // because an incoming edge turns an IO node into a passthrough mirror in SueLr Studio.
+        guard let created = try draft?.addNode(type: "io", position: targetPos, label: label, ioKind: .image, snapToGrid: snapToGrid) else {
             throw StudioAPIError.httpStatus(0, "无法在画布上创建派生 IO 节点。")
         }
+        let createdNodeId = created.id
 
         try draft?.addAttachments(to: createdNodeId, inputs: inputs)
         selectedNodeIds = [createdNodeId]
@@ -1159,6 +1165,283 @@ final class WorkspaceViewModel: ObservableObject {
         return "已抓取「\(fetched.title.isEmpty ? cleaned : fetched.title)」（\(combined.count) 字符）"
     }
 
+    // MARK: - Wave 0 Quick Actions, Inline Rename, Output Subset, Storyboard & Document Parsing
+
+    func commitInlineRename(_ nodeId: String, to rawName: String) {
+        guard canEdit(nodeId), let node = preview?.document.nodes.first(where: { $0.id == nodeId }) else { return }
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != node.label,
+              !WorkflowInspector.isLocalAssetURL(name),
+              !WorkflowInspector.isLocalAssetURL(node.label) else { return }
+        draft?.rename(nodeId, to: name)
+        errorMessage = nil
+        scheduleAutoDraftSave()
+    }
+
+    func toggleSelectedOutputIndex(_ index: Int, totalCount: Int, for nodeId: String) {
+        guard canEdit(nodeId), totalCount > 1,
+              let node = preview?.document.nodes.first(where: { $0.id == nodeId }) else { return }
+        let current = node.selectedOutputIndices(totalCount: totalCount) ?? Array(0..<totalCount)
+        var next = Set(current)
+        if next.contains(index) {
+            if next.count > 1 { next.remove(index) }
+        } else {
+            next.insert(index)
+        }
+        draft?.setSelectedOutputIndices(Array(next).sorted(), totalCount: totalCount, for: nodeId)
+        scheduleAutoDraftSave()
+    }
+
+    func preferredModelId(for mode: AIPrimaryMode) -> String? {
+        let probe = WorkflowNode(id: "_pref", type: "ai", version: 1, position: WorkflowPosition(), data: ["mode": .string(mode.rawValue)], ui: [:])
+        return catalog.options(for: probe).first?.id
+    }
+
+    func nodeQuickMediaSummary(for nodeId: String) -> NodeQuickMediaSummary {
+        guard let node = preview?.document.nodes.first(where: { $0.id == nodeId }),
+              node.normalizedType != "group" else {
+            return NodeQuickMediaSummary(images: [], texts: [], audioOrVideoURLs: [], storyboardShotCount: 0, isMixedIO: false)
+        }
+        let images = buildImageWorkspaceGallery(for: nodeId)
+        var texts: [String] = []
+        var audioOrVideo: [(url: String, data: Data?, name: String)] = []
+
+        if let active = results.activeVersion(for: nodeId) {
+            for item in active.items {
+                switch item {
+                case .text(_, let content):
+                    let t = content.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !t.isEmpty { texts.append(t) }
+                case .audio(_, let url), .video(_, let url):
+                    audioOrVideo.append((url, outputMediaByURL[url], URL(string: url)?.lastPathComponent ?? node.label))
+                case .image:
+                    break
+                }
+            }
+        }
+
+        if node.normalizedType == "io" {
+            let ownText = node.ioText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !ownText.isEmpty && !texts.contains(ownText) { texts.append(ownText) }
+            for file in node.attachments {
+                let kind = file.kind.flatMap(IONodeKind.init(rawValue:)) ?? WorkflowNode.classifyURLKind(file.url)
+                if kind == .audio || kind == .video {
+                    audioOrVideo.append((file.url, draft?.assetsByURL[file.url]?.data, file.name))
+                }
+            }
+        }
+
+        let joinedText = texts.joined(separator: "\n\n")
+        let shotCount = joinedText.isEmpty ? 0 : WorkflowTextParser.parseStoryboardShots(joinedText).count
+        let isEditableIO = node.normalizedType == "io" && (preview.map { !node.hasUpstreamInput(in: $0.document) } ?? true)
+        let attKinds = Set(node.attachments.map { $0.kind.flatMap(IONodeKind.init(rawValue:)) ?? WorkflowNode.classifyURLKind($0.url) })
+        let isMixed = isEditableIO && ((!node.ioText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !node.attachments.isEmpty) || attKinds.count > 1)
+
+        return NodeQuickMediaSummary(
+            images: images,
+            texts: texts,
+            audioOrVideoURLs: audioOrVideo,
+            storyboardShotCount: shotCount,
+            isMixedIO: isMixed
+        )
+    }
+
+    func expandStoryboardFromNode(_ nodeId: String) {
+        guard !busy, draft != nil else { return }
+        let summary = nodeQuickMediaSummary(for: nodeId)
+        let text = summary.texts.joined(separator: "\n\n")
+        guard !text.isEmpty else { return }
+        let res = draft!.expandStoryboard(
+            from: nodeId,
+            rawText: text,
+            preferredImageModel: preferredModelId(for: .image),
+            snapToGrid: snapToGrid
+        )
+        if res.createdCount > 0 {
+            if let first = res.nodeIds.first { selectedNodeIds = [first] }
+            syncDraftAssets()
+            triggerCanvasCommand(.fitToContent)
+            appendLog(.success, nodeId: nodeId, message: "已一键展开 \(res.createdCount) 个分镜镜头（共 \(res.nodeIds.count) 个节点）")
+        } else {
+            errorMessage = "未检测到可展开的分镜镜头结构。"
+        }
+    }
+
+    func splitTextFromNode(_ nodeId: String) {
+        guard !busy, draft != nil else { return }
+        let summary = nodeQuickMediaSummary(for: nodeId)
+        let text = summary.texts.joined(separator: "\n\n")
+        let ids = draft!.splitTextIntoIONodes(from: nodeId, rawText: text, snapToGrid: snapToGrid)
+        if !ids.isEmpty {
+            selectedNodeIds = [ids[0]]
+            syncDraftAssets()
+            appendLog(.success, nodeId: nodeId, message: "已拆分为 \(ids.count) 个独立文本 IO 节点")
+        } else {
+            errorMessage = "当前文本无法拆分为多个片段（需包含至少 2 个段落、编号或 JSON 数组项）。"
+        }
+    }
+
+    func mergeSelectedTextNodes() {
+        guard !busy, draft != nil, selectedNodeIds.count >= 2 else { return }
+        var textsById: [String: String] = [:]
+        for nid in selectedNodeIds {
+            let t = nodeQuickMediaSummary(for: nid).texts.joined(separator: "\n")
+            if !t.isEmpty { textsById[nid] = t }
+        }
+        if let createdId = draft!.mergeTextNodes(selectedNodeIds, textsByNodeId: textsById, snapToGrid: snapToGrid) {
+            selectedNodeIds = [createdId]
+            selectedEdgeId = nil
+            syncDraftAssets()
+            appendLog(.success, nodeId: createdId, message: "已合并 \(textsById.count) 个文本节点")
+        } else {
+            errorMessage = "所选节点中不足 2 段有效文本可合并。"
+        }
+    }
+
+    func deriveMergedAIFromSelectedTexts() {
+        guard !busy, draft != nil, selectedNodeIds.count >= 2 else { return }
+        let textNodeIds = selectedNodeIds.filter { !nodeQuickMediaSummary(for: $0).texts.isEmpty }
+        guard textNodeIds.count >= 2 else { return }
+        if let aiId = draft!.deriveMergedAINode(
+            from: textNodeIds,
+            mode: .chat,
+            modelId: preferredModelId(for: .chat),
+            snapToGrid: snapToGrid
+        ) {
+            selectedNodeIds = [aiId]
+            selectedEdgeId = nil
+            syncDraftAssets()
+            appendLog(.success, nodeId: aiId, message: "已创建多文本融合 AI 节点（引用 \(textNodeIds.count) 段文本）")
+        }
+    }
+
+    func stitchSelectedImageNodes() async throws -> String {
+        guard selectedNodeIds.count >= 2 else {
+            throw StudioAPIError.httpStatus(0, "请先框选至少 2 个含图节点。")
+        }
+        let sortedIds = (preview?.document.nodes ?? [])
+            .filter { selectedNodeIds.contains($0.id) }
+            .sorted { $0.position.y != $1.position.y ? $0.position.y < $1.position.y : $0.position.x < $1.position.x }
+            .map(\.id)
+        var allItems: [ImageWorkspaceGalleryItem] = []
+        for nid in sortedIds {
+            allItems.append(contentsOf: buildImageWorkspaceGallery(for: nid))
+        }
+        guard allItems.count >= 2, let anchorId = sortedIds.first else {
+            throw StudioAPIError.httpStatus(0, "所选节点中不足 2 张图片。")
+        }
+        return try await runImageStitch(fromNodeId: anchorId, items: Array(allItems.prefix(16)))
+    }
+
+    func transcribeAudioFromNode(_ nodeId: String) async throws -> String {
+        let summary = nodeQuickMediaSummary(for: nodeId)
+        guard let target = summary.audioOrVideoURLs.first else {
+            throw StudioAPIError.httpStatus(0, "当前节点未找到音频或视频文件。")
+        }
+        let (client, service) = try await ensureConnectedClientAndService()
+        let engineURL: String
+        if let asset = draft?.assetsByURL[target.url] {
+            engineURL = try await service.uploadAsset(asset)
+        } else if WorkflowInspector.isLocalAssetURL(target.url) {
+            engineURL = target.url
+        } else if let data = target.data {
+            let mime = WorkflowArchiveInspector.resolveMimeType(fileName: target.name, rawType: nil) ?? "audio/mpeg"
+            let temp = InspectedArchiveAsset(url: target.url, entry: "assets/\(target.name)", fileName: target.name, mimeType: mime, data: data)
+            engineURL = try await service.uploadAsset(temp)
+        } else {
+            throw StudioAPIError.httpStatus(0, "无法读取该音视频数据。")
+        }
+
+        let transcript = try await client.transcribeAudio(mediaURL: engineURL)
+        let sourceNode = preview?.document.nodes.first(where: { $0.id == nodeId })
+        let pos = WorkflowPosition(
+            x: (sourceNode?.position.x ?? 160) + (sourceNode?.width ?? 280) + 120,
+            y: sourceNode?.position.y ?? 160
+        )
+        if let created = try draft?.addNode(type: "io", position: pos, label: "转写文本", ioKind: .text, snapToGrid: snapToGrid) {
+            try draft?.updateIOText(created.id, text: transcript)
+            selectedNodeIds = [created.id]
+            selectedEdgeId = nil
+            syncDraftAssets()
+            appendLog(.success, nodeId: created.id, nodeLabel: "转写文本", message: "音视频转写完成（\(transcript.count) 字符）")
+        }
+        return "已完成语音转写（\(transcript.count) 字符）"
+    }
+
+    func splitMixedIONode(_ nodeId: String) {
+        guard !busy, draft != nil else { return }
+        let ids = draft!.splitMixedIONode(nodeId, snapToGrid: snapToGrid)
+        if !ids.isEmpty {
+            selectedNodeIds = [ids[0]]
+            syncDraftAssets()
+            appendLog(.success, nodeId: nodeId, message: "已将混合 IO 节点拆分为 \(ids.count) 个单一类型 IO 节点")
+        }
+    }
+
+    func dropFilesOntoAINode(_ aiNodeId: String, urls: [URL]) {
+        guard !busy, !urls.isEmpty, draft != nil,
+              let aiNode = preview?.document.nodes.first(where: { $0.id == aiNodeId }),
+              aiNode.normalizedType == "ai" else { return }
+        let ioPos = WorkflowPosition(x: max(20, aiNode.position.x - 360), y: aiNode.position.y)
+        do {
+            let newIO = try draft!.addNode(type: "io", position: ioPos, label: "输入素材", snapToGrid: snapToGrid)
+            importFilesIntoIO(newIO.id, urls: urls)
+            _ = try draft!.connect(source: newIO.id, target: aiNodeId)
+            syncDraftAssets()
+            appendLog(.info, nodeId: aiNodeId, nodeLabel: aiNode.label, message: "已拖入 \(urls.count) 个文件并自动创建连线")
+        } catch {
+            errorMessage = "拖入文件创建连线失败：\(error.localizedDescription)"
+        }
+    }
+
+    func runQuickSingleImageEnhancement(fromNodeId: String, kind: String) {
+        let gallery = buildImageWorkspaceGallery(for: fromNodeId)
+        guard let item = gallery.first else { return }
+        let modelId = preferredModelId(for: .image) ?? ""
+        guard !modelId.isEmpty else {
+            showingModelSettings = true
+            errorMessage = "请先在模型设置中启用图像模型。"
+            return
+        }
+        let preset: EnhancementPreset
+        if kind == "remove-bg" {
+            preset = EnhancementPreset(
+                id: "remove-bg",
+                label: "智能抠图",
+                symbol: "scissors",
+                mode: .image,
+                extraData: [
+                    "imageTaskMode": .string("remove-bg"),
+                    "background": .string("transparent"),
+                    "output_format": .string("png"),
+                    "prompt": .string("精准抠出参考图主体，边缘干净无白边，输出透明背景 PNG。"),
+                ]
+            )
+        } else {
+            preset = EnhancementPreset(
+                id: "upscale-2x",
+                label: "AI 放大 2×",
+                symbol: "arrow.up.left.and.arrow.down.right",
+                mode: .image,
+                extraData: [
+                    "imageTaskMode": .string("upscale"),
+                    "upscaleScale": .string("2x"),
+                    "upscaleMode": .string("faithful"),
+                    "prompt": .string("忠实提升参考图清晰度与材质锐度，保持主体轮廓、配色与文字完全不变。"),
+                ]
+            )
+        }
+        Task {
+            await deriveAndRunEnhancement(
+                fromNodeId: fromNodeId,
+                imageItem: item,
+                preset: preset,
+                modelId: modelId,
+                prompt: preset.extraData["prompt"]?.stringValue ?? ""
+            )
+        }
+    }
+
     func canvasResultPreviews() -> [String: CanvasNodeResultPreview] {
         guard let nodes = preview?.document.nodes else { return [:] }
         var map: [String: CanvasNodeResultPreview] = [:]
@@ -1181,6 +1464,7 @@ final class WorkspaceViewModel: ObservableObject {
             }
             map[node.id] = CanvasNodeResultPreview(
                 versionCount: versions.count,
+                activeItemCount: active.items.count,
                 latestImage: latestImg,
                 latestText: latestText,
                 latestKind: latestKind
@@ -1661,8 +1945,14 @@ final class WorkspaceViewModel: ObservableObject {
         case .image: panel.allowedContentTypes = [.image]
         case .video: panel.allowedContentTypes = [.movie, .video]
         case .audio: panel.allowedContentTypes = [.audio]
-        case .text: panel.allowedContentTypes = [.plainText, .json]
-        case nil: panel.allowedContentTypes = [.image, .movie, .audio, .plainText, .json]
+        case .text:
+            var types: [UTType] = [.plainText, .json, .pdf, .commaSeparatedText]
+            if let docx = UTType(filenameExtension: "docx") { types.append(docx) }
+            panel.allowedContentTypes = types
+        case nil:
+            var types: [UTType] = [.image, .movie, .audio, .plainText, .json, .pdf, .commaSeparatedText]
+            if let docx = UTType(filenameExtension: "docx") { types.append(docx) }
+            panel.allowedContentTypes = types
         }
         guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
         importFilesIntoIO(id, urls: panel.urls)
@@ -1670,11 +1960,16 @@ final class WorkspaceViewModel: ObservableObject {
 
     func importFilesIntoIO(_ id: String, urls: [URL]) {
         guard canEdit(id), !urls.isEmpty else { return }
+        let structuredDocExts: Set<String> = ["docx", "pdf", "csv", "tsv"]
         do {
             var mediaInputs: [ImportedMediaInput] = []
             var textSnippets: [String] = []
+            var structuredDocs: [URL] = []
             for url in urls {
-                if let media = try? ImportedMediaInput.fromFileURL(url) {
+                let ext = url.pathExtension.lowercased()
+                if structuredDocExts.contains(ext) {
+                    structuredDocs.append(url)
+                } else if let media = try? ImportedMediaInput.fromFileURL(url) {
                     mediaInputs.append(media)
                 } else {
                     let content = try ImportedMediaInput.readPlainText(from: url)
@@ -1690,6 +1985,28 @@ final class WorkspaceViewModel: ObservableObject {
                 try draft?.updateIOText(id, text: merged)
             }
             errorMessage = nil
+
+            if !structuredDocs.isEmpty {
+                Task { [weak self] in
+                    guard let self else { return }
+                    for docURL in structuredDocs {
+                        do {
+                            let data = try Data(contentsOf: docURL)
+                            let (client, _) = try await self.ensureConnectedClientAndService()
+                            let parsed = try await client.parseDocument(fileName: docURL.lastPathComponent, data: data)
+                            if let node = self.preview?.document.nodes.first(where: { $0.id == id }) {
+                                let entry = "[\(docURL.lastPathComponent)]\n\(parsed.text)"
+                                let merged = ([node.ioText, entry]).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.joined(separator: "\n\n")
+                                try self.draft?.updateIOText(id, text: merged)
+                                self.scheduleAutoDraftSave()
+                                self.appendLog(.success, nodeId: id, nodeLabel: node.label, message: "已解析文档 \(docURL.lastPathComponent)（\(parsed.charCount) 字符）")
+                            }
+                        } catch {
+                            self.errorMessage = "解析文档 \(docURL.lastPathComponent) 失败：\(error.localizedDescription)"
+                        }
+                    }
+                }
+            }
         } catch {
             errorMessage = error.localizedDescription
         }

@@ -57,6 +57,7 @@ struct MainWorkspaceView: View {
                     onRunToNode: { nodeId in model.runWorkflow(targetNodeId: nodeId) },
                     onEditPrompt: { nodeId in model.openPromptEditor(for: nodeId) },
                     onRenameNode: { nodeId in model.renameNode(nodeId) },
+                    onCommitInlineRename: { nodeId, newName in model.commitInlineRename(nodeId, to: newName) },
                     onOpenNodeResults: { nodeId in model.openResultComparison(for: nodeId) },
                     onDoubleClickNode: { nodeId in model.openNodeFullscreenWorkspace(for: nodeId) },
                     onDoubleClickBlank: { pos in model.openCenteredNodePicker(at: pos) },
@@ -105,6 +106,9 @@ struct MainWorkspaceView: View {
                         recoveryBanner(recovered)
                             .padding(.top, 10)
                     }
+                    NodeQuickActionBar(model: model)
+                        .padding(.top, 8)
+                        .animation(.easeOut(duration: 0.14), value: model.selectedNodeIds)
                     if let err = model.errorMessage {
                         errorToast(err)
                             .padding(.top, 8)
