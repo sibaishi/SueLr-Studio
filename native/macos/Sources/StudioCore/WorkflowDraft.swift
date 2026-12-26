@@ -392,6 +392,164 @@ public struct WorkflowDraft: Sendable {
         }
     }
 
+    /// Assigns external unlocked nodes into an expanded unlocked group, converting coordinates into group-local space.
+    public mutating func assignNodesToGroup(_ nodeIds: Set<String>, groupId: String) {
+        var nodes = preview.document.nodes
+        guard canEdit(groupId),
+              let gIdx = nodes.firstIndex(where: { $0.id == groupId }),
+              nodes[gIdx].normalizedType == "group",
+              nodes[gIdx].data["collapsed"]?.boolValue != true else { return }
+
+        let groupAbs = CanvasTopologyHelper.absolutePosition(of: groupId, in: nodes)
+        var groupRight = nodes[gIdx].width
+        var groupBottom = nodes[gIdx].height
+        var changed = false
+
+        for id in nodeIds {
+            guard id != groupId, canEdit(id), let idx = nodes.firstIndex(where: { $0.id == id }) else { continue }
+            guard nodes[idx].normalizedType != "group", nodes[idx].parentId != groupId else { continue }
+            let absPos = CanvasTopologyHelper.absolutePosition(of: id, in: nodes)
+            let localX = max(20.0, absPos.x - groupAbs.x)
+            let localY = max(44.0, absPos.y - groupAbs.y)
+            nodes[idx].position = WorkflowPosition(x: localX, y: localY)
+            nodes[idx].ui["parentId"] = .string(groupId)
+            nodes[idx].extraFields.removeValue(forKey: "parentId")
+            groupRight = max(groupRight, localX + nodes[idx].width + 24)
+            groupBottom = max(groupBottom, localY + nodes[idx].height + 24)
+            changed = true
+        }
+        guard changed else { return }
+        nodes[gIdx].ui["width"] = .int(Int64(groupRight.rounded()))
+        nodes[gIdx].ui["height"] = .int(Int64(groupBottom.rounded()))
+        commitGraph(nodes: nodes)
+    }
+
+    /// Releases child nodes from their parent group back into top-level canvas coordinates.
+    public mutating func releaseNodesFromGroup(_ nodeIds: Set<String>) {
+        var nodes = preview.document.nodes
+        var changed = false
+        for id in nodeIds {
+            guard canEdit(id), let idx = nodes.firstIndex(where: { $0.id == id }),
+                  nodes[idx].parentId != nil else { continue }
+            let absPos = CanvasTopologyHelper.absolutePosition(of: id, in: nodes)
+            nodes[idx].position = absPos
+            nodes[idx].ui.removeValue(forKey: "parentId")
+            nodes[idx].extraFields.removeValue(forKey: "parentId")
+            changed = true
+        }
+        if changed { commitGraph(nodes: nodes) }
+    }
+
+    /// Fits an expanded unlocked group tightly around its direct children with standard padding.
+    public mutating func fitGroupToContent(_ groupId: String) {
+        var nodes = preview.document.nodes
+        guard canEdit(groupId),
+              let gIdx = nodes.firstIndex(where: { $0.id == groupId }),
+              nodes[gIdx].normalizedType == "group",
+              nodes[gIdx].data["collapsed"]?.boolValue != true else { return }
+        let childIndices = nodes.indices.filter { nodes[$0].parentId == groupId }
+        guard !childIndices.isEmpty else { return }
+
+        let padX = 24.0
+        let padTop = 48.0
+        let padBottom = 24.0
+        let minChildX = childIndices.map { nodes[$0].position.x }.min() ?? 0
+        let minChildY = childIndices.map { nodes[$0].position.y }.min() ?? 0
+        let shiftX = minChildX - padX
+        let shiftY = minChildY - padTop
+        nodes[gIdx].position = WorkflowPosition(x: nodes[gIdx].position.x + shiftX, y: nodes[gIdx].position.y + shiftY)
+        var maxRight = 280.0
+        var maxBottom = 180.0
+        for ci in childIndices {
+            nodes[ci].position = WorkflowPosition(x: nodes[ci].position.x - shiftX, y: nodes[ci].position.y - shiftY)
+            maxRight = max(maxRight, nodes[ci].position.x + nodes[ci].width + padX)
+            maxBottom = max(maxBottom, nodes[ci].position.y + nodes[ci].height + padBottom)
+        }
+        nodes[gIdx].ui["width"] = .int(Int64(maxRight.rounded()))
+        nodes[gIdx].ui["height"] = .int(Int64(maxBottom.rounded()))
+        commitGraph(nodes: nodes)
+    }
+
+    /// Connects multiple selected source nodes to a single target node in one atomic undo step.
+    @discardableResult
+    public mutating func connectBatch(sources: Set<String>, target: String) throws -> [WorkflowEdge] {
+        guard canEdit(target) else { throw CanvasEditError.locked }
+        var edges = preview.document.edges
+        var created: [WorkflowEdge] = []
+        let orderedSources = preview.document.nodes.filter { sources.contains($0.id) && $0.normalizedType != "group" && $0.isSupportedType }.map(\.id)
+        for src in orderedSources {
+            guard src != target, canEdit(src) else { continue }
+            do {
+                try CanvasTopologyHelper.validateConnection(
+                    source: src,
+                    sourceHandle: "result",
+                    target: target,
+                    targetHandle: "input",
+                    nodes: preview.document.nodes,
+                    edges: edges
+                )
+                let edge = WorkflowEdge(
+                    id: "edge_\(UUID().uuidString.prefix(8).lowercased())",
+                    source: src,
+                    target: target,
+                    sourceHandle: "result",
+                    targetHandle: "input"
+                )
+                edges.append(edge)
+                created.append(edge)
+            } catch CanvasEditError.duplicateEdge {
+                continue
+            }
+        }
+        guard !created.isEmpty else { return [] }
+        commitGraph(edges: edges)
+        return created
+    }
+
+    /// Creates a new AI/IO node at `position` and connects all valid selected source nodes to it atomically.
+    @discardableResult
+    public mutating func addNodeAndConnectBatch(
+        from sources: Set<String>,
+        type: String,
+        position: WorkflowPosition,
+        snapToGrid: Bool = true
+    ) throws -> (node: WorkflowNode, edges: [WorkflowEdge]) {
+        let normalized = type == "aiV3" ? "ai" : type
+        guard normalized == "ai" || normalized == "io" else {
+            throw CanvasEditError.unsupportedNodeType(type)
+        }
+        let pos = CanvasTopologyHelper.snap(position, enabled: snapToGrid)
+        let newId = "\(normalized)_\(UUID().uuidString.prefix(8).lowercased())"
+        var data: [String: JSONValue] = ["label": .string(normalized == "io" ? "IO" : "AI")]
+        if normalized == "ai" { data["model"] = .string("") }
+        let node = WorkflowNode(id: newId, type: normalized, version: 1, position: pos, data: data, ui: ["width": .int(280), "height": .int(180)])
+        let nextNodes = preview.document.nodes + [node]
+        var nextEdges = preview.document.edges
+        var created: [WorkflowEdge] = []
+        let orderedSources = preview.document.nodes.filter { sources.contains($0.id) && $0.normalizedType != "group" && $0.isSupportedType }.map(\.id)
+        for src in orderedSources where canEdit(src) {
+            try CanvasTopologyHelper.validateConnection(
+                source: src,
+                sourceHandle: "result",
+                target: newId,
+                targetHandle: "input",
+                nodes: nextNodes,
+                edges: nextEdges
+            )
+            let edge = WorkflowEdge(
+                id: "edge_\(UUID().uuidString.prefix(8).lowercased())",
+                source: src,
+                target: newId,
+                sourceHandle: "result",
+                targetHandle: "input"
+            )
+            nextEdges.append(edge)
+            created.append(edge)
+        }
+        commitGraph(nodes: nextNodes, edges: nextEdges)
+        return (node, created)
+    }
+
     public mutating func autoArrange(mode: CanvasLayoutMode, selectedIds: Set<String>? = nil) {
         var nodes = preview.document.nodes
         let edges = preview.document.edges

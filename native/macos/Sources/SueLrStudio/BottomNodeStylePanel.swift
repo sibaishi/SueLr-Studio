@@ -10,19 +10,29 @@ import UniformTypeIdentifiers
 /// - Top drag handle adjusts panel height cleanly
 struct BottomNodeStylePanel: View {
     @ObservedObject var model: WorkspaceViewModel
+    @State private var isFloating = false
+    @State private var floatOffset: CGSize = .zero
 
     var body: some View {
-        if let node = model.selectedNode {
-            if node.normalizedType == "ai" {
-                AiBottomStylePanel(model: model, node: node)
-            } else if node.normalizedType == "io" {
-                IoBottomStylePanel(model: model, node: node)
-            } else if node.normalizedType == "group" {
-                GroupBottomStylePanel(model: model, node: node)
+        Group {
+            if let node = model.selectedNode {
+                if node.normalizedType == "ai" {
+                    AiBottomStylePanel(
+                        model: model,
+                        node: node,
+                        isFloating: $isFloating,
+                        floatOffset: $floatOffset
+                    )
+                } else if node.normalizedType == "io" {
+                    IoBottomStylePanel(model: model, node: node)
+                } else if node.normalizedType == "group" {
+                    GroupBottomStylePanel(model: model, node: node)
+                }
+            } else if model.selectedNodeIds.count > 1 {
+                MultiSelectionBottomBar(model: model)
             }
-        } else if model.selectedNodeIds.count > 1 {
-            MultiSelectionBottomBar(model: model)
         }
+        .offset(isFloating ? floatOffset : .zero)
     }
 }
 
@@ -31,6 +41,9 @@ struct BottomNodeStylePanel: View {
 private struct AiBottomStylePanel: View {
     @ObservedObject var model: WorkspaceViewModel
     let node: WorkflowNode
+    @Binding var isFloating: Bool
+    @Binding var floatOffset: CGSize
+    @State private var dragStartOffset: CGSize = .zero
     @State private var promptDraft: String = ""
     @State private var insertTokenRequest: InsertTokenRequest?
     @State private var showAtMenu = false
@@ -179,7 +192,7 @@ private struct AiBottomStylePanel: View {
 
             FloatingPillSurface(isDark: model.isDarkAppearance, cornerRadius: 20) {
                 VStack(alignment: .leading, spacing: 9) {
-                    // Draggable top resize handle (mirrors WorkflowStylePanelShell)
+                    // Draggable top resize/move handle (mirrors WorkflowStylePanelShell)
                     HStack {
                         Spacer()
                         Capsule()
@@ -192,10 +205,20 @@ private struct AiBottomStylePanel: View {
                     .gesture(
                         DragGesture()
                             .onChanged { value in
-                                composerHeight = min(220, max(58, composerHeight - value.translation.height * 0.35))
+                                if isFloating {
+                                    floatOffset = CGSize(
+                                        width: dragStartOffset.width + value.translation.width,
+                                        height: dragStartOffset.height + value.translation.height
+                                    )
+                                } else {
+                                    composerHeight = min(220, max(58, composerHeight - value.translation.height * 0.35))
+                                }
+                            }
+                            .onEnded { _ in
+                                if isFloating { dragStartOffset = floatOffset }
                             }
                     )
-                    .help("上下拖动调整面板高度")
+                    .help(isFloating ? "拖动移动浮动面板" : "上下拖动调整面板高度")
 
                     // Top attachment & identity row
                     HStack(spacing: 8) {
@@ -278,6 +301,24 @@ private struct AiBottomStylePanel: View {
                         }
 
                         Button {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                isFloating.toggle()
+                                if isFloating && floatOffset == .zero {
+                                    floatOffset = CGSize(width: 0, height: -120)
+                                    dragStartOffset = floatOffset
+                                }
+                            }
+                        } label: {
+                            Image(systemName: isFloating ? "dock.arrow.down.rectangle" : "macwindow.on.rectangle")
+                                .font(.caption)
+                                .foregroundStyle(isFloating ? modalityColor : .secondary)
+                                .frame(width: 24, height: 24)
+                        }
+                        .buttonStyle(.plain)
+                        .help(isFloating ? "停靠到画布底部" : "脱离为浮动窗口")
+                        .accessibilityLabel(isFloating ? "停靠到画布底部" : "脱离为浮动窗口")
+
+                        Button {
                             model.editingPrompt = true
                         } label: {
                             Image(systemName: "arrow.up.left.and.arrow.down.right")
@@ -304,6 +345,7 @@ private struct AiBottomStylePanel: View {
                             text: $promptDraft,
                             editable: canEdit,
                             isDark: model.isDarkAppearance,
+                            highlightColor: StudioPalette.modalityNSColor(for: node),
                             insertRequest: $insertTokenRequest,
                             onAtTyped: {
                                 if !references.isEmpty {
@@ -533,6 +575,53 @@ private struct AiBottomStylePanel: View {
                         model.updateAIParameters(node.id, patch: ["n": .int(Int64(n))])
                     }
                 }
+            }
+
+            // Advanced image task mode & batch orchestration
+            let taskMode = node.data["imageTaskMode"]?.stringValue ?? "generate"
+            let taskLabels: [(String, String)] = [
+                ("generate", "普通生图"),
+                ("cutout", "透明抠图"),
+                ("upscale", "超清放大"),
+                ("decompose", "图层拆分"),
+                ("relight", "电影重打光"),
+            ]
+            let currentTaskTitle = taskLabels.first(where: { $0.0 == taskMode })?.1 ?? "普通生图"
+            compactMenuPill(title: taskMode == "generate" ? "高级任务" : currentTaskTitle) {
+                ForEach(taskLabels, id: \.0) { id, label in
+                    Button {
+                        var patch: [String: JSONValue?] = ["imageTaskMode": id == "generate" ? nil : .string(id)]
+                        if id == "cutout" { patch["transparentBackground"] = .bool(true) }
+                        if id == "upscale" && node.data["upscaleScale"] == nil { patch["upscaleScale"] = .int(2) }
+                        if id == "decompose" && node.data["decomposeLayerCount"] == nil { patch["decomposeLayerCount"] = .int(3) }
+                        model.updateAIParameters(node.id, patch: patch)
+                    } label: {
+                        if taskMode == id { Label(label, systemImage: "checkmark") } else { Text(label) }
+                    }
+                }
+            }
+
+            if taskMode == "upscale" {
+                let scale = node.data["upscaleScale"]?.intValue ?? 2
+                compactMenuPill(title: "\(scale)x") {
+                    Button("2x") { model.updateAIParameters(node.id, patch: ["upscaleScale": .int(2)]) }
+                    Button("4x") { model.updateAIParameters(node.id, patch: ["upscaleScale": .int(4)]) }
+                }
+            }
+            if taskMode == "decompose" {
+                let layers = node.data["decomposeLayerCount"]?.intValue ?? 3
+                compactMenuPill(title: "\(layers)层") {
+                    ForEach(2...6, id: \.self) { cnt in
+                        Button("\(cnt) 层") { model.updateAIParameters(node.id, patch: ["decomposeLayerCount": .int(Int64(cnt))]) }
+                    }
+                }
+            }
+            let batchEnabled = node.data["batchMode"]?.boolValue == true
+            compactTogglePill(title: "批量", symbol: "square.grid.2x2", active: batchEnabled) {
+                model.updateAIParameters(node.id, patch: [
+                    "batchMode": batchEnabled ? nil : .bool(true),
+                    "batchSeparator": batchEnabled ? nil : .string(node.data["batchSeparator"]?.stringValue ?? "\\n\\n"),
+                ])
             }
 
         case "midjourney":
@@ -1020,6 +1109,7 @@ private struct InlinePromptComposer: NSViewRepresentable {
     @Binding var text: String
     let editable: Bool
     let isDark: Bool
+    let highlightColor: NSColor
     @Binding var insertRequest: InsertTokenRequest?
     let onAtTyped: () -> Void
     let onDismissAt: () -> Void
@@ -1046,6 +1136,7 @@ private struct InlinePromptComposer: NSViewRepresentable {
             tv.setAccessibilityLabel("节点提示词输入框")
             tv.string = text
             context.coordinator.textView = tv
+            applyTokenHighlighting(to: tv)
         }
         return scroll
     }
@@ -1054,10 +1145,15 @@ private struct InlinePromptComposer: NSViewRepresentable {
         context.coordinator.parent = self
         guard let tv = nsView.documentView as? NSTextView else { return }
         tv.isEditable = editable
-        tv.textColor = isDark ? NSColor(white: 0.95, alpha: 1) : NSColor(white: 0.10, alpha: 1)
+        let baseColor = isDark ? NSColor(white: 0.95, alpha: 1) : NSColor(white: 0.10, alpha: 1)
+        tv.textColor = baseColor
         if tv.string != text {
+            let sel = tv.selectedRange()
             tv.string = text
+            let clamped = NSRange(location: min(sel.location, (text as NSString).length), length: 0)
+            tv.setSelectedRange(clamped)
         }
+        applyTokenHighlighting(to: tv)
         if let req = insertRequest, req.id != context.coordinator.lastInsertID {
             context.coordinator.lastInsertID = req.id
             tv.window?.makeFirstResponder(tv)
@@ -1078,6 +1174,7 @@ private struct InlinePromptComposer: NSViewRepresentable {
             let prefix = needsSpace(left) || ".+-".contains(left ?? " ") ? " " : ""
             let suffix = needsSpace(right) ? " " : ""
             tv.insertText(prefix + req.token + suffix, replacementRange: range)
+            applyTokenHighlighting(to: tv)
             let updated = tv.string
             DispatchQueue.main.async {
                 self.text = updated
@@ -1085,6 +1182,29 @@ private struct InlinePromptComposer: NSViewRepresentable {
                 self.onCommit(updated)
             }
         }
+    }
+
+    private func applyTokenHighlighting(to tv: NSTextView) {
+        guard let storage = tv.textStorage else { return }
+        let full = NSRange(location: 0, length: storage.length)
+        let baseColor = isDark ? NSColor(white: 0.95, alpha: 1) : NSColor(white: 0.10, alpha: 1)
+        storage.beginEditing()
+        storage.addAttributes([
+            .foregroundColor: baseColor,
+            .font: NSFont.systemFont(ofSize: 13.5),
+            .backgroundColor: NSColor.clear,
+        ], range: full)
+        if let regex = try? NSRegularExpression(pattern: #"@(?:image|图|text|video|audio)\d+"#, options: []) {
+            let matches = regex.matches(in: tv.string, options: [], range: full)
+            for match in matches {
+                storage.addAttributes([
+                    .foregroundColor: highlightColor,
+                    .font: NSFont.monospacedSystemFont(ofSize: 12.5, weight: .semibold),
+                    .backgroundColor: highlightColor.withAlphaComponent(0.16),
+                ], range: match.range)
+            }
+        }
+        storage.endEditing()
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
@@ -1112,6 +1232,7 @@ private struct InlinePromptComposer: NSViewRepresentable {
             } else {
                 parent.onDismissAt()
             }
+            parent.applyTokenHighlighting(to: tv)
             parent.text = val
             debounceWork?.cancel()
             let work = DispatchWorkItem { [weak self] in

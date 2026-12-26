@@ -36,6 +36,20 @@ struct CanvasNodeResultPreview {
     let latestKind: IONodeKind?
 }
 
+struct WorkspaceTabItem: Identifiable {
+    let id: UUID
+    var name: String
+    var isModified: Bool
+    var draft: WorkflowDraft
+    var currentProjectId: String?
+    var sourceFileName: String?
+    var results: WorkflowResultsStore
+    var outputMediaByURL: [String: Data]
+    var outputThumbnails: [String: NSImage]
+    var selectedNodeIds: Set<String>
+    var nodeRunStates: [String: String]
+}
+
 @MainActor
 final class WorkspaceViewModel: ObservableObject {
     @Published var draft: WorkflowDraft?
@@ -45,12 +59,16 @@ final class WorkspaceViewModel: ObservableObject {
     @Published var previewItem: MediaPreviewItem?
     @Published var comparisonContext: ResultComparisonContext?
     @Published var showingWorkflowLibrary = false
+    @Published var showingCommandPalette = false
     @Published var showingResultsDrawer = false
     @Published var showingArrangePopover = false
     @Published var showingShortcutHelp = false
     @Published var nodePickerCanvasPosition: WorkflowPosition?
     @Published var nodePickerSourceNodeId: String?
+    @Published var nodePickerBatchSourceIds: Set<String>?
     @Published var selectedNodeScreenRect: CGRect?
+    @Published var openTabs: [WorkspaceTabItem] = []
+    @Published var activeTabId: UUID = UUID()
     @Published var canvasZoomPercent = 100
     @Published var canvasCommand: CanvasViewportCommand?
     @Published var runBannerDismissed = false
@@ -121,6 +139,7 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     private func scheduleAutoDraftSave() {
+        syncActiveTabMetadata()
         autoSaveTask?.cancel()
         guard let draft else { return }
         let projectId = currentProjectId
@@ -370,10 +389,15 @@ final class WorkspaceViewModel: ObservableObject {
         }
     }
 
-    func openCenteredNodePicker(at canvasPosition: WorkflowPosition? = nil, connectingFrom sourceNodeId: String? = nil) {
+    func openCenteredNodePicker(
+        at canvasPosition: WorkflowPosition? = nil,
+        connectingFrom sourceNodeId: String? = nil,
+        connectingBatch batchSourceIds: Set<String>? = nil
+    ) {
         guard !busy else { return }
         let count = preview?.document.nodes.count ?? 0
         nodePickerSourceNodeId = sourceNodeId
+        nodePickerBatchSourceIds = batchSourceIds
         nodePickerCanvasPosition = canvasPosition ?? WorkflowPosition(
             x: 160 + Double(count % 4) * 320,
             y: 140 + Double(count / 4) * 220
@@ -383,18 +407,33 @@ final class WorkspaceViewModel: ObservableObject {
     func dismissNodePicker() {
         nodePickerCanvasPosition = nil
         nodePickerSourceNodeId = nil
+        nodePickerBatchSourceIds = nil
     }
 
     func addPickedNode(type: String) {
         guard let pos = nodePickerCanvasPosition else { return }
         let sourceId = nodePickerSourceNodeId
+        let batchIds = nodePickerBatchSourceIds
         dismissNodePicker()
-        if let sourceId {
+        if let batchIds, !batchIds.isEmpty {
+            do {
+                if let created = try draft?.addNodeAndConnectBatch(from: batchIds, type: type, position: pos, snapToGrid: snapToGrid) {
+                    selectedNodeIds = [created.node.id]
+                    selectedEdgeId = nil
+                    errorMessage = nil
+                    syncActiveTabMetadata()
+                    scheduleAutoDraftSave()
+                }
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        } else if let sourceId {
             do {
                 if let created = try draft?.addNodeAndConnect(from: sourceId, type: type, position: pos, snapToGrid: snapToGrid) {
                     selectedNodeIds = [created.node.id]
                     selectedEdgeId = nil
                     errorMessage = nil
+                    syncActiveTabMetadata()
                     scheduleAutoDraftSave()
                 }
             } catch {
@@ -403,6 +442,144 @@ final class WorkspaceViewModel: ObservableObject {
         } else {
             addCanvasNode(type: type, at: pos)
         }
+    }
+
+    func assignNodesToGroup(_ nodeIds: Set<String>, groupId: String) {
+        guard !busy else { return }
+        draft?.assignNodesToGroup(nodeIds, groupId: groupId)
+        syncActiveTabMetadata()
+        scheduleAutoDraftSave()
+    }
+
+    func releaseNodesFromGroup(_ nodeIds: Set<String>) {
+        guard !busy else { return }
+        draft?.releaseNodesFromGroup(nodeIds)
+        syncActiveTabMetadata()
+        scheduleAutoDraftSave()
+    }
+
+    func fitGroupToContent(_ groupId: String) {
+        guard !busy else { return }
+        draft?.fitGroupToContent(groupId)
+        syncActiveTabMetadata()
+        scheduleAutoDraftSave()
+    }
+
+    func connectBatch(sources: Set<String>, target: String) {
+        guard !busy else { return }
+        do {
+            _ = try draft?.connectBatch(sources: sources, target: target)
+            errorMessage = nil
+            syncActiveTabMetadata()
+            scheduleAutoDraftSave()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Multi-Document Workspace Tabs & Starter Templates
+
+    func syncActiveTabMetadata() {
+        guard let draft, let idx = openTabs.firstIndex(where: { $0.id == activeTabId }) else { return }
+        openTabs[idx].name = workflowDisplayName
+        openTabs[idx].isModified = draft.isModified
+        openTabs[idx].draft = draft
+        openTabs[idx].currentProjectId = currentProjectId
+        openTabs[idx].sourceFileName = sourceFileName
+        openTabs[idx].results = results
+        openTabs[idx].outputMediaByURL = outputMediaByURL
+        openTabs[idx].outputThumbnails = outputThumbnails
+        openTabs[idx].selectedNodeIds = selectedNodeIds
+        openTabs[idx].nodeRunStates = nodeRunStates
+    }
+
+    func openNewBlankTab() {
+        guard !busy else { return }
+        syncActiveTabMetadata()
+        let fresh = WorkflowDraft.blank(name: "未命名工作流")
+        let item = WorkspaceTabItem(
+            id: UUID(),
+            name: fresh.preview.document.name,
+            isModified: false,
+            draft: fresh,
+            currentProjectId: nil,
+            sourceFileName: "未命名工作流.json",
+            results: WorkflowResultsStore(),
+            outputMediaByURL: [:],
+            outputThumbnails: [:],
+            selectedNodeIds: [],
+            nodeRunStates: [:]
+        )
+        openTabs.append(item)
+        activateTabItem(item)
+    }
+
+    func openStarterTemplate(_ template: StarterWorkflowTemplate) {
+        guard !busy else { return }
+        do {
+            syncActiveTabMetadata()
+            let tplDraft = try template.makeDraft()
+            let item = WorkspaceTabItem(
+                id: UUID(),
+                name: tplDraft.preview.document.name,
+                isModified: false,
+                draft: tplDraft,
+                currentProjectId: nil,
+                sourceFileName: "\(tplDraft.preview.document.name).json",
+                results: WorkflowResultsStore(),
+                outputMediaByURL: [:],
+                outputThumbnails: [:],
+                selectedNodeIds: [],
+                nodeRunStates: [:]
+            )
+            openTabs.append(item)
+            activateTabItem(item)
+            triggerCanvasCommand(.fitToContent)
+        } catch {
+            errorMessage = "加载模板失败：\(error.localizedDescription)"
+        }
+    }
+
+    func switchToTab(_ tabId: UUID) {
+        guard !busy, tabId != activeTabId, let target = openTabs.first(where: { $0.id == tabId }) else { return }
+        syncActiveTabMetadata()
+        activateTabItem(target)
+    }
+
+    func closeTab(_ tabId: UUID) {
+        guard !busy, let idx = openTabs.firstIndex(where: { $0.id == tabId }) else { return }
+        if tabId == activeTabId {
+            syncActiveTabMetadata()
+            if openTabs[idx].isModified && !confirmDiscard() { return }
+        }
+        openTabs.remove(at: idx)
+        if openTabs.isEmpty {
+            openNewBlankTab()
+            return
+        }
+        if tabId == activeTabId {
+            let nextIdx = min(idx, openTabs.count - 1)
+            activateTabItem(openTabs[nextIdx])
+        }
+    }
+
+    private func activateTabItem(_ item: WorkspaceTabItem) {
+        activeTabId = item.id
+        draft = item.draft
+        currentProjectId = item.currentProjectId
+        sourceFileName = item.sourceFileName
+        results = item.results
+        outputMediaByURL = item.outputMediaByURL
+        outputThumbnails = item.outputThumbnails
+        selectedNodeIds = item.selectedNodeIds
+        selectedEdgeId = nil
+        nodeRunStates = item.nodeRunStates
+        nodeFailures = [:]
+        runPhase = .idle
+        activeRunId = nil
+        runStatusMessage = nil
+        errorMessage = nil
+        syncDraftAssets()
     }
 
     func resizeNode(_ id: String, width: Double, height: Double) {
@@ -1293,8 +1470,26 @@ final class WorkspaceViewModel: ObservableObject {
         self.legacyLibrary = storageLayout.probeLegacyElectronLibrary()
         self.recentProjects = projectStore.listRecentProjects()
         self.recoverableDraft = projectStore.loadRecoverableDraft()
-        self.draft = WorkflowDraft.blank(name: "未命名工作流")
+        let initialDraft = WorkflowDraft.blank(name: "未命名工作流")
+        let tabId = UUID()
+        self.activeTabId = tabId
+        self.draft = initialDraft
         self.sourceFileName = "未命名工作流.json"
+        self.openTabs = [
+            WorkspaceTabItem(
+                id: tabId,
+                name: initialDraft.preview.document.name,
+                isModified: false,
+                draft: initialDraft,
+                currentProjectId: nil,
+                sourceFileName: "未命名工作流.json",
+                results: WorkflowResultsStore(),
+                outputMediaByURL: [:],
+                outputThumbnails: [:],
+                selectedNodeIds: [],
+                nodeRunStates: [:]
+            ),
+        ]
     }
 
     func openImportPanel() {
@@ -1510,10 +1705,14 @@ struct SueLrStudioApp: App {
                     }
                 }
                 .keyboardShortcut("p", modifiers: [.command])
+                Button("命令面板…") {
+                    model.showingCommandPalette = true
+                }
+                .keyboardShortcut("k", modifiers: [.command])
                 Button("工作流库…") {
                     model.showingWorkflowLibrary = true
                 }
-                .keyboardShortcut("k", modifiers: [.command])
+                .keyboardShortcut("l", modifiers: [.shift, .command])
                 Divider()
                 Button(model.isDarkAppearance ? "切换为浅色主题" : "切换为深色主题") {
                     model.isDarkAppearance.toggle()

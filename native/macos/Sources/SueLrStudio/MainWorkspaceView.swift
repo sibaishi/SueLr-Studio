@@ -57,6 +57,12 @@ struct MainWorkspaceView: View {
                     onOpenNodeResults: { nodeId in model.openResultComparison(for: nodeId) },
                     onDoubleClickBlank: { pos in model.openCenteredNodePicker(at: pos) },
                     onDropWireOnBlank: { sourceId, pos in model.openCenteredNodePicker(at: pos, connectingFrom: sourceId) },
+                    onConnectBatch: { sources, target in model.connectBatch(sources: sources, target: target) },
+                    onDropBatchWireOnBlank: { sources, pos in model.openCenteredNodePicker(at: pos, connectingBatch: sources) },
+                    onAssignNodesToGroup: { ids, groupId in model.assignNodesToGroup(ids, groupId: groupId) },
+                    onReleaseNodesFromGroup: { ids in model.releaseNodesFromGroup(ids) },
+                    onFitGroupToContent: { gid in model.fitGroupToContent(gid) },
+                    onOpenShortcuts: { model.showingShortcutHelp = true },
                     onResizeNode: { id, w, h in model.resizeNode(id, width: w, height: h) },
                     onSelectedNodeRectChange: { rect in model.selectedNodeScreenRect = rect },
                     onZoomChange: { pct in
@@ -166,6 +172,11 @@ struct MainWorkspaceView: View {
         .sheet(isPresented: $model.showingShortcutHelp) {
             ShortcutHelpSheet {
                 model.showingShortcutHelp = false
+            }
+        }
+        .sheet(isPresented: $model.showingCommandPalette) {
+            CommandPaletteSheet(model: model) {
+                model.showingCommandPalette = false
             }
         }
     }
@@ -381,6 +392,13 @@ struct MainWorkspaceView: View {
                 }
 
                 toolBtn(
+                    symbol: "command",
+                    help: "命令面板 ⌘K"
+                ) {
+                    model.showingCommandPalette = true
+                }
+
+                toolBtn(
                     symbol: "gearshape",
                     help: "模型与供应商设置 ⌘,"
                 ) {
@@ -421,6 +439,63 @@ struct MainWorkspaceView: View {
 
         return FloatingPillSurface(isDark: model.isDarkAppearance, cornerRadius: 999) {
             HStack(spacing: 8) {
+                // Multi-document workspace tabs (mirrors StatusBar.tsx)
+                if !model.openTabs.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 4) {
+                            ForEach(model.openTabs) { tab in
+                                let active = tab.id == model.activeTabId
+                                HStack(spacing: 5) {
+                                    Button {
+                                        model.switchToTab(tab.id)
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Text(active ? model.workflowDisplayName : tab.name)
+                                                .font(.caption.weight(active ? .semibold : .regular))
+                                                .lineLimit(1)
+                                            if active ? (model.draft?.isModified == true) : tab.isModified {
+                                                Circle().fill(palette.warning).frame(width: 5, height: 5)
+                                            }
+                                        }
+                                    }
+                                    .buttonStyle(.plain)
+                                    if model.openTabs.count > 1 {
+                                        Button {
+                                            model.closeTab(tab.id)
+                                        } label: {
+                                            Image(systemName: "xmark")
+                                                .font(.system(size: 8.5, weight: .bold))
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .help("关闭标签页")
+                                    }
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3.5)
+                                .background(active ? palette.accent.opacity(0.16) : Color.secondary.opacity(0.08))
+                                .clipShape(Capsule())
+                            }
+                            Button {
+                                model.openNewBlankTab()
+                            } label: {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 20, height: 20)
+                                    .background(Color.secondary.opacity(0.08))
+                                    .clipShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("新建工作流标签页")
+                            .disabled(model.busy)
+                        }
+                    }
+                    .frame(maxWidth: 320, maxHeight: 26)
+
+                    statusSep
+                }
+
                 Button {
                     Task { await model.connectEngine() }
                 } label: {

@@ -122,4 +122,26 @@ func checkCanvasTopologyEditingAndUndo() throws {
     draft.undo()
     draft.undo()
     try expect(draft.preview.document.nodes.first(where: { $0.id == blankAI.id })?.data["disabled"] == nil, "undo restored enabled state")
+
+    // 8. Group drag-assign, release-from-group, fit-to-content, batch output connect & 10 starter templates
+    let emptyGroup = try draft.addNode(type: "group", position: WorkflowPosition(x: 0, y: 360), label: "收纳组")
+    draft.assignNodesToGroup([blankAI.id], groupId: emptyGroup.id)
+    try expectEqual(draft.preview.document.nodes.first(where: { $0.id == blankAI.id })?.parentId, emptyGroup.id, "assigned into group")
+    draft.fitGroupToContent(emptyGroup.id)
+    draft.releaseNodesFromGroup([blankAI.id])
+    try expect(draft.preview.document.nodes.first(where: { $0.id == blankAI.id })?.parentId == nil, "released from group")
+
+    let batchTarget = try draft.addNode(type: "ai", position: WorkflowPosition(x: 900, y: 200))
+    let batchEdges = try draft.connectBatch(sources: [blankAI.id, chainedIO.id], target: batchTarget.id)
+    try expectEqual(batchEdges.count, 2, "batch connected 2 sources")
+    let (batchCreated, batchNewEdges) = try draft.addNodeAndConnectBatch(from: [blankAI.id, chainedIO.id], type: "io", position: WorkflowPosition(x: 900, y: 460))
+    try expectEqual(batchCreated.normalizedType, "io", "batch created IO node")
+    try expectEqual(batchNewEdges.count, 2, "batch connected 2 edges to new node")
+
+    try expectEqual(StarterWorkflowCatalog.all.count, 10, "10 official starter workflow templates")
+    for tpl in StarterWorkflowCatalog.all {
+        let tplDraft = try tpl.makeDraft()
+        try expect(tplDraft.preview.nodeCount >= 5, "template \(tpl.name) has nodes")
+        try expect(tplDraft.preview.edgeCount >= 4, "template \(tpl.name) has edges")
+    }
 }

@@ -97,14 +97,7 @@ struct MediaPreviewSheet: View {
     private var contentView: some View {
         switch item.kind {
         case .text:
-            ScrollView {
-                Text(item.text ?? "")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
-                    .padding(12)
-            }
-            .background(Color(nsColor: .textBackgroundColor))
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            MarkdownTextResultView(text: item.text ?? "", isDark: true)
         case .image:
             if let data = item.data, let image = NSImage(data: data) {
                 VStack(spacing: 8) {
@@ -191,6 +184,9 @@ struct ResultComparisonSheet: View {
     @State private var selectedItemIndex: Int = 0
     @State private var displayMode: ComparisonDisplayMode = .single
     @State private var sliderRatio: CGFloat = 0.5
+    @State private var imageZoom: CGFloat = 1.0
+    @State private var panOffset: CGSize = .zero
+    @State private var dragStartPan: CGSize = .zero
     @State private var showParameters: Bool = true
 
     private var versions: [GenerationResultVersion] {
@@ -262,6 +258,35 @@ struct ResultComparisonSheet: View {
                 .labelsHidden()
                 .frame(width: 225)
                 .accessibilityLabel("切换单版本、并排对比或滑动对比模式")
+            }
+
+            // Zoom & reset controls for image inspection (single / side-by-side / slider)
+            HStack(spacing: 4) {
+                Button {
+                    imageZoom = max(0.5, imageZoom / 1.25)
+                    if imageZoom <= 1.0 { panOffset = .zero; dragStartPan = .zero }
+                } label: {
+                    Image(systemName: "minus.magnifyingglass")
+                }
+                .controlSize(.small)
+                .help("缩小预览")
+
+                Button(imageZoom == 1.0 ? "适应" : "\(Int((imageZoom * 100).rounded()))%") {
+                    imageZoom = 1.0
+                    panOffset = .zero
+                    dragStartPan = .zero
+                }
+                .controlSize(.small)
+                .buttonStyle(.bordered)
+                .help("恢复适应窗口")
+
+                Button {
+                    imageZoom = min(5.0, imageZoom * 1.25)
+                } label: {
+                    Image(systemName: "plus.magnifyingglass")
+                }
+                .controlSize(.small)
+                .help("放大预览")
             }
 
             Button {
@@ -373,11 +398,15 @@ struct ResultComparisonSheet: View {
                         Image(nsImage: imgB)
                             .resizable()
                             .scaledToFit()
+                            .scaleEffect(imageZoom)
+                            .offset(panOffset)
                             .frame(width: geo.size.width, height: geo.size.height)
 
                         Image(nsImage: imgA)
                             .resizable()
                             .scaledToFit()
+                            .scaleEffect(imageZoom)
+                            .offset(panOffset)
                             .frame(width: geo.size.width, height: geo.size.height)
                             .mask(
                                 HStack(spacing: 0) {
@@ -468,25 +497,34 @@ struct ResultComparisonSheet: View {
     private func outputItemView(_ item: GeneratedOutputItem) -> some View {
         switch item {
         case .text(_, let content):
-            ScrollView {
-                Text(content)
-                    .font(.body)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
-                    .padding(14)
-            }
-            .background(Color(nsColor: .textBackgroundColor))
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            MarkdownTextResultView(text: content, isDark: model.isDarkAppearance)
         case .image(_, let url):
             if let data = model.outputMediaByURL[url], let image = NSImage(data: data) {
                 VStack(spacing: 6) {
                     Image(nsImage: image)
                         .resizable()
                         .scaledToFit()
+                        .scaleEffect(imageZoom)
+                        .offset(panOffset)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipped()
+                        .contentShape(Rectangle())
+                        .gesture(
+                            DragGesture()
+                                .onChanged { value in
+                                    guard imageZoom > 1.01 else { return }
+                                    panOffset = CGSize(
+                                        width: dragStartPan.width + value.translation.width,
+                                        height: dragStartPan.height + value.translation.height
+                                    )
+                                }
+                                .onEnded { _ in
+                                    dragStartPan = panOffset
+                                }
+                        )
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     if let rep = image.representations.first, rep.pixelsWide > 0, rep.pixelsHigh > 0 {
-                        Text("\(rep.pixelsWide) × \(rep.pixelsHigh) px")
+                        Text("\(rep.pixelsWide) × \(rep.pixelsHigh) px\(imageZoom > 1.01 ? " · 拖动画面平移" : "")")
                             .font(.caption2.monospaced())
                             .foregroundStyle(.secondary)
                     }
@@ -645,5 +683,173 @@ struct ResultComparisonSheet: View {
 private extension Array {
     subscript(safeIndex index: Int) -> Element? {
         indices.contains(index) ? self[index] : nil
+    }
+}
+
+/// Native Markdown / Raw text viewer with fenced code block rendering & one-click copy.
+struct MarkdownTextResultView: View {
+    let text: String
+    let isDark: Bool
+    @State private var showRaw = false
+    @State private var copiedNotice = false
+
+    private enum Block: Identifiable {
+        case markdown(id: Int, text: String)
+        case code(id: Int, lang: String, code: String)
+
+        var id: Int {
+            switch self {
+            case .markdown(let id, _), .code(let id, _, _): return id
+            }
+        }
+    }
+
+    private var parsedBlocks: [Block] {
+        let lines = text.components(separatedBy: "\n")
+        var blocks: [Block] = []
+        var buffer: [String] = []
+        var inCode = false
+        var codeLang = ""
+        var nextId = 0
+
+        func flushMarkdown() {
+            let body = buffer.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !body.isEmpty {
+                blocks.append(.markdown(id: nextId, text: body))
+                nextId += 1
+            }
+            buffer.removeAll()
+        }
+
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") {
+                if inCode {
+                    blocks.append(.code(id: nextId, lang: codeLang, code: buffer.joined(separator: "\n")))
+                    nextId += 1
+                    buffer.removeAll()
+                    inCode = false
+                    codeLang = ""
+                } else {
+                    flushMarkdown()
+                    inCode = true
+                    codeLang = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                }
+            } else {
+                buffer.append(line)
+            }
+        }
+        if inCode {
+            blocks.append(.code(id: nextId, lang: codeLang, code: buffer.joined(separator: "\n")))
+        } else {
+            flushMarkdown()
+        }
+        return blocks
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Picker("查看模式", selection: $showRaw) {
+                    Text("Markdown 预览").tag(false)
+                    Text("原文").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 180)
+
+                Spacer()
+
+                Text("\(text.count) 字")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+
+                Button(copiedNotice ? "已复制" : "复制全文", systemImage: copiedNotice ? "checkmark" : "doc.on.doc") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                    copiedNotice = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copiedNotice = false }
+                }
+                .controlSize(.small)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+
+            Divider()
+
+            ScrollView {
+                if showRaw {
+                    Text(text)
+                        .font(.system(.body, design: .monospaced))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                        .padding(14)
+                } else {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(parsedBlocks) { block in
+                            switch block {
+                            case .markdown(_, let md):
+                                markdownParagraphs(md)
+                            case .code(_, let lang, let code):
+                                codeBlockCard(lang: lang, code: code)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                }
+            }
+        }
+        .background(Color(nsColor: .textBackgroundColor))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func markdownParagraphs(_ md: String) -> some View {
+        let lines = md.components(separatedBy: "\n")
+        return VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                if line.hasPrefix("### ") {
+                    Text(String(line.dropFirst(4))).font(.headline).padding(.top, 4)
+                } else if line.hasPrefix("## ") {
+                    Text(String(line.dropFirst(3))).font(.title3.bold()).padding(.top, 6)
+                } else if line.hasPrefix("# ") {
+                    Text(String(line.dropFirst(2))).font(.title2.bold()).padding(.top, 6)
+                } else if let attributed = try? AttributedString(markdown: line, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
+                    Text(attributed).font(.body).textSelection(.enabled)
+                } else {
+                    Text(line).font(.body).textSelection(.enabled)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func codeBlockCard(lang: String, code: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(lang.isEmpty ? "code" : lang.uppercased())
+                    .font(.caption2.monospaced().weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("复制代码", systemImage: "doc.on.doc") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(code, forType: .string)
+                }
+                .controlSize(.mini)
+                .buttonStyle(.borderless)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Color.secondary.opacity(0.10))
+
+            ScrollView(.horizontal, showsIndicators: true) {
+                Text(code)
+                    .font(.system(size: 12, design: .monospaced))
+                    .textSelection(.enabled)
+                    .padding(10)
+            }
+        }
+        .background(Color.secondary.opacity(0.06))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }

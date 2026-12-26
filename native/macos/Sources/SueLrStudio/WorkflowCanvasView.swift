@@ -37,6 +37,12 @@ struct WorkflowCanvasView: NSViewRepresentable {
     let onOpenNodeResults: (String) -> Void
     let onDoubleClickBlank: (WorkflowPosition) -> Void
     let onDropWireOnBlank: (String, WorkflowPosition) -> Void
+    let onConnectBatch: (Set<String>, String) -> Void
+    let onDropBatchWireOnBlank: (Set<String>, WorkflowPosition) -> Void
+    let onAssignNodesToGroup: (Set<String>, String) -> Void
+    let onReleaseNodesFromGroup: (Set<String>) -> Void
+    let onFitGroupToContent: (String) -> Void
+    let onOpenShortcuts: () -> Void
     let onResizeNode: (String, Double, Double) -> Void
     let onSelectedNodeRectChange: (CGRect?) -> Void
     let onZoomChange: (Int) -> Void
@@ -66,6 +72,12 @@ struct WorkflowCanvasView: NSViewRepresentable {
         nsView.onOpenNodeResults = onOpenNodeResults
         nsView.onDoubleClickBlank = onDoubleClickBlank
         nsView.onDropWireOnBlank = onDropWireOnBlank
+        nsView.onConnectBatch = onConnectBatch
+        nsView.onDropBatchWireOnBlank = onDropBatchWireOnBlank
+        nsView.onAssignNodesToGroup = onAssignNodesToGroup
+        nsView.onReleaseNodesFromGroup = onReleaseNodesFromGroup
+        nsView.onFitGroupToContent = onFitGroupToContent
+        nsView.onOpenShortcuts = onOpenShortcuts
         nsView.onResizeNode = onResizeNode
         nsView.onSelectedNodeRectChange = onSelectedNodeRectChange
         nsView.onZoomChange = onZoomChange
@@ -105,9 +117,23 @@ final class WorkflowCanvasNSView: NSView {
     var onOpenNodeResults: ((String) -> Void)?
     var onDoubleClickBlank: ((WorkflowPosition) -> Void)?
     var onDropWireOnBlank: ((String, WorkflowPosition) -> Void)?
+    var onConnectBatch: ((Set<String>, String) -> Void)?
+    var onDropBatchWireOnBlank: ((Set<String>, WorkflowPosition) -> Void)?
+    var onAssignNodesToGroup: ((Set<String>, String) -> Void)?
+    var onReleaseNodesFromGroup: ((Set<String>) -> Void)?
+    var onFitGroupToContent: ((String) -> Void)?
+    var onOpenShortcuts: (() -> Void)?
     var onResizeNode: ((String, Double, Double) -> Void)?
     var onSelectedNodeRectChange: ((CGRect?) -> Void)?
     var onZoomChange: ((Int) -> Void)?
+
+    private struct BatchWireDrag {
+        let sourceIds: Set<String>
+        let startPoint: CGPoint
+        var currentPoint: CGPoint
+        var hoveredTargetId: String?
+        var invalidReason: String?
+    }
 
     private struct ResizeDrag {
         let nodeId: String
@@ -120,6 +146,8 @@ final class WorkflowCanvasNSView: NSView {
 
     private var lastReportedAnchorRect: CGRect?
     private var resizeDrag: ResizeDrag?
+    private var batchWireDrag: BatchWireDrag?
+    private var dropTargetGroupId: String?
 
     private var draftID: UUID?
     private var lastCommandID: UUID?
@@ -233,6 +261,8 @@ final class WorkflowCanvasNSView: NSView {
             drag = nil
             resizeDrag = nil
             wireDrag = nil
+            batchWireDrag = nil
+            dropTargetGroupId = nil
             marquee = nil
             lastPanLocation = nil
             alignmentGuides = []
@@ -354,6 +384,11 @@ final class WorkflowCanvasNSView: NSView {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
 
+        // `?` shortcut cheat sheet
+        if event.characters == "?" {
+            onOpenShortcuts?()
+            return
+        }
         // Delete / Backspace
         if event.keyCode == 51 || event.keyCode == 117 {
             onDeleteSelection?()
@@ -510,6 +545,8 @@ final class WorkflowCanvasNSView: NSView {
         drag = nil
         resizeDrag = nil
         wireDrag = nil
+        batchWireDrag = nil
+        dropTargetGroupId = nil
         marquee = nil
         lastPanLocation = nil
         alignmentGuides = []
@@ -545,6 +582,20 @@ final class WorkflowCanvasNSView: NSView {
                     needsDisplay = true
                     return
                 }
+            }
+
+            // 0b. Multi-selection batch output handle (2+ unlocked non-group selected nodes)
+            if let batchInfo = multiSelectionBatchAnchor(nodes: nodes, rects: rects),
+               distance(canvasPoint, batchInfo.handlePoint) <= (portHitRadius + 3) / max(0.45, zoomScale) {
+                batchWireDrag = BatchWireDrag(
+                    sourceIds: batchInfo.sourceIds,
+                    startPoint: batchInfo.handlePoint,
+                    currentPoint: canvasPoint,
+                    hoveredTargetId: nil,
+                    invalidReason: nil
+                )
+                needsDisplay = true
+                return
             }
 
             // 1. Output port drag-to-connect
@@ -654,6 +705,31 @@ final class WorkflowCanvasNSView: NSView {
 
         let canvasPoint = toCanvasPoint(current)
 
+        if var bWire = batchWireDrag {
+            bWire.currentPoint = canvasPoint
+            bWire.hoveredTargetId = nil
+            bWire.invalidReason = nil
+            if let doc = preview?.document {
+                let rects = computeAbsoluteRects(nodes: doc.nodes)
+                for node in doc.nodes.reversed() where node.isSupportedType && node.normalizedType != "group" {
+                    guard let rect = rects[node.id] else { continue }
+                    let nearPort = distance(canvasPoint, inputPortPoint(for: rect)) <= portHitRadius / max(0.45, zoomScale)
+                    if rect.insetBy(dx: -8, dy: -4).contains(canvasPoint) || nearPort {
+                        bWire.hoveredTargetId = node.id
+                        if bWire.sourceIds.contains(node.id) {
+                            bWire.invalidReason = "目标不能在已选来源中"
+                        } else if bWire.sourceIds.contains(where: { CanvasTopologyHelper.wouldCreateCycle(source: $0, target: node.id, edges: doc.edges) }) {
+                            bWire.invalidReason = "批量连线会产生循环依赖"
+                        }
+                        break
+                    }
+                }
+            }
+            batchWireDrag = bWire
+            needsDisplay = true
+            return
+        }
+
         if var wire = wireDrag {
             wire.currentPoint = canvasPoint
             wire.hoveredTargetId = nil
@@ -708,6 +784,7 @@ final class WorkflowCanvasNSView: NSView {
             }
             drag?.current = nextPositions
             updateAlignmentGuides(draggedIds: Set(activeDrag.originals.keys))
+            updateDropTargetGroup(draggedIds: Set(activeDrag.originals.keys))
             needsDisplay = true
             return
         }
@@ -747,6 +824,16 @@ final class WorkflowCanvasNSView: NSView {
         }
         resizeDrag = nil
 
+        if let bWire = batchWireDrag {
+            if let targetId = bWire.hoveredTargetId, bWire.invalidReason == nil {
+                onConnectBatch?(bWire.sourceIds, targetId)
+            } else if bWire.hoveredTargetId == nil && distance(bWire.startPoint, bWire.currentPoint) > 28 {
+                let dropPos = WorkflowPosition(x: Double(bWire.currentPoint.x), y: Double(bWire.currentPoint.y - 90))
+                onDropBatchWireOnBlank?(bWire.sourceIds, dropPos)
+            }
+        }
+        batchWireDrag = nil
+
         if let activeDrag = drag {
             let moved = activeDrag.current.filter { id, pos in
                 activeDrag.originals[id] != pos
@@ -754,13 +841,70 @@ final class WorkflowCanvasNSView: NSView {
             if !moved.isEmpty {
                 onMoveNodes?(moved)
             }
+            if let targetGroup = dropTargetGroupId {
+                let eligible = Set(activeDrag.originals.keys)
+                if !eligible.isEmpty {
+                    onAssignNodesToGroup?(eligible, targetGroup)
+                }
+            }
         }
         drag = nil
+        dropTargetGroupId = nil
         marquee = nil
         lastPanLocation = nil
         alignmentGuides = []
         NSCursor.arrow.set()
         needsDisplay = true
+    }
+
+    private func updateDropTargetGroup(draggedIds: Set<String>) {
+        guard let nodes = preview?.document.nodes, !draggedIds.isEmpty else {
+            dropTargetGroupId = nil
+            return
+        }
+        let draggedNodes = nodes.filter { draggedIds.contains($0.id) && $0.normalizedType != "group" }
+        guard !draggedNodes.isEmpty else {
+            dropTargetGroupId = nil
+            return
+        }
+        let rects = computeAbsoluteRects(nodes: nodes)
+        let groups = nodes.filter {
+            $0.normalizedType == "group"
+                && !draggedIds.contains($0.id)
+                && $0.data["collapsed"]?.boolValue != true
+                && canMove?($0.id) == true
+        }
+        var found: String?
+        for group in groups.reversed() {
+            guard let gRect = rects[group.id] else { continue }
+            let anyInside = draggedNodes.contains { dn in
+                guard dn.parentId != group.id, let r = rects[dn.id] else { return false }
+                return gRect.contains(CGPoint(x: r.midX, y: r.midY))
+            }
+            if anyInside {
+                found = group.id
+                break
+            }
+        }
+        dropTargetGroupId = found
+    }
+
+    private func multiSelectionBatchAnchor(nodes: [WorkflowNode], rects: [String: CGRect]) -> (sourceIds: Set<String>, bounds: CGRect, handlePoint: CGPoint)? {
+        guard selectedNodeIds.count >= 2 else { return nil }
+        let eligible = nodes.filter {
+            selectedNodeIds.contains($0.id)
+                && $0.normalizedType != "group"
+                && $0.isSupportedType
+                && canMove?($0.id) == true
+        }
+        guard eligible.count >= 2 else { return nil }
+        var unionRect = CGRect.null
+        for n in eligible {
+            if let r = rects[n.id] { unionRect = unionRect.union(r) }
+        }
+        guard !unionRect.isNull else { return nil }
+        let padded = unionRect.insetBy(dx: -12, dy: -12)
+        return (Set(eligible.map(\.id)), padded, CGPoint(x: padded.maxX, y: padded.midY))
     }
 
     private func updateAlignmentGuides(draggedIds: Set<String>) {
@@ -850,8 +994,14 @@ final class WorkflowCanvasNSView: NSView {
             let locked = node.data["locked"]?.boolValue == true
             menu.addItem(makeMenuItem(locked ? "解锁节点" : "锁定节点", action: #selector(ctxToggleLock)))
             if node.normalizedType == "group" {
+                if node.data["collapsed"]?.boolValue != true {
+                    menu.addItem(makeMenuItem("贴合组内尺寸", action: #selector(ctxFitGroup)))
+                }
                 menu.addItem(makeMenuItem("解组", action: #selector(ctxUngroup)))
             } else {
+                if node.parentId != nil {
+                    menu.addItem(makeMenuItem("从节点组释放", action: #selector(ctxReleaseFromGroup)))
+                }
                 menu.addItem(makeMenuItem("分组所选节点 (⌥G)", action: #selector(ctxGroup)))
             }
             menu.addItem(.separator())
@@ -905,6 +1055,14 @@ final class WorkflowCanvasNSView: NSView {
     @objc private func ctxDelete() { onDeleteSelection?() }
     @objc private func ctxGroup() { onGroupSelection?() }
     @objc private func ctxUngroup() { onUngroupSelected?() }
+    @objc private func ctxFitGroup() { if let id = contextMenuNodeId { onFitGroupToContent?(id) } }
+    @objc private func ctxReleaseFromGroup() {
+        if !selectedNodeIds.isEmpty {
+            onReleaseNodesFromGroup?(selectedNodeIds)
+        } else if let id = contextMenuNodeId {
+            onReleaseNodesFromGroup?([id])
+        }
+    }
     @objc private func ctxToggleLock() { onToggleLockSelection?() }
     @objc private func ctxToggleSnap() { onToggleSnapToGrid?() }
     @objc private func ctxFitCanvas() { executeViewportCommand(.fitToContent) }
@@ -1097,6 +1255,51 @@ final class WorkflowCanvasNSView: NSView {
             }
         }
 
+        // 5b. Multi-selection bounding box & batch output handle
+        if let batchInfo = multiSelectionBatchAnchor(nodes: preview.document.nodes, rects: rects), drag == nil {
+            let boxPath = NSBezierPath(roundedRect: batchInfo.bounds, xRadius: 16, yRadius: 16)
+            palette.accentNS.withAlphaComponent(0.05).setFill()
+            boxPath.fill()
+            palette.accentNS.withAlphaComponent(0.65).setStroke()
+            boxPath.lineWidth = 1.4 / max(0.6, zoomScale)
+            boxPath.setLineDash([6, 4], count: 2, phase: 0)
+            boxPath.stroke()
+
+            let hp = batchInfo.handlePoint
+            let hr: CGFloat = 9.0
+            let hRect = CGRect(x: hp.x - hr, y: hp.y - hr, width: hr * 2, height: hr * 2)
+            palette.accentNS.setFill()
+            NSBezierPath(ovalIn: hRect).fill()
+            palette.handleRingNS.setStroke()
+            let hPath = NSBezierPath(ovalIn: hRect)
+            hPath.lineWidth = 2.0
+            hPath.stroke()
+
+            let plusAttrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 11, weight: .bold),
+                .foregroundColor: NSColor.white,
+            ]
+            let pSize = ("+" as NSString).size(withAttributes: plusAttrs)
+            ("+" as NSString).draw(at: CGPoint(x: hp.x - pSize.width / 2, y: hp.y - pSize.height / 2 - 0.5), withAttributes: plusAttrs)
+        }
+
+        // 5c. Live batch wire drag preview
+        if let bWire = batchWireDrag {
+            let endPoint: CGPoint
+            if let targetId = bWire.hoveredTargetId, let targetRect = rects[targetId] {
+                endPoint = inputPortPoint(for: targetRect)
+            } else {
+                endPoint = bWire.currentPoint
+            }
+            let wireColor = bWire.invalidReason != nil ? palette.dangerNS : (bWire.hoveredTargetId != nil ? palette.successNS : palette.accentNS)
+            drawEdge(from: bWire.startPoint, to: endPoint, isSelected: true, isPreview: true, overrideColor: wireColor, palette: palette)
+            if let reason = bWire.invalidReason {
+                drawFloatingPill(text: "✕ \(reason)", at: CGPoint(x: endPoint.x + 12, y: endPoint.y - 28), bgColor: palette.dangerNS, textColor: .white)
+            } else {
+                drawFloatingPill(text: "批量连接 \(bWire.sourceIds.count) 个节点", at: CGPoint(x: endPoint.x + 12, y: endPoint.y - 28), bgColor: wireColor, textColor: .white)
+            }
+        }
+
         // 6. Marquee box
         if let box = marquee {
             let r = box.rect
@@ -1170,13 +1373,17 @@ final class WorkflowCanvasNSView: NSView {
         fill.setFill()
         path.fill()
 
-        let stroke = isSelected ? palette.accentNS : (markerColor?.withAlphaComponent(0.55) ?? palette.groupBorderNS)
+        let isDropTarget = dropTargetGroupId == node.id
+        let stroke = isDropTarget ? palette.accentNS : (isSelected ? palette.accentNS : (markerColor?.withAlphaComponent(0.55) ?? palette.groupBorderNS))
         stroke.setStroke()
-        path.lineWidth = isSelected ? 2.2 : 1.2
-        if !isSelected && !collapsed {
+        path.lineWidth = (isDropTarget || isSelected) ? 2.4 : 1.2
+        if !isSelected && !collapsed && !isDropTarget {
             path.setLineDash([6, 4], count: 2, phase: 0)
         }
         path.stroke()
+        if isDropTarget {
+            drawFloatingPill(text: "松手加入此组", at: CGPoint(x: rect.maxX - 96, y: rect.minY + 8), bgColor: palette.accentNS, textColor: .white)
+        }
 
         let locked = node.data["locked"]?.boolValue == true
         let title = (locked ? "🔒 " : "") + (collapsed ? "▸ " : "") + node.label + (collapsed ? "（\(childCount) 节点）" : "")
