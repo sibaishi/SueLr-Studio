@@ -688,6 +688,19 @@ struct StudioCoreChecksRunner {
             try expectEqual(bundledTarget.nodeExecutableURL.standardizedFileURL, bundledNode.standardizedFileURL, "bundled node URL selected")
         }
 
+        await run("M2 Image Studio: 4K/8K lossless EXIF orientation, alpha transparency, Display P3 ICC & immutability") {
+            try checkM2Lossless4K8KOrientationAlphaAndColorProfile()
+        }
+        await run("M2 Image Studio: multi-layer 15 blend modes, selection clipping, magic wand, shape recognition & transform") {
+            try checkM2LayersToolsSelectionsShapesAndTransform()
+        }
+        await run("M2 Image Studio: Core Image color grading, curves, wheels, HSL, 3D .cube LUT & Lab transfer") {
+            try checkM2ColorGradingCubeLutAndLabTransfer()
+        }
+        await run("M2 Image Studio: inpaint/outpaint mask pixel alignment & non-destructive .sstudio round-trip") {
+            try checkM2InpaintOutpaintMasksAndProjectRoundTrip()
+        }
+
         print("\nStudioCoreChecks summary: \(passed) passed, \(failed) failed.")
         if failed > 0 {
             exit(1)

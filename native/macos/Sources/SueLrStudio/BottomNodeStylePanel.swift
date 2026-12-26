@@ -1036,6 +1036,22 @@ private struct IoBottomStylePanel: View {
                         .disabled(!canEdit)
 
                         if files.isEmpty {
+                            Button("绘制草图", systemImage: "scribble.variable") {
+                                model.openImageStudioSketch(for: node.id)
+                            }
+                            .controlSize(.small)
+                            .disabled(!canEdit)
+                            .help("打开原生画板绘制手绘草图并写入当前 IO 节点")
+                        } else if !model.buildImageWorkspaceGallery(for: node.id).isEmpty {
+                            Button("图像工作室", systemImage: "slider.horizontal.3") {
+                                model.openImageStudio(for: node.id, initialTab: .draw)
+                            }
+                            .controlSize(.small)
+                            .disabled(!canEdit)
+                            .help("在原生图像工作室中编辑、调色、局部重绘或自由扩图")
+                        }
+
+                        if files.isEmpty {
                             Button {
                                 showFetchURLPopover.toggle()
                                 fetchNotice = nil

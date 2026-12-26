@@ -82,6 +82,7 @@ final class WorkspaceViewModel: ObservableObject {
     @Published var previewItem: MediaPreviewItem?
     @Published var comparisonContext: ResultComparisonContext?
     @Published var imageWorkspaceContext: NodeImageWorkspaceContext?
+    @Published var imageStudioContext: ImageStudioLaunchContext?
     @Published var textWorkspaceContext: TextWorkspaceContext?
     @Published var showingWorkflowLibrary = false
     @Published var showingExportModal = false
@@ -1261,6 +1262,195 @@ final class WorkspaceViewModel: ObservableObject {
         scheduleAutoDraftSave()
         appendLog(.success, nodeId: nodeId, nodeLabel: preview?.document.nodes.first(where: { $0.id == nodeId })?.label, message: "已抓取网页正文（\(combined.count) 字符）")
         return "已抓取「\(fetched.title.isEmpty ? cleaned : fetched.title)」（\(combined.count) 字符）"
+    }
+
+    // MARK: - M2 Native Image Studio Integration
+
+    func openImageStudio(
+        for nodeId: String?,
+        initialTab: ImageStudioTab = .draw,
+        initialImageIndex: Int = 0,
+        inpaintMode: ImageStudioInpaintTaskMode = .inpaint
+    ) {
+        guard let nodeId,
+              let node = preview?.document.nodes.first(where: { $0.id == nodeId }) else {
+            openImageStudioSketch(for: nil)
+            return
+        }
+        let gallery = buildImageWorkspaceGallery(for: nodeId)
+        if gallery.isEmpty {
+            openImageStudioSketch(for: nodeId)
+            return
+        }
+        imageWorkspaceContext = nil
+        imageStudioContext = ImageStudioLaunchContext(
+            sourceNodeId: nodeId,
+            nodeLabel: node.label,
+            isSketch: false,
+            images: gallery,
+            initialImageIndex: initialImageIndex,
+            initialLayers: nil,
+            initialTab: initialTab,
+            initialInpaintTaskMode: inpaintMode
+        )
+    }
+
+    func openImageStudioSketch(for nodeId: String?) {
+        let label = nodeId.flatMap { id in preview?.document.nodes.first(where: { $0.id == id })?.label } ?? "绘制草图"
+        imageWorkspaceContext = nil
+        imageStudioContext = ImageStudioLaunchContext(
+            sourceNodeId: nodeId,
+            nodeLabel: label,
+            isSketch: true,
+            images: [],
+            initialImageIndex: 0,
+            initialLayers: nil,
+            initialTab: .draw,
+            initialInpaintTaskMode: .inpaint
+        )
+    }
+
+    func openImageStudioLayerMergeForSelectedNodes() {
+        let selectedNodes = (preview?.document.nodes ?? []).filter {
+            selectedNodeIds.contains($0.id) && $0.normalizedType != "group"
+        }
+        var layers: [(name: String, data: Data)] = []
+        for node in selectedNodes {
+            let imgs = buildImageWorkspaceGallery(for: node.id)
+            for (idx, item) in imgs.enumerated() {
+                if let data = item.data {
+                    let layerName = imgs.count > 1 ? "\(node.label) #\(idx + 1)" : node.label
+                    layers.append((name: layerName, data: data))
+                }
+            }
+        }
+        guard !layers.isEmpty else {
+            errorMessage = "所选节点暂无可用于图层融合的本地图片数据。"
+            return
+        }
+        imageStudioContext = ImageStudioLaunchContext(
+            sourceNodeId: selectedNodes.last?.id,
+            nodeLabel: "图层融合（\(layers.count) 层）",
+            isSketch: false,
+            images: [],
+            initialImageIndex: 0,
+            initialLayers: layers,
+            initialTab: .draw,
+            initialInpaintTaskMode: .inpaint
+        )
+    }
+
+    func commitImageStudioExport(
+        pngData: Data,
+        sourceNodeId: String?,
+        activeImageURL: String?,
+        isSketch: Bool,
+        asNewNode: Bool,
+        suggestedLabel: String
+    ) {
+        guard draft != nil else { return }
+        do {
+            let fileName = WorkflowArchiveInspector.safeArchiveName(suggestedLabel) + ".png"
+            let input = try ImportedMediaInput.fromData(pngData, fileName: fileName, preferredMimeType: "image/png")
+
+            if !asNewNode,
+               let srcId = sourceNodeId,
+               let srcNode = preview?.document.nodes.first(where: { $0.id == srcId }),
+               srcNode.normalizedType == "io",
+               canEdit(srcId),
+               let doc = preview?.document,
+               !srcNode.hasUpstreamInput(in: doc) {
+                if !isSketch, let activeURL = activeImageURL,
+                   let matchIdx = srcNode.attachments.firstIndex(where: { $0.url == activeURL }) {
+                    // Replace the edited attachment (original remains safely recoverable via ⌘Z undo)
+                    try draft!.replaceAttachment(in: srcId, at: matchIdx, with: input)
+                } else {
+                    try draft!.addAttachments(to: srcId, inputs: [input])
+                }
+                selectedNodeIds = [srcId]
+                selectedEdgeId = nil
+                syncDraftAssets()
+                errorMessage = nil
+                appendLog(.success, nodeId: srcId, nodeLabel: srcNode.label, message: "图像工作室编辑结果已写回 IO 节点")
+                return
+            }
+
+            // Create a new IO node (preserves original AI/IO node immutably)
+            let srcPos = sourceNodeId.flatMap { id in preview?.document.nodes.first(where: { $0.id == id })?.position }
+                ?? WorkflowPosition(x: 240, y: 180)
+            let newPos = WorkflowPosition(x: srcPos.x + 340, y: srcPos.y + 30)
+            let created = try draft!.addNode(type: "io", position: newPos, label: suggestedLabel, ioKind: .image, snapToGrid: snapToGrid)
+            try draft!.addAttachments(to: created.id, inputs: [input])
+            selectedNodeIds = [created.id]
+            selectedEdgeId = nil
+            syncDraftAssets()
+            triggerCanvasCommand(.focusNode(created.id))
+            errorMessage = nil
+            appendLog(.success, nodeId: created.id, nodeLabel: suggestedLabel, message: "图像工作室已导出为新 IO 节点")
+        } catch {
+            errorMessage = "回填图像工作室结果失败：\(error.localizedDescription)"
+        }
+    }
+
+    func runAiEditFromImageStudio(request: ImageStudioAiEditRequest, sourceNodeId: String?) async throws {
+        guard draft != nil else { return }
+        let (client, service) = try await ensureConnectedClientAndService()
+        let baseName = request.taskMode == "outpaint" ? "outpaint-base.png" : "inpaint-base.png"
+        let maskName = request.taskMode == "outpaint" ? "outpaint-mask.png" : "inpaint-mask.png"
+
+        let maskAsset = InspectedArchiveAsset(
+            url: "/api/files/\(maskName)",
+            entry: "assets/\(maskName)",
+            fileName: maskName,
+            mimeType: "image/png",
+            data: request.maskPNG
+        )
+        let uploadedMaskURL = try await service.uploadAsset(maskAsset)
+        let baseInput = try ImportedMediaInput.fromData(request.basePNG, fileName: baseName, preferredMimeType: "image/png")
+
+        let baseLabel = request.taskMode == "outpaint" ? "扩图底图" : (request.taskMode == "erase" ? "消除底图" : "重绘底图")
+        let aiLabel = request.taskMode == "outpaint" ? "自由扩图" : (request.taskMode == "erase" ? "智能消除" : "局部重绘")
+
+        let srcPos = sourceNodeId.flatMap { id in preview?.document.nodes.first(where: { $0.id == id })?.position }
+            ?? WorkflowPosition(x: 180, y: 180)
+        let ioPos = WorkflowPosition(x: srcPos.x + 320, y: srcPos.y + 40)
+        let aiPos = WorkflowPosition(x: srcPos.x + 660, y: srcPos.y + 40)
+
+        let baseIO = try draft!.addNode(type: "io", position: ioPos, label: baseLabel, ioKind: .image, snapToGrid: snapToGrid)
+        try draft!.addAttachments(to: baseIO.id, inputs: [baseInput])
+
+        let created = try draft!.addNodeAndConnect(from: baseIO.id, type: "ai", position: aiPos, label: aiLabel, snapToGrid: snapToGrid)
+        _ = try draft!.switchAIMode(created.node.id, to: .image, catalog: catalog)
+        if let preferredModel = preferredModelId(for: .image) {
+            _ = try draft!.selectModel(preferredModel, for: created.node.id, catalog: catalog)
+        }
+
+        var patch: [String: JSONValue?] = [
+            "imageTaskMode": .string(request.taskMode),
+            "mask": .string(uploadedMaskURL),
+        ]
+        if !request.prompt.isEmpty {
+            patch["prompt"] = .string(request.prompt)
+        } else if request.taskMode == "erase" {
+            patch["prompt"] = .string("无痕消除蒙版区域内的物体，自然补全背景纹理与光影。")
+        } else if request.taskMode == "outpaint" {
+            patch["prompt"] = .string("自然延展原图边缘画面，保持原有风格、视角与光影连贯。")
+        }
+        if let ratio = request.ratio, !ratio.isEmpty {
+            patch["ratio"] = .string(ratio)
+        }
+        try draft!.updateAIParameters(created.node.id, patch: patch)
+
+        // Keep mask cached locally as well
+        outputMediaByURL[uploadedMaskURL] = request.maskPNG
+        _ = client
+
+        selectedNodeIds = [created.node.id]
+        selectedEdgeId = nil
+        syncDraftAssets()
+        triggerCanvasCommand(.focusNode(created.node.id))
+        appendLog(.info, nodeId: created.node.id, nodeLabel: aiLabel, message: "图像工作室已派发「\(aiLabel)」并开始执行")
+        runWorkflow(targetNodeId: created.node.id)
     }
 
     // MARK: - Wave 0 Quick Actions, Inline Rename, Output Subset, Storyboard & Document Parsing
@@ -2711,6 +2901,16 @@ struct SueLrStudioApp: App {
                     .disabled(model.busy)
                 Button("新建节点组") { model.addCanvasNode(type: "group") }
                     .disabled(model.busy)
+                Divider()
+                Button("打开图像工作室 / 绘制草图…") {
+                    if let node = model.selectedNode {
+                        model.openImageStudio(for: node.id)
+                    } else {
+                        model.openImageStudioSketch(for: nil)
+                    }
+                }
+                .keyboardShortcut("e", modifiers: [.shift, .command])
+                .disabled(model.busy)
                 Divider()
                 Button("整理布局（标准流程）") { model.autoArrangeCanvas(mode: .flow) }
                     .disabled(model.busy)

@@ -250,7 +250,11 @@ struct NodeQuickActionBar: View {
         let multiImageCount = isMulti ? selectedNodes.reduce(0) { $0 + model.buildImageWorkspaceGallery(for: $1.id).count } : 0
         let multiTextCount = isMulti ? selectedNodes.filter { !model.nodeQuickMediaSummary(for: $0.id).texts.isEmpty }.count : 0
 
-        let shouldShow = (singleNode != nil && (singleHasImages || singleHasTexts || singleHasAV))
+        let singleIsEmptyIO = singleNode.map { node in
+            node.normalizedType == "io" && node.attachments.isEmpty && node.ioText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        } ?? false
+
+        let shouldShow = (singleNode != nil && (singleHasImages || singleHasTexts || singleHasAV || singleIsEmptyIO))
             || (isMulti && (multiImageCount >= 2 || multiTextCount >= 2))
 
         if shouldShow {
@@ -268,7 +272,9 @@ struct NodeQuickActionBar: View {
                                     try await model.stitchSelectedImageNodes()
                                 }
                             }
-                            quickBtn(title: "图层融合 (M2)", symbol: "square.stack.3d.up", disabled: true) {}
+                            quickBtn(title: "图层融合", symbol: "square.stack.3d.up", disabled: busyMessage != nil) {
+                                model.openImageStudioLayerMergeForSelectedNodes()
+                            }
                         }
 
                         if isMulti && multiImageCount >= 2 && multiTextCount >= 2 {
@@ -291,11 +297,20 @@ struct NodeQuickActionBar: View {
 
                         // Single image node contextual actions
                         if let node = singleNode, singleHasImages {
-                            quickBtn(title: "大图工作室", symbol: "sparkles.rectangle.stack", accent: true, disabled: busyMessage != nil) {
-                                model.openNodeFullscreenWorkspace(for: node.id)
+                            quickBtn(title: "图像工作室", symbol: "paintbrush.pointed", accent: true, disabled: busyMessage != nil) {
+                                model.openImageStudio(for: node.id, initialTab: .draw)
                             }
-                            quickBtn(title: "AI 放大 2×", symbol: "arrow.up.left.and.arrow.down.right", disabled: model.isRunning || busyMessage != nil) {
-                                model.runQuickSingleImageEnhancement(fromNodeId: node.id, kind: "upscale")
+                            quickBtn(title: "专业调色", symbol: "slider.horizontal.3", disabled: busyMessage != nil) {
+                                model.openImageStudio(for: node.id, initialTab: .color)
+                            }
+                            quickBtn(title: "局部重绘", symbol: "wand.and.rays", disabled: model.isRunning || busyMessage != nil) {
+                                model.openImageStudio(for: node.id, initialTab: .inpaint)
+                            }
+                            quickBtn(title: "自由扩图", symbol: "arrow.up.left.and.arrow.down.right", disabled: model.isRunning || busyMessage != nil) {
+                                model.openImageStudio(for: node.id, initialTab: .outpaint)
+                            }
+                            quickBtn(title: "大图预览", symbol: "sparkles.rectangle.stack", disabled: busyMessage != nil) {
+                                model.openNodeFullscreenWorkspace(for: node.id)
                             }
                             quickBtn(title: "智能抠图", symbol: "scissors", disabled: model.isRunning || busyMessage != nil) {
                                 model.runQuickSingleImageEnhancement(fromNodeId: node.id, kind: "remove-bg")
@@ -306,6 +321,10 @@ struct NodeQuickActionBar: View {
                                         try await model.runImageSplitGrid(fromNodeId: node.id, imageItem: firstImg, rows: 2, cols: 2, label: "四宫格切图")
                                     }
                                 }
+                            }
+                        } else if let node = singleNode, singleIsEmptyIO {
+                            quickBtn(title: "绘制草图", symbol: "scribble.variable", accent: true, disabled: model.busy) {
+                                model.openImageStudioSketch(for: node.id)
                             }
                         }
 

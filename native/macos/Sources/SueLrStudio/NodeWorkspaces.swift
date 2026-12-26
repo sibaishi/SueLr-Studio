@@ -465,14 +465,30 @@ struct NodeImageWorkspaceSheet: View {
                 .disabled(busyMessage != nil || currentItem == nil)
                 .help("宫格切图、多图拼接与线稿/边缘/深度/姿态/主色卡提取，结果自动派生为新 IO 节点")
 
-                // 3. M2 Image Studio entry notice
+                // 3. M2 Native Image Studio entrypoints (Draw / Color / Inpaint / Erase / Outpaint)
                 Menu {
-                    Text("原生画板（调色、图层融合、局部重绘与自由扩图）将于 M2 图像工作室阶段完整接入。")
+                    Button("绘制与合成（多图层画板）", systemImage: "paintbrush.pointed") {
+                        model.openImageStudio(for: context.nodeId, initialTab: .draw, initialImageIndex: activeIndex)
+                    }
+                    Button("专业调色（曲线 / 色轮 / LUT）", systemImage: "slider.horizontal.3") {
+                        model.openImageStudio(for: context.nodeId, initialTab: .color, initialImageIndex: activeIndex)
+                    }
+                    Divider()
+                    Button("局部重绘（蒙版画笔）", systemImage: "wand.and.rays") {
+                        model.openImageStudio(for: context.nodeId, initialTab: .inpaint, initialImageIndex: activeIndex, inpaintMode: .inpaint)
+                    }
+                    Button("智能消除（涂抹去物）", systemImage: "eraser") {
+                        model.openImageStudio(for: context.nodeId, initialTab: .inpaint, initialImageIndex: activeIndex, inpaintMode: .erase)
+                    }
+                    Button("自由扩图（拖边扩展画幅）", systemImage: "arrow.up.left.and.arrow.down.right") {
+                        model.openImageStudio(for: context.nodeId, initialTab: .outpaint, initialImageIndex: activeIndex)
+                    }
                 } label: {
-                    Label("画板·调色 (M2)", systemImage: "slider.horizontal.3")
+                    Label("图像工作室", systemImage: "slider.horizontal.3")
                 }
                 .menuStyle(.borderedButton)
-                .disabled(true)
+                .disabled(busyMessage != nil || currentItem == nil)
+                .help("在原生图像工作室中打开当前图片，支持多图层绘制、Core Image 专业调色、局部重绘与自由扩图")
 
                 Spacer()
 

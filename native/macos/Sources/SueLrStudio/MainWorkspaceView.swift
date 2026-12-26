@@ -204,6 +204,11 @@ struct MainWorkspaceView: View {
                 model.imageWorkspaceContext = nil
             }
         }
+        .sheet(item: $model.imageStudioContext) { ctx in
+            ImageStudioView(model: model, context: ctx) {
+                model.imageStudioContext = nil
+            }
+        }
         .sheet(item: $model.textWorkspaceContext) { ctx in
             TextWorkspaceSheet(model: model, context: ctx) {
                 model.textWorkspaceContext = nil
