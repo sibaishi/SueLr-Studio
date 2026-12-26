@@ -366,19 +366,18 @@ struct NodeQuickActionBar: View {
     }
 
     private func quickBtn(title: String, symbol: String, accent: Bool = false, disabled: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: symbol).font(.system(size: 11, weight: .semibold))
-                Text(title).font(.caption.weight(.medium))
-            }
-            .foregroundStyle(disabled ? Color.secondary.opacity(0.45) : (accent ? .white : .primary))
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4.5)
-            .background(accent && !disabled ? palette.accent : Color.secondary.opacity(0.11))
-            .clipShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
+        let singleAccent: Color? = model.selectedNode.map { StudioPalette.modalityColor(for: $0) }
+        return StudioActionButton(
+            title: title,
+            symbol: symbol,
+            isDark: model.isDarkAppearance,
+            variant: accent ? .tinted : .ghost,
+            accent: singleAccent ?? palette.accent,
+            height: 27,
+            disabled: disabled,
+            helpText: title,
+            action: action
+        )
     }
 
     private func runAsync(busy: String, work: @escaping () async throws -> String) {
@@ -518,16 +517,16 @@ struct SelectedNodeActionBar: View {
         disabled: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(disabled ? Color.secondary.opacity(0.4) : tint)
-                .frame(width: 24, height: 24)
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .help(help)
-        .accessibilityLabel(help)
+        StudioIconButton(
+            symbol: symbol,
+            help: help,
+            isDark: model.isDarkAppearance,
+            size: 26,
+            iconSize: 12,
+            tint: tint == .primary ? nil : tint,
+            disabled: disabled,
+            action: action
+        )
     }
 }
 
@@ -595,13 +594,15 @@ struct ResultsDrawerView: View {
                 .padding(.horizontal, 14)
                 .padding(.bottom, 8)
 
-                Picker("结果抽屉分页", selection: $activeTab) {
-                    Text("结果").tag(0)
-                    Text("日志 (\(model.executionLogs.count))").tag(1)
-                    Text("历史 (\(model.runHistory.count))").tag(2)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                StudioSegmentedControl(
+                    options: [
+                        .init(value: 0, label: "结果"),
+                        .init(value: 1, label: "日志 (\(model.executionLogs.count))"),
+                        .init(value: 2, label: "历史 (\(model.runHistory.count))"),
+                    ],
+                    selection: $activeTab,
+                    isDark: model.isDarkAppearance
+                )
                 .padding(.horizontal, 14)
                 .padding(.bottom, 10)
 
@@ -1203,8 +1204,11 @@ struct CommandPaletteSheet: View {
             CommandEntry(id: "results", title: model.showingResultsDrawer ? "收起结果抽屉" : "展开结果抽屉", category: "视图", symbol: "sidebar.right", shortcut: "⌘P") {
                 model.showingResultsDrawer.toggle()
             },
-            CommandEntry(id: "theme", title: model.isDarkAppearance ? "切换为浅色主题" : "切换为深色主题", category: "外观", symbol: model.isDarkAppearance ? "sun.max" : "moon", shortcut: "⇧⌘T") {
-                model.isDarkAppearance.toggle()
+            CommandEntry(id: "theme", title: "切换外观（当前：\(model.themeMode.title)）", category: "外观", symbol: model.themeMode.symbol, shortcut: "⇧⌘T") {
+                model.themeMode = model.themeMode.next
+            },
+            CommandEntry(id: "edge-style", title: "切换连线风格（当前：\(model.edgeStyle.title)）", category: "画布", symbol: "point.topleft.down.to.point.bottomright.curvepath", shortcut: nil) {
+                model.edgeStyle = model.edgeStyle == .bezier ? .smoothstep : .bezier
             },
             CommandEntry(id: "shortcuts", title: "打开快捷键与手势速查", category: "帮助", symbol: "keyboard", shortcut: "?") {
                 model.showingShortcutHelp = true

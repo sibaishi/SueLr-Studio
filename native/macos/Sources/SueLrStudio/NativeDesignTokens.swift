@@ -230,15 +230,9 @@ struct FloatingPillSurface<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        let palette = StudioPalette(isDark: isDark)
-        content
-            .background(palette.floatingSurface)
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(palette.hairlineBorder, lineWidth: 1)
-            )
-            .shadow(color: palette.elevationShadow, radius: 14, x: 0, y: 6)
+        StudioFloatingSurface(isDark: isDark, cornerRadius: cornerRadius) {
+            content
+        }
     }
 }
 

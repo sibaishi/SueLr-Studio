@@ -36,6 +36,7 @@ struct MainWorkspaceView: View {
                     nodeWarnings: model.nodeWarnings.mapValues(\.message),
                     showMiniMap: model.showMiniMap,
                     snapToGrid: model.snapToGrid,
+                    edgeStyle: model.edgeStyle,
                     isDark: model.isDarkAppearance,
                     viewportCommand: model.canvasCommand,
                     canMove: model.canEdit,
@@ -59,6 +60,8 @@ struct MainWorkspaceView: View {
                     onRenameNode: { nodeId in model.renameNode(nodeId) },
                     onCommitInlineRename: { nodeId, newName in model.commitInlineRename(nodeId, to: newName) },
                     onOpenNodeResults: { nodeId in model.openResultComparison(for: nodeId) },
+                    onCycleNodeVersion: { nodeId in model.cycleResultVersion(for: nodeId) },
+                    onToggleOutputSubset: { nodeId, idx, total in model.toggleSelectedOutputIndex(idx, totalCount: total, for: nodeId) },
                     onDoubleClickNode: { nodeId in model.openNodeFullscreenWorkspace(for: nodeId) },
                     onDoubleClickBlank: { pos in model.openCenteredNodePicker(at: pos) },
                     onDropWireOnBlank: { sourceId, pos in model.openCenteredNodePicker(at: pos, connectingFrom: sourceId) },
@@ -89,8 +92,10 @@ struct MainWorkspaceView: View {
                 // 3. Top-left Identity Pill + Workflow Library FAB & Top-right Run Controls
                 VStack(spacing: 0) {
                     HStack(alignment: .center, spacing: 10) {
-                        workflowIdentityPill
-                        workflowLibraryFAB
+                        StudioGlassGroup(spacing: 10) {
+                            workflowIdentityPill
+                            workflowLibraryFAB
+                        }
                         if let stage = model.loading {
                             loadingPill(stage: stage)
                         }
@@ -106,9 +111,6 @@ struct MainWorkspaceView: View {
                         recoveryBanner(recovered)
                             .padding(.top, 10)
                     }
-                    NodeQuickActionBar(model: model)
-                        .padding(.top, 8)
-                        .animation(.easeOut(duration: 0.14), value: model.selectedNodeIds)
                     if let err = model.errorMessage {
                         errorToast(err)
                             .padding(.top, 8)
@@ -140,9 +142,13 @@ struct MainWorkspaceView: View {
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
 
-                // 6. Bottom-center Floating AI/IO Style Panel + Bottom Status Bar
-                VStack(spacing: 10) {
+                // 6. Bottom-center Workspace Stack: NodeQuickActionBar -> BottomNodeStylePanel -> Compact StatusBar (exact Electron hierarchy!)
+                VStack(spacing: 8) {
                     Spacer()
+                    NodeQuickActionBar(model: model)
+                        .padding(.horizontal, 74)
+                        .padding(.trailing, model.showingResultsDrawer ? 344 : 0)
+                        .animation(.easeOut(duration: 0.14), value: model.selectedNodeIds)
                     BottomNodeStylePanel(model: model)
                         .padding(.horizontal, 74)
                         .padding(.trailing, model.showingResultsDrawer ? 344 : 0)
@@ -305,43 +311,31 @@ struct MainWorkspaceView: View {
     // MARK: - Top-Right Run / Stop Pill (mirrors CanvasRunControls.tsx)
 
     private var runControlsPill: some View {
-        FloatingPillSurface(isDark: model.isDarkAppearance, cornerRadius: 999) {
+        StudioFloatingSurface(isDark: model.isDarkAppearance, cornerRadius: 999, interactive: true) {
             HStack(spacing: 4) {
-                Button {
+                StudioActionButton(
+                    title: "运行",
+                    symbol: "play.fill",
+                    isDark: model.isDarkAppearance,
+                    variant: .primary,
+                    height: 30,
+                    disabled: !model.canRunWorkflow,
+                    helpText: "运行工作流 ⌃⇧⏎"
+                ) {
                     model.runWorkflow()
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "play.fill").font(.system(size: 11, weight: .bold))
-                        Text("运行").font(.callout.weight(.semibold))
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 7)
-                    .background(model.canRunWorkflow ? palette.accent : Color.secondary.opacity(0.4))
-                    .clipShape(Capsule())
                 }
-                .buttonStyle(.plain)
-                .disabled(!model.canRunWorkflow)
-                .help("运行工作流 ⌃⇧⏎")
-                .accessibilityLabel("运行工作流")
 
-                Button {
+                StudioActionButton(
+                    title: "停止",
+                    symbol: "stop.fill",
+                    isDark: model.isDarkAppearance,
+                    variant: model.isRunning ? .destructive : .ghost,
+                    height: 30,
+                    disabled: !model.isRunning,
+                    helpText: "停止当前执行"
+                ) {
                     model.cancelWorkflowRun()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "stop.fill").font(.system(size: 10, weight: .bold))
-                        Text("停止").font(.callout.weight(.medium))
-                    }
-                    .foregroundStyle(model.isRunning ? palette.danger : Color.secondary.opacity(0.5))
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 7)
-                    .background(model.isRunning ? palette.danger.opacity(0.14) : Color.clear)
-                    .clipShape(Capsule())
                 }
-                .buttonStyle(.plain)
-                .disabled(!model.isRunning)
-                .help("停止当前执行")
-                .accessibilityLabel("停止当前执行")
             }
             .padding(4)
         }
@@ -424,10 +418,10 @@ struct MainWorkspaceView: View {
                 }
 
                 toolBtn(
-                    symbol: model.isDarkAppearance ? "sun.max" : "moon",
-                    help: model.isDarkAppearance ? "切换浅色主题 ⇧⌘T" : "切换深色主题 ⇧⌘T"
+                    symbol: model.themeMode.symbol,
+                    help: "外观：\(model.themeMode.title)（点击切换深色/浅色/跟随系统 ⇧⌘T）"
                 ) {
-                    model.isDarkAppearance.toggle()
+                    model.themeMode = model.themeMode.next
                 }
             }
             .padding(.vertical, 8)
@@ -436,17 +430,15 @@ struct MainWorkspaceView: View {
     }
 
     private func toolBtn(symbol: String, help: String, active: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(active ? palette.accent : Color.primary)
-                .frame(width: 34, height: 34)
-                .background(active ? palette.accent.opacity(0.14) : Color.clear)
-                .clipShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .help(help)
-        .accessibilityLabel(help)
+        StudioIconButton(
+            symbol: symbol,
+            help: help,
+            isDark: model.isDarkAppearance,
+            size: 34,
+            iconSize: 14,
+            active: active,
+            action: action
+        )
     }
 
     // MARK: - Compact Bottom Status Bar (mirrors StatusBar.tsx)
@@ -597,18 +589,16 @@ struct MainWorkspaceView: View {
         disabled: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(active ? palette.accent : (disabled ? Color.secondary.opacity(0.38) : Color.primary))
-                .frame(width: 24, height: 24)
-                .background(active ? palette.accent.opacity(0.14) : Color.clear)
-                .clipShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .help(help)
-        .accessibilityLabel(help)
+        StudioIconButton(
+            symbol: symbol,
+            help: help,
+            isDark: model.isDarkAppearance,
+            size: 25,
+            iconSize: 12,
+            active: active,
+            disabled: disabled,
+            action: action
+        )
     }
 
     // MARK: - Unobtrusive Floating Banners

@@ -18,6 +18,7 @@ struct WorkflowCanvasView: NSViewRepresentable {
     let nodeWarnings: [String: String]
     let showMiniMap: Bool
     let snapToGrid: Bool
+    let edgeStyle: StudioEdgeStyle
     let isDark: Bool
     let viewportCommand: CanvasViewportCommand?
     let canMove: (String) -> Bool
@@ -39,6 +40,8 @@ struct WorkflowCanvasView: NSViewRepresentable {
     let onRenameNode: (String) -> Void
     let onCommitInlineRename: (String, String) -> Void
     let onOpenNodeResults: (String) -> Void
+    let onCycleNodeVersion: (String) -> Void
+    let onToggleOutputSubset: (String, Int, Int) -> Void
     let onDoubleClickNode: (String) -> Void
     let onDoubleClickBlank: (WorkflowPosition) -> Void
     let onDropWireOnBlank: (String, WorkflowPosition) -> Void
@@ -76,6 +79,8 @@ struct WorkflowCanvasView: NSViewRepresentable {
         nsView.onRenameNode = onRenameNode
         nsView.onCommitInlineRename = onCommitInlineRename
         nsView.onOpenNodeResults = onOpenNodeResults
+        nsView.onCycleNodeVersion = onCycleNodeVersion
+        nsView.onToggleOutputSubset = onToggleOutputSubset
         nsView.onDoubleClickNode = onDoubleClickNode
         nsView.onDoubleClickBlank = onDoubleClickBlank
         nsView.onDropWireOnBlank = onDropWireOnBlank
@@ -100,6 +105,7 @@ struct WorkflowCanvasView: NSViewRepresentable {
             nodeWarnings: nodeWarnings,
             showMiniMap: showMiniMap,
             snapToGrid: snapToGrid,
+            edgeStyle: edgeStyle,
             isDark: isDark,
             viewportCommand: viewportCommand
         )
@@ -126,6 +132,8 @@ final class WorkflowCanvasNSView: NSView {
     var onRenameNode: ((String) -> Void)?
     var onCommitInlineRename: ((String, String) -> Void)?
     var onOpenNodeResults: ((String) -> Void)?
+    var onCycleNodeVersion: ((String) -> Void)?
+    var onToggleOutputSubset: ((String, Int, Int) -> Void)?
     var onDoubleClickNode: ((String) -> Void)?
     var onDoubleClickBlank: ((WorkflowPosition) -> Void)?
     var onDropWireOnBlank: ((String, WorkflowPosition) -> Void)?
@@ -215,7 +223,10 @@ final class WorkflowCanvasNSView: NSView {
     private var lastPanLocation: CGPoint?
     private var spacePressed = false
     private var hoveredPort: HoveredPort?
+    private var hoveredNodeId: String?
     private var alignmentGuides: [AlignmentGuide] = []
+    private var versionPillRects: [String: CGRect] = [:]
+    private var subsetCheckRects: [(nodeId: String, index: Int, totalCount: Int, rect: CGRect)] = []
 
     // Context menu anchor state
     private var contextMenuCanvasPoint: CGPoint = .zero
@@ -232,6 +243,7 @@ final class WorkflowCanvasNSView: NSView {
     private var nodeWarnings: [String: String] = [:]
     private var showMiniMap = true
     private var snapToGrid = true
+    private var edgeStyle: StudioEdgeStyle = .bezier
     private var isDark = true
     private var draggingMiniMap = false
 
@@ -281,6 +293,7 @@ final class WorkflowCanvasNSView: NSView {
         nodeWarnings: [String: String],
         showMiniMap: Bool,
         snapToGrid: Bool,
+        edgeStyle: StudioEdgeStyle,
         isDark: Bool,
         viewportCommand: CanvasViewportCommand?
     ) {
@@ -305,6 +318,7 @@ final class WorkflowCanvasNSView: NSView {
         self.nodeWarnings = nodeWarnings
         self.showMiniMap = showMiniMap
         self.snapToGrid = snapToGrid
+        self.edgeStyle = edgeStyle
         self.isDark = isDark
         self.thumbnailCache = thumbnails
         self.nodeResults = nodeResults
@@ -519,32 +533,56 @@ final class WorkflowCanvasNSView: NSView {
     // MARK: - Pointer Interactions
 
     override func mouseMoved(with event: NSEvent) {
-        guard drag == nil && wireDrag == nil && marquee == nil else { return }
+        guard drag == nil && wireDrag == nil && marquee == nil && resizeDrag == nil else { return }
         let local = convert(event.locationInWindow, from: nil)
         let canvasPoint = toCanvasPoint(local)
-        let nextHover: HoveredPort?
+        var nextHoverPort: HoveredPort?
+        var nextHoverNodeId: String?
+        var desiredCursor: NSCursor = spacePressed ? .openHand : .arrow
+
         if let nodes = preview?.document.nodes {
             let rects = computeAbsoluteRects(nodes: nodes)
-            nextHover = hitTestPort(at: canvasPoint, nodes: nodes, rects: rects)
-        } else {
-            nextHover = nil
-        }
-        if nextHover != hoveredPort {
-            hoveredPort = nextHover
-            if nextHover != nil {
-                NSCursor.crosshair.set()
-            } else if spacePressed {
-                NSCursor.openHand.set()
+            nextHoverPort = hitTestPort(at: canvasPoint, nodes: nodes, rects: rects)
+            if nextHoverPort != nil {
+                desiredCursor = .crosshair
+            } else if versionPillRects.values.contains(where: { $0.contains(canvasPoint) })
+                || subsetCheckRects.contains(where: { $0.rect.contains(canvasPoint) }) {
+                desiredCursor = .pointingHand
             } else {
-                NSCursor.arrow.set()
+                // Check resize handles on selected unlocked node
+                if selectedNodeIds.count == 1,
+                   let selId = selectedNodeIds.first,
+                   canMove?(selId) == true,
+                   let rect = rects[selId] {
+                    let cornerRect = CGRect(x: rect.maxX - 18, y: rect.maxY - 18, width: 22, height: 22)
+                    let rightEdgeRect = CGRect(x: rect.maxX - 8, y: rect.minY + 24, width: 14, height: max(20, rect.height - 42))
+                    let bottomEdgeRect = CGRect(x: rect.minX + 24, y: rect.maxY - 8, width: max(20, rect.width - 42), height: 14)
+                    if cornerRect.contains(canvasPoint) {
+                        desiredCursor = .crosshair
+                    } else if rightEdgeRect.contains(canvasPoint) {
+                        desiredCursor = .resizeLeftRight
+                    } else if bottomEdgeRect.contains(canvasPoint) {
+                        desiredCursor = .resizeUpDown
+                    }
+                }
+                if let hitNode = hitTestNode(at: canvasPoint, nodes: nodes, rects: rects), hitNode.normalizedType != "group" {
+                    nextHoverNodeId = hitNode.id
+                }
             }
+        }
+
+        desiredCursor.set()
+        if nextHoverPort != hoveredPort || nextHoverNodeId != hoveredNodeId {
+            hoveredPort = nextHoverPort
+            hoveredNodeId = nextHoverNodeId
             needsDisplay = true
         }
     }
 
     override func mouseExited(with event: NSEvent) {
-        if hoveredPort != nil {
+        if hoveredPort != nil || hoveredNodeId != nil {
             hoveredPort = nil
+            hoveredNodeId = nil
             NSCursor.arrow.set()
             needsDisplay = true
         }
@@ -613,6 +651,24 @@ final class WorkflowCanvasNSView: NSView {
 
         if let nodes = preview?.document.nodes {
             let rects = computeAbsoluteRects(nodes: nodes)
+
+            // 0a. Interactive in-card version pill (`v2/3`) & multi-image subset checkmark clicks
+            for (nid, vRect) in versionPillRects where vRect.contains(canvasPoint) {
+                selectedNodeIds = [nid]
+                selectedEdgeId = nil
+                onSelectEdge?(nil)
+                onSelectNodes?([nid])
+                onCycleNodeVersion?(nid)
+                return
+            }
+            for item in subsetCheckRects where item.rect.contains(canvasPoint) {
+                selectedNodeIds = [item.nodeId]
+                selectedEdgeId = nil
+                onSelectEdge?(nil)
+                onSelectNodes?([item.nodeId])
+                onToggleOutputSubset?(item.nodeId, item.index, item.totalCount)
+                return
+            }
 
             // 0. Right-edge, bottom-edge, or bottom-right corner resize grip for single selected unlocked node
             if selectedNodeIds.count == 1,
@@ -1227,6 +1283,8 @@ final class WorkflowCanvasNSView: NSView {
             )
         }
 
+        versionPillRects.removeAll(keepingCapacity: true)
+        subsetCheckRects.removeAll(keepingCapacity: true)
         reportSelectedNodeAnchor(rects: rects)
 
         ctx.saveGState()
@@ -1543,14 +1601,44 @@ final class WorkflowCanvasNSView: NSView {
         overrideColor: NSColor?,
         palette: StudioPalette
     ) {
-        let deltaX = max(56, abs(end.x - start.x) * 0.45)
         let path = NSBezierPath()
         path.move(to: start)
-        path.curve(
-            to: end,
-            controlPoint1: CGPoint(x: start.x + deltaX, y: start.y),
-            controlPoint2: CGPoint(x: end.x - deltaX, y: end.y)
-        )
+        if edgeStyle == .smoothstep && !isPreview {
+            let midX = (start.x + end.x) * 0.5
+            let dx = end.x - start.x
+            let dy = end.y - start.y
+            let r = min(14.0, abs(dy) * 0.45, max(0, abs(dx) * 0.25))
+            if abs(dy) < 2 || dx < 24 {
+                let deltaX = max(56, abs(dx) * 0.45)
+                path.curve(
+                    to: end,
+                    controlPoint1: CGPoint(x: start.x + deltaX, y: start.y),
+                    controlPoint2: CGPoint(x: end.x - deltaX, y: end.y)
+                )
+            } else {
+                let dirY: CGFloat = dy > 0 ? 1 : -1
+                path.line(to: CGPoint(x: midX - r, y: start.y))
+                path.curve(
+                    to: CGPoint(x: midX, y: start.y + dirY * r),
+                    controlPoint1: CGPoint(x: midX, y: start.y),
+                    controlPoint2: CGPoint(x: midX, y: start.y)
+                )
+                path.line(to: CGPoint(x: midX, y: end.y - dirY * r))
+                path.curve(
+                    to: CGPoint(x: midX + r, y: end.y),
+                    controlPoint1: CGPoint(x: midX, y: end.y),
+                    controlPoint2: CGPoint(x: midX, y: end.y)
+                )
+                path.line(to: end)
+            }
+        } else {
+            let deltaX = max(56, abs(end.x - start.x) * 0.45)
+            path.curve(
+                to: end,
+                controlPoint1: CGPoint(x: start.x + deltaX, y: start.y),
+                controlPoint2: CGPoint(x: end.x - deltaX, y: end.y)
+            )
+        }
         if isPreview {
             path.setLineDash([6, 4], count: 2, phase: 0)
         }
@@ -1572,17 +1660,18 @@ final class WorkflowCanvasNSView: NSView {
         palette: StudioPalette
     ) {
         let modalityColor = StudioPalette.modalityNSColor(for: node)
-        let path = NSBezierPath(roundedRect: rect, xRadius: 18, yRadius: 18)
+        let isHovered = hoveredNodeId == node.id
+        let path = NSBezierPath(roundedRect: rect, xRadius: 16, yRadius: 16)
 
-        // Soft matte elevation shadow (Electron card shadow DNA)
+        // Soft matte elevation shadow (Electron card shadow DNA + subtle hover lift)
         if let ctx = NSGraphicsContext.current?.cgContext {
             ctx.saveGState()
             let shadow = NSShadow()
-            shadow.shadowOffset = NSSize(width: 0, height: isSelected ? -6 : -4)
-            shadow.shadowBlurRadius = isSelected ? 18 : 12
+            shadow.shadowOffset = NSSize(width: 0, height: isSelected ? -6 : (isHovered ? -5 : -3))
+            shadow.shadowBlurRadius = isSelected ? 20 : (isHovered ? 16 : 11)
             shadow.shadowColor = isDark
-                ? NSColor.black.withAlphaComponent(isSelected ? 0.55 : 0.36)
-                : NSColor(srgbRed: 0.06, green: 0.09, blue: 0.16, alpha: isSelected ? 0.18 : 0.10)
+                ? NSColor.black.withAlphaComponent(isSelected ? 0.56 : (isHovered ? 0.44 : 0.32))
+                : NSColor(srgbRed: 0.06, green: 0.09, blue: 0.16, alpha: isSelected ? 0.16 : (isHovered ? 0.12 : 0.08))
             shadow.set()
             palette.nodeCardBgNS.setFill()
             path.fill()
@@ -1597,16 +1686,19 @@ final class WorkflowCanvasNSView: NSView {
         let borderWidth: CGFloat
         if !node.isSupportedType || runState == "failed" || isInvalidConnectionTarget {
             borderColor = palette.dangerNS
-            borderWidth = 2.4
+            borderWidth = 2.2
         } else if runState == "running" {
             borderColor = palette.warningNS
-            borderWidth = 2.4
+            borderWidth = 2.2
         } else if isValidConnectionTarget || runState == "completed" {
             borderColor = palette.successNS
-            borderWidth = isValidConnectionTarget ? 2.6 : 1.8
+            borderWidth = isValidConnectionTarget ? 2.4 : 1.5
         } else if isSelected {
-            borderColor = palette.accentNS
-            borderWidth = 2.4
+            borderColor = modalityColor
+            borderWidth = 2.0
+        } else if isHovered {
+            borderColor = palette.nodeBorderStrongNS
+            borderWidth = 1.2
         } else {
             borderColor = palette.nodeBorderNS
             borderWidth = 1.0
@@ -1615,17 +1707,31 @@ final class WorkflowCanvasNSView: NSView {
         path.lineWidth = borderWidth
         path.stroke()
 
-        // 32px Identity Header
-        let headerHeight: CGFloat = 34
-        let dotRect = CGRect(x: rect.minX + 13, y: rect.minY + 13, width: 8, height: 8)
-        modalityColor.setFill()
-        NSBezierPath(ovalIn: dotRect).fill()
+        // 32px Minimalist Integrated Identity Header (SF Symbol + Title + Right Faint Meta)
+        let headerHeight: CGFloat = 32
+        let symbolName = StudioPalette.modalitySymbol(for: node)
+        if let symImg = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold)) {
+            let tinted = tintSymbolImage(symImg, color: modalityColor)
+            let symSize = tinted.size
+            let iconRect = CGRect(
+                x: rect.minX + 10 + (16 - symSize.width) / 2,
+                y: rect.minY + (headerHeight - symSize.height) / 2,
+                width: symSize.width,
+                height: symSize.height
+            )
+            tinted.draw(in: iconRect)
+        } else {
+            let dotRect = CGRect(x: rect.minX + 13, y: rect.minY + 12, width: 8, height: 8)
+            modalityColor.setFill()
+            NSBezierPath(ovalIn: dotRect).fill()
+        }
 
         let disabled = node.data["disabled"]?.boolValue == true
         let cgCtx = NSGraphicsContext.current?.cgContext
         if disabled {
             cgCtx?.saveGState()
-            cgCtx?.setAlpha(0.58)
+            cgCtx?.setAlpha(0.55)
         }
         defer {
             if disabled { cgCtx?.restoreGState() }
@@ -1637,17 +1743,17 @@ final class WorkflowCanvasNSView: NSView {
         let metaText = statusPill == nil
             ? node.compactHeaderMetaBadge(hasUpstream: hasUpstream, outputCount: resultPreview?.activeItemCount ?? 0)
             : ""
-        let reservedRight: CGFloat = statusPill != nil ? 76 : (metaText.isEmpty ? 14 : 96)
+        let reservedRight: CGFloat = statusPill != nil ? 76 : (metaText.isEmpty ? 12 : 98)
 
         let titleParagraph = NSMutableParagraphStyle()
         titleParagraph.lineBreakMode = .byTruncatingTail
         let titleAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 12.5, weight: .semibold),
+            .font: NSFont.systemFont(ofSize: 12, weight: .medium),
             .foregroundColor: palette.nodeInkNS,
             .paragraphStyle: titleParagraph,
         ]
         (node.label as NSString).draw(
-            in: CGRect(x: rect.minX + 27, y: rect.minY + 9, width: max(40, rect.width - 27 - reservedRight), height: 18),
+            in: CGRect(x: rect.minX + 30, y: rect.minY + 8.5, width: max(40, rect.width - 30 - reservedRight), height: 16),
             withAttributes: titleAttrs
         )
 
@@ -1655,7 +1761,7 @@ final class WorkflowCanvasNSView: NSView {
             drawCompactBadge(
                 text: pill.text,
                 rightEdge: rect.maxX - 10,
-                y: rect.minY + 8,
+                y: rect.minY + 7,
                 tint: pill.color
             )
         } else if !metaText.isEmpty {
@@ -1664,134 +1770,144 @@ final class WorkflowCanvasNSView: NSView {
             metaPara.lineBreakMode = .byTruncatingTail
             let metaAttrs: [NSAttributedString.Key: Any] = [
                 .font: NSFont.systemFont(ofSize: 10.5, weight: .medium),
-                .foregroundColor: metaText.hasPrefix("传 ") ? palette.accentNS : palette.nodeFaintNS,
+                .foregroundColor: metaText.hasPrefix("传 ") ? modalityColor : palette.nodeFaintNS,
                 .paragraphStyle: metaPara,
             ]
             (metaText as NSString).draw(
-                in: CGRect(x: rect.maxX - 94, y: rect.minY + 10, width: 82, height: 16),
+                in: CGRect(x: rect.maxX - 96, y: rect.minY + 9.5, width: 85, height: 15),
                 withAttributes: metaAttrs
             )
         }
 
-        // Hairline header divider
+        // Hairline header divider (70% opacity, matching node-v2.css)
         let divider = NSBezierPath()
         divider.move(to: CGPoint(x: rect.minX + 1, y: rect.minY + headerHeight))
         divider.line(to: CGPoint(x: rect.maxX - 1, y: rect.minY + headerHeight))
-        palette.nodeBorderNS.setStroke()
-        divider.lineWidth = 1.0
+        palette.nodeBorderNS.withAlphaComponent(0.70).setStroke()
+        divider.lineWidth = 0.8
         divider.stroke()
 
-        // Card Body Content
-        var cursorY = rect.minY + headerHeight + 10
-        let contentX = rect.minX + 13
-        let contentW = rect.width - 26
-
-        if node.normalizedType == "ai" {
-            // Model & parameter chips row
-            let chips = buildAIChips(for: node)
-            if !chips.isEmpty {
-                drawChipRow(chips: chips, x: contentX, y: cursorY, maxWidth: contentW, accent: modalityColor, palette: palette)
-                cursorY += 24
-            }
-        } else if node.normalizedType == "io" {
-            // IO modality chip
-            let ioChips = [StudioPalette.modalityTag(for: node)]
-            drawChipRow(chips: ioChips, x: contentX, y: cursorY, maxWidth: contentW, accent: modalityColor, palette: palette)
-            cursorY += 24
-        }
-
-        // IO Attachments: large clean media display inside card body (matching Electron NodeMedia!)
+        // Art-First Full-Bleed Card Body (zero redundant chip rows eating height!)
+        let bodyRect = CGRect(
+            x: rect.minX + 8,
+            y: rect.minY + headerHeight + 8,
+            width: max(40, rect.width - 16),
+            height: max(40, rect.height - headerHeight - 16)
+        )
         let attachments = node.attachments
+        let resultImages = resultPreview?.latestImages ?? []
+
         if !attachments.isEmpty {
-            let availH = max(56, rect.maxY - cursorY - 12)
             if attachments.count == 1 {
-                let mediaRect = CGRect(x: contentX, y: cursorY, width: contentW, height: availH)
-                drawRoundedImage(thumbnailCache[attachments[0].url], in: mediaRect, cornerRadius: 10, palette: palette, aspectFit: true)
-                drawIndexTag("#1", in: mediaRect)
-                cursorY = rect.maxY - 8
+                drawRoundedImage(thumbnailCache[attachments[0].url], in: bodyRect, cornerRadius: 11, palette: palette, aspectFit: true)
+                drawIndexTag("#1", in: bodyRect)
             } else {
-                let cols = min(2, attachments.count)
-                let rows = min(2, (attachments.count + 1) / 2)
-                let gap: CGFloat = 6
-                let cellW = (contentW - gap * CGFloat(cols - 1)) / CGFloat(cols)
-                let cellH = min(availH, (availH - gap * CGFloat(rows - 1)) / CGFloat(rows))
-                for (index, file) in attachments.prefix(4).enumerated() {
-                    let col = index % cols
-                    let row = index / cols
-                    let cellRect = CGRect(
-                        x: contentX + CGFloat(col) * (cellW + gap),
-                        y: cursorY + CGFloat(row) * (cellH + gap),
-                        width: cellW,
-                        height: cellH
-                    )
-                    drawRoundedImage(thumbnailCache[file.url], in: cellRect, cornerRadius: 9, palette: palette, aspectFit: false)
-                    drawIndexTag("#\(index + 1)", in: cellRect)
-                }
-                cursorY += CGFloat(rows) * cellH + CGFloat(max(0, rows - 1)) * gap + 6
+                drawImageGrid(
+                    images: attachments.prefix(4).map { thumbnailCache[$0.url] },
+                    in: bodyRect,
+                    palette: palette,
+                    node: node,
+                    isOutputSubsetSelectable: false,
+                    totalOutputCount: attachments.count,
+                    modalityColor: modalityColor
+                )
             }
-        }
-
-        // Inline Result Preview: large crisp preview when AI/output node has generated results!
-        let hasInlineImageResult = resultPreview?.latestImage != nil && (rect.maxY - cursorY) >= 64
-        let hasInlineTextResult = resultPreview?.latestImage == nil && (resultPreview?.latestText?.isEmpty == false) && (rect.maxY - cursorY) >= 48
-
-        if hasInlineImageResult, let res = resultPreview, let img = res.latestImage {
-            let mediaRect = CGRect(x: contentX, y: cursorY, width: contentW, height: rect.maxY - cursorY - 10)
-            drawRoundedImage(img, in: mediaRect, cornerRadius: 10, palette: palette, aspectFit: true)
-            drawIndexTag("v\(res.versionCount)", in: mediaRect)
+        } else if !resultImages.isEmpty, let res = resultPreview {
+            if resultImages.count == 1 {
+                drawRoundedImage(resultImages[0], in: bodyRect, cornerRadius: 11, palette: palette, aspectFit: true)
+            } else {
+                drawImageGrid(
+                    images: Array(resultImages.prefix(4)),
+                    in: bodyRect,
+                    palette: palette,
+                    node: node,
+                    isOutputSubsetSelectable: node.normalizedType == "ai" && res.activeItemCount > 1,
+                    totalOutputCount: res.activeItemCount,
+                    modalityColor: modalityColor
+                )
+            }
+            if res.versionCount >= 1 {
+                let vText = res.versionCount > 1 ? "v\(res.activeVersionIndex)/\(res.versionCount) ▾" : "v1"
+                let vRect = drawInteractiveVersionPill(vText, in: bodyRect, clickable: res.versionCount > 1)
+                if res.versionCount > 1 {
+                    versionPillRects[node.id] = vRect
+                }
+            }
         } else {
-            let textReserve: CGFloat = hasInlineTextResult ? min(64, (rect.maxY - cursorY) * 0.45) : 0
-            let textMaxBottom = rect.maxY - textReserve - 10
+            let hasInlineTextResult = (resultPreview?.latestText?.isEmpty == false) && bodyRect.height >= 48
+            let textReserve: CGFloat = hasInlineTextResult ? min(96, bodyRect.height * 0.56) : 0
+            let promptHeight = bodyRect.height - textReserve - (hasInlineTextResult ? 6 : 0)
 
-            // Prompt / Text snippet
             let snippet = node.data[node.promptField]?.stringValue ?? node.data["text"]?.stringValue ?? ""
-            if !snippet.isEmpty && textMaxBottom - cursorY >= 16 {
+            if !snippet.isEmpty && promptHeight >= 18 {
                 let bodyParagraph = NSMutableParagraphStyle()
                 bodyParagraph.lineBreakMode = .byTruncatingTail
+                bodyParagraph.lineSpacing = 2.5
                 let bodyAttrs: [NSAttributedString.Key: Any] = [
-                    .font: NSFont.systemFont(ofSize: 11.5, weight: .regular),
+                    .font: NSFont.systemFont(ofSize: 12, weight: .regular),
                     .foregroundColor: palette.nodeMutedNS,
                     .paragraphStyle: bodyParagraph,
                 ]
                 (snippet as NSString).draw(
-                    in: CGRect(x: contentX, y: cursorY, width: contentW, height: textMaxBottom - cursorY),
+                    in: CGRect(x: bodyRect.minX + 4, y: bodyRect.minY + 2, width: bodyRect.width - 8, height: promptHeight),
                     withAttributes: bodyAttrs
                 )
+            } else if !hasInlineTextResult {
+                // Minimalist gallery empty-state placeholder
+                let hintText: String = {
+                    if node.normalizedType == "ai" {
+                        return node.explicitAIMode == nil ? "选中后在底部选择节点类型" : "点击底部面板输入提示词"
+                    }
+                    return hasUpstream ? "运行后自动承接上游结果" : "输入文本或拖入图片 / 音视频"
+                }()
+                drawEmptyCardState(symbol: symbolName, hint: hintText, in: bodyRect, color: modalityColor, palette: palette)
             }
 
             if hasInlineTextResult, let res = resultPreview, let txt = res.latestText {
-                let stripRect = CGRect(x: contentX, y: rect.maxY - textReserve - 8, width: contentW, height: textReserve)
-                let stripPath = NSBezierPath(roundedRect: stripRect, xRadius: 9, yRadius: 9)
+                let stripRect = CGRect(x: bodyRect.minX, y: bodyRect.maxY - textReserve, width: bodyRect.width, height: textReserve)
+                let stripPath = NSBezierPath(roundedRect: stripRect, xRadius: 10, yRadius: 10)
                 palette.nodeCardSoftNS.setFill()
                 stripPath.fill()
                 palette.nodeBorderNS.setStroke()
-                stripPath.lineWidth = 1.0
+                stripPath.lineWidth = 0.8
                 stripPath.stroke()
                 let para = NSMutableParagraphStyle()
                 para.lineBreakMode = .byTruncatingTail
+                para.lineSpacing = 2
                 let txtAttrs: [NSAttributedString.Key: Any] = [
-                    .font: NSFont.systemFont(ofSize: 10.5),
+                    .font: NSFont.systemFont(ofSize: 11),
                     .foregroundColor: palette.nodeInkNS,
                     .paragraphStyle: para,
                 ]
-                ("v\(res.versionCount) · \(txt)" as NSString).draw(
-                    in: stripRect.insetBy(dx: 8, dy: 5),
+                (txt as NSString).draw(
+                    in: stripRect.insetBy(dx: 9, dy: 7),
                     withAttributes: txtAttrs
                 )
+                if res.versionCount > 1 {
+                    let vRect = drawInteractiveVersionPill("v\(res.activeVersionIndex)/\(res.versionCount) ▾", in: stripRect, clickable: true)
+                    versionPillRects[node.id] = vRect
+                }
             }
         }
 
-        // Corner resize grip on single selected unlocked node
-        if isSelected && selectedNodeIds.count == 1 && canMove?(node.id) == true {
-            let grip = NSBezierPath()
-            grip.move(to: CGPoint(x: rect.maxX - 13, y: rect.maxY - 6))
-            grip.line(to: CGPoint(x: rect.maxX - 6, y: rect.maxY - 13))
-            grip.move(to: CGPoint(x: rect.maxX - 9, y: rect.maxY - 6))
-            grip.line(to: CGPoint(x: rect.maxX - 6, y: rect.maxY - 9))
-            palette.nodeFaintNS.setStroke()
-            grip.lineWidth = 1.4
-            grip.lineCapStyle = .round
-            grip.stroke()
+        // Subtle 4-corner resize dots on selected or hovered unlocked node (matching Electron NodeResizer!)
+        if (isSelected || isHovered) && canMove?(node.id) == true {
+            let dotSize: CGFloat = 6.5
+            let corners = [
+                CGPoint(x: rect.minX + 3, y: rect.minY + 3),
+                CGPoint(x: rect.maxX - 3, y: rect.minY + 3),
+                CGPoint(x: rect.minX + 3, y: rect.maxY - 3),
+                CGPoint(x: rect.maxX - 3, y: rect.maxY - 3),
+            ]
+            for pt in corners {
+                let cRect = CGRect(x: pt.x - dotSize / 2, y: pt.y - dotSize / 2, width: dotSize, height: dotSize)
+                let circle = NSBezierPath(ovalIn: cRect)
+                palette.nodeCardBgNS.setFill()
+                circle.fill()
+                (isSelected ? modalityColor : palette.nodeBorderStrongNS).setStroke()
+                circle.lineWidth = 1.4
+                circle.stroke()
+            }
         }
 
         // Input & Output Ports with Hover Highlight
@@ -2075,6 +2191,113 @@ final class WorkflowCanvasNSView: NSView {
         }
         window?.makeFirstResponder(self)
         needsDisplay = true
+    }
+
+    private func tintSymbolImage(_ image: NSImage, color: NSColor) -> NSImage {
+        let copy = image.copy() as? NSImage ?? image
+        copy.lockFocus()
+        color.set()
+        CGRect(origin: .zero, size: copy.size).fill(using: .sourceAtop)
+        copy.unlockFocus()
+        copy.isTemplate = false
+        return copy
+    }
+
+    private func drawEmptyCardState(symbol: String, hint: String, in rect: CGRect, color: NSColor, palette: StudioPalette) {
+        let softBg = NSBezierPath(roundedRect: rect, xRadius: 11, yRadius: 11)
+        palette.nodeCardSoftNS.withAlphaComponent(0.62).setFill()
+        softBg.fill()
+
+        if let symImg = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 22, weight: .light)) {
+            let tinted = tintSymbolImage(symImg, color: color.withAlphaComponent(0.55))
+            let s = tinted.size
+            tinted.draw(in: CGRect(x: rect.midX - s.width / 2, y: rect.midY - s.height / 2 - 12, width: s.width, height: s.height))
+        }
+        let para = NSMutableParagraphStyle()
+        para.alignment = .center
+        para.lineBreakMode = .byTruncatingTail
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11, weight: .regular),
+            .foregroundColor: palette.nodeFaintNS,
+            .paragraphStyle: para,
+        ]
+        (hint as NSString).draw(
+            in: CGRect(x: rect.minX + 12, y: rect.midY + 10, width: max(20, rect.width - 24), height: 28),
+            withAttributes: attrs
+        )
+    }
+
+    private func drawImageGrid(
+        images: [NSImage?],
+        in rect: CGRect,
+        palette: StudioPalette,
+        node: WorkflowNode,
+        isOutputSubsetSelectable: Bool,
+        totalOutputCount: Int,
+        modalityColor: NSColor
+    ) {
+        let cols = min(2, images.count)
+        let rows = min(2, (images.count + 1) / 2)
+        let gap: CGFloat = 5
+        let cellW = (rect.width - gap * CGFloat(cols - 1)) / CGFloat(cols)
+        let cellH = (rect.height - gap * CGFloat(rows - 1)) / CGFloat(rows)
+        let subset = isOutputSubsetSelectable ? node.selectedOutputIndices(totalCount: totalOutputCount) : nil
+
+        for (index, img) in images.prefix(4).enumerated() {
+            let col = index % cols
+            let row = index / cols
+            let cellRect = CGRect(
+                x: rect.minX + CGFloat(col) * (cellW + gap),
+                y: rect.minY + CGFloat(row) * (cellH + gap),
+                width: cellW,
+                height: cellH
+            )
+            drawRoundedImage(img, in: cellRect, cornerRadius: 9, palette: palette, aspectFit: false)
+            if isOutputSubsetSelectable {
+                let included = subset == nil || subset?.contains(index) == true
+                if !included {
+                    NSColor.black.withAlphaComponent(0.45).setFill()
+                    NSBezierPath(roundedRect: cellRect, xRadius: 9, yRadius: 9).fill()
+                }
+                let checkRect = CGRect(x: cellRect.minX + 5, y: cellRect.minY + 5, width: 17, height: 17)
+                let checkPath = NSBezierPath(ovalIn: checkRect)
+                (included ? modalityColor : NSColor.black.withAlphaComponent(0.55)).setFill()
+                checkPath.fill()
+                NSColor.white.withAlphaComponent(0.92).setStroke()
+                checkPath.lineWidth = 1.1
+                checkPath.stroke()
+                if included {
+                    let markAttrs: [NSAttributedString.Key: Any] = [
+                        .font: NSFont.systemFont(ofSize: 9.5, weight: .bold),
+                        .foregroundColor: NSColor.white,
+                    ]
+                    ("✓" as NSString).draw(at: CGPoint(x: checkRect.minX + 4.5, y: checkRect.minY + 2), withAttributes: markAttrs)
+                }
+                subsetCheckRects.append((node.id, index, totalOutputCount, checkRect.insetBy(dx: -3, dy: -3)))
+            } else {
+                drawIndexTag("#\(index + 1)", in: cellRect)
+            }
+        }
+    }
+
+    private func drawInteractiveVersionPill(_ text: String, in mediaRect: CGRect, clickable: Bool) -> CGRect {
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedSystemFont(ofSize: 10, weight: .semibold),
+            .foregroundColor: NSColor.white,
+        ]
+        let size = (text as NSString).size(withAttributes: attrs)
+        let w = size.width + 12
+        let h = size.height + 5
+        let pillRect = CGRect(x: mediaRect.maxX - w - 5, y: mediaRect.minY + 5, width: w, height: h)
+        let path = NSBezierPath(roundedRect: pillRect, xRadius: h / 2, yRadius: h / 2)
+        NSColor.black.withAlphaComponent(clickable ? 0.72 : 0.56).setFill()
+        path.fill()
+        NSColor.white.withAlphaComponent(0.22).setStroke()
+        path.lineWidth = 0.7
+        path.stroke()
+        (text as NSString).draw(at: CGPoint(x: pillRect.minX + 6, y: pillRect.minY + 2.5), withAttributes: attrs)
+        return pillRect
     }
 
     private func drawIndexTag(_ text: String, in thumbRect: CGRect) {

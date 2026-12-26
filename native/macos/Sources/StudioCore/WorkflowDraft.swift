@@ -274,13 +274,13 @@ public struct WorkflowDraft: Sendable {
             data["label"] = .string(label ?? "IO")
             if let ioKind { data["ioKind"] = .string(ioKind.rawValue) }
             ui["width"] = .int(280)
-            ui["height"] = .int(180)
+            ui["height"] = .int(260)
         case "ai":
             data["label"] = .string(label ?? "AI")
             if let aiMode { data["mode"] = .string(aiMode.rawValue) }
             data["model"] = .string("")
             ui["width"] = .int(280)
-            ui["height"] = .int(180)
+            ui["height"] = .int(260)
         case "group":
             data["title"] = .string(label ?? "节点组")
             ui["width"] = .int(420)
@@ -319,7 +319,7 @@ public struct WorkflowDraft: Sendable {
             data["label"] = .string(label ?? "AI")
             data["model"] = .string("")
         }
-        let ui: [String: JSONValue] = ["width": .int(280), "height": .int(180)]
+        let ui: [String: JSONValue] = ["width": .int(280), "height": .int(260)]
         let node = WorkflowNode(id: newId, type: normalized, version: 1, position: pos, data: data, ui: ui)
         let nextNodes = preview.document.nodes + [node]
         try CanvasTopologyHelper.validateConnection(

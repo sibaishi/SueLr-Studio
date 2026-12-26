@@ -61,7 +61,7 @@ public struct WorkflowNode: Sendable, Equatable, Codable, Identifiable {
     }
 
     public var height: Double {
-        ui["height"]?.doubleValue ?? (normalizedType == "group" ? 280 : 180)
+        ui["height"]?.doubleValue ?? (normalizedType == "group" ? 280 : 260)
     }
 
     public var attachments: [WorkflowFileAttachment] {

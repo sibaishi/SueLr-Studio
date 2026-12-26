@@ -31,8 +31,10 @@ struct ResultComparisonContext: Identifiable {
 
 struct CanvasNodeResultPreview {
     let versionCount: Int
+    let activeVersionIndex: Int // 1-based display index (e.g. v2 of 3)
     let activeItemCount: Int
     let latestImage: NSImage?
+    let latestImages: [NSImage]
     let latestText: String?
     let latestKind: IONodeKind?
 }
@@ -1449,23 +1451,31 @@ final class WorkspaceViewModel: ObservableObject {
             let versions = results.versions(for: node.id)
             guard !versions.isEmpty, let active = results.activeVersion(for: node.id) else { continue }
             var latestImg: NSImage?
+            var latestImgs: [NSImage] = []
             var latestText: String?
             var latestKind: IONodeKind?
-            if let first = active.items.first {
-                latestKind = first.kind
-                switch first {
+            for item in active.items {
+                if latestKind == nil { latestKind = item.kind }
+                switch item {
                 case .image(_, let url):
-                    latestImg = outputThumbnails[url]
+                    if let img = outputThumbnails[url] {
+                        if latestImg == nil { latestImg = img }
+                        latestImgs.append(img)
+                    }
                 case .text(_, let content):
-                    latestText = content
+                    if latestText == nil { latestText = content }
                 case .video(_, let url), .audio(_, let url):
-                    latestText = URL(string: url)?.lastPathComponent ?? url
+                    if latestText == nil { latestText = URL(string: url)?.lastPathComponent ?? url }
                 }
             }
+            let activeIdxInList = versions.firstIndex(where: { $0.id == active.id }) ?? 0
+            let displayVersionNumber = versions.count - activeIdxInList
             map[node.id] = CanvasNodeResultPreview(
                 versionCount: versions.count,
+                activeVersionIndex: displayVersionNumber,
                 activeItemCount: active.items.count,
                 latestImage: latestImg,
+                latestImages: latestImgs,
                 latestText: latestText,
                 latestKind: latestKind
             )
@@ -1497,6 +1507,15 @@ final class WorkspaceViewModel: ObservableObject {
         if let active = results.activeVersion(for: nodeId) {
             prefetchOutputMedia(for: active.items)
         }
+    }
+
+    func cycleResultVersion(for nodeId: String) {
+        let versions = results.versions(for: nodeId)
+        guard versions.count > 1 else { return }
+        let activeId = results.activeVersion(for: nodeId)?.id
+        let currentIdx = versions.firstIndex(where: { $0.id == activeId }) ?? 0
+        let nextIdx = (currentIdx + 1) % versions.count
+        selectResultVersion(versions[nextIdx].id, for: nodeId)
     }
 
     func previewResultItem(_ item: GeneratedOutputItem, title: String) {
@@ -2272,8 +2291,45 @@ final class WorkspaceViewModel: ObservableObject {
     @Published var orderedAssets: [InspectedArchiveAsset] = []
     @Published var sourceFileName: String?
     @Published var errorMessage: String?
+    @Published var themeMode: StudioThemeMode = {
+        let raw = UserDefaults.standard.string(forKey: "suelr.native.themeMode") ?? StudioThemeMode.dark.rawValue
+        return StudioThemeMode(rawValue: raw) ?? .dark
+    }() {
+        didSet {
+            UserDefaults.standard.set(themeMode.rawValue, forKey: "suelr.native.themeMode")
+            syncResolvedAppearance()
+        }
+    }
+    @Published var edgeStyle: StudioEdgeStyle = {
+        let raw = UserDefaults.standard.string(forKey: "suelr.native.edgeStyle") ?? StudioEdgeStyle.bezier.rawValue
+        return StudioEdgeStyle(rawValue: raw) ?? .bezier
+    }() {
+        didSet {
+            UserDefaults.standard.set(edgeStyle.rawValue, forKey: "suelr.native.edgeStyle")
+        }
+    }
     @Published var isDarkAppearance: Bool = true
     @Published var legacyLibrary: LegacyElectronLibrarySummary
+
+    func syncResolvedAppearance() {
+        switch themeMode {
+        case .dark:
+            isDarkAppearance = true
+        case .light:
+            isDarkAppearance = false
+        case .system:
+            let match = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])
+            isDarkAppearance = (match ?? .darkAqua) == .darkAqua
+        }
+    }
+
+    var preferredSwiftUIColorScheme: ColorScheme? {
+        switch themeMode {
+        case .system: return nil
+        case .dark: return .dark
+        case .light: return .light
+        }
+    }
 
     let storageLayout: MacNativeStorageLayout
 
@@ -2286,6 +2342,7 @@ final class WorkspaceViewModel: ObservableObject {
         self.legacyLibrary = storageLayout.probeLegacyElectronLibrary()
         self.recentProjects = projectStore.listRecentProjects()
         self.recoverableDraft = projectStore.loadRecoverableDraft()
+        syncResolvedAppearance()
         let initialDraft = WorkflowDraft.blank(name: "未命名工作流")
         let tabId = UUID()
         self.activeTabId = tabId
@@ -2427,7 +2484,7 @@ struct SueLrStudioApp: App {
                     appDelegate.reopen = { [openWindow] in openWindow(id: "workspace") }
                     Task { await model.connectEngine() }
                 }
-                .preferredColorScheme(model.isDarkAppearance ? .dark : .light)
+                .preferredColorScheme(model.preferredSwiftUIColorScheme)
                 .frame(minWidth: 1024, minHeight: 680)
         }
         .windowStyle(.hiddenTitleBar)
@@ -2530,10 +2587,13 @@ struct SueLrStudioApp: App {
                 }
                 .keyboardShortcut("l", modifiers: [.shift, .command])
                 Divider()
-                Button(model.isDarkAppearance ? "切换为浅色主题" : "切换为深色主题") {
-                    model.isDarkAppearance.toggle()
+                Button("切换外观（当前：\(model.themeMode.title)）") {
+                    model.themeMode = model.themeMode.next
                 }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
+                Button("切换连线风格（当前：\(model.edgeStyle.title)）") {
+                    model.edgeStyle = model.edgeStyle == .bezier ? .smoothstep : .bezier
+                }
             }
         }
     }
