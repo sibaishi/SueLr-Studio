@@ -176,7 +176,7 @@ struct ResultsInspectorSection: View {
             case .image(_, let url):
                 if let nsImage = model.outputThumbnails[url] {
                     Button {
-                        model.openResultComparison(for: node.id, initialVersionId: version.id, itemIndex: index)
+                        model.openNodeFullscreenWorkspace(for: node.id, initialImageIndex: index)
                     } label: {
                         Image(nsImage: nsImage)
                             .resizable()
@@ -185,8 +185,8 @@ struct ResultsInspectorSection: View {
                             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .help("点击打开大图与对比预览")
-                    .accessibilityLabel("预览生成图片第 \(index + 1) 张")
+                    .help("点击打开大图工作室（AI 增强 / 切拼·提取 / 对比）")
+                    .accessibilityLabel("在大图工作室查看生成图片第 \(index + 1) 张")
                 } else {
                     Label(URL(string: url)?.lastPathComponent ?? url, systemImage: "photo")
                         .font(.caption)
@@ -201,8 +201,15 @@ struct ResultsInspectorSection: View {
             }
 
             HStack(spacing: 8) {
-                Button("预览", systemImage: "eye") {
-                    model.openResultComparison(for: node.id, initialVersionId: version.id, itemIndex: index)
+                Button(item.kind == .image ? "大图工作室" : (item.kind == .text ? "全屏阅读" : "预览"), systemImage: item.kind == .image ? "sparkles.rectangle.stack" : "eye") {
+                    switch item {
+                    case .image:
+                        model.openNodeFullscreenWorkspace(for: node.id, initialImageIndex: index)
+                    case .text(_, let content):
+                        model.openTextWorkspace(for: node.id, fieldKind: .outputText(content), title: "\(version.nodeLabel) · 文本结果", readOnly: true)
+                    case .video, .audio:
+                        model.previewResultItem(item, title: "\(version.nodeLabel)-\(index + 1)")
+                    }
                 }
                 .controlSize(.small)
 

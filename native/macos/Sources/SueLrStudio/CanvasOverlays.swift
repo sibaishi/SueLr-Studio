@@ -241,6 +241,12 @@ struct SelectedNodeActionBar: View {
             HStack(spacing: 4) {
                 if node.normalizedType != "group" {
                     actionBtn(
+                        symbol: "arrow.up.left.and.arrow.down.right",
+                        help: "打开全屏工作区（大图工作室 / 文本编辑器，也可双击节点）"
+                    ) {
+                        model.openNodeFullscreenWorkspace(for: node.id)
+                    }
+                    actionBtn(
                         symbol: disabledNode ? "eye.slash.fill" : "eye",
                         help: disabledNode ? "启用节点" : "禁用节点（执行时透传跳过）",
                         tint: disabledNode ? palette.warning : .primary,
@@ -1034,6 +1040,18 @@ struct CommandPaletteSheet: View {
             },
         ]
 
+        if let sel = model.selectedNode, sel.normalizedType != "group" {
+            list.insert(CommandEntry(
+                id: "open-node-workspace",
+                title: "打开当前节点大窗工作区（\(sel.label)）",
+                category: "节点",
+                symbol: "arrow.up.left.and.arrow.down.right",
+                shortcut: "双击节点"
+            ) {
+                model.openNodeFullscreenWorkspace(for: sel.id)
+            }, at: 0)
+        }
+
         // Locate nodes in current workflow
         for node in model.preview?.document.nodes ?? [] {
             list.append(CommandEntry(
@@ -1161,12 +1179,14 @@ struct ShortcutHelpSheet: View {
         ("锁定 / 解锁所选节点", "⌘L"),
         ("保存本地项目 / 另存副本", "⌘S / ⇧⌘S"),
         ("新建 / 打开工作流", "⌘N / ⌘O"),
-        ("打开工作流库", "⌘K"),
+        ("命令面板", "⌘K"),
+        ("打开工作流库", "⇧⌘L"),
         ("展开 / 收起结果抽屉", "⌘P"),
         ("适配画布 / 重置 100%", "⌘0 / ⌥⌘0"),
         ("放大 / 缩小画布", "⌘+ / ⌘-"),
         ("模型与供应商设置", "⌘,"),
         ("切换深浅主题", "⇧⌘T"),
+        ("打开节点大图 / 全屏文本工作区", "双击节点卡片"),
         ("添加节点", "双击空白画布 / 拖线至空白"),
         ("画布平移", "双指滑动 / 空格+拖动 / 中键"),
     ]

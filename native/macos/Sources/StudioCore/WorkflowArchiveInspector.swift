@@ -14,6 +14,14 @@ public struct InspectedArchiveAsset: Sendable, Equatable, Identifiable {
     public let fileName: String
     public let mimeType: String
     public let data: Data
+
+    public init(url: String, entry: String, fileName: String, mimeType: String, data: Data) {
+        self.url = url
+        self.entry = entry
+        self.fileName = fileName
+        self.mimeType = mimeType
+        self.data = data
+    }
 }
 
 public struct WorkflowArchivePreview: Sendable, Equatable {

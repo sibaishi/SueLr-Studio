@@ -147,4 +147,76 @@ public struct StudioAPIClient: Sendable {
         }
         return data
     }
+
+    // MARK: - Image & Capability Extension Endpoints
+
+    private func postJSON(path: String, payload: [String: JSONValue], timeout: TimeInterval = 120) async throws -> JSONValue {
+        let body = try JSONEncoder().encode(JSONValue.object(payload))
+        var request = try makeRequest(path: path, method: "POST", body: body, contentType: "application/json")
+        request.timeoutInterval = timeout
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw StudioAPIError.httpStatus(0, "无有效 HTTP 响应")
+        }
+        let parsed = try? JSONDecoder().decode(JSONValue.self, from: data)
+        guard (200..<300).contains(http.statusCode), parsed?["success"]?.boolValue == true, let resultData = parsed?["data"] else {
+            let msg = parsed?["error"]?["message"]?.stringValue
+                ?? parsed?["error"]?.stringValue
+                ?? String(data: data, encoding: .utf8)
+                ?? "请求失败"
+            throw StudioAPIError.httpStatus(http.statusCode, msg)
+        }
+        return resultData
+    }
+
+    public func splitImageGrid(imageURL: String, rows: Int, cols: Int) async throws -> [String] {
+        let data = try await postJSON(path: "/api/images/split-grid", payload: [
+            "image": .string(imageURL),
+            "rows": .int(Int64(rows)),
+            "cols": .int(Int64(cols)),
+            "format": .string("png"),
+        ])
+        return data["images"]?.arrayValue?.compactMap(\.stringValue) ?? []
+    }
+
+    public func stitchImages(imageURLs: [String], layout: String = "grid") async throws -> String? {
+        let data = try await postJSON(path: "/api/images/stitch", payload: [
+            "images": .array(imageURLs.map { .string($0) }),
+            "layout": .string(layout),
+            "format": .string("png"),
+        ])
+        return data["image"]?.stringValue
+    }
+
+    public func extractControlMap(imageURL: String, kind: String) async throws -> (imageURL: String?, colors: [String]) {
+        let data = try await postJSON(path: "/api/images/extract-control", payload: [
+            "image": .string(imageURL),
+            "kind": .string(kind),
+            "format": .string("png"),
+        ])
+        let img = data["image"]?.stringValue
+        let hexes = data["colors"]?.arrayValue?.compactMap { $0["hex"]?.stringValue } ?? []
+        return (img, hexes)
+    }
+
+    public func optimizePrompt(prompt: String, targetMode: String, action: String) async throws -> String {
+        let data = try await postJSON(path: "/api/capabilities/optimize-prompt", payload: [
+            "prompt": .string(prompt),
+            "targetMode": .string(targetMode),
+            "action": .string(action),
+        ])
+        guard let optimized = data["prompt"]?.stringValue, !optimized.isEmpty else {
+            throw StudioAPIError.httpStatus(200, "未返回优化后的提示词")
+        }
+        return optimized
+    }
+
+    public func fetchReadableURL(_ urlString: String) async throws -> (title: String, content: String) {
+        let data = try await postJSON(path: "/api/capabilities/fetch-url", payload: [
+            "url": .string(urlString),
+        ])
+        let title = data["title"]?.stringValue ?? ""
+        let content = data["content"]?.stringValue ?? ""
+        return (title, content)
+    }
 }

@@ -38,6 +38,7 @@ struct WorkflowCanvasView: NSViewRepresentable {
     let onEditPrompt: (String) -> Void
     let onRenameNode: (String) -> Void
     let onOpenNodeResults: (String) -> Void
+    let onDoubleClickNode: (String) -> Void
     let onDoubleClickBlank: (WorkflowPosition) -> Void
     let onDropWireOnBlank: (String, WorkflowPosition) -> Void
     let onConnectBatch: (Set<String>, String) -> Void
@@ -73,6 +74,7 @@ struct WorkflowCanvasView: NSViewRepresentable {
         nsView.onEditPrompt = onEditPrompt
         nsView.onRenameNode = onRenameNode
         nsView.onOpenNodeResults = onOpenNodeResults
+        nsView.onDoubleClickNode = onDoubleClickNode
         nsView.onDoubleClickBlank = onDoubleClickBlank
         nsView.onDropWireOnBlank = onDropWireOnBlank
         nsView.onConnectBatch = onConnectBatch
@@ -121,6 +123,7 @@ final class WorkflowCanvasNSView: NSView {
     var onEditPrompt: ((String) -> Void)?
     var onRenameNode: ((String) -> Void)?
     var onOpenNodeResults: ((String) -> Void)?
+    var onDoubleClickNode: ((String) -> Void)?
     var onDoubleClickBlank: ((WorkflowPosition) -> Void)?
     var onDropWireOnBlank: ((String, WorkflowPosition) -> Void)?
     var onConnectBatch: ((Set<String>, String) -> Void)?
@@ -662,22 +665,10 @@ final class WorkflowCanvasNSView: NSView {
                 onSelectEdge?(nil)
                 onSelectNodes?(nextSelection)
 
-                // Double-click ergonomics: open Result Comparison if result preview clicked, or Prompt Editor on AI node
-                if event.clickCount == 2 {
-                    if let rect = rects[node.id],
-                       nodeResults[node.id] != nil,
-                       canvasPoint.y > rect.maxY - 76 {
-                        onOpenNodeResults?(node.id)
-                        return
-                    }
-                    if node.normalizedType == "ai" {
-                        onEditPrompt?(node.id)
-                        return
-                    }
-                    if nodeResults[node.id] != nil {
-                        onOpenNodeResults?(node.id)
-                        return
-                    }
+                // Double-click ergonomics: open node-card fullscreen workspace (Image Workspace / Text Markdown Workspace / Media Player)
+                if event.clickCount == 2, node.normalizedType != "group" {
+                    onDoubleClickNode?(node.id)
+                    return
                 }
 
                 // Multi-node drag
@@ -1018,6 +1009,7 @@ final class WorkflowCanvasNSView: NSView {
                 needsDisplay = true
             }
             if node.normalizedType != "group" {
+                menu.addItem(makeMenuItem("打开大图 / 全屏工作区", action: #selector(ctxOpenFullscreenWorkspace)))
                 menu.addItem(makeMenuItem("运行至此节点", action: #selector(ctxRunToNode)))
             }
             if node.normalizedType == "ai" {
@@ -1106,6 +1098,7 @@ final class WorkflowCanvasNSView: NSView {
     @objc private func ctxFitCanvas() { executeViewportCommand(.fitToContent) }
     @objc private func ctxResetZoom() { executeViewportCommand(.resetZoom) }
     @objc private func ctxRunToNode() { if let id = contextMenuNodeId { onRunToNode?(id) } }
+    @objc private func ctxOpenFullscreenWorkspace() { if let id = contextMenuNodeId { onDoubleClickNode?(id) } }
     @objc private func ctxEditPrompt() { if let id = contextMenuNodeId { onEditPrompt?(id) } }
     @objc private func ctxRenameNode() { if let id = contextMenuNodeId { onRenameNode?(id) } }
     @objc private func ctxOpenResults() { if let id = contextMenuNodeId { onOpenNodeResults?(id) } }

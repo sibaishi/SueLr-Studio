@@ -58,6 +58,8 @@ final class WorkspaceViewModel: ObservableObject {
     @Published var showingModelSettings = false
     @Published var previewItem: MediaPreviewItem?
     @Published var comparisonContext: ResultComparisonContext?
+    @Published var imageWorkspaceContext: NodeImageWorkspaceContext?
+    @Published var textWorkspaceContext: TextWorkspaceContext?
     @Published var showingWorkflowLibrary = false
     @Published var showingCommandPalette = false
     @Published var showingResultsDrawer = false
@@ -853,6 +855,308 @@ final class WorkspaceViewModel: ObservableObject {
             initialVersionId: initialVersionId ?? results.activeVersion(for: nodeId)?.id ?? versions[0].id,
             initialItemIndex: itemIndex
         )
+    }
+
+    // MARK: - Node-Card Fullscreen Workspaces (Image Workspace + Text/Markdown Workspace + URL Fetch)
+
+    func openNodeFullscreenWorkspace(for nodeId: String, initialImageIndex: Int = 0) {
+        guard let node = preview?.document.nodes.first(where: { $0.id == nodeId }),
+              node.normalizedType != "group" else { return }
+        selectedNodeIds = [nodeId]
+        selectedEdgeId = nil
+
+        // 1. If node has generated results or IO image attachments -> route to the matching workspace
+        let gallery = buildImageWorkspaceGallery(for: nodeId)
+        if !gallery.isEmpty {
+            for ver in results.versions(for: nodeId) {
+                prefetchOutputMedia(for: ver.items)
+            }
+            imageWorkspaceContext = NodeImageWorkspaceContext(
+                nodeId: nodeId,
+                nodeLabel: node.label,
+                initialIndex: min(max(0, initialImageIndex), max(0, gallery.count - 1))
+            )
+            return
+        }
+
+        // 2. Generated video/audio or IO video/audio -> native MediaPreviewSheet
+        if let active = results.activeVersion(for: nodeId), let first = active.items.first {
+            switch first {
+            case .text(_, let content):
+                textWorkspaceContext = TextWorkspaceContext(
+                    nodeId: nodeId,
+                    title: "\(node.label) · 文本结果",
+                    fieldKind: .outputText(content),
+                    readOnly: true
+                )
+                return
+            case .video, .audio:
+                previewResultItem(first, title: node.label)
+                return
+            case .image:
+                break
+            }
+        }
+
+        if node.normalizedType == "io" {
+            if let firstMedia = node.attachments.first {
+                openPreview(for: firstMedia)
+                return
+            }
+            let isDownstream = preview.map { node.hasUpstreamInput(in: $0.document) } ?? false
+            textWorkspaceContext = TextWorkspaceContext(
+                nodeId: nodeId,
+                title: "\(node.label) · 文本工作区",
+                fieldKind: isDownstream ? .outputText(node.ioText) : .ioText,
+                readOnly: isDownstream || !canEdit(nodeId)
+            )
+            return
+        }
+
+        if node.normalizedType == "ai", node.explicitAIMode != nil {
+            textWorkspaceContext = TextWorkspaceContext(
+                nodeId: nodeId,
+                title: "\(node.label) · 提示词工作区",
+                fieldKind: .aiPrompt,
+                readOnly: !canEdit(nodeId)
+            )
+        }
+    }
+
+    func openTextWorkspace(for nodeId: String, fieldKind: TextWorkspaceContext.FieldKind, title: String, readOnly: Bool) {
+        selectedNodeIds = [nodeId]
+        selectedEdgeId = nil
+        textWorkspaceContext = TextWorkspaceContext(
+            nodeId: nodeId,
+            title: title,
+            fieldKind: fieldKind,
+            readOnly: readOnly
+        )
+    }
+
+    func buildImageWorkspaceGallery(for nodeId: String) -> [ImageWorkspaceGalleryItem] {
+        guard let node = preview?.document.nodes.first(where: { $0.id == nodeId }) else { return [] }
+        var items: [ImageWorkspaceGalleryItem] = []
+        var seenURLs = Set<String>()
+
+        // Generated image versions (newest first, active version prioritized)
+        let versions = results.versions(for: nodeId)
+        for (vIdx, ver) in versions.enumerated() {
+            for (iIdx, outItem) in ver.items.enumerated() {
+                guard case .image(_, let url) = outItem, seenURLs.insert(url).inserted else { continue }
+                let data = outputMediaByURL[url]
+                let img = data.flatMap(NSImage.init(data:)) ?? outputThumbnails[url]
+                let versionNum = versions.count - vIdx
+                let title = ver.items.count > 1 ? "v\(versionNum) · 图 \(iIdx + 1)" : "v\(versionNum) · \(node.label)"
+                items.append(ImageWorkspaceGalleryItem(id: "\(ver.id)-\(iIdx)-\(url)", title: title, url: url, data: data, image: img))
+            }
+        }
+
+        // IO node image attachments
+        for (idx, file) in node.attachments.enumerated() {
+            let kind = file.kind.flatMap(IONodeKind.init(rawValue:)) ?? WorkflowNode.classifyURLKind(file.url)
+            guard kind == .image, seenURLs.insert(file.url).inserted else { continue }
+            let data = draft?.assetsByURL[file.url]?.data
+            let img = data.flatMap(NSImage.init(data:)) ?? thumbnails[file.url]
+            items.append(ImageWorkspaceGalleryItem(id: "io-\(idx)-\(file.url)", title: file.name, url: file.url, data: data, image: img))
+        }
+        return items
+    }
+
+    private func ensureConnectedClientAndService() async throws -> (StudioAPIClient, WorkflowExecutionService) {
+        if apiClient == nil || executionService == nil {
+            await connectEngine()
+        }
+        guard let client = apiClient, let service = executionService else {
+            throw StudioAPIError.httpStatus(0, "未连接到本地引擎，请先点击底部状态栏连接引擎。")
+        }
+        return (client, service)
+    }
+
+    private func ensureEngineImageURL(for item: ImageWorkspaceGalleryItem, service: WorkflowExecutionService) async throws -> String {
+        if let asset = draft?.assetsByURL[item.url] {
+            return try await service.uploadAsset(asset)
+        }
+        if WorkflowInspector.isLocalAssetURL(item.url), outputMediaByURL[item.url] != nil {
+            return item.url
+        }
+        if let data = item.data {
+            let fileName = WorkflowArchiveInspector.safeArchiveName(item.title) + (item.title.contains(".") ? "" : ".png")
+            let mime = WorkflowArchiveInspector.resolveMimeType(fileName: fileName, rawType: nil) ?? "image/png"
+            let temp = InspectedArchiveAsset(url: item.url, entry: "assets/\(fileName)", fileName: fileName, mimeType: mime, data: data)
+            return try await service.uploadAsset(temp)
+        }
+        if WorkflowInspector.isLocalAssetURL(item.url) {
+            return item.url
+        }
+        throw StudioAPIError.httpStatus(0, "无法读取该图片的二进制数据。")
+    }
+
+    private func deriveLinkedIONode(
+        from sourceNodeId: String,
+        label: String,
+        fetchedURLs: [String],
+        client: StudioAPIClient
+    ) async throws -> String {
+        guard !fetchedURLs.isEmpty else {
+            throw StudioAPIError.httpStatus(200, "后端未返回任何输出图片。")
+        }
+        var inputs: [ImportedMediaInput] = []
+        for (idx, url) in fetchedURLs.enumerated() {
+            let data = try await client.fetchMediaData(relativeAPIPath: url)
+            let remoteName = URL(string: url)?.lastPathComponent ?? "\(label)-\(idx + 1).png"
+            let mime = WorkflowArchiveInspector.resolveMimeType(fileName: remoteName, rawType: nil) ?? "image/png"
+            let input = try ImportedMediaInput.fromData(data, fileName: remoteName, preferredMimeType: mime)
+            inputs.append(input)
+        }
+        let sourceNode = preview?.document.nodes.first(where: { $0.id == sourceNodeId })
+        let basePos = sourceNode?.position ?? WorkflowPosition(x: 160, y: 160)
+        let targetPos = WorkflowPosition(x: basePos.x + 340, y: basePos.y + 30)
+
+        let createdNodeId: String
+        if let sourceNode, canEdit(sourceNode.id),
+           let created = try? draft?.addNodeAndConnect(from: sourceNodeId, type: "io", position: targetPos, label: label, snapToGrid: snapToGrid) {
+            createdNodeId = created.node.id
+        } else if let created = try draft?.addNode(type: "io", position: targetPos, label: label, ioKind: .image, snapToGrid: snapToGrid) {
+            createdNodeId = created.id
+        } else {
+            throw StudioAPIError.httpStatus(0, "无法在画布上创建派生 IO 节点。")
+        }
+
+        try draft?.addAttachments(to: createdNodeId, inputs: inputs)
+        selectedNodeIds = [createdNodeId]
+        selectedEdgeId = nil
+        syncDraftAssets()
+        appendLog(.success, nodeId: createdNodeId, nodeLabel: label, message: "已生成 \(inputs.count) 张图片并派生到画布节点")
+        return "已生成 \(inputs.count) 张图片，派生到画布节点「\(label)」"
+    }
+
+    func runImageSplitGrid(fromNodeId: String, imageItem: ImageWorkspaceGalleryItem, rows: Int, cols: Int, label: String) async throws -> String {
+        let (client, service) = try await ensureConnectedClientAndService()
+        let engineURL = try await ensureEngineImageURL(for: imageItem, service: service)
+        let urls = try await client.splitImageGrid(imageURL: engineURL, rows: rows, cols: cols)
+        return try await deriveLinkedIONode(from: fromNodeId, label: label, fetchedURLs: urls, client: client)
+    }
+
+    func runImageStitch(fromNodeId: String, items: [ImageWorkspaceGalleryItem]) async throws -> String {
+        let (client, service) = try await ensureConnectedClientAndService()
+        var engineURLs: [String] = []
+        for item in items {
+            let u = try await ensureEngineImageURL(for: item, service: service)
+            engineURLs.append(u)
+        }
+        guard let stitched = try await client.stitchImages(imageURLs: engineURLs, layout: "grid") else {
+            throw StudioAPIError.httpStatus(200, "拼图接口未返回结果。")
+        }
+        return try await deriveLinkedIONode(from: fromNodeId, label: "拼图汇总（\(items.count)张）", fetchedURLs: [stitched], client: client)
+    }
+
+    func runImageControlMap(fromNodeId: String, imageItem: ImageWorkspaceGalleryItem, kind: String, label: String) async throws -> String {
+        let (client, service) = try await ensureConnectedClientAndService()
+        let engineURL = try await ensureEngineImageURL(for: imageItem, service: service)
+        let res = try await client.extractControlMap(imageURL: engineURL, kind: kind)
+        guard let imgURL = res.imageURL else {
+            throw StudioAPIError.httpStatus(200, "控制图提取未返回结果。")
+        }
+        var msg = try await deriveLinkedIONode(from: fromNodeId, label: label, fetchedURLs: [imgURL], client: client)
+        if !res.colors.isEmpty {
+            msg += " · 主色：\(res.colors.prefix(5).joined(separator: " "))"
+        }
+        return msg
+    }
+
+    func deriveAndRunEnhancement(
+        fromNodeId: String,
+        imageItem: ImageWorkspaceGalleryItem,
+        preset: EnhancementPreset,
+        modelId: String,
+        prompt: String
+    ) async {
+        guard !busy, draft != nil else { return }
+        do {
+            let sourceNode = preview?.document.nodes.first(where: { $0.id == fromNodeId })
+            let basePos = sourceNode?.position ?? WorkflowPosition(x: 160, y: 160)
+
+            // Determine whether we can connect directly to sourceNode or should stage the exact image in a linked IO node
+            var upstreamId = fromNodeId
+            var aiPos = WorkflowPosition(x: basePos.x + 340, y: basePos.y + 40)
+
+            let canDirectConnect: Bool = {
+                guard let sourceNode else { return false }
+                if sourceNode.normalizedType == "io", sourceNode.attachments.count == 1, sourceNode.attachments[0].url == imageItem.url {
+                    return true
+                }
+                if sourceNode.normalizedType == "ai",
+                   let active = results.activeVersion(for: sourceNode.id),
+                   active.items.count == 1,
+                   active.items[0].mediaURL == imageItem.url,
+                   cachedOutputsByNode[sourceNode.id] != nil {
+                    return true
+                }
+                return false
+            }()
+
+            if !canDirectConnect {
+                var imgData = imageItem.data
+                if imgData == nil, let client = apiClient, WorkflowInspector.isLocalAssetURL(imageItem.url) {
+                    imgData = try? await client.fetchMediaData(relativeAPIPath: imageItem.url)
+                }
+                if let data = imgData {
+                    let fileName = WorkflowArchiveInspector.safeArchiveName(imageItem.title) + (imageItem.title.contains(".") ? "" : ".png")
+                    let mime = WorkflowArchiveInspector.resolveMimeType(fileName: fileName, rawType: nil) ?? "image/png"
+                    let input = try ImportedMediaInput.fromData(data, fileName: fileName, preferredMimeType: mime)
+                    let refIO = try draft!.addNode(type: "io", position: WorkflowPosition(x: basePos.x + 320, y: basePos.y + 40), label: "参考图·\(preset.label)", ioKind: .image, snapToGrid: snapToGrid)
+                    try draft!.addAttachments(to: refIO.id, inputs: [input])
+                    upstreamId = refIO.id
+                    aiPos = WorkflowPosition(x: basePos.x + 640, y: basePos.y + 40)
+                }
+            }
+
+            let created = try draft!.addNodeAndConnect(from: upstreamId, type: "ai", position: aiPos, label: preset.label, snapToGrid: snapToGrid)
+            _ = try draft!.switchAIMode(created.node.id, to: preset.mode, catalog: catalog)
+            if !modelId.isEmpty {
+                _ = try draft!.selectModel(modelId, for: created.node.id, catalog: catalog)
+            }
+            var patch: [String: JSONValue?] = [:]
+            for (k, v) in preset.extraData {
+                patch[k] = v
+            }
+            let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedPrompt.isEmpty {
+                let field = preset.mode == .chat ? "systemPrompt" : "prompt"
+                patch[field] = .string(trimmedPrompt)
+            }
+            try draft!.updateAIParameters(created.node.id, patch: patch)
+            selectedNodeIds = [created.node.id]
+            selectedEdgeId = nil
+            syncDraftAssets()
+            triggerCanvasCommand(.focusNode(created.node.id))
+            runWorkflow(targetNodeId: created.node.id)
+        } catch {
+            errorMessage = "派生 AI 增强节点失败：\(error.localizedDescription)"
+        }
+    }
+
+    func optimizePromptViaEngine(prompt: String, targetMode: String, action: String) async throws -> String {
+        let (client, _) = try await ensureConnectedClientAndService()
+        return try await client.optimizePrompt(prompt: prompt, targetMode: targetMode, action: action)
+    }
+
+    func fetchURLIntoIONode(_ nodeId: String, urlString: String) async throws -> String {
+        guard canEdit(nodeId) else {
+            throw StudioAPIError.httpStatus(0, "当前节点不可编辑。")
+        }
+        let cleaned = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else {
+            throw StudioAPIError.httpStatus(0, "请输入要抓取的网页 URL。")
+        }
+        let (client, _) = try await ensureConnectedClientAndService()
+        let fetched = try await client.fetchReadableURL(cleaned)
+        let combined = fetched.title.isEmpty ? fetched.content : "# \(fetched.title)\n\n\(fetched.content)"
+        try draft?.updateIOText(nodeId, text: combined)
+        scheduleAutoDraftSave()
+        appendLog(.success, nodeId: nodeId, nodeLabel: preview?.document.nodes.first(where: { $0.id == nodeId })?.label, message: "已抓取网页正文（\(combined.count) 字符）")
+        return "已抓取「\(fetched.title.isEmpty ? cleaned : fetched.title)」（\(combined.count) 字符）"
     }
 
     func canvasResultPreviews() -> [String: CanvasNodeResultPreview] {

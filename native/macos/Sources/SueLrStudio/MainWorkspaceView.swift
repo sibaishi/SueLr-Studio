@@ -58,6 +58,7 @@ struct MainWorkspaceView: View {
                     onEditPrompt: { nodeId in model.openPromptEditor(for: nodeId) },
                     onRenameNode: { nodeId in model.renameNode(nodeId) },
                     onOpenNodeResults: { nodeId in model.openResultComparison(for: nodeId) },
+                    onDoubleClickNode: { nodeId in model.openNodeFullscreenWorkspace(for: nodeId) },
                     onDoubleClickBlank: { pos in model.openCenteredNodePicker(at: pos) },
                     onDropWireOnBlank: { sourceId, pos in model.openCenteredNodePicker(at: pos, connectingFrom: sourceId) },
                     onConnectBatch: { sources, target in model.connectBatch(sources: sources, target: target) },
@@ -170,6 +171,16 @@ struct MainWorkspaceView: View {
         .sheet(item: $model.comparisonContext) { ctx in
             ResultComparisonSheet(model: model, context: ctx) {
                 model.comparisonContext = nil
+            }
+        }
+        .sheet(item: $model.imageWorkspaceContext) { ctx in
+            NodeImageWorkspaceSheet(model: model, context: ctx) {
+                model.imageWorkspaceContext = nil
+            }
+        }
+        .sheet(item: $model.textWorkspaceContext) { ctx in
+            TextWorkspaceSheet(model: model, context: ctx) {
+                model.textWorkspaceContext = nil
             }
         }
         .sheet(isPresented: $model.showingShortcutHelp) {

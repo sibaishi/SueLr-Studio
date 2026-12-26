@@ -345,7 +345,12 @@ private struct AiBottomStylePanel: View {
                         .accessibilityLabel(isFloating ? "停靠到画布底部" : "脱离为浮动窗口")
 
                         Button {
-                            model.editingPrompt = true
+                            model.openTextWorkspace(
+                                for: node.id,
+                                fieldKind: .aiPrompt,
+                                title: "\(node.label) · 提示词工作区",
+                                readOnly: !canEdit
+                            )
                         } label: {
                             Image(systemName: "arrow.up.left.and.arrow.down.right")
                                 .font(.caption)
@@ -354,7 +359,7 @@ private struct AiBottomStylePanel: View {
                         }
                         .buttonStyle(.plain)
                         .disabled(!canEdit)
-                        .help("展开大窗提示词编辑器")
+                        .help("打开全屏提示词与 Markdown 工作区（含 AI 优化）")
                     }
 
                     // Inline multi-line prompt composer with `@` trigger
@@ -817,6 +822,10 @@ private struct IoBottomStylePanel: View {
     let node: WorkflowNode
     @State private var textDraft: String = ""
     @State private var isDropTargeted = false
+    @State private var showFetchURLPopover = false
+    @State private var fetchURLInput = ""
+    @State private var fetchingURL = false
+    @State private var fetchNotice: String?
 
     private var palette: StudioPalette {
         StudioPalette(isDark: model.isDarkAppearance)
@@ -863,6 +872,59 @@ private struct IoBottomStylePanel: View {
                         }
                         .controlSize(.small)
                         .disabled(!canEdit)
+
+                        if files.isEmpty {
+                            Button {
+                                showFetchURLPopover.toggle()
+                                fetchNotice = nil
+                            } label: {
+                                Label("抓取网页", systemImage: "globe")
+                            }
+                            .controlSize(.small)
+                            .disabled(!canEdit)
+                            .help("抓取网页正文填入当前 IO 文本节点")
+                            .popover(isPresented: $showFetchURLPopover, arrowEdge: .top) {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    Text("抓取网页正文").font(.headline)
+                                    Text("输入公开网页链接，自动提取标题与正文并写入节点文本。")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    TextField("https://example.com/article", text: $fetchURLInput)
+                                        .textFieldStyle(.roundedBorder)
+                                        .frame(width: 300)
+                                        .onSubmit { performFetchURL() }
+                                    if let fetchNotice {
+                                        Text(fetchNotice)
+                                            .font(.caption2)
+                                            .foregroundStyle(fetchNotice.hasPrefix("抓取失败") ? palette.danger : palette.accent)
+                                    }
+                                    HStack {
+                                        Spacer()
+                                        Button("取消") { showFetchURLPopover = false }
+                                            .controlSize(.small)
+                                        Button(fetchingURL ? "抓取中…" : "开始抓取") {
+                                            performFetchURL()
+                                        }
+                                        .buttonStyle(.borderedProminent)
+                                        .tint(palette.accent)
+                                        .controlSize(.small)
+                                        .disabled(fetchingURL || fetchURLInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                    }
+                                }
+                                .padding(14)
+                            }
+                        }
+
+                        Button {
+                            model.openNodeFullscreenWorkspace(for: node.id)
+                        } label: {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .frame(width: 24, height: 24)
+                        }
+                        .buttonStyle(.plain)
+                        .help(files.isEmpty ? "全屏编辑长文本与 Markdown" : "打开大图工作室（AI 增强 / 切拼 / 控制图）")
 
                         if !files.isEmpty || !node.ioText.isEmpty {
                             Menu {
@@ -943,7 +1005,11 @@ private struct IoBottomStylePanel: View {
                     VStack(spacing: 4) {
                         ZStack(alignment: .topLeading) {
                             Button {
-                                model.openPreview(for: file)
+                                if kind == .image {
+                                    model.openNodeFullscreenWorkspace(for: node.id, initialImageIndex: index)
+                                } else {
+                                    model.openPreview(for: file)
+                                }
                             } label: {
                                 if let img = model.thumbnails[file.url] {
                                     Image(nsImage: img)
@@ -1036,8 +1102,8 @@ private struct IoBottomStylePanel: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button("打开大图与对比预览") {
-                    model.openResultComparison(for: node.id)
+                Button("打开大图工作室 / 全屏查看") {
+                    model.openNodeFullscreenWorkspace(for: node.id)
                 }
                 .controlSize(.small)
             } else if !node.ioText.isEmpty {
@@ -1045,6 +1111,11 @@ private struct IoBottomStylePanel: View {
                     .font(.caption)
                     .lineLimit(3)
                     .textSelection(.enabled)
+                Spacer()
+                Button("全屏查看") {
+                    model.openNodeFullscreenWorkspace(for: node.id)
+                }
+                .controlSize(.small)
             } else if !files.isEmpty {
                 Text("已包含 \(files.count) 个文件")
                     .font(.caption)
@@ -1057,6 +1128,24 @@ private struct IoBottomStylePanel: View {
             Spacer()
         }
         .padding(.vertical, 6)
+    }
+
+    private func performFetchURL() {
+        let target = fetchURLInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty, !fetchingURL else { return }
+        fetchingURL = true
+        fetchNotice = nil
+        Task {
+            defer { fetchingURL = false }
+            do {
+                let msg = try await model.fetchURLIntoIONode(node.id, urlString: target)
+                fetchNotice = msg
+                fetchURLInput = ""
+                showFetchURLPopover = false
+            } catch {
+                fetchNotice = "抓取失败：\(error.localizedDescription)"
+            }
+        }
     }
 
     private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
