@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 
 import {
   configureOutboundProxy,
+  readMacSystemProxySettings,
   readWindowsInternetSettings,
   resolveProxyStrategy,
   selectWindowsProxyServer,
@@ -89,4 +90,57 @@ test('resolveProxyStrategy direct mode disables environment and system proxy', (
   assert.equal(strategy.proxySource, 'app-direct');
   assert.equal(strategy.proxyUrl, '');
   configureOutboundProxy({ mode: 'system' });
+});
+
+test('readMacSystemProxySettings parses scutil --proxy output with ExceptionsList', () => {
+  const sample = `
+<dictionary> {
+  ExceptionsList : <array> {
+    0 : 127.0.0.1
+    1 : 192.168.0.0/16
+    2 : 10.0.0.0/8
+    3 : localhost
+    4 : *.local
+    5 : <local>
+  }
+  HTTPEnable : 1
+  HTTPPort : 7897
+  HTTPProxy : 127.0.0.1
+  HTTPSEnable : 1
+  HTTPSPort : 7897
+  HTTPSProxy : 127.0.0.1
+}
+`;
+  const settings = readMacSystemProxySettings(() => sample);
+  assert.deepEqual(settings, {
+    httpProxy: 'http://127.0.0.1:7897',
+    httpsProxy: 'http://127.0.0.1:7897',
+    exceptions: ['127.0.0.1', '192.168.0.0/16', '10.0.0.0/8', 'localhost', '*.local', '<local>'],
+  });
+});
+
+test('resolveProxyStrategy applies macOS system proxy for external hosts and bypasses ExceptionsList', () => {
+  configureOutboundProxy({ mode: 'system' });
+  const macSettings = {
+    httpProxy: 'http://127.0.0.1:7897',
+    httpsProxy: 'http://127.0.0.1:7897',
+    exceptions: ['127.0.0.1', '192.168.0.0/16', '10.0.0.0/8', 'localhost', '*.local', '<local>'],
+  };
+
+  const remote = resolveProxyStrategy('https://api.openai.com/v1/models', {}, 'darwin', macSettings);
+  assert.equal(remote.mode, 'macos-system');
+  assert.equal(remote.proxySource, 'macos-system');
+  assert.equal(remote.proxyUrl, 'http://127.0.0.1:7897');
+
+  const loopback = resolveProxyStrategy('http://127.0.0.1:11434/v1/models', {}, 'darwin', macSettings);
+  assert.equal(loopback.mode, 'direct');
+  assert.equal(loopback.proxySource, 'macos-no-proxy');
+
+  const lan = resolveProxyStrategy('http://192.168.1.25:8000/v1/models', {}, 'darwin', macSettings);
+  assert.equal(lan.mode, 'direct');
+  assert.equal(lan.proxySource, 'macos-no-proxy');
+
+  const localDomain = resolveProxyStrategy('http://studio.local/v1/models', {}, 'darwin', macSettings);
+  assert.equal(localDomain.mode, 'direct');
+  assert.equal(localDomain.proxySource, 'macos-no-proxy');
 });

@@ -4,6 +4,9 @@ import { join } from 'node:path';
 import { setDnsLookupForTesting } from '../../src/platform/security/network-guards.ts';
 import { createStorageDir } from './runtime-test.ts';
 
+// Keep unit tests deterministic and isolated from host OS system proxies (macOS/Windows).
+process.env.APP_DISABLE_SYSTEM_PROXY_DISCOVERY = '1';
+
 // Each Node test worker gets its own storage before any application imports.
 // Tests can still override it with a narrower per-case fixture.
 const root = createStorageDir('backend', 'test');

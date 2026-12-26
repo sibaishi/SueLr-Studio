@@ -1,11 +1,13 @@
 import { execFileSync } from 'node:child_process';
+import net from 'node:net';
 import type { Dispatcher } from 'undici';
 import { Agent, EnvHttpProxyAgent, ProxyAgent, FormData as UndiciFormData, fetch as undiciFetch } from 'undici';
 
 import { createLogger } from '../logging/logger.ts';
 
 type ProxyMode = 'system' | 'direct' | 'custom';
-type ProxyStrategyMode = 'direct' | 'app-custom' | 'env' | 'windows-registry' | 'windows-pac-unsupported';
+type ProxyStrategyMode =
+  'direct' | 'app-custom' | 'env' | 'windows-registry' | 'windows-pac-unsupported' | 'macos-system';
 type ProxySource =
   | 'app-direct'
   | 'app-no-proxy'
@@ -14,6 +16,8 @@ type ProxySource =
   | 'environment'
   | 'windows-registry'
   | 'windows-autoconfig'
+  | 'macos-system'
+  | 'macos-no-proxy'
   | 'direct';
 
 interface AppProxyConfig {
@@ -30,6 +34,12 @@ interface WindowsInternetSettings {
   autoConfigUrl: string;
 }
 
+interface MacSystemProxySettings {
+  httpProxy: string;
+  httpsProxy: string;
+  exceptions: string[];
+}
+
 interface ProxyStrategy {
   mode: ProxyStrategyMode;
   proxyUrl: string;
@@ -44,6 +54,8 @@ const logger = createLogger({ module: 'proxy-aware-fetch' });
 const logInfo = logger.info as (message: string, fields?: Record<string, unknown>) => void;
 
 let cachedWindowsInternetSettings: WindowsInternetSettings | null = null;
+let cachedMacSystemProxySettings: { value: MacSystemProxySettings; expiresAt: number } | null = null;
+const MAC_PROXY_CACHE_TTL_MS = 5_000;
 let cachedStrategyKey = '';
 const dispatcherCache = new Map<string, Dispatcher>();
 let appProxyConfig: AppProxyConfig = {
@@ -119,10 +131,96 @@ export function readWindowsInternetSettings(
 }
 
 function getWindowsInternetSettings(): WindowsInternetSettings {
+  if (process.env.APP_DISABLE_SYSTEM_PROXY_DISCOVERY === '1') {
+    return { enabled: false, proxyServer: '', proxyOverride: '', autoConfigUrl: '' };
+  }
   if (!cachedWindowsInternetSettings) {
     cachedWindowsInternetSettings = readWindowsInternetSettings();
   }
   return cachedWindowsInternetSettings;
+}
+
+function queryMacSystemProxySettings(execFn = execFileSync): string {
+  for (const binary of ['/usr/sbin/scutil', 'scutil']) {
+    try {
+      const output = execFn(binary, ['--proxy'], { encoding: 'utf8' });
+      const trimmed = trimToString(output);
+      if (trimmed) return trimmed;
+    } catch {
+      // Try next path or fall back to direct
+    }
+  }
+  return '';
+}
+
+function parseScutilValue(output: string, key: string): string {
+  const match = output.match(new RegExp(`^\\s*${key}\\s*:\\s*(.+)$`, 'm'));
+  return trimToString(match?.[1]);
+}
+
+function formatMacProxyEndpoint(host: string, port: string): string {
+  const cleanHost = trimToString(host);
+  if (!cleanHost) return '';
+  const cleanPort = trimToString(port);
+  const hostPart = cleanHost.includes(':') && !cleanHost.startsWith('[') ? `[${cleanHost}]` : cleanHost;
+  return normalizeProxyUrl(cleanPort ? `${hostPart}:${cleanPort}` : hostPart);
+}
+
+export function readMacSystemProxySettings(
+  queryFn: RegistryQueryFn = queryMacSystemProxySettings,
+): MacSystemProxySettings {
+  const output = trimToString(queryFn());
+  if (!output) {
+    return { httpProxy: '', httpsProxy: '', exceptions: [] };
+  }
+
+  const httpEnabled = parseScutilValue(output, 'HTTPEnable') === '1';
+  const httpsEnabled = parseScutilValue(output, 'HTTPSEnable') === '1';
+  const httpProxy = httpEnabled
+    ? formatMacProxyEndpoint(parseScutilValue(output, 'HTTPProxy'), parseScutilValue(output, 'HTTPPort'))
+    : '';
+  const httpsProxy = httpsEnabled
+    ? formatMacProxyEndpoint(parseScutilValue(output, 'HTTPSProxy'), parseScutilValue(output, 'HTTPSPort'))
+    : '';
+
+  const exceptions: string[] = [];
+  const exceptionsBlock = output.match(/ExceptionsList\s*:\s*<array>\s*\{([\s\S]*?)\}/m);
+  if (exceptionsBlock?.[1]) {
+    for (const line of exceptionsBlock[1].split('\n')) {
+      const entry = line.match(/^\s*\d+\s*:\s*(.+)$/);
+      const value = trimToString(entry?.[1]);
+      if (value) exceptions.push(value);
+    }
+  }
+
+  return { httpProxy, httpsProxy, exceptions };
+}
+
+function getMacSystemProxySettings(): MacSystemProxySettings {
+  if (process.env.APP_DISABLE_SYSTEM_PROXY_DISCOVERY === '1') {
+    return { httpProxy: '', httpsProxy: '', exceptions: [] };
+  }
+  const now = Date.now();
+  if (cachedMacSystemProxySettings && cachedMacSystemProxySettings.expiresAt > now) {
+    return cachedMacSystemProxySettings.value;
+  }
+  const value = readMacSystemProxySettings();
+  cachedMacSystemProxySettings = { value, expiresAt: now + MAC_PROXY_CACHE_TTL_MS };
+  return value;
+}
+
+function ipv4ToUint32(ip: string): number {
+  return ip.split('.').reduce((acc, part) => ((acc << 8) >>> 0) + Number(part), 0) >>> 0;
+}
+
+function matchesIpv4Cidr(host: string, pattern: string): boolean {
+  const slash = pattern.indexOf('/');
+  if (slash <= 0 || net.isIP(host) !== 4) return false;
+  const network = pattern.slice(0, slash);
+  const prefix = Number(pattern.slice(slash + 1));
+  if (net.isIP(network) !== 4 || !Number.isInteger(prefix) || prefix < 0 || prefix > 32) return false;
+  const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+  return (ipv4ToUint32(host) & mask) === (ipv4ToUint32(network) & mask);
 }
 
 function getEnvProxyForProtocol(env: EnvLike, protocol: string): string {
@@ -164,6 +262,7 @@ function matchesNoProxy(hostname: string, noProxy: string): boolean {
     .some((pattern) => {
       if (pattern === '*') return true;
       if (pattern === '<local>') return !host.includes('.');
+      if (pattern.includes('/')) return matchesIpv4Cidr(host, pattern);
       if (pattern.startsWith('.')) return host === pattern.slice(1) || host.endsWith(pattern);
       if (pattern.includes('*')) return wildcardToRegExp(pattern).test(host);
       return host === pattern || host.endsWith(`.${pattern}`);
@@ -205,6 +304,7 @@ export function resolveProxyStrategy(
   targetUrl: string | URL,
   env: EnvLike = process.env,
   platform = process.platform,
+  macProxyOverride?: MacSystemProxySettings,
 ): ProxyStrategy {
   const parsedTarget = new URL(targetUrl);
   const protocol = parsedTarget.protocol;
@@ -266,6 +366,33 @@ export function resolveProxyStrategy(
           proxySource: 'windows-autoconfig',
         };
       }
+    }
+  }
+
+  if (platform === 'darwin') {
+    const macSettings = macProxyOverride ?? getMacSystemProxySettings();
+    const proxyUrl =
+      protocol === 'https:'
+        ? macSettings.httpsProxy || macSettings.httpProxy
+        : macSettings.httpProxy || macSettings.httpsProxy;
+    if (proxyUrl) {
+      const host = parsedTarget.hostname.toLowerCase();
+      const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
+      if (
+        isLoopback ||
+        (macSettings.exceptions.length > 0 && matchesNoProxy(parsedTarget.hostname, macSettings.exceptions.join(',')))
+      ) {
+        return {
+          mode: 'direct',
+          proxyUrl: '',
+          proxySource: 'macos-no-proxy',
+        };
+      }
+      return {
+        mode: 'macos-system',
+        proxyUrl,
+        proxySource: 'macos-system',
+      };
     }
   }
 
