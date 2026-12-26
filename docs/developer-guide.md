@@ -918,3 +918,9 @@ Swift 包使用 macOS 14+ 与 Swift 6。前台 WorkspaceViewModel 管理请求�
 StudioCore 的 `WorkflowDraft` 持有一次导入的快照。AppKit 只在拖动结束时提交父坐标系内的位置。节点名称用 `data.label`，分组用 `data.title`。历史记录只记录被编辑节点的前后状态。检查锁定状态时沿父链向上查找，父链循环、缺失或包含未知节点时禁止编辑。当前编辑范围保持节点 ID、拓扑和素材引用不变。后续增加附件或提示词编辑时，必须重新校验引用和清单。
 
 另存时在后台对原始 JSON 对象应用名称与坐标变化，保留缺省字段、未知扩展和显式 null。ZIP 使用 `ZipCopyWriter` 按 Store 格式和 CRC-32 写出，复用已校验的清单与素材字节。输出受原解包大小上限约束。在目标目录创建临时文件，关闭后通过 `renamex_np` 的 `RENAME_EXCL` 原子提交。失败时清理临时文件并保留编辑状态。执行 `npm run native:test` 可验证编辑、撤销、保存点和往返。
+
+### Mac 原生客户端 M1 参考图与提示词（2026-12-26）
+
+`WorkflowImages.swift` 读取 Electron 的 `content`、`_fileIds`、`_fileKinds`、`_fileNames` 及 `_fileOrder`，同时兼容样本的 `files`。按 IO 文件顺序和 AI 的 `inputOrder` 解析直接输入。换序同步移动平行数组并保留文件 ID。暂不推断动态输入、间接端口、无稳定 ID 的旧版内容或混合媒体的编号。
+
+`PromptBindings.swift` 使用 UTF-16 偏移量，兼容 `@imageN` 的 `offset/id` 与 `@图N` 的 `start/slotId`。按连线与文件 ID 更新 `promptRefs`、旧 `promptImageRefs` 和 `systemPromptRefs`。换序先计算所有受影响节点，全部成功后才追加一条历史。另存时复查本地素材引用集合，ZIP 清单与素材内容保持不变。核心测试入口迁至 `StudioCoreChecksRunner.swift`，运行命令仍为 `npm run native:test`。

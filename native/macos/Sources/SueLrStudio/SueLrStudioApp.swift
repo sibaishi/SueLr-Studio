@@ -7,8 +7,9 @@ import UniformTypeIdentifiers
 final class WorkspaceViewModel: ObservableObject {
     @Published var draft: WorkflowDraft?
     @Published var saving = false
+    @Published var editingPrompt = false
     var preview: WorkflowImportPreview? { draft?.preview }
-    var busy: Bool { loading != nil || saving }
+    var busy: Bool { loading != nil || saving || editingPrompt }
     var canUndo: Bool { !busy && draft?.canUndo == true }
     var canRedo: Bool { !busy && draft?.canRedo == true }
     var canSave: Bool { !busy && draft != nil }
@@ -18,6 +19,16 @@ final class WorkspaceViewModel: ObservableObject {
     func canEdit(_ id: String) -> Bool { !busy && draft?.canEdit(id) == true }
     func move(_ id: String, to position: WorkflowPosition) {
         if canEdit(id) { draft?.move(id, to: position) }
+    }
+
+    func reorderImages(_ id: String, from: Int, to: Int) {
+        guard canEdit(id) else { return }
+        do {
+            try draft?.reorderImages(id, from: from, to: to)
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     func renameSelected() {
@@ -43,7 +54,7 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func confirmDiscard() -> Bool {
-        if saving {
+        if saving || editingPrompt {
             NSSound.beep()
             return false
         }
@@ -233,9 +244,12 @@ struct SueLrStudioApp: App {
                     .disabled(!model.canSave)
             }
             CommandGroup(replacing: .undoRedo) {
-                Button("撤销", action: model.undo).keyboardShortcut("z").disabled(!model.canUndo)
-                Button("重做", action: model.redo)
-                    .keyboardShortcut("z", modifiers: [.shift, .command]).disabled(!model.canRedo)
+                Button("撤销") {
+                    if model.editingPrompt { NSApp.keyWindow?.undoManager?.undo() } else { model.undo() }
+                }.keyboardShortcut("z").disabled(!model.editingPrompt && !model.canUndo)
+                Button("重做") {
+                    if model.editingPrompt { NSApp.keyWindow?.undoManager?.redo() } else { model.redo() }
+                }.keyboardShortcut("z", modifiers: [.shift, .command]).disabled(!model.editingPrompt && !model.canRedo)
             }
             CommandMenu("工作流") {
                 Button("分组所选节点（待开放）") {}

@@ -65,6 +65,7 @@ public struct WorkflowNode: Sendable, Equatable, Codable, Identifiable {
     }
 
     public var attachments: [WorkflowFileAttachment] {
+        if let files = indexedFiles { return files.map(\.file) }
         guard let rawFiles = data["files"]?.arrayValue else { return [] }
         return rawFiles.enumerated().compactMap { index, item in
             guard let object = item.objectValue else { return nil }
@@ -85,12 +86,11 @@ public struct WorkflowNode: Sendable, Equatable, Codable, Identifiable {
         guard let rawRefs = (data["promptRefs"] ?? data["promptImageRefs"])?.arrayValue else { return [] }
         return rawRefs.compactMap { item in
             guard let obj = item.objectValue,
-                  let start = obj["start"]?.intValue,
-                  let length = obj["length"]?.intValue,
-                  let slotId = obj["slotId"]?.stringValue else {
+                  let start = (obj["offset"] ?? obj["start"])?.intValue,
+                  let slotId = (obj["id"] ?? obj["slotId"])?.stringValue else {
                 return nil
             }
-            return WorkflowPromptReference(start: start, length: length, slotId: slotId)
+            return WorkflowPromptReference(start: start, length: obj["length"]?.intValue ?? 0, slotId: slotId)
         }
     }
 

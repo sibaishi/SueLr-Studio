@@ -387,7 +387,7 @@ final class WorkflowCanvasNSView: NSView {
         }
 
         // Prompt / text snippet
-        let snippet = node.data["prompt"]?.stringValue ?? node.data["text"]?.stringValue ?? ""
+        let snippet = node.data[node.promptField]?.stringValue ?? node.data["text"]?.stringValue ?? ""
         if !snippet.isEmpty {
             let textY = attachments.isEmpty ? rect.minY + 44 : rect.minY + 104
             let bodyAttrs: [NSAttributedString.Key: Any] = [

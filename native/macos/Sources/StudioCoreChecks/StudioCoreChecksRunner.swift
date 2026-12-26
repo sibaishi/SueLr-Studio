@@ -143,7 +143,7 @@ private let samplePNGBytes = Data([
 
 private func repoRootURL() -> URL {
     let thisFile = URL(fileURLWithPath: #filePath)
-    // native/macos/Sources/StudioCoreChecks/main.swift -> repo root is 5 levels up
+    // native/macos/Sources/StudioCoreChecks/StudioCoreChecksRunner.swift -> repo root is 5 levels up
     return thisFile
         .deletingLastPathComponent()
         .deletingLastPathComponent()
@@ -305,6 +305,10 @@ struct StudioCoreChecksRunner {
             try expectEqual(saved["nodes"]?.arrayValue?[4]["extension"], .array([.int(1), .null, .int(3)]), "unknown node")
         }
 
+        await run("shared images, system prompts, UTF-16 and atomic history") { try checkSharedImages() }
+        await run("invalid references and locked downstream nodes reject the whole change") { try checkImageEditFailures() }
+        await run("input order and double-digit image bindings") { try checkImageNumberChanges() }
+
         await run("portable edited copy preserves manifest, media, edges, and prompt slots") {
             let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".zip")
             let copy = url.deletingPathExtension().appendingPathExtension("copy.zip")
@@ -324,6 +328,13 @@ struct StudioCoreChecksRunner {
             let source = try WorkflowImport.read(url)
             var draft = WorkflowDraft(source)
             let node = source.preview.document.nodes[0]
+            try draft.reorderImages(node.id, from: 0, to: 1)
+            let ai = draft.preview.document.nodes[1]
+            try expectEqual(ai.data["prompt"]?.stringValue, "结合 @图2 的主体与 @图1 的布光风格生成高清商业海报", "legacy prompt")
+            try expectEqual(ai.promptReferences.map(\.start), [3, 12], "correct stale legacy offset")
+            try draft.updatePrompt(ai.id, text: "🍎 @图2 和 @图1")
+            try expectEqual(draft.preview.document.nodes[1].promptReferences.map(\.slotId),
+                            source.preview.document.nodes[1].promptReferences.map(\.slotId), "legacy stable ids")
             draft.rename(node.id, to: "素材副本")
             draft.move(node.id, to: WorkflowPosition(x: 125, y: 300))
             try draft.writeCopy(to: copy)

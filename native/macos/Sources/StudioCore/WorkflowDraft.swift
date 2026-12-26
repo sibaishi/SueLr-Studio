@@ -1,6 +1,6 @@
 import Foundation
 
-/// Edits never change IDs, references, topology or the import's validation results.
+/// Each history step includes all affected nodes. Failed edits leave the draft untouched.
 public struct WorkflowDraft: Sendable {
     public let id = UUID()
     public private(set) var preview: WorkflowImportPreview
@@ -13,8 +13,8 @@ public struct WorkflowDraft: Sendable {
         let before: WorkflowNode
         let after: WorkflowNode
     }
-    private var undoStack: [Edit] = []
-    private var redoStack: [Edit] = []
+    private var undoStack: [[Edit]] = []
+    private var redoStack: [[Edit]] = []
 
     public init(_ source: WorkflowImport) {
         self.source = source
@@ -75,20 +75,65 @@ public struct WorkflowDraft: Sendable {
         var after = before
         change(&after)
         guard before != after else { return }
-        apply(after, at: index)
-        undoStack.append(Edit(index: index, before: before, after: after))
+        commit([Edit(index: index, before: before, after: after)])
+    }
+
+    private mutating func commit(_ changes: [Edit]) {
+        guard !changes.isEmpty else { return }
+        for edit in changes { apply(edit.after, at: edit.index) }
+        undoStack.append(changes)
         redoStack.removeAll()
+    }
+
+    public mutating func updatePrompt(_ id: String, text: String) throws {
+        guard canEdit(id), let index = indices[id] else { throw ImageEditError.locked }
+        let node = preview.document.nodes[index]
+        guard node.normalizedType == "ai" else { throw ImageEditError.unsupported }
+        let field = node.promptField
+        guard text != (node.data[field]?.stringValue ?? "") else { return }
+        let images = (try? preview.document.referenceImages(for: node)) ?? []
+        var updated = node
+        try PromptBindings.update(&updated, field: field, text: text, previous: images, current: images, reordering: false)
+        commit([Edit(index: index, before: node, after: updated)])
+    }
+
+    public mutating func reorderImages(_ id: String, from: Int, to: Int) throws {
+        guard canEdit(id), let index = indices[id] else { throw ImageEditError.locked }
+        let document = preview.document
+        let source = document.nodes[index]
+        guard source.normalizedType == "io", !document.edges.contains(where: { $0.target == id }) else {
+            throw ImageEditError.unsupported
+        }
+        guard from != to else { return }
+        var next = document
+        try next.nodes[index].reorderImages(from: from, to: to)
+        var changes = [Edit(index: index, before: source, after: next.nodes[index])]
+        let targets = Set(document.edges.filter { $0.source == id }.map(\.target))
+        for target in targets {
+            guard let position = indices[target] else { throw ImageEditError.unsupported }
+            let ai = document.nodes[position]
+            let before = try document.referenceImages(for: ai)
+            let after = try next.referenceImages(for: ai)
+            guard canEdit(target) else { throw ImageEditError.locked }
+            var updated = ai
+            for field in ["prompt", "systemPrompt"] {
+                try PromptBindings.update(&updated, field: field, text: ai.data[field]?.stringValue ?? "",
+                                          previous: before, current: after, reordering: true)
+            }
+            if ai != updated { changes.append(Edit(index: position, before: ai, after: updated)) }
+        }
+        commit(changes)
     }
 
     public mutating func undo() {
         guard let item = undoStack.popLast() else { return }
-        apply(item.before, at: item.index)
+        for change in item { apply(change.before, at: change.index) }
         redoStack.append(item)
     }
 
     public mutating func redo() {
         guard let item = redoStack.popLast() else { return }
-        apply(item.after, at: item.index)
+        for change in item { apply(change.after, at: change.index) }
         undoStack.append(item)
     }
 
@@ -108,14 +153,21 @@ public struct WorkflowDraft: Sendable {
                 position["y"] = node.position.y
                 nodes[i]["position"] = position
             }
-            if node.data[node.nameKey] != original[i].data[node.nameKey] {
+            if node.data != original[i].data {
                 var data = nodes[i]["data"] as? [String: Any] ?? [:]
-                data[node.nameKey] = node.label
+                for (key, value) in node.data where value != original[i].data[key] {
+                    data[key] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(value), options: .fragmentsAllowed)
+                }
                 nodes[i]["data"] = data
             }
         }
         root["nodes"] = nodes
-        return try JSONSerialization.data(withJSONObject: root, options: [.withoutEscapingSlashes])
+        let result = try JSONSerialization.data(withJSONObject: root, options: [.withoutEscapingSlashes])
+        let checked = try WorkflowInspector.inspectJSONData(result, resolvedAssetURLs: Set(source.assets.map(\.url)))
+        guard Set(checked.orderedAssetReferences) == Set(source.preview.orderedAssetReferences) else {
+            throw WorkflowArchiveInspectionError.incompleteAssetManifest
+        }
+        return result
     }
 
     public func writeCopy(to url: URL) throws {

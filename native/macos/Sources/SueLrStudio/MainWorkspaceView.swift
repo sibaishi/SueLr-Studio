@@ -29,10 +29,7 @@ struct MainWorkspaceView: View {
                     .accessibilityLabel("工作流画布")
 
                     if let node = model.selectedNode {
-                        NodeInspectorPane(
-                            node: node, embeddedURLs: Set(model.orderedAssets.map(\.url)),
-                            canEdit: model.canEdit(node.id), rename: model.renameSelected
-                        )
+                        NodeInspectorPane(model: model, node: node)
                             .frame(minWidth: 260, idealWidth: 300, maxWidth: 380)
                     }
                 }
@@ -116,11 +113,11 @@ private struct ImportSummarySidebar: View {
                     LabeledContent("节点数", value: "\(preview.nodeCount)")
                     LabeledContent("分组数", value: "\(preview.groupCount)")
                     LabeledContent("连线数", value: "\(preview.edgeCount)（投影 \(preview.projectedDirectEdges.count)）")
-                    LabeledContent("可执行检查", value: preview.canExecuteSafely ? "通过" : "已拦截")
+                    LabeledContent("导入检查", value: preview.canExecuteSafely ? "通过" : "已拦截")
                 }
 
                 if !model.orderedAssets.isEmpty {
-                    Section("随包素材顺序（\(model.orderedAssets.count)）") {
+                    Section("原包素材清单（\(model.orderedAssets.count)）") {
                         ForEach(Array(model.orderedAssets.enumerated()), id: \.element.id) { index, asset in
                             HStack(spacing: 8) {
                                 Text("#\(index + 1)")
@@ -167,61 +164,102 @@ private struct ImportSummarySidebar: View {
 }
 
 private struct NodeInspectorPane: View {
+    @ObservedObject var model: WorkspaceViewModel
     let node: WorkflowNode
-    let embeddedURLs: Set<String>
-    let canEdit: Bool
-    let rename: () -> Void
+
+    private var references: [ReferenceImage] {
+        (try? model.preview?.document.referenceImages(for: node)) ?? []
+    }
 
     var body: some View {
+        let files = node.attachments
+        let canEdit = model.canEdit(node.id)
+        let embedded = Set(model.orderedAssets.map(\.url))
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 14) {
                 HStack {
                     Text(node.label).font(.title3.bold())
                     Spacer()
-                    Button("重命名", action: rename).disabled(!canEdit)
+                    Button("重命名", action: model.renameSelected).disabled(!canEdit)
                 }
                 Text("ID：\(node.id) · 类型：\(node.normalizedType)")
                     .font(.caption.monospaced())
                     .foregroundStyle(.secondary)
 
-                if let prompt = node.data["prompt"]?.stringValue, !prompt.isEmpty {
-                    GroupBox("提示词") {
-                        Text(prompt)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .textSelection(.enabled)
+                if node.normalizedType == "ai" {
+                    Divider()
+                    HStack {
+                        Text(node.promptField == "systemPrompt" ? "系统提示词" : "提示词").font(.headline)
+                        Spacer()
+                        Button("编辑") { model.editingPrompt = true }.disabled(!canEdit)
                     }
-                }
-
-                if !node.promptReferences.isEmpty {
-                    GroupBox("提示词引用（\(node.promptReferences.count)）") {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(Array(node.promptReferences.enumerated()), id: \.offset) { idx, ref in
-                                Text("#\(idx + 1) offset=\(ref.start) len=\(ref.length) slot=\(ref.slotId)")
-                                    .font(.caption.monospaced())
+                    let prompt = node.data[node.promptField]?.stringValue ?? ""
+                    Text(prompt.isEmpty ? "尚未填写" : prompt)
+                        .foregroundStyle(prompt.isEmpty ? .secondary : .primary)
+                        .textSelection(.enabled)
+                    if !references.isEmpty {
+                        Text("参考图").font(.headline)
+                        ForEach(Array(references.enumerated()), id: \.element.id) { index, ref in
+                            HStack {
+                                thumbnail(ref.file)
+                                Text(node.imageToken(index)).monospaced().font(.caption)
+                                Text(ref.file.name).lineLimit(1).truncationMode(.middle)
                             }
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } else if !node.promptReferences.isEmpty {
+                        Text("无法解析当前参考图，请检查上游输入。").foregroundStyle(.orange)
                     }
                 }
 
-                if !node.attachments.isEmpty {
-                    GroupBox("附件顺序（\(node.attachments.count)）") {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(Array(node.attachments.enumerated()), id: \.element.id) { idx, file in
-                                HStack {
-                                    Text("#\(idx + 1) \(file.name)")
-                                        .font(.callout)
-                                    Spacer()
-                                    Text(embeddedURLs.contains(file.url) ? "已内嵌" : "缺失")
-                                        .font(.caption)
-                                        .foregroundStyle(embeddedURLs.contains(file.url) ? .green : .orange)
+                if !files.isEmpty {
+                    Divider()
+                    Text("附件顺序（\(files.count)）").font(.headline)
+                    ForEach(Array(files.enumerated()), id: \.offset) { index, file in
+                        HStack(spacing: 6) {
+                            thumbnail(file)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("\(index + 1) · \(file.name)").lineLimit(1).truncationMode(.middle)
+                                if embedded.contains(file.url) {
+                                    Text("已内嵌").font(.caption).foregroundStyle(.secondary)
+                                } else {
+                                    Text("未随包提供").font(.caption).foregroundStyle(.orange)
                                 }
                             }
+                            Spacer()
+                            if node.normalizedType == "io" && files.count > 1 {
+                                shift(index, by: -1).disabled(!canEdit || index == 0)
+                                shift(index, by: 1).disabled(!canEdit || index == files.count - 1)
+                            }
                         }
+                    }
+                    if files.count > 1 {
+                        Text("调整图片顺序后，关联提示词中的编号会随之更新。")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }
             .padding(14)
         }
+        .sheet(isPresented: $model.editingPrompt) {
+            PromptEditor(model: model, node: node, references: references)
+                .interactiveDismissDisabled()
+        }
+    }
+
+    @ViewBuilder private func thumbnail(_ file: WorkflowFileAttachment) -> some View {
+        if let image = model.thumbnails[file.url] {
+            Image(nsImage: image).resizable().scaledToFill()
+                .frame(width: 36, height: 36).clipShape(RoundedRectangle(cornerRadius: 6))
+        } else {
+            Image(systemName: "photo").frame(width: 36, height: 36).foregroundStyle(.secondary)
+        }
+    }
+
+    private func shift(_ index: Int, by delta: Int) -> some View {
+        let title = delta < 0 ? "上移" : "下移"
+        return Button(title, systemImage: delta < 0 ? "chevron.up" : "chevron.down") {
+            model.reorderImages(node.id, from: index, to: index + delta)
+        }
+        .labelStyle(.iconOnly).help(title).accessibilityLabel("\(title)第 \(index + 1) 张图片")
     }
 }
