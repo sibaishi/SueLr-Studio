@@ -37,6 +37,7 @@ struct MainWorkspaceView: View {
                     showMiniMap: model.showMiniMap,
                     snapToGrid: model.snapToGrid,
                     edgeStyle: model.edgeStyle,
+                    panMode: model.panMode,
                     isDark: model.isDarkAppearance,
                     viewportCommand: model.canvasCommand,
                     canMove: model.canEdit,
@@ -73,6 +74,7 @@ struct MainWorkspaceView: View {
                     onOpenShortcuts: { model.showingShortcutHelp = true },
                     onResizeNode: { id, w, h in model.resizeNode(id, width: w, height: h) },
                     onSelectedNodeRectChange: { rect in model.selectedNodeScreenRect = rect },
+                    onViewportRectChange: { rect in model.visibleCanvasRect = rect },
                     onZoomChange: { pct in
                         if model.canvasZoomPercent != pct {
                             model.canvasZoomPercent = pct
@@ -90,22 +92,25 @@ struct MainWorkspaceView: View {
                 }
 
                 // 3. Top-left Identity Pill + Workflow Library FAB & Top-right Run Controls
+                // Vertically cleared below macOS traffic lights (top: 36) so left edge aligns at x = 16 with left toolbar & MiniMap!
                 VStack(spacing: 0) {
                     HStack(alignment: .center, spacing: 10) {
                         StudioGlassGroup(spacing: 10) {
-                            workflowIdentityPill
-                            workflowLibraryFAB
+                            HStack(spacing: 10) {
+                                workflowIdentityPill
+                                workflowLibraryFAB
+                            }
                         }
                         if let stage = model.loading {
                             loadingPill(stage: stage)
                         }
                         Spacer(minLength: 12)
                         runControlsPill
-                            .padding(.trailing, model.showingResultsDrawer ? 350 : 0)
+                            .padding(.trailing, model.showingResultsDrawer ? 356 : 0)
                     }
-                    .padding(.leading, 80) // Clear macOS traffic lights cleanly
+                    .padding(.leading, 16)
                     .padding(.trailing, 16)
-                    .padding(.top, 12)
+                    .padding(.top, 36)
 
                     if let recovered = model.recoverableDraft {
                         recoveryBanner(recovered)
@@ -130,14 +135,25 @@ struct MainWorkspaceView: View {
                 }
                 .padding(.leading, 16)
 
+                // 4b. Bottom-left Liquid Glass MiniMap aligned cleanly at x = 16 above status bar
+                VStack {
+                    Spacer()
+                    HStack {
+                        CanvasMiniMapOverlay(model: model)
+                            .padding(.leading, 16)
+                            .padding(.bottom, 60)
+                        Spacer()
+                    }
+                }
+
                 // 5. Right-edge collapsible Results Drawer (hidden by default, mirrors ResultsPanel)
                 if model.showingResultsDrawer {
                     HStack {
                         Spacer()
                         ResultsDrawerView(model: model)
-                            .padding(.top, 12)
-                            .padding(.bottom, 64)
-                            .padding(.trailing, 14)
+                            .padding(.top, 36)
+                            .padding(.bottom, 60)
+                            .padding(.trailing, 16)
                     }
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
@@ -201,6 +217,21 @@ struct MainWorkspaceView: View {
         .sheet(isPresented: $model.showingCommandPalette) {
             CommandPaletteSheet(model: model) {
                 model.showingCommandPalette = false
+            }
+        }
+        .sheet(isPresented: $model.showingExportModal) {
+            WorkflowExportSheet(model: model) {
+                model.showingExportModal = false
+            }
+        }
+        .sheet(item: $model.importReportContext) { report in
+            WorkflowImportReportSheet(model: model, report: report) {
+                model.importReportContext = nil
+            }
+        }
+        .sheet(isPresented: $model.showingOnboarding) {
+            FirstRunOnboardingSheet(model: model) {
+                model.showingOnboarding = false
             }
         }
     }
@@ -272,27 +303,29 @@ struct MainWorkspaceView: View {
         Button {
             model.showingWorkflowLibrary = true
         } label: {
-            ZStack(alignment: .topTrailing) {
-                FloatingPillSurface(isDark: model.isDarkAppearance, cornerRadius: 999) {
-                    Image(systemName: "square.stack.3d.up")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 40, height: 40)
-                }
+            StudioFloatingSurface(isDark: model.isDarkAppearance, cornerRadius: 999, interactive: true) {
+                Image(systemName: "square.stack.3d.up")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 40, height: 40)
+            }
+            .overlay(alignment: .topTrailing) {
                 if !model.recentProjects.isEmpty {
                     Text("\(model.recentProjects.count)")
-                        .font(.system(size: 9, weight: .bold).monospacedDigit())
+                        .font(.system(size: 9.5, weight: .bold).monospacedDigit())
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 5)
+                        .padding(.horizontal, 5.5)
                         .padding(.vertical, 1.5)
                         .background(palette.accent)
                         .clipShape(Capsule())
+                        .shadow(color: .black.opacity(0.25), radius: 3, x: 0, y: 1)
                         .offset(x: 4, y: -3)
+                        .allowsHitTesting(false)
                 }
             }
         }
-        .buttonStyle(.plain)
-        .help("打开工作流库 ⌘K（共 \(model.recentProjects.count) 项）")
+        .buttonStyle(StudioPressScaleStyle())
+        .help("打开工作流库 ⇧⌘L（共 \(model.recentProjects.count) 项）")
         .accessibilityLabel("打开工作流库")
     }
 
@@ -527,7 +560,9 @@ struct MainWorkspaceView: View {
                 statusSep
 
                 statusBtn(symbol: "square.and.arrow.down", help: "导入 JSON / ZIP ⌘O", disabled: model.busy, action: model.openImportPanel)
-                statusBtn(symbol: "square.and.arrow.up", help: "导出便携 ZIP 给 Electron", disabled: !model.canSave, action: model.exportPortableZipForElectron)
+                statusBtn(symbol: "square.and.arrow.up", help: "导出工作流（JSON / 便携 ZIP）", disabled: !model.canSave) {
+                    model.showingExportModal = true
+                }
 
                 statusSep
 

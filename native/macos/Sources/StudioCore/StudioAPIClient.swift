@@ -240,4 +240,28 @@ public struct StudioAPIClient: Sendable {
         }
         return text
     }
+
+    public func generatePromptVariations(
+        prompt: String,
+        targetMode: String = "image",
+        count: Int = 4,
+        dimension: String = "mixed"
+    ) async throws -> [(title: String, prompt: String)] {
+        let res = try await postJSON(path: "/api/capabilities/prompt-variations", payload: [
+            "prompt": .string(prompt),
+            "targetMode": .string(targetMode),
+            "count": .int(Int64(max(2, min(8, count)))),
+            "dimension": .string(dimension),
+        ], timeout: 120)
+        guard let arr = res["variations"]?.arrayValue, !arr.isEmpty else {
+            throw StudioAPIError.httpStatus(200, "未生成任何裂变变体")
+        }
+        return arr.enumerated().compactMap { idx, item in
+            guard let p = item["prompt"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !p.isEmpty else {
+                return nil
+            }
+            let title = item["title"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (title?.isEmpty == false ? title! : "裂变 \(idx + 1)", p)
+        }
+    }
 }

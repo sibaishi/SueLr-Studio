@@ -728,22 +728,19 @@ struct TextWorkspaceSheet: View {
             Spacer()
 
             if !context.readOnly {
-                Picker("视图模式", selection: $viewMode) {
-                    ForEach(WorkspaceMode.allCases, id: \.self) { m in
-                        Text(m.rawValue).tag(m)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 170)
+                StudioSegmentedControl(
+                    options: WorkspaceMode.allCases.map { .init(value: $0, label: $0.rawValue) },
+                    selection: $viewMode,
+                    isDark: model.isDarkAppearance
+                )
+                .frame(width: 176)
             } else {
-                Picker("查看模式", selection: $viewMode) {
-                    Text("预览").tag(WorkspaceMode.preview)
-                    Text("原文").tag(WorkspaceMode.edit)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 120)
+                StudioSegmentedControl(
+                    options: [.init(value: WorkspaceMode.preview, label: "预览"), .init(value: WorkspaceMode.edit, label: "原文")],
+                    selection: $viewMode,
+                    isDark: model.isDarkAppearance
+                )
+                .frame(width: 124)
             }
 
             Button {
@@ -807,6 +804,7 @@ struct TextWorkspaceSheet: View {
             formatBtn("引用") { appendPrefix("> ") }
             formatBtn("列表") { appendPrefix("- ") }
             formatBtn("分割线") { appendBlock("\n---\n") }
+            formatBtn("{ } JSON") { formatJSONIfValid() }
 
             Spacer()
 
@@ -862,10 +860,21 @@ struct TextWorkspaceSheet: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(Array(headings.enumerated()), id: \.offset) { _, h in
-                        Text(h.title)
-                            .font(.caption)
-                            .padding(.leading, CGFloat((h.level - 1) * 10))
-                            .lineLimit(2)
+                        Button {
+                            findQuery = h.title
+                            showFindBar = true
+                            notice = "已定位大纲「\(h.title)」"
+                        } label: {
+                            Text(h.title)
+                                .font(.caption)
+                                .foregroundStyle(.primary)
+                                .padding(.leading, CGFloat((h.level - 1) * 10))
+                                .padding(.vertical, 3)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .lineLimit(2)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -944,6 +953,20 @@ struct TextWorkspaceSheet: View {
 
     private func appendBlock(_ block: String) {
         textValue += block
+    }
+
+    private func formatJSONIfValid() {
+        let trimmed = textValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let data = trimmed.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data),
+              let pretty = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]),
+              let str = String(data: pretty, encoding: .utf8) else {
+            notice = "当前文本不是合法 JSON"
+            return
+        }
+        textValue = str
+        commitIfEditable()
+        notice = "已格式化 JSON"
     }
 
     private func loadInitialText() -> String {

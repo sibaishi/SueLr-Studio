@@ -48,7 +48,13 @@ private struct AiBottomStylePanel: View {
     @State private var insertTokenRequest: InsertTokenRequest?
     @State private var showAtMenu = false
     @State private var composerHeight: CGFloat = 82
+    @State private var floatingWidth: CGFloat = 760
+    @State private var resizeStartSize: CGSize = .zero
     @State private var isDropTargeted = false
+    @State private var showModelPopover = false
+    @State private var showRatioPopover = false
+    @State private var showTaskPopover = false
+    @State private var showPromptToolsPopover = false
 
     private var palette: StudioPalette {
         StudioPalette(isDark: model.isDarkAppearance)
@@ -440,7 +446,31 @@ private struct AiBottomStylePanel: View {
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
                     .stroke(isDropTargeted ? palette.accent : modalityColor.opacity(0.28), lineWidth: isDropTargeted ? 2 : 1)
             )
-            .frame(maxWidth: 760)
+            .overlay(alignment: .bottomTrailing) {
+                if isFloating {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.secondary.opacity(0.75))
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                        .gesture(
+                            DragGesture()
+                                .onChanged { value in
+                                    if resizeStartSize == .zero {
+                                        resizeStartSize = CGSize(width: floatingWidth, height: composerHeight)
+                                    }
+                                    floatingWidth = min(980, max(540, resizeStartSize.width + value.translation.width * 1.4))
+                                    composerHeight = min(320, max(72, resizeStartSize.height + value.translation.height))
+                                }
+                                .onEnded { _ in
+                                    resizeStartSize = .zero
+                                }
+                        )
+                        .help("拖动右下角调整浮动窗口大小")
+                        .padding(4)
+                }
+            }
+            .frame(maxWidth: isFloating ? floatingWidth : 760)
             .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
                 handleAIPanelDrop(providers)
             }
@@ -509,28 +539,8 @@ private struct AiBottomStylePanel: View {
         let current = options.first { $0.id == selected }
         let title = current?.label ?? (selected.isEmpty ? "选择模型" : selected)
 
-        return Menu {
-            if options.isEmpty {
-                Button("前往模型设置启用模型…") {
-                    model.showingModelSettings = true
-                }
-            } else {
-                ForEach(options) { option in
-                    Button {
-                        model.chooseModel(option.id, for: node.id)
-                    } label: {
-                        if option.id == selected {
-                            Label("\(option.label) · \(option.endpointLabel)", systemImage: "checkmark")
-                        } else {
-                            Text("\(option.label) · \(option.endpointLabel)")
-                        }
-                    }
-                }
-                Divider()
-                Button("管理模型设置…") {
-                    model.showingModelSettings = true
-                }
-            }
+        return Button {
+            showModelPopover.toggle()
         } label: {
             HStack(spacing: 5) {
                 Text(title)
@@ -547,10 +557,14 @@ private struct AiBottomStylePanel: View {
             .background(Color.secondary.opacity(0.12))
             .clipShape(Capsule())
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
+        .buttonStyle(StudioPressScaleStyle())
         .disabled(!canEdit)
         .help(current.map { "\($0.label) · 接口：\($0.endpointLabel)" } ?? "选择已启用的项目模型")
+        .popover(isPresented: $showModelPopover, arrowEdge: .top) {
+            ModelTreePopover(model: model, node: node) {
+                showModelPopover = false
+            }
+        }
     }
 
     @ViewBuilder
@@ -577,16 +591,35 @@ private struct AiBottomStylePanel: View {
             let format = node.data["output_format"]?.stringValue ?? "png"
             let count = max(1, min(8, node.data["n"]?.intValue ?? 1))
 
-            compactMenuPill(title: ratio == "auto" ? "比例: 自动" : ratio) {
-                ForEach(ImageModelCapabilities.ratios, id: \.self) { item in
-                    Button(item == "auto" ? "自动" : item) {
-                        var patch: [String: JSONValue?] = ["ratio": .string(item)]
-                        if caps.isSeedream55 {
-                            patch["width"] = .int(0)
-                            patch["height"] = .int(0)
-                        }
-                        model.updateAIParameters(node.id, patch: patch)
+            Button {
+                showRatioPopover.toggle()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "aspectratio").font(.caption2)
+                    Text(ratio == "auto" ? "比例: 自动" : ratio).font(.caption)
+                }
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(Color.secondary.opacity(0.11))
+                .clipShape(Capsule())
+            }
+            .buttonStyle(StudioPressScaleStyle())
+            .disabled(!canEdit)
+            .popover(isPresented: $showRatioPopover, arrowEdge: .top) {
+                RatioGridPopover(
+                    ratios: ImageModelCapabilities.ratios,
+                    selected: ratio,
+                    isDark: model.isDarkAppearance,
+                    accent: modalityColor
+                ) { item in
+                    var patch: [String: JSONValue?] = ["ratio": .string(item)]
+                    if caps.isSeedream55 {
+                        patch["width"] = .int(0)
+                        patch["height"] = .int(0)
                     }
+                    model.updateAIParameters(node.id, patch: patch)
+                    showRatioPopover = false
                 }
             }
             compactMenuPill(title: resolution == "auto" ? "分辨率: 自动" : resolution.uppercased()) {
@@ -648,43 +681,24 @@ private struct AiBottomStylePanel: View {
                 .help("当前节点为画板蒙版任务，点击切换回普通生图")
             }
 
-            compactMenuPill(title: taskMode == "generate" ? "任务: 生图" : currentTaskTitle) {
-                Section("常用图像任务") {
-                    ForEach(primaryTasks, id: \.0) { id, label in
-                        Button {
-                            var patch: [String: JSONValue?] = ["imageTaskMode": id == "generate" ? nil : .string(id)]
-                            if id == "remove-bg" {
-                                patch["background"] = .string("transparent")
-                                patch["output_format"] = .string("png")
-                            }
-                            if id == "upscale" {
-                                if node.data["upscaleScale"] == nil { patch["upscaleScale"] = .string("2x") }
-                                if node.data["upscaleMode"] == nil { patch["upscaleMode"] = .string("faithful") }
-                            }
-                            model.updateAIParameters(node.id, patch: patch)
-                        } label: {
-                            if taskMode == id { Label(label, systemImage: "checkmark") } else { Text(label) }
-                        }
-                    }
+            Button {
+                showTaskPopover.toggle()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "wand.and.stars").font(.caption2)
+                    Text(taskMode == "generate" ? "任务: 生图" : currentTaskTitle).font(.caption.weight(taskMode == "generate" ? .regular : .semibold))
                 }
-                Section("高级图像任务") {
-                    ForEach(advancedTasks, id: \.0) { id, label in
-                        Button {
-                            var patch: [String: JSONValue?] = ["imageTaskMode": .string(id)]
-                            if id == "decompose" && node.data["layerCount"] == nil { patch["layerCount"] = .int(3) }
-                            if id == "multi-view" && node.data["multiViewPreset"] == nil { patch["multiViewPreset"] = .string("three-view") }
-                            if id == "scene-swap" && node.data["sceneSwapMode"] == nil { patch["sceneSwapMode"] = .string("replace-bg") }
-                            if id == "face-edit" && node.data["faceEditMode"] == nil { patch["faceEditMode"] = .string("expression") }
-                            if id == "relight" && node.data["relightConfig"] == nil {
-                                patch["relightConfig"] = .object([
-                                    "azimuth": .int(45), "elevation": .int(30), "colorTemp": .int(5500), "intensity": .int(75), "preset": .string("rembrandt"),
-                                ])
-                            }
-                            model.updateAIParameters(node.id, patch: patch)
-                        } label: {
-                            if taskMode == id { Label(label, systemImage: "checkmark") } else { Text(label) }
-                        }
-                    }
+                .foregroundStyle(taskMode == "generate" ? Color.primary : modalityColor)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(taskMode == "generate" ? Color.secondary.opacity(0.11) : modalityColor.opacity(0.14))
+                .clipShape(Capsule())
+            }
+            .buttonStyle(StudioPressScaleStyle())
+            .disabled(!canEdit)
+            .popover(isPresented: $showTaskPopover, arrowEdge: .top) {
+                ImageTaskGridPopover(model: model, node: node) {
+                    showTaskPopover = false
                 }
             }
 
@@ -878,31 +892,37 @@ private struct AiBottomStylePanel: View {
     }
 
     private var promptSnippetsPill: some View {
-        let snippets: [(String, String)] = [
-            ("商业棚拍质感", "商业静物棚拍质感，柔和漫射主光，细腻材质反光，自然接触阴影，干净无文字水印。"),
-            ("35mm 电影胶片", "35mm 胶片电影质感，浅景深自然散景，细腻颗粒，克制电影色调，高动态范围光影。"),
-            ("角色一致三视图", "严格保持人物面容、发型、服装与配饰完全一致，生成正面/侧面/背面全身三视图设定，浅灰纯色背景。"),
-            ("保持原图细节", "严格保持参考图主体轮廓、材质肌理、包装文字与商标不变，仅提升画面光影与清晰度。"),
-        ]
-        return Menu {
-            ForEach(snippets, id: \.0) { title, body in
-                Button(title) {
-                    insertTokenRequest = InsertTokenRequest(token: body, replaceTrailingAt: false)
-                }
-            }
+        Button {
+            showPromptToolsPopover.toggle()
         } label: {
-            Label("词条", systemImage: "text.badge.plus")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 8)
+            Label("词库·裂变", systemImage: "sparkles")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 9)
                 .padding(.vertical, 5)
-                .background(Color.secondary.opacity(0.10))
+                .background(Color.secondary.opacity(0.11))
                 .clipShape(Capsule())
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
+        .buttonStyle(StudioPressScaleStyle())
         .disabled(!canEdit)
-        .help("一键插入常用提示词词条")
+        .help("AI 提示词优化、4 组裂变派生与个人词库管理")
+        .popover(isPresented: $showPromptToolsPopover, arrowEdge: .top) {
+            PromptToolsAndLibraryPopover(
+                model: model,
+                node: node,
+                currentPrompt: promptDraft,
+                onInsertSnippet: { snippet in
+                    insertTokenRequest = InsertTokenRequest(token: snippet, replaceTrailingAt: false)
+                },
+                onReplacePrompt: { updated in
+                    promptDraft = updated
+                    model.updatePromptInline(node.id, text: updated)
+                },
+                onDismiss: {
+                    showPromptToolsPopover = false
+                }
+            )
+        }
     }
 
     private func compactMenuPill<MenuContent: View>(

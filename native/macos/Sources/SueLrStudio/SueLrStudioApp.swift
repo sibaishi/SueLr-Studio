@@ -14,6 +14,18 @@ enum CanvasViewportAction: Equatable {
     case resetZoom
     case fitToContent
     case focusNode(String)
+    case panToCanvasPoint(CGPoint)
+}
+
+struct WorkflowImportReportContext: Identifiable {
+    let id = UUID()
+    let fileName: String
+    let workflowName: String
+    let nodeCount: Int
+    let edgeCount: Int
+    let assetCount: Int
+    let issues: [WorkflowImportIssue]
+    let missingAssetURLs: [String]
 }
 
 struct CanvasViewportCommand: Equatable {
@@ -72,6 +84,9 @@ final class WorkspaceViewModel: ObservableObject {
     @Published var imageWorkspaceContext: NodeImageWorkspaceContext?
     @Published var textWorkspaceContext: TextWorkspaceContext?
     @Published var showingWorkflowLibrary = false
+    @Published var showingExportModal = false
+    @Published var importReportContext: WorkflowImportReportContext?
+    @Published var showingOnboarding = false
     @Published var showingCommandPalette = false
     @Published var showingResultsDrawer = false
     @Published var showingArrangePopover = false
@@ -80,6 +95,7 @@ final class WorkspaceViewModel: ObservableObject {
     @Published var nodePickerSourceNodeId: String?
     @Published var nodePickerBatchSourceIds: Set<String>?
     @Published var selectedNodeScreenRect: CGRect?
+    @Published var visibleCanvasRect: CGRect = .zero
     @Published var openTabs: [WorkspaceTabItem] = []
     @Published var activeTabId: UUID = UUID()
     @Published var canvasZoomPercent = 100
@@ -788,12 +804,10 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func deleteManagedProject(_ entry: RecentProjectEntry) {
-        let alert = NSAlert()
-        alert.messageText = entry.isManagedProject ? "删除本地项目「\(entry.name)」？" : "从最近列表移除「\(entry.name)」？"
-        alert.informativeText = entry.isManagedProject ? "将删除该项目及其保存的产物，无法撤销。" : "仅从最近记录移除，不会删除磁盘上的原文件。"
-        alert.addButton(withTitle: "确认删除").hasDestructiveAction = true
-        alert.addButton(withTitle: "取消")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        deleteManagedProjectConfirmed(entry)
+    }
+
+    func deleteManagedProjectConfirmed(_ entry: RecentProjectEntry) {
         do {
             if entry.isManagedProject {
                 try projectStore.deleteManagedProject(id: entry.id)
@@ -805,6 +819,85 @@ final class WorkspaceViewModel: ObservableObject {
         } catch {
             errorMessage = "删除项目失败：\(error.localizedDescription)"
         }
+    }
+
+    func renameManagedProject(_ entry: RecentProjectEntry, to rawName: String) {
+        guard entry.isManagedProject else { return }
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        do {
+            try projectStore.renameManagedProject(id: entry.id, to: name)
+            if currentProjectId == entry.id {
+                draft?.renameWorkflow(to: name)
+                sourceFileName = name
+            }
+            recentProjects = projectStore.listRecentProjects()
+        } catch {
+            errorMessage = "重命名项目失败：\(error.localizedDescription)"
+        }
+    }
+
+    func exportWorkflowJSONOnly() {
+        guard let draft, canSave else { return }
+        let panel = NSSavePanel()
+        panel.title = "仅导出工作流（JSON）"
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = WorkflowArchiveInspector.safeArchiveName(draft.preview.document.name) + ".json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        saving = true
+        errorMessage = nil
+        Task {
+            defer { saving = false }
+            do {
+                let (json, _) = try draft.editedJSON()
+                try json.write(to: url, options: .atomic)
+            } catch {
+                errorMessage = "导出 JSON 失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func generatePromptVariationsAndExpand(fromNodeId: String, prompt: String, targetMode: String, count: Int, dimension: String) async throws -> String {
+        let (client, _) = try await ensureConnectedClientAndService()
+        let items = try await client.generatePromptVariations(prompt: prompt, targetMode: targetMode, count: count, dimension: dimension)
+        guard let sourceNode = preview?.document.nodes.first(where: { $0.id == fromNodeId }), draft != nil else {
+            return "已生成 \(items.count) 条变体"
+        }
+        let baseX = sourceNode.position.x + sourceNode.width + 120
+        let baseY = sourceNode.position.y
+        var createdIds: [String] = []
+        for (idx, item) in items.enumerated() {
+            let pos = WorkflowPosition(x: baseX, y: baseY + Double(idx) * 210)
+            if let created = try? draft!.addNode(type: "io", position: pos, label: item.title, ioKind: .text, snapToGrid: snapToGrid) {
+                try? draft!.updateIOText(created.id, text: item.prompt)
+                createdIds.append(created.id)
+            }
+        }
+        if let first = createdIds.first {
+            selectedNodeIds = [first]
+            syncDraftAssets()
+        }
+        appendLog(.success, nodeId: fromNodeId, message: "提示词裂变完成：已派生 \(createdIds.count) 个变体文本 IO 节点")
+        return "已派生 \(createdIds.count) 个提示词变体节点到画布"
+    }
+
+    func restartLocalEngine() async {
+        engine.stop()
+        apiClient = nil
+        executionService = nil
+        settingsService = nil
+        engineStatus = "正在重启引擎…"
+        await connectEngine()
+    }
+
+    func openNativeDataFolder() {
+        try? FileManager.default.createDirectory(at: storageLayout.rootDirectory, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(storageLayout.rootDirectory)
+    }
+
+    func openNativeLogsFolder() {
+        try? FileManager.default.createDirectory(at: storageLayout.logsDirectory, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(storageLayout.logsDirectory)
     }
 
     func duplicateManagedProject(_ entry: RecentProjectEntry) {
@@ -2231,6 +2324,12 @@ final class WorkspaceViewModel: ObservableObject {
             settingsService = service
             catalog = loaded
             engineStatus = "已连接 · 端口 " + String(connection.port)
+            let hasAnyEnabledModel = loaded.runtime.configs.contains { cfg in
+                cfg.enabled && cfg.projectModels.contains(where: \.enabled)
+            }
+            if !hasAnyEnabledModel && !UserDefaults.standard.bool(forKey: "suelr.native.onboardingDismissed") {
+                showingOnboarding = true
+            }
         } catch {
             apiClient = nil
             executionService = nil
@@ -2306,6 +2405,22 @@ final class WorkspaceViewModel: ObservableObject {
     }() {
         didSet {
             UserDefaults.standard.set(edgeStyle.rawValue, forKey: "suelr.native.edgeStyle")
+        }
+    }
+    @Published var panMode: StudioPanMode = {
+        let raw = UserDefaults.standard.string(forKey: "suelr.native.panMode") ?? StudioPanMode.trackpad.rawValue
+        return StudioPanMode(rawValue: raw) ?? .trackpad
+    }() {
+        didSet {
+            UserDefaults.standard.set(panMode.rawValue, forKey: "suelr.native.panMode")
+        }
+    }
+    @Published var workflowConcurrency: Bool = {
+        if UserDefaults.standard.object(forKey: "suelr.native.concurrency") == nil { return true }
+        return UserDefaults.standard.bool(forKey: "suelr.native.concurrency")
+    }() {
+        didSet {
+            UserDefaults.standard.set(workflowConcurrency, forKey: "suelr.native.concurrency")
         }
     }
     @Published var isDarkAppearance: Bool = true
@@ -2427,6 +2542,15 @@ final class WorkspaceViewModel: ObservableObject {
                 )
                 self.recentProjects = self.projectStore.listRecentProjects()
                 self.scheduleAutoDraftSave()
+                self.importReportContext = WorkflowImportReportContext(
+                    fileName: fileURL.lastPathComponent,
+                    workflowName: result.preview.document.name,
+                    nodeCount: result.preview.nodeCount,
+                    edgeCount: result.preview.edgeCount,
+                    assetCount: result.assets.count,
+                    issues: result.preview.issues,
+                    missingAssetURLs: result.preview.unresolvedAssetReferences
+                )
             } catch {
                 guard let self, self.requestID == id else { return }
                 self.errorMessage = error.localizedDescription

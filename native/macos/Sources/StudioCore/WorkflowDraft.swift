@@ -1521,7 +1521,7 @@ public struct WorkflowDraft: Sendable {
         try editedJSON().data
     }
 
-    private func editedJSON() throws -> (data: Data, orderedRefs: [String]) {
+    public func editedJSON() throws -> (data: Data, orderedRefs: [String]) {
         let origDoc = source.preview.document
         let currDoc = preview.document
         let result: Data

@@ -49,6 +49,20 @@ enum StudioEdgeStyle: String, CaseIterable, Identifiable {
     }
 }
 
+enum StudioPanMode: String, CaseIterable, Identifiable {
+    case trackpad
+    case zoom
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .trackpad: return "触控板双指平移"
+        case .zoom: return "鼠标滚轮缩放"
+        }
+    }
+}
+
 // MARK: - Layer 1: Native Vibrancy & macOS 26 Liquid Glass Surface Container
 
 struct StudioVisualEffectBackdrop: NSViewRepresentable {

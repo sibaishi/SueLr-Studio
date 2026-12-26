@@ -867,13 +867,17 @@ struct ResultsDrawerView: View {
     }
 }
 
-// MARK: - Workflow Library Modal (mirrors WorkflowLibraryModal)
+// MARK: - Workflow Library Modal (U4: Search + Live Graph Covers + Inline Rename + Confirm Dialog)
 
 struct WorkflowLibrarySheet: View {
     @ObservedObject var model: WorkspaceViewModel
     let onDismiss: () -> Void
     @State private var libraryTab: Int = 0
     @State private var roleFilter: String = "全部"
+    @State private var searchQuery: String = ""
+    @State private var editingProjectId: String?
+    @State private var renameDraft: String = ""
+    @State private var pendingDeleteEntry: RecentProjectEntry?
 
     private var palette: StudioPalette {
         StudioPalette(isDark: model.isDarkAppearance)
@@ -881,76 +885,97 @@ struct WorkflowLibrarySheet: View {
 
     private let roles = ["全部", "电商设计师", "短剧导演", "艺术家"]
 
+    private var filteredProjects: [RecentProjectEntry] {
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return model.recentProjects }
+        return model.recentProjects.filter { $0.name.localizedCaseInsensitiveContains(q) || $0.id.localizedCaseInsensitiveContains(q) }
+    }
+
+    private var filteredTemplates: [StarterWorkflowTemplate] {
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        return StarterWorkflowCatalog.all.filter { tpl in
+            let roleOK = roleFilter == "全部" || tpl.role == roleFilter
+            let queryOK = q.isEmpty || tpl.name.localizedCaseInsensitiveContains(q) || tpl.description.localizedCaseInsensitiveContains(q)
+            return roleOK && queryOK
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("工作流库")
-                        .font(.title2.bold())
-                    Text("管理本地项目、使用 10 套精选模板，或导入/导出 Electron 便携 ZIP")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("新建标签页", systemImage: "plus") {
+            StudioModalHeader(
+                eyebrow: "Workflow Library",
+                title: "工作流库",
+                description: "管理 Mac 独立本地项目、浏览 10 套带封面精选模板，或导出便携 ZIP 给 Electron。",
+                isDark: model.isDarkAppearance,
+                onClose: onDismiss
+            ) {
+                StudioActionButton(title: "新建标签页", symbol: "plus", isDark: model.isDarkAppearance, variant: .primary, disabled: model.busy) {
                     model.openNewBlankTab()
                     onDismiss()
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(palette.accent)
-                .disabled(model.busy)
-
-                Button("导入 JSON / ZIP…", systemImage: "square.and.arrow.down") {
+                StudioActionButton(title: "导入…", symbol: "square.and.arrow.down", isDark: model.isDarkAppearance, variant: .tinted, disabled: model.busy) {
                     onDismiss()
-                    DispatchQueue.main.async {
-                        model.openImportPanel()
-                    }
+                    DispatchQueue.main.async { model.openImportPanel() }
                 }
-                .disabled(model.busy)
-
-                Button("关闭", action: onDismiss)
-                    .keyboardShortcut(.cancelAction)
             }
-            .padding(18)
 
             HStack(spacing: 12) {
-                Picker("库视图", selection: $libraryTab) {
-                    Text("我的项目（\(model.recentProjects.count)）").tag(0)
-                    Text("精选模板（\(StarterWorkflowCatalog.all.count)）").tag(1)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 280)
+                StudioSegmentedControl(
+                    options: [
+                        .init(value: 0, label: "我的项目（\(model.recentProjects.count)）"),
+                        .init(value: 1, label: "精选模板（\(StarterWorkflowCatalog.all.count)）"),
+                    ],
+                    selection: $libraryTab,
+                    isDark: model.isDarkAppearance
+                )
+                .frame(width: 260)
 
                 if libraryTab == 1 {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 4) {
                         ForEach(roles, id: \.self) { role in
-                            Button(role) {
+                            StudioActionButton(
+                                title: role,
+                                symbol: nil,
+                                isDark: model.isDarkAppearance,
+                                variant: roleFilter == role ? .tinted : .ghost,
+                                height: 24
+                            ) {
                                 roleFilter = role
                             }
-                            .buttonStyle(.plain)
-                            .font(.caption.weight(roleFilter == role ? .semibold : .regular))
-                            .foregroundStyle(roleFilter == role ? palette.accent : .secondary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(roleFilter == role ? palette.accent.opacity(0.14) : Color.secondary.opacity(0.08))
-                            .clipShape(Capsule())
                         }
                     }
                 }
+
                 Spacer()
+
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").font(.caption).foregroundStyle(.secondary)
+                    TextField("搜索名称或描述…", text: $searchQuery)
+                        .textFieldStyle(.plain)
+                        .font(.callout)
+                        .frame(width: 170)
+                    if !searchQuery.isEmpty {
+                        Button { searchQuery = "" } label: {
+                            Image(systemName: "xmark.circle.fill").font(.caption).foregroundStyle(.secondary)
+                        }.buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(Color.secondary.opacity(0.10))
+                .clipShape(Capsule())
             }
             .padding(.horizontal, 18)
-            .padding(.bottom, 10)
+            .padding(.bottom, 12)
 
             Divider()
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if let preview = model.preview, !preview.issues.isEmpty {
-                        InspectorCard(isDark: model.isDarkAppearance) {
+                        StudioInsetCard(isDark: model.isDarkAppearance) {
                             Label("当前工作流诊断（\(preview.issues.count)）", systemImage: "exclamationmark.triangle.fill")
-                                .font(.headline)
+                                .font(.callout.weight(.semibold))
                                 .foregroundStyle(palette.warning)
                             ForEach(preview.issues) { issue in
                                 HStack {
@@ -960,10 +985,9 @@ struct WorkflowLibrarySheet: View {
                                     }
                                     Spacer()
                                     if preview.unresolvedAssetReferences.contains(issue.location) {
-                                        Button("重新关联素材…") {
+                                        StudioActionButton(title: "重新关联素材…", symbol: "link", isDark: model.isDarkAppearance, variant: .tinted, height: 24) {
                                             model.relinkMissingAsset(issue.location)
                                         }
-                                        .controlSize(.small)
                                     }
                                 }
                             }
@@ -986,170 +1010,202 @@ struct WorkflowLibrarySheet: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button("另存副本…", action: {
+                StudioActionButton(title: "另存副本…", symbol: "doc.on.doc", isDark: model.isDarkAppearance, variant: .ghost, disabled: !model.canSave) {
                     onDismiss()
                     DispatchQueue.main.async { model.saveCopy() }
-                })
-                .disabled(!model.canSave)
-                Button("跨端导出 ZIP 给 Electron…", action: {
+                }
+                StudioActionButton(title: "导出工作流…", symbol: "square.and.arrow.up", isDark: model.isDarkAppearance, variant: .tinted, disabled: !model.canSave) {
                     onDismiss()
-                    DispatchQueue.main.async { model.exportPortableZipForElectron() }
-                })
-                .disabled(!model.canSave)
+                    DispatchQueue.main.async { model.showingExportModal = true }
+                }
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 12)
         }
-        .frame(width: 780, height: 560)
+        .frame(width: 860, height: 600)
+        .confirmationDialog(
+            pendingDeleteEntry?.isManagedProject == true
+                ? "删除本地项目「\(pendingDeleteEntry?.name ?? "")」？"
+                : "从最近列表移除「\(pendingDeleteEntry?.name ?? "")」？",
+            isPresented: Binding(get: { pendingDeleteEntry != nil }, set: { if !$0 { pendingDeleteEntry = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button(pendingDeleteEntry?.isManagedProject == true ? "确认删除" : "移除记录", role: .destructive) {
+                if let target = pendingDeleteEntry {
+                    model.deleteManagedProjectConfirmed(target)
+                }
+                pendingDeleteEntry = nil
+            }
+            Button("取消", role: .cancel) { pendingDeleteEntry = nil }
+        } message: {
+            Text(pendingDeleteEntry?.isManagedProject == true
+                ? "将删除该项目及其保存的本地产物，无法撤销。"
+                : "仅从最近记录移除，不会删除磁盘上的原文件。")
+        }
     }
 
     @ViewBuilder
     private var myProjectsGrid: some View {
-        if model.recentProjects.isEmpty {
+        if filteredProjects.isEmpty {
             ContentUnavailableView(
-                "暂无已保存的工作流",
+                searchQuery.isEmpty ? "暂无已保存的工作流" : "未找到匹配项目",
                 systemImage: "square.stack.3d.up",
-                description: Text("在画布按 ⌘S 保存当前工作流，或切换到「精选模板」一键开启创作。")
+                description: Text(searchQuery.isEmpty ? "在画布按 ⌘S 保存当前工作流，或切换到「精选模板」一键开启创作。" : "换一个关键词试试。")
             )
             .frame(maxWidth: .infinity)
             .padding(.vertical, 56)
         } else {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                ForEach(model.recentProjects) { entry in
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
+                ForEach(filteredProjects) { entry in
                     let isCurrent = entry.isManagedProject && entry.id == model.currentProjectId
-                    Button {
-                        model.openRecentProject(entry)
-                        onDismiss()
-                    } label: {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Image(systemName: entry.isManagedProject ? "doc.richtext" : "archivebox")
-                                    .foregroundStyle(isCurrent ? palette.accent : Color.secondary)
-                                Text(entry.name)
-                                    .font(.headline)
-                                    .lineLimit(1)
-                                Spacer()
+                    VStack(alignment: .leading, spacing: 0) {
+                        Button {
+                            model.openRecentProject(entry)
+                            onDismiss()
+                        } label: {
+                            ZStack(alignment: .topTrailing) {
+                                WorkflowMiniCoverView(
+                                    nodes: isCurrent ? (model.preview?.document.nodes ?? []) : [],
+                                    edges: isCurrent ? (model.preview?.document.edges ?? []) : [],
+                                    isDark: model.isDarkAppearance,
+                                    accent: isCurrent ? palette.accent : .secondary
+                                )
+                                .frame(height: 92)
                                 if isCurrent {
-                                    StatusPillBadge(text: "当前", symbol: "checkmark", tint: palette.accent)
-                                }
-                            }
-                            HStack(spacing: 8) {
-                                Text(entry.isManagedProject ? "Mac 本地项目" : "外部文件副本")
-                                    .font(.caption2)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.secondary.opacity(0.12))
-                                    .clipShape(Capsule())
-                                Text("\(entry.nodeCount) 节点")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                if entry.outputCount > 0 {
-                                    Text("\(entry.outputCount) 产物")
-                                        .font(.caption)
-                                        .foregroundStyle(palette.success)
-                                }
-                                Spacer(minLength: 0)
-                                HStack(spacing: 6) {
-                                    if entry.isManagedProject {
-                                        Button {
-                                            model.renameManagedProject(entry)
-                                        } label: {
-                                            Image(systemName: "pencil").font(.caption2)
-                                        }
-                                        .buttonStyle(.plain)
-                                        .help("重命名项目")
-
-                                        Button {
-                                            model.duplicateManagedProject(entry)
-                                        } label: {
-                                            Image(systemName: "doc.on.doc").font(.caption2)
-                                        }
-                                        .buttonStyle(.plain)
-                                        .help("复制项目")
-                                    }
-                                    Button(role: .destructive) {
-                                        model.deleteManagedProject(entry)
-                                    } label: {
-                                        Image(systemName: "trash").font(.caption2).foregroundStyle(palette.danger)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .help(entry.isManagedProject ? "删除本地项目" : "从最近记录移除")
+                                    StatusPillBadge(text: "当前打开", symbol: "checkmark", tint: palette.accent)
+                                        .padding(8)
                                 }
                             }
                         }
-                        .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(palette.cardSurface)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .stroke(isCurrent ? palette.accent : palette.hairlineBorder, lineWidth: isCurrent ? 1.5 : 1)
-                        )
+                        .buttonStyle(.plain)
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            if editingProjectId == entry.id {
+                                TextField("项目名称", text: $renameDraft)
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.callout)
+                                    .onSubmit {
+                                        model.renameManagedProject(entry, to: renameDraft)
+                                        editingProjectId = nil
+                                    }
+                                    .onExitCommand { editingProjectId = nil }
+                            } else {
+                                Button {
+                                    model.openRecentProject(entry)
+                                    onDismiss()
+                                } label: {
+                                    Text(entry.name)
+                                        .font(.callout.weight(.semibold))
+                                        .lineLimit(1)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .buttonStyle(.plain)
+                            }
+
+                            HStack(spacing: 6) {
+                                Text("\(entry.nodeCount) 节点").font(.caption2).foregroundStyle(.secondary)
+                                if entry.outputCount > 0 {
+                                    Text("· \(entry.outputCount) 产物").font(.caption2).foregroundStyle(palette.success)
+                                }
+                                Spacer(minLength: 0)
+                                if entry.isManagedProject {
+                                    StudioIconButton(symbol: "pencil", help: "原地重命名", isDark: model.isDarkAppearance, size: 22, iconSize: 10.5) {
+                                        renameDraft = entry.name
+                                        editingProjectId = entry.id
+                                    }
+                                    StudioIconButton(symbol: "doc.on.doc", help: "复制项目", isDark: model.isDarkAppearance, size: 22, iconSize: 10.5) {
+                                        model.duplicateManagedProject(entry)
+                                    }
+                                }
+                                StudioIconButton(symbol: "trash", help: "删除项目", isDark: model.isDarkAppearance, size: 22, iconSize: 10.5, tint: palette.danger) {
+                                    pendingDeleteEntry = entry
+                                }
+                            }
+                        }
+                        .padding(11)
                     }
-                    .buttonStyle(.plain)
+                    .background(palette.cardSurface)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(isCurrent ? palette.accent : palette.hairlineBorder, lineWidth: isCurrent ? 1.5 : 0.8)
+                    )
                 }
             }
         }
     }
 
     private var starterTemplatesGrid: some View {
-        let filtered = StarterWorkflowCatalog.all.filter { roleFilter == "全部" || $0.role == roleFilter }
-        return LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-            ForEach(filtered) { tpl in
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
+            ForEach(filteredTemplates) { tpl in
                 Button {
                     model.openStarterTemplate(tpl)
                     onDismiss()
                 } label: {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text(tpl.name)
-                                .font(.headline)
-                                .lineLimit(1)
-                            Spacer()
+                    VStack(alignment: .leading, spacing: 0) {
+                        ZStack(alignment: .topTrailing) {
+                            WorkflowMiniCoverView(
+                                nodes: tpl.nodes,
+                                edges: tpl.edges,
+                                isDark: model.isDarkAppearance,
+                                accent: palette.accent
+                            )
+                            .frame(height: 104)
                             Text(tpl.role)
                                 .font(.caption2.weight(.semibold))
-                                .foregroundStyle(palette.accent)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(palette.accent.opacity(0.12))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(palette.accent.opacity(0.88))
                                 .clipShape(Capsule())
+                                .padding(8)
                         }
-                        Text(tpl.description)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                        HStack(spacing: 8) {
-                            Text("\(tpl.nodes.count) 节点 · \(tpl.edges.count) 连线")
-                                .font(.caption2)
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(tpl.name)
+                                .font(.callout.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Text(tpl.description)
+                                .font(.caption)
                                 .foregroundStyle(.secondary)
-                            Spacer()
-                            Text("新标签打开 →")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(palette.accent)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                            HStack {
+                                Text("\(tpl.nodes.count) 节点 · \(tpl.edges.count) 连线")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Text("新标签打开 →")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(palette.accent)
+                            }
+                            .padding(.top, 2)
                         }
+                        .padding(12)
                     }
-                    .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(palette.cardSurface)
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .stroke(palette.hairlineBorder, lineWidth: 1)
+                            .strokeBorder(palette.hairlineBorder, lineWidth: 0.8)
                     )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(StudioPressScaleStyle())
             }
         }
     }
 }
 
-// MARK: - Command Palette Modal (⌘K, mirrors CommandPaletteModal.tsx)
+// MARK: - Command Palette Modal (U4: ↑/↓ Keyboard Selection + Enter Execute)
 
 struct CommandPaletteSheet: View {
     @ObservedObject var model: WorkspaceViewModel
     let onDismiss: () -> Void
     @State private var query = ""
+    @State private var selectedIndex = 0
+
+    private var palette: StudioPalette { StudioPalette(isDark: model.isDarkAppearance) }
 
     private struct CommandEntry: Identifiable {
         let id: String
@@ -1195,10 +1251,10 @@ struct CommandPaletteSheet: View {
             CommandEntry(id: "save", title: "保存当前项目", category: "项目", symbol: "square.and.arrow.down", shortcut: "⌘S") {
                 model.saveManagedProject()
             },
-            CommandEntry(id: "export-zip", title: "跨端导出便携 ZIP 给 Electron", category: "项目", symbol: "square.and.arrow.up", shortcut: nil) {
-                model.exportPortableZipForElectron()
+            CommandEntry(id: "export", title: "导出工作流（JSON / 便携 ZIP）", category: "项目", symbol: "square.and.arrow.up", shortcut: nil) {
+                model.showingExportModal = true
             },
-            CommandEntry(id: "settings", title: "打开模型与供应商设置", category: "设置", symbol: "gearshape", shortcut: "⌘,") {
+            CommandEntry(id: "settings", title: "打开工作室设置中心", category: "设置", symbol: "gearshape", shortcut: "⌘,") {
                 model.showingModelSettings = true
             },
             CommandEntry(id: "results", title: model.showingResultsDrawer ? "收起结果抽屉" : "展开结果抽屉", category: "视图", symbol: "sidebar.right", shortcut: "⌘P") {
@@ -1227,7 +1283,6 @@ struct CommandPaletteSheet: View {
             }, at: 0)
         }
 
-        // Locate nodes in current workflow
         for node in model.preview?.document.nodes ?? [] {
             list.append(CommandEntry(
                 id: "node-\(node.id)",
@@ -1240,7 +1295,6 @@ struct CommandPaletteSheet: View {
             })
         }
 
-        // Open any starter template directly
         for tpl in StarterWorkflowCatalog.all {
             list.append(CommandEntry(
                 id: "tpl-\(tpl.id)",
@@ -1257,7 +1311,7 @@ struct CommandPaletteSheet: View {
 
     private var filtered: [CommandEntry] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return Array(entries.prefix(16)) }
+        guard !q.isEmpty else { return Array(entries.prefix(18)) }
         return entries.filter {
             $0.title.localizedCaseInsensitiveContains(q) || $0.category.localizedCaseInsensitiveContains(q)
         }
@@ -1267,131 +1321,175 @@ struct CommandPaletteSheet: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                TextField("输入命令、节点名或精选模板名称…", text: $query)
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+                TextField("输入命令、节点名或模板名称（↑/↓ 选择，⏎ 执行）…", text: $query)
                     .textFieldStyle(.plain)
-                    .font(.title3)
-                    .onSubmit {
-                        if let first = filtered.first {
-                            onDismiss()
-                            DispatchQueue.main.async { first.run() }
-                        }
-                    }
-                Button("关闭", action: onDismiss)
+                    .font(.system(size: 15))
+                    .onSubmit { executeSelected() }
+                StudioIconButton(symbol: "xmark", help: "关闭", isDark: model.isDarkAppearance, size: 26, iconSize: 11, action: onDismiss)
                     .keyboardShortcut(.cancelAction)
-                    .controlSize(.small)
             }
-            .padding(16)
+            .padding(14)
 
             Divider()
 
-            ScrollView {
-                LazyVStack(spacing: 4) {
-                    if filtered.isEmpty {
-                        Text("未找到匹配的命令或模板")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .padding(.vertical, 32)
-                    } else {
-                        ForEach(filtered) { item in
-                            Button {
-                                onDismiss()
-                                DispatchQueue.main.async { item.run() }
-                            } label: {
-                                HStack(spacing: 10) {
-                                    Image(systemName: item.symbol)
-                                        .frame(width: 22)
-                                        .foregroundStyle(.secondary)
-                                    Text(item.title)
-                                        .font(.callout)
-                                        .foregroundStyle(.primary)
-                                    Spacer()
-                                    Text(item.category)
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(Color.secondary.opacity(0.10))
-                                        .clipShape(Capsule())
-                                    if let sc = item.shortcut {
-                                        Text(sc)
-                                            .font(.caption2.monospaced().weight(.semibold))
-                                            .foregroundStyle(.secondary)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 4) {
+                        if filtered.isEmpty {
+                            Text("未找到匹配的命令、节点或模板")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .padding(.vertical, 36)
+                        } else {
+                            ForEach(Array(filtered.enumerated()), id: \.element.id) { idx, item in
+                                let isActive = idx == min(selectedIndex, max(0, filtered.count - 1))
+                                Button {
+                                    onDismiss()
+                                    DispatchQueue.main.async { item.run() }
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: item.symbol)
+                                            .frame(width: 22)
+                                            .foregroundStyle(isActive ? palette.accent : .secondary)
+                                        Text(item.title)
+                                            .font(.callout.weight(isActive ? .semibold : .regular))
+                                            .foregroundStyle(.primary)
+                                        Spacer()
+                                        Text(item.category)
+                                            .font(.caption2)
+                                            .foregroundStyle(isActive ? palette.accent : .secondary)
                                             .padding(.horizontal, 6)
                                             .padding(.vertical, 2)
-                                            .background(Color.secondary.opacity(0.14))
-                                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                            .background(isActive ? palette.accent.opacity(0.14) : Color.secondary.opacity(0.10))
+                                            .clipShape(Capsule())
+                                        if let sc = item.shortcut {
+                                            Text(sc)
+                                                .font(.caption2.monospaced().weight(.semibold))
+                                                .foregroundStyle(.secondary)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(Color.secondary.opacity(0.14))
+                                                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                        }
                                     }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(isActive ? palette.accent.opacity(0.13) : Color.clear)
+                                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                            .strokeBorder(isActive ? palette.accent.opacity(0.32) : Color.clear, lineWidth: 0.8)
+                                    )
+                                    .contentShape(Rectangle())
                                 }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(Color.secondary.opacity(0.05))
-                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                .contentShape(Rectangle())
+                                .buttonStyle(.plain)
+                                .id(item.id)
+                                .onHover { over in if over { selectedIndex = idx } }
                             }
-                            .buttonStyle(.plain)
                         }
                     }
+                    .padding(10)
                 }
-                .padding(12)
+                .onChange(of: selectedIndex) { _, newIdx in
+                    if filtered.indices.contains(newIdx) {
+                        proxy.scrollTo(filtered[newIdx].id, anchor: .center)
+                    }
+                }
             }
         }
-        .frame(width: 580, height: 420)
+        .frame(width: 600, height: 440)
+        .onChange(of: query) { _, _ in selectedIndex = 0 }
+        .onKeyPress(.downArrow) {
+            if !filtered.isEmpty { selectedIndex = (selectedIndex + 1) % filtered.count }
+            return .handled
+        }
+        .onKeyPress(.upArrow) {
+            if !filtered.isEmpty { selectedIndex = (selectedIndex - 1 + filtered.count) % filtered.count }
+            return .handled
+        }
+    }
+
+    private func executeSelected() {
+        guard !filtered.isEmpty else { return }
+        let target = filtered[min(max(0, selectedIndex), filtered.count - 1)]
+        onDismiss()
+        DispatchQueue.main.async { target.run() }
     }
 }
 
-// MARK: - Shortcut Cheat Sheet Modal
+// MARK: - Categorized Shortcut Cheat Sheet Modal
 
 struct ShortcutHelpSheet: View {
     let onDismiss: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
 
-    private let items: [(String, String)] = [
-        ("运行工作流", "⌃⇧⏎"),
-        ("分组所选节点", "⌥G"),
-        ("复制 / 粘贴节点", "⌃C / ⌃V"),
-        ("删除所选节点或连线", "Delete"),
-        ("撤销 / 重做", "⌘Z / ⇧⌘Z"),
-        ("锁定 / 解锁所选节点", "⌘L"),
-        ("保存本地项目 / 另存副本", "⌘S / ⇧⌘S"),
-        ("新建 / 打开工作流", "⌘N / ⌘O"),
-        ("命令面板", "⌘K"),
-        ("打开工作流库", "⇧⌘L"),
-        ("展开 / 收起结果抽屉", "⌘P"),
-        ("适配画布 / 重置 100%", "⌘0 / ⌥⌘0"),
-        ("放大 / 缩小画布", "⌘+ / ⌘-"),
-        ("模型与供应商设置", "⌘,"),
-        ("切换深浅主题", "⇧⌘T"),
-        ("打开节点大图 / 全屏文本工作区", "双击节点卡片"),
-        ("添加节点", "双击空白画布 / 拖线至空白"),
-        ("画布平移", "双指滑动 / 空格+拖动 / 中键"),
+    private var isDark: Bool { colorScheme == .dark }
+
+    private let sections: [(title: String, items: [(String, String)])] = [
+        ("画布与节点编辑", [
+            ("添加节点", "双击空白画布 / 拖线至空白"),
+            ("原地重命名节点", "双击节点顶栏标题"),
+            ("分组所选节点", "⌥G"),
+            ("复制 / 粘贴节点", "⌃C / ⌃V"),
+            ("锁定 / 解锁所选节点", "⌘L"),
+            ("删除所选节点或连线", "Delete"),
+            ("撤销 / 重做", "⌘Z / ⇧⌘Z"),
+        ]),
+        ("执行与节点大窗", [
+            ("运行工作流", "⌃⇧⏎"),
+            ("打开大图工作室 / 全屏文本", "双击节点卡片主体"),
+            ("展开 / 收起结果抽屉", "⌘P"),
+            ("文本大窗查找", "⌘F"),
+        ]),
+        ("视图与项目管理", [
+            ("命令面板（支持 ↑/↓）", "⌘K"),
+            ("工作流库与精选模板", "⇧⌘L"),
+            ("保存项目 / 另存副本", "⌘S / ⇧⌘S"),
+            ("新建 / 打开工作流", "⌘N / ⌘O"),
+            ("适配画布 / 重置 100%", "⌘0 / ⌥⌘0"),
+            ("放大 / 缩小画布", "⌘+ / ⌘-"),
+            ("工作室设置中心", "⌘,"),
+            ("切换深浅 / 跟随系统外观", "⇧⌘T"),
+        ]),
     ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Label("快捷键与手势速查", systemImage: "keyboard")
-                    .font(.title3.bold())
-                Spacer()
-                Button("关闭", action: onDismiss)
-                    .keyboardShortcut(.cancelAction)
-            }
+        VStack(spacing: 0) {
+            StudioModalHeader(
+                eyebrow: "Keyboard & Gestures",
+                title: "快捷键与手势速查",
+                description: "保留全部核心工作流快捷键，支持触控板双指平移与捏合缩放。",
+                isDark: isDark,
+                onClose: onDismiss
+            )
             Divider()
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)], spacing: 10) {
-                ForEach(items, id: \.0) { title, keys in
-                    HStack {
-                        Text(title).font(.callout)
-                        Spacer()
-                        Text(keys)
-                            .font(.caption.monospaced().weight(.semibold))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(Color.secondary.opacity(0.14))
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(sections, id: \.title) { sec in
+                        StudioInsetCard(isDark: isDark) {
+                            Text(sec.title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)], spacing: 8) {
+                                ForEach(sec.items, id: \.0) { title, keys in
+                                    HStack {
+                                        Text(title).font(.callout)
+                                        Spacer()
+                                        Text(keys)
+                                            .font(.caption2.monospaced().weight(.semibold))
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 3)
+                                            .background(Color.secondary.opacity(0.14))
+                                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
+                .padding(16)
             }
         }
-        .padding(20)
-        .frame(width: 620)
+        .frame(width: 680, height: 500)
     }
 }

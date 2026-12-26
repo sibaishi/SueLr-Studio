@@ -19,6 +19,7 @@ struct WorkflowCanvasView: NSViewRepresentable {
     let showMiniMap: Bool
     let snapToGrid: Bool
     let edgeStyle: StudioEdgeStyle
+    let panMode: StudioPanMode
     let isDark: Bool
     let viewportCommand: CanvasViewportCommand?
     let canMove: (String) -> Bool
@@ -53,6 +54,7 @@ struct WorkflowCanvasView: NSViewRepresentable {
     let onOpenShortcuts: () -> Void
     let onResizeNode: (String, Double, Double) -> Void
     let onSelectedNodeRectChange: (CGRect?) -> Void
+    let onViewportRectChange: (CGRect) -> Void
     let onZoomChange: (Int) -> Void
 
     func makeNSView(context: Context) -> WorkflowCanvasNSView {
@@ -92,6 +94,7 @@ struct WorkflowCanvasView: NSViewRepresentable {
         nsView.onOpenShortcuts = onOpenShortcuts
         nsView.onResizeNode = onResizeNode
         nsView.onSelectedNodeRectChange = onSelectedNodeRectChange
+        nsView.onViewportRectChange = onViewportRectChange
         nsView.onZoomChange = onZoomChange
         nsView.update(
             draftID: draftID,
@@ -106,6 +109,7 @@ struct WorkflowCanvasView: NSViewRepresentable {
             showMiniMap: showMiniMap,
             snapToGrid: snapToGrid,
             edgeStyle: edgeStyle,
+            panMode: panMode,
             isDark: isDark,
             viewportCommand: viewportCommand
         )
@@ -145,6 +149,7 @@ final class WorkflowCanvasNSView: NSView {
     var onOpenShortcuts: (() -> Void)?
     var onResizeNode: ((String, Double, Double) -> Void)?
     var onSelectedNodeRectChange: ((CGRect?) -> Void)?
+    var onViewportRectChange: ((CGRect) -> Void)?
     var onZoomChange: ((Int) -> Void)?
 
     private struct BatchWireDrag {
@@ -244,8 +249,9 @@ final class WorkflowCanvasNSView: NSView {
     private var showMiniMap = true
     private var snapToGrid = true
     private var edgeStyle: StudioEdgeStyle = .bezier
+    private var panMode: StudioPanMode = .trackpad
     private var isDark = true
-    private var draggingMiniMap = false
+    private var lastReportedViewportRect: CGRect = .zero
 
     private var panOffset = CGPoint(x: 80, y: 80)
     private var zoomScale: CGFloat = 1.0
@@ -294,6 +300,7 @@ final class WorkflowCanvasNSView: NSView {
         showMiniMap: Bool,
         snapToGrid: Bool,
         edgeStyle: StudioEdgeStyle,
+        panMode: StudioPanMode,
         isDark: Bool,
         viewportCommand: CanvasViewportCommand?
     ) {
@@ -319,6 +326,7 @@ final class WorkflowCanvasNSView: NSView {
         self.showMiniMap = showMiniMap
         self.snapToGrid = snapToGrid
         self.edgeStyle = edgeStyle
+        self.panMode = panMode
         self.isDark = isDark
         self.thumbnailCache = thumbnails
         self.nodeResults = nodeResults
@@ -361,6 +369,13 @@ final class WorkflowCanvasNSView: NSView {
                 notifyZoomChanged()
                 needsDisplay = true
             }
+        case .panToCanvasPoint(let point):
+            fitOnLayout = false
+            panOffset = CGPoint(
+                x: bounds.midX - point.x * zoomScale,
+                y: bounds.midY - point.y * zoomScale
+            )
+            needsDisplay = true
         }
     }
 
@@ -410,8 +425,9 @@ final class WorkflowCanvasNSView: NSView {
 
     override func scrollWheel(with event: NSEvent) {
         fitOnLayout = false
-        if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.option) {
-            let factor = 1.0 + (event.scrollingDeltaY * 0.005)
+        let modifierZoom = event.modifierFlags.contains(.command) || event.modifierFlags.contains(.option)
+        if modifierZoom || (panMode == .zoom && !event.modifierFlags.contains(.shift)) {
+            let factor = 1.0 + (event.scrollingDeltaY * 0.006)
             zoom(by: factor, at: convert(event.locationInWindow, from: nil))
         } else {
             panOffset.x += event.scrollingDeltaX
@@ -600,10 +616,6 @@ final class WorkflowCanvasNSView: NSView {
         fitOnLayout = false
         let current = convert(event.locationInWindow, from: nil)
 
-        if draggingMiniMap, let nodes = preview?.document.nodes, !nodes.isEmpty {
-            panViewportFromMiniMap(localPoint: current, mapRect: miniMapFrame(), rects: computeAbsoluteRects(nodes: nodes))
-            return
-        }
         panOffset.x += current.x - last.x
         panOffset.y += current.y - last.y
         lastPanLocation = current
@@ -626,18 +638,7 @@ final class WorkflowCanvasNSView: NSView {
         dropTargetGroupId = nil
         marquee = nil
         lastPanLocation = nil
-        draggingMiniMap = false
         alignmentGuides = []
-
-        // Check interactive MiniMap hit first (bottom-left above status bar)
-        if showMiniMap, let nodes = preview?.document.nodes, !nodes.isEmpty {
-            let mapRect = miniMapFrame()
-            if mapRect.contains(local) {
-                draggingMiniMap = true
-                panViewportFromMiniMap(localPoint: local, mapRect: mapRect, rects: computeAbsoluteRects(nodes: nodes))
-                return
-            }
-        }
 
         let canvasPoint = toCanvasPoint(local)
         let shift = event.modifierFlags.contains(.shift)
@@ -805,11 +806,6 @@ final class WorkflowCanvasNSView: NSView {
         fitOnLayout = false
         let current = convert(event.locationInWindow, from: nil)
 
-        if draggingMiniMap, let nodes = preview?.document.nodes, !nodes.isEmpty {
-            panViewportFromMiniMap(localPoint: current, mapRect: miniMapFrame(), rects: computeAbsoluteRects(nodes: nodes))
-            return
-        }
-
         if let last = lastPanLocation {
             panOffset.x += current.x - last.x
             panOffset.y += current.y - last.y
@@ -967,7 +963,6 @@ final class WorkflowCanvasNSView: NSView {
         dropTargetGroupId = nil
         marquee = nil
         lastPanLocation = nil
-        draggingMiniMap = false
         alignmentGuides = []
         NSCursor.arrow.set()
         needsDisplay = true
@@ -1433,9 +1428,20 @@ final class WorkflowCanvasNSView: NSView {
 
         ctx.restoreGState()
 
-        // 7. Interactive MiniMap overlay in screen space (bottom-left above status bar)
-        if showMiniMap && !preview.document.nodes.isEmpty {
-            drawMiniMap(nodes: preview.document.nodes, rects: rects, palette: palette)
+        let visRect = CGRect(
+            x: (0 - panOffset.x) / max(0.1, zoomScale),
+            y: (0 - panOffset.y) / max(0.1, zoomScale),
+            width: bounds.width / max(0.1, zoomScale),
+            height: bounds.height / max(0.1, zoomScale)
+        )
+        if abs(visRect.minX - lastReportedViewportRect.minX) > 2
+            || abs(visRect.minY - lastReportedViewportRect.minY) > 2
+            || abs(visRect.width - lastReportedViewportRect.width) > 2
+            || abs(visRect.height - lastReportedViewportRect.height) > 2 {
+            lastReportedViewportRect = visRect
+            DispatchQueue.main.async { [weak self] in
+                self?.onViewportRectChange?(visRect)
+            }
         }
     }
 
