@@ -27,6 +27,7 @@ import type { RequestScope } from '../platform/runtime/request-scope.ts';
 import { APP_VERSION } from '../platform/runtime/version.ts';
 import {
   ensureStorageDirectories,
+  getEffectiveStorageRootInfo,
   getScopedStoragePaths,
   migrateLegacyStorageIfNeeded,
   safeResolveWithin,
@@ -39,6 +40,7 @@ import { errorEnvelope, successEnvelope } from './http/envelope.ts';
 import { errorHandler } from './middleware/error-handler.ts';
 import { requestContextMiddleware } from './middleware/request-context.ts';
 import { requestLoggerMiddleware } from './middleware/request-logger.ts';
+import { isSessionAuthEnabled, sessionAuthMiddleware } from './middleware/session-auth.ts';
 import { zodValidator } from './middleware/zod-validator.ts';
 
 function buildAllowedOrigins(): string[] {
@@ -115,7 +117,7 @@ export function createApp() {
         callback(new Error('CORS origin not allowed'));
       },
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id', 'X-Studio-Session-Token'],
     }),
   );
   app.use((_req: ScopedRequest, res: Response, next: NextFunction) => {
@@ -129,6 +131,7 @@ export function createApp() {
   app.locals.runtimeCapabilities = runtimeCapabilities;
   app.use(requestContextMiddleware);
   app.use(requestLoggerMiddleware);
+  app.use('/api', sessionAuthMiddleware);
 
   app.get('/api/files/.thumbnails/:filename', async (req: ScopedRequest, res: Response, next: NextFunction) => {
     try {
@@ -221,6 +224,8 @@ export function createApp() {
         ok: true,
         version: APP_VERSION,
         processInstanceId: getProcessInstanceId(),
+        sessionAuthEnabled: isSessionAuthEnabled(),
+        storageRootSource: getEffectiveStorageRootInfo().source,
         runtime: runtimeCapabilities,
         scope: summarizeScopeFoundation(getRequestContext()?.scope),
       }),

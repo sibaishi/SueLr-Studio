@@ -102,11 +102,33 @@ export async function exportWorkflowArchive(workflow: PersistedWorkflow, name: s
   downloadArchive(entries, `${name}.zip`);
 }
 
-export async function readWorkflowArchive(file: File) {
-  if (file.size > archiveLimit + 1024 * 1024) throw new Error('工作流包超过 500 MB。');
+export interface InspectedWorkflowArchiveAsset {
+  url: string;
+  entry: string;
+  fileName: string;
+  type: string;
+  bytes: Uint8Array;
+}
+
+export interface InspectedWorkflowArchive {
+  workflow: Record<string, unknown>;
+  assets: InspectedWorkflowArchiveAsset[];
+  references: string[];
+}
+
+export function inspectWorkflowArchiveBytes(archiveBytes: Uint8Array): InspectedWorkflowArchive {
+  if (archiveBytes.byteLength > archiveLimit + 1024 * 1024) throw new Error('工作流包超过 500 MB。');
   let unpacked = 0;
-  const entries = unzipSync(new Uint8Array(await file.arrayBuffer()), {
+  const seenEntries = new Set<string>();
+  const entries = unzipSync(archiveBytes, {
     filter(entry) {
+      if (entry.name.includes('..') || entry.name.startsWith('/') || entry.name.includes('\\')) {
+        throw new Error('工作流包包含非法路径。');
+      }
+      if (seenEntries.has(entry.name)) {
+        throw new Error('工作流包包含重复条目。');
+      }
+      seenEntries.add(entry.name);
       unpacked += entry.originalSize;
       if (unpacked > archiveLimit) throw new Error('工作流包解压后超过 500 MB。');
       return entry.name === 'workflow.json' || entry.name === 'assets.json' || entry.name.startsWith('assets/');
@@ -115,7 +137,8 @@ export async function readWorkflowArchive(file: File) {
   if (!entries['workflow.json'] || !entries['assets.json']) throw new Error('工作流包缺少清单。');
   const workflow = parseWorkflowImport(strFromU8(entries['workflow.json']));
   const manifest: unknown = JSON.parse(strFromU8(entries['assets.json']));
-  const references = new Set(getWorkflowAssetReferences(workflow));
+  const orderedReferences = getWorkflowAssetReferences(workflow);
+  const references = new Set(orderedReferences);
   if (!Array.isArray(manifest) || manifest.length !== references.size) throw new Error('工作流素材清单不完整。');
   const assets = manifest.map((asset) => {
     const resolvedType = typeof asset?.fileName === 'string' ? resolveArchiveAssetMime(asset.fileName, asset.type) : '';
@@ -135,9 +158,23 @@ export async function readWorkflowArchive(file: File) {
       throw new Error('工作流包包含无效或重复的素材。');
     return {
       url: String(asset.url),
-      file: new File([new Uint8Array(entries[asset.entry])], asset.fileName, { type: resolvedType }),
+      entry: String(asset.entry),
+      fileName: String(asset.fileName),
+      type: resolvedType,
+      bytes: new Uint8Array(entries[asset.entry]),
     };
   });
+
+  return { workflow, assets, references: orderedReferences };
+}
+
+export async function readWorkflowArchive(file: File) {
+  if (file.size > archiveLimit + 1024 * 1024) throw new Error('工作流包超过 500 MB。');
+  const inspected = inspectWorkflowArchiveBytes(new Uint8Array(await file.arrayBuffer()));
+  const assets = inspected.assets.map((asset) => ({
+    url: asset.url,
+    file: new File([new Uint8Array(asset.bytes)], asset.fileName, { type: asset.type }),
+  }));
 
   const replacements = new Map<string, string>();
   const rollback = () =>
@@ -152,7 +189,7 @@ export async function readWorkflowArchive(file: File) {
       if (!result.success || !result.url) throw new Error(`${asset.file.name}：${result.error || '恢复素材失败'}`);
       replacements.set(asset.url, result.url);
     }
-    return { workflow: mapStrings(workflow, (value) => replacements.get(value) ?? value), rollback };
+    return { workflow: mapStrings(inspected.workflow, (value) => replacements.get(value) ?? value), rollback };
   } catch (error) {
     await rollback();
     throw error;

@@ -4,9 +4,11 @@
 
 import { pathToFileURL } from 'node:url';
 import { createApp } from './src/app/create-app.ts';
+import { isSessionAuthEnabled } from './src/app/middleware/session-auth.ts';
 import { createLogger } from './src/platform/logging/logger.ts';
 import './src/platform/system/restart-trigger.ts';
 import { getProcessInstanceId, installRuntimeObservability } from './src/platform/logging/runtime-observability.ts';
+import { APP_VERSION } from './src/platform/runtime/version.ts';
 
 const PORT = Number(process.env.APP_PORT || process.env.PORT || 3001);
 const HOST = process.env.APP_HOST || '127.0.0.1';
@@ -19,16 +21,37 @@ export function startServer(port = PORT, host = HOST) {
     throw new Error('SueLr Studio only supports listening on a loopback address');
   }
   const app = createApp();
-  return app.listen(port, host, () => {
+  const server = app.listen(port, host, () => {
+    const address = server.address();
+    const actualPort = typeof address === 'object' && address ? address.port : port;
+    const processInstanceId = getProcessInstanceId();
+    const sessionAuthEnabled = isSessionAuthEnabled();
+
     logger.info('server started', {
-      processInstanceId: getProcessInstanceId(),
+      processInstanceId,
       host,
-      port,
-      url: `http://${host}:${port}`,
-      apiUrl: `http://${host}:${port}/api`,
-      healthUrl: `http://${host}:${port}/api/health`,
+      port: actualPort,
+      sessionAuthEnabled,
+      url: `http://${host}:${actualPort}`,
+      apiUrl: `http://${host}:${actualPort}/api`,
+      healthUrl: `http://${host}:${actualPort}/api/health`,
     });
+
+    if (process.env.APP_ENGINE_READY_STDOUT === '1') {
+      process.stdout.write(
+        `${JSON.stringify({
+          type: 'suelr-engine-ready',
+          host,
+          port: actualPort,
+          pid: process.pid,
+          processInstanceId,
+          version: APP_VERSION,
+          sessionAuthEnabled,
+        })}\n`,
+      );
+    }
   });
+  return server;
 }
 
 const entryHref = process.argv[1] ? pathToFileURL(process.argv[1]).href : '';

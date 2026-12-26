@@ -1,0 +1,341 @@
+{
+  "schemaBaseline": "2.1.14",
+  "basicJsonWorkflow": {
+    "id": "wf_compat_basic_json",
+    "name": "基础对话流程样本",
+    "description": "普通 JSON 工作流往返样本",
+    "version": 1,
+    "createdAt": 1735171200000,
+    "updatedAt": 1735171260000,
+    "nodes": [
+      {
+        "id": "io_input_1",
+        "type": "io",
+        "version": 1,
+        "position": { "x": 80, "y": 120 },
+        "data": {
+          "label": "输入文本",
+          "modality": "text",
+          "text": "请润色这段电商标题"
+        },
+        "ui": { "width": 280, "height": 180 }
+      },
+      {
+        "id": "ai_chat_1",
+        "type": "ai",
+        "version": 1,
+        "position": { "x": 440, "y": 120 },
+        "data": {
+          "label": "文案优化",
+          "mode": "chat",
+          "model": "chat-model",
+          "prompt": "保持简洁中文输出"
+        },
+        "ui": { "width": 320, "height": 220 }
+      },
+      {
+        "id": "io_output_1",
+        "type": "io",
+        "version": 1,
+        "position": { "x": 840, "y": 120 },
+        "data": {
+          "label": "输出结果",
+          "modality": "text",
+          "text": ""
+        },
+        "ui": { "width": 280, "height": 180 }
+      }
+    ],
+    "edges": [
+      {
+        "id": "edge_io_to_ai",
+        "source": "io_input_1",
+        "sourceHandle": "out",
+        "target": "ai_chat_1",
+        "targetHandle": "in"
+      },
+      {
+        "id": "edge_ai_to_io",
+        "source": "ai_chat_1",
+        "sourceHandle": "out",
+        "target": "io_output_1",
+        "targetHandle": "in"
+      }
+    ],
+    "settings": { "theme": "dark" }
+  },
+  "dualReferenceWorkflow": {
+    "workflow": {
+      "id": "wf_compat_dual_ref",
+      "name": "双参考图合成样本",
+      "description": "M1 首版核心任务：两张有序参考图与提示词引用",
+      "version": 1,
+      "createdAt": 1735171300000,
+      "updatedAt": 1735171360000,
+      "nodes": [
+        {
+          "id": "io_refs",
+          "type": "io",
+          "version": 1,
+          "position": { "x": 60, "y": 100 },
+          "data": {
+            "label": "双参考图输入",
+            "modality": "image",
+            "files": [
+              {
+                "id": "file_ref_a",
+                "name": "ref-a.png",
+                "url": "/api/files/compat-ref-a.png",
+                "mimeType": "image/png",
+                "kind": "image"
+              },
+              {
+                "id": "file_ref_b",
+                "name": "ref-b.png",
+                "url": "/api/files/compat-ref-b.png",
+                "mimeType": "image/png",
+                "kind": "image"
+              }
+            ]
+          },
+          "ui": { "width": 300, "height": 220 }
+        },
+        {
+          "id": "ai_img_merge",
+          "type": "ai",
+          "version": 1,
+          "position": { "x": 440, "y": 100 },
+          "data": {
+            "label": "双图融合生图",
+            "mode": "image",
+            "model": "image-model",
+            "prompt": "结合 @图1 的主体与 @图2 的布光风格生成高清商业海报",
+            "promptRefs": [
+              { "start": 3, "length": 3, "slotId": "edge_refs_to_ai/ffile_ref_a" },
+              { "start": 11, "length": 3, "slotId": "edge_refs_to_ai/ffile_ref_b" }
+            ],
+            "aspectRatio": "16:9",
+            "imageSize": "2K"
+          },
+          "ui": { "width": 340, "height": 240 }
+        },
+        {
+          "id": "io_result",
+          "type": "io",
+          "version": 1,
+          "position": { "x": 860, "y": 100 },
+          "data": {
+            "label": "成品输出",
+            "modality": "image",
+            "files": []
+          },
+          "ui": { "width": 300, "height": 220 }
+        }
+      ],
+      "edges": [
+        {
+          "id": "edge_refs_to_ai",
+          "source": "io_refs",
+          "sourceHandle": "out",
+          "target": "ai_img_merge",
+          "targetHandle": "in"
+        },
+        {
+          "id": "edge_ai_to_result",
+          "source": "ai_img_merge",
+          "sourceHandle": "out",
+          "target": "io_result",
+          "targetHandle": "in"
+        }
+      ],
+      "settings": {}
+    },
+    "expectedAssetReferences": [
+      "/api/files/compat-ref-a.png",
+      "/api/files/compat-ref-b.png"
+    ],
+    "archiveAssets": [
+      {
+        "url": "/api/files/compat-ref-a.png",
+        "entry": "assets/1-compat-ref-a.png",
+        "fileName": "compat-ref-a.png",
+        "type": "image/png"
+      },
+      {
+        "url": "/api/files/compat-ref-b.png",
+        "entry": "assets/2-compat-ref-b.png",
+        "fileName": "compat-ref-b.png",
+        "type": "image/png"
+      }
+    ]
+  },
+  "legacyGroupPortsWorkflow": {
+    "workflow": {
+      "id": "wf_compat_legacy_group",
+      "name": "旧分组端口兼容样本",
+      "description": "验证旧分组边界端口投影为直接节点连线",
+      "version": 1,
+      "createdAt": 1735171400000,
+      "updatedAt": 1735171460000,
+      "nodes": [
+        {
+          "id": "io_outside_in",
+          "type": "io",
+          "version": 1,
+          "position": { "x": 40, "y": 140 },
+          "data": { "label": "外部输入", "text": "hello" },
+          "ui": {}
+        },
+        {
+          "id": "group_1",
+          "type": "group",
+          "version": 1,
+          "position": { "x": 360, "y": 60 },
+          "data": {
+            "label": "旧版分组",
+            "groupInputs": [
+              {
+                "id": "gp_in_1",
+                "label": "输入 1",
+                "type": "any",
+                "insideLinks": [{ "nodeId": "ai_inside", "handleId": "in" }],
+                "outsideLinks": [{ "nodeId": "io_outside_in", "handleId": "out" }]
+              }
+            ],
+            "groupOutputs": [
+              {
+                "id": "gp_out_1",
+                "label": "输出 1",
+                "type": "any",
+                "insideLinks": [{ "nodeId": "ai_inside", "handleId": "out" }],
+                "outsideLinks": [{ "nodeId": "io_outside_out", "handleId": "in" }]
+              }
+            ]
+          },
+          "ui": { "width": 420, "height": 280 }
+        },
+        {
+          "id": "ai_inside",
+          "type": "ai",
+          "version": 1,
+          "position": { "x": 40, "y": 60 },
+          "data": { "label": "组内 AI", "mode": "chat", "prompt": "echo" },
+          "ui": { "parentId": "group_1", "extent": "parent" }
+        },
+        {
+          "id": "io_outside_out",
+          "type": "io",
+          "version": 1,
+          "position": { "x": 860, "y": 140 },
+          "data": { "label": "外部输出", "text": "" },
+          "ui": {}
+        }
+      ],
+      "edges": [
+        {
+          "id": "edge_in_legacy",
+          "source": "io_outside_in",
+          "sourceHandle": "out",
+          "target": "group_1",
+          "targetHandle": "group-port:input:external:gp_in_1"
+        },
+        {
+          "id": "edge_out_legacy",
+          "source": "group_1",
+          "sourceHandle": "group-port:output:external:gp_out_1",
+          "target": "io_outside_out",
+          "targetHandle": "in"
+        }
+      ],
+      "settings": {}
+    },
+    "expectedDirectEdges": [
+      {
+        "source": "io_outside_in",
+        "sourceHandle": "out",
+        "target": "ai_inside",
+        "targetHandle": "in"
+      },
+      {
+        "source": "ai_inside",
+        "sourceHandle": "out",
+        "target": "io_outside_out",
+        "targetHandle": "in"
+      }
+    ]
+  },
+  "unknownFieldsWorkflow": {
+    "id": "wf_compat_unknown_fields",
+    "name": "未知扩展字段保留样本",
+    "description": "验证往返过程保留扩展 metadata、settings 与 node.data 未知字段",
+    "version": 1,
+    "createdAt": 1735171500000,
+    "updatedAt": 1735171560000,
+    "nodes": [
+      {
+        "id": "io_ext_1",
+        "type": "io",
+        "version": 1,
+        "position": { "x": 100, "y": 100 },
+        "data": {
+          "label": "带扩展字段的节点",
+          "text": "正文",
+          "xFutureNodeBadge": "beta-tag",
+          "xNestedExt": { "priority": 2, "flags": ["keep-me"] }
+        },
+        "ui": { "width": 280, "height": 180 }
+      }
+    ],
+    "edges": [],
+    "settings": {
+      "xCustomGridDensity": 16
+    },
+    "metadata": {
+      "originClient": "electron-2.1.14",
+      "xCustomRevision": 42
+    }
+  },
+  "missingAssetsWorkflow": {
+    "workflow": {
+      "id": "wf_compat_missing_assets",
+      "name": "缺失本地素材样本",
+      "description": "仅含 JSON 时检测无法跨库解析的本地媒体地址",
+      "version": 1,
+      "createdAt": 1735171600000,
+      "updatedAt": 1735171660000,
+      "nodes": [
+        {
+          "id": "io_missing_1",
+          "type": "io",
+          "version": 1,
+          "position": { "x": 80, "y": 80 },
+          "data": {
+            "label": "缺失素材节点",
+            "modality": "image",
+            "files": [
+              {
+                "id": "missing_upload",
+                "name": "missing-upload.png",
+                "url": "/api/files/nonexistent-upload.png",
+                "mimeType": "image/png"
+              },
+              {
+                "id": "missing_output",
+                "name": "missing-output.png",
+                "url": "/api/outputs/images/nonexistent-output.png",
+                "mimeType": "image/png"
+              }
+            ]
+          },
+          "ui": {}
+        }
+      ],
+      "edges": [],
+      "settings": {}
+    },
+    "expectedMissingReferences": [
+      "/api/files/nonexistent-upload.png",
+      "/api/outputs/images/nonexistent-output.png"
+    ]
+  }
+}
