@@ -175,14 +175,33 @@ public struct ModelCatalog: Sendable, Equatable {
         }
     }
 
-    public var options: [ModelOption] {
+    public var options: [ModelOption] { availableOptions { _, _ in true } }
+
+    private func availableOptions(matching include: (ProviderConnection, ProjectModel) -> Bool) -> [ModelOption] {
         runtime.configs.filter { $0.enabled && ready.contains($0.id) }.flatMap { config in
             config.projectModels.compactMap { model -> ModelOption? in
-                guard let kind = model.kind, model.configured else { return nil }
+                guard let kind = model.kind, model.configured, include(config, model) else { return nil }
                 return ModelOption(id: "\(config.id)::\(model.modelId)", connection: config.displayName,
                                    modelId: model.modelId, kind: kind,
                                    endpointLabel: Self.endpointDisplayName(for: model))
             }
+        }
+    }
+
+    public var studioEditOptions: [ModelOption] {
+        // Match the mask-carrying routes in backend platform/ai/image/provider-dispatch.ts.
+        availableOptions { config, model in
+            guard model.kind == .image else { return false }
+            if model.endpointMode == "custom" {
+                let path = model.customEndpoint.lowercased()
+                if path.contains(":generatecontent") { return true }
+                if path.contains("/chat/completions") { return false }
+            } else {
+                if model.endpointCategory == "gemini-generate-content" { return true }
+                guard ["image", "image-edit"].contains(model.endpointCategory) else { return false }
+            }
+            return !ImageModelCapabilities.isSeedream55(model.modelId)
+                && !config.base.lowercased().contains("ark.cn-beijing.volces.com/api/v3")
         }
     }
 

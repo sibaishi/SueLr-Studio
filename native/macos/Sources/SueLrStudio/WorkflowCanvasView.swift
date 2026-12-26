@@ -22,6 +22,7 @@ struct WorkflowCanvasView: NSViewRepresentable {
     let panMode: StudioPanMode
     let isDark: Bool
     let viewportCommand: CanvasViewportCommand?
+    let dropBridge: CanvasDropBridge
     let canMove: (String) -> Bool
     let onMoveNodes: ([String: WorkflowPosition]) -> Void
     let onSelectNodes: (Set<String>) -> Void
@@ -48,7 +49,7 @@ struct WorkflowCanvasView: NSViewRepresentable {
     let onDropWireOnBlank: (String, WorkflowPosition) -> Void
     let onDropReverseWireOnBlank: (String, WorkflowPosition) -> Void
     let onDropFilesOnCanvas: ([URL], WorkflowPosition, String?) -> Void
-    let onDropMediaItem: (DraggedMediaItemPayload, WorkflowPosition, String?, Int?) -> Void
+    let onDropMediaItem: (DraggedMediaItemPayload, WorkflowPosition, String?, Int?, String?) -> Void
     let onConnectBatch: (Set<String>, String) -> Void
     let onDropBatchWireOnBlank: (Set<String>, WorkflowPosition) -> Void
     let onAssignNodesToGroup: (Set<String>, String) -> Void
@@ -61,10 +62,13 @@ struct WorkflowCanvasView: NSViewRepresentable {
     let onZoomChange: (Int) -> Void
 
     func makeNSView(context: Context) -> WorkflowCanvasNSView {
-        WorkflowCanvasNSView()
+        let view = WorkflowCanvasNSView()
+        dropBridge.canvasView = view
+        return view
     }
 
     func updateNSView(_ nsView: WorkflowCanvasNSView, context: Context) {
+        dropBridge.canvasView = nsView
         nsView.canMove = canMove
         nsView.onMoveNodes = onMoveNodes
         nsView.onSelectNodes = onSelectNodes
@@ -149,7 +153,7 @@ final class WorkflowCanvasNSView: NSView {
     var onDropWireOnBlank: ((String, WorkflowPosition) -> Void)?
     var onDropReverseWireOnBlank: ((String, WorkflowPosition) -> Void)?
     var onDropFilesOnCanvas: (([URL], WorkflowPosition, String?) -> Void)?
-    var onDropMediaItem: ((DraggedMediaItemPayload, WorkflowPosition, String?, Int?) -> Void)?
+    var onDropMediaItem: ((DraggedMediaItemPayload, WorkflowPosition, String?, Int?, String?) -> Void)?
     var onConnectBatch: ((Set<String>, String) -> Void)?
     var onDropBatchWireOnBlank: ((Set<String>, WorkflowPosition) -> Void)?
     var onAssignNodesToGroup: ((Set<String>, String) -> Void)?
@@ -235,11 +239,14 @@ final class WorkflowCanvasNSView: NSView {
     private struct MediaItemDrag {
         let payload: DraggedMediaItemPayload
         let previewImage: NSImage?
+        let sourceRect: CGRect
         let startCanvas: CGPoint
         var currentCanvas: CGPoint
         var isActive: Bool
         var hoveredNodeId: String?
         var hoveredReorderIndex: Int?
+        var hoveredReorderSlotId: String?
+        var hoveredReorderRect: CGRect?
     }
 
     private var drag: MultiDrag?
@@ -824,11 +831,14 @@ final class WorkflowCanvasNSView: NSView {
                     mediaItemDrag = MediaItemDrag(
                         payload: hitMedia.payload,
                         previewImage: hitMedia.previewImage,
+                        sourceRect: hitMedia.rect,
                         startCanvas: canvasPoint,
                         currentCanvas: canvasPoint,
                         isActive: false,
                         hoveredNodeId: node.id,
-                        hoveredReorderIndex: hitMedia.payload.attachmentIndex
+                        hoveredReorderIndex: hitMedia.payload.attachmentIndex,
+                        hoveredReorderSlotId: hitMedia.payload.slotId,
+                        hoveredReorderRect: nil
                     )
                     needsDisplay = true
                     return
@@ -902,15 +912,40 @@ final class WorkflowCanvasNSView: NSView {
                 if let hit, hit.normalizedType == "io" || hit.normalizedType == "ai" {
                     mDrag.hoveredNodeId = hit.id
                     if hit.id == mDrag.payload.sourceNodeId {
-                        mDrag.hoveredReorderIndex = mediaItemHitRects.last(where: {
-                            $0.payload.sourceNodeId == hit.id && $0.rect.contains(canvasPoint)
-                        })?.payload.attachmentIndex
+                        let sameNodeCandidates = mediaItemHitRects.filter { entry in
+                            guard entry.payload.sourceNodeId == hit.id else { return false }
+                            if mDrag.payload.isOwnAttachment {
+                                return entry.payload.isOwnAttachment && entry.payload.attachmentIndex != nil
+                            }
+                            if mDrag.payload.slotId != nil {
+                                return entry.payload.slotId != nil && entry.payload.kind == mDrag.payload.kind
+                            }
+                            return false
+                        }
+                        let matched = sameNodeCandidates.last(where: { $0.rect.contains(canvasPoint) })
+                            ?? sameNodeCandidates.min(by: { a, b in
+                                distance(canvasPoint, CGPoint(x: a.rect.midX, y: a.rect.midY))
+                                    < distance(canvasPoint, CGPoint(x: b.rect.midX, y: b.rect.midY))
+                            })
+                        mDrag.hoveredReorderIndex = matched?.payload.attachmentIndex
+                        mDrag.hoveredReorderSlotId = matched?.payload.slotId
+                        let isDifferentTarget: Bool = {
+                            if mDrag.payload.isOwnAttachment {
+                                return matched?.payload.attachmentIndex != nil && matched?.payload.attachmentIndex != mDrag.payload.attachmentIndex
+                            }
+                            return matched?.payload.slotId != nil && matched?.payload.slotId != mDrag.payload.slotId
+                        }()
+                        mDrag.hoveredReorderRect = isDifferentTarget ? matched?.rect : nil
                     } else {
                         mDrag.hoveredReorderIndex = nil
+                        mDrag.hoveredReorderSlotId = nil
+                        mDrag.hoveredReorderRect = nil
                     }
                 } else {
                     mDrag.hoveredNodeId = nil
                     mDrag.hoveredReorderIndex = nil
+                    mDrag.hoveredReorderSlotId = nil
+                    mDrag.hoveredReorderRect = nil
                 }
             }
             mediaItemDrag = mDrag
@@ -1051,7 +1086,7 @@ final class WorkflowCanvasNSView: NSView {
             mediaItemDrag = nil
             if mDrag.isActive {
                 let dropPos = WorkflowPosition(x: Double(mDrag.currentCanvas.x - 140), y: Double(mDrag.currentCanvas.y - 100))
-                onDropMediaItem?(mDrag.payload, dropPos, mDrag.hoveredNodeId, mDrag.hoveredReorderIndex)
+                onDropMediaItem?(mDrag.payload, dropPos, mDrag.hoveredNodeId, mDrag.hoveredReorderIndex, mDrag.hoveredReorderSlotId)
             }
             needsDisplay = true
             return
@@ -1571,20 +1606,37 @@ final class WorkflowCanvasNSView: NSView {
 
         // 5ab. Live Node-Body Media Item Drag Ghost & Target Highlight
         if let mDrag = mediaItemDrag, mDrag.isActive {
+            // Dim source cell so user clearly sees which slot was lifted
+            let srcDim = NSBezierPath(roundedRect: mDrag.sourceRect, xRadius: 9, yRadius: 9)
+            NSColor.black.withAlphaComponent(0.35).setFill()
+            srcDim.fill()
+
             if let targetId = mDrag.hoveredNodeId, let r = rects[targetId] {
                 let targetNode = preview.document.nodes.first(where: { $0.id == targetId })
-                let p = NSBezierPath(roundedRect: r.insetBy(dx: -4, dy: -4), xRadius: 18, yRadius: 18)
-                palette.accentNS.withAlphaComponent(0.14).setFill()
-                p.fill()
-                palette.accentNS.setStroke()
-                p.lineWidth = 2.2
-                p.stroke()
+                if targetId == mDrag.payload.sourceNodeId, let reorderRect = mDrag.hoveredReorderRect {
+                    let rp = NSBezierPath(roundedRect: reorderRect.insetBy(dx: -2, dy: -2), xRadius: 10, yRadius: 10)
+                    palette.accentNS.withAlphaComponent(0.22).setFill()
+                    rp.fill()
+                    palette.accentNS.setStroke()
+                    rp.lineWidth = 2.6
+                    rp.stroke()
+                } else {
+                    let p = NSBezierPath(roundedRect: r.insetBy(dx: -4, dy: -4), xRadius: 18, yRadius: 18)
+                    palette.accentNS.withAlphaComponent(0.14).setFill()
+                    p.fill()
+                    palette.accentNS.setStroke()
+                    p.lineWidth = 2.2
+                    p.stroke()
+                }
                 let actionHint: String = {
                     if targetId == mDrag.payload.sourceNodeId {
                         if let toIdx = mDrag.hoveredReorderIndex, let fromIdx = mDrag.payload.attachmentIndex, toIdx != fromIdx {
                             return "松手调换到 #\(toIdx + 1)"
                         }
-                        return "拖出卡片空白处新建 IO，或拖入其他节点"
+                        if let toSlot = mDrag.hoveredReorderSlotId, let fromSlot = mDrag.payload.slotId, toSlot != fromSlot {
+                            return "松手调换顺序"
+                        }
+                        return "拖到同节点其他素材排序，或拖出新建 IO / 移入其他节点"
                     }
                     if targetNode?.normalizedType == "ai" {
                         return "松手新建上游 IO 并连入「\(targetNode?.label ?? "AI")」"
@@ -2064,24 +2116,45 @@ final class WorkflowCanvasNSView: NSView {
         let resultVideos = resultPreview?.videos ?? []
         let resultAudios = resultPreview?.audios ?? []
 
-        // Determine if IO node holds mixed modalities or non-image media (video / audio / multi-text)
-        let imageAttachments = attachments.filter { ($0.kind.flatMap(IONodeKind.init(rawValue:)) ?? WorkflowNode.classifyURLKind($0.url)) == .image }
-        let videoAttachments = attachments.filter { ($0.kind.flatMap(IONodeKind.init(rawValue:)) ?? WorkflowNode.classifyURLKind($0.url)) == .video }
-        let audioAttachments = attachments.filter { ($0.kind.flatMap(IONodeKind.init(rawValue:)) ?? WorkflowNode.classifyURLKind($0.url)) == .audio }
+        // Determine if IO node holds mixed modalities or non-image media (video / audio / multi-text),
+        // preserving each attachment's TRUE index inside `node.attachments` so drag-reorder always maps accurately!
+        let indexedAttachments = attachments.enumerated().map { (idx: $0.offset, file: $0.element, kind: $0.element.kind.flatMap(IONodeKind.init(rawValue:)) ?? WorkflowNode.classifyURLKind($0.element.url)) }
+        let imageAttachments = indexedAttachments.filter { $0.kind == .image }
+        let videoAttachments = indexedAttachments.filter { $0.kind == .video }
+        let audioAttachments = indexedAttachments.filter { $0.kind == .audio }
         let ownTrimmedText = node.ioText.trimmingCharacters(in: .whitespacesAndNewlines)
 
         let combinedImages: [NSImage?] = !imageAttachments.isEmpty
-            ? imageAttachments.map { thumbnailCache[$0.url] }
+            ? imageAttachments.map { thumbnailCache[$0.file.url] }
             : resultImages.map { Optional($0) }
-        let combinedTexts: [String] = !resultTexts.isEmpty
-            ? resultTexts
-            : (node.normalizedType == "io" && !ownTrimmedText.isEmpty ? [ownTrimmedText] : [])
-        let combinedVideos: [(url: String, name: String)] = !videoAttachments.isEmpty
-            ? videoAttachments.map { ($0.url, $0.name) }
-            : resultVideos
-        let combinedAudios: [(url: String, name: String)] = !audioAttachments.isEmpty
-            ? audioAttachments.map { ($0.url, $0.name) }
-            : resultAudios
+        let combinedTexts: [(text: String, slotId: String?)] = {
+            if let bundle = liveBundle, !bundle.texts.isEmpty {
+                return bundle.texts.map { ($0.value, $0.id) }
+            }
+            if !resultTexts.isEmpty {
+                return resultTexts.map { ($0, nil) }
+            }
+            if node.normalizedType == "io" && !ownTrimmedText.isEmpty {
+                return [(ownTrimmedText, nil)]
+            }
+            return []
+        }()
+        let combinedVideos: [(url: String, name: String, attIdx: Int?, slotId: String?)] = !videoAttachments.isEmpty
+            ? videoAttachments.map { ($0.file.url, $0.file.name, $0.idx, nil) }
+            : (liveBundle != nil && !(liveBundle?.videos.isEmpty ?? true)
+                ? liveBundle!.videos.map { ($0.value, $0.displayName, nil, $0.id) }
+                : resultVideos.map { ($0.url, $0.name, nil, nil) })
+        let combinedAudios: [(url: String, name: String, attIdx: Int?, slotId: String?)] = !audioAttachments.isEmpty
+            ? audioAttachments.map { ($0.file.url, $0.file.name, $0.idx, nil) }
+            : (liveBundle != nil && !(liveBundle?.audios.isEmpty ?? true)
+                ? liveBundle!.audios.map { ($0.value, $0.displayName, nil, $0.id) }
+                : resultAudios.map { ($0.url, $0.name, nil, nil) })
+
+        let imgMetaList: [(url: String, name: String, attIdx: Int?, slotId: String?)] = !imageAttachments.isEmpty
+            ? imageAttachments.map { ($0.file.url, $0.file.name, $0.idx, nil) }
+            : (liveBundle != nil && !(liveBundle?.images.isEmpty ?? true)
+                ? liveBundle!.images.map { ($0.value, $0.displayName, nil, $0.id) }
+                : (resultPreview?.imageURLs ?? []).enumerated().map { ($0.element, "\(node.label) #\($0.offset + 1)", nil, nil) })
 
         let activeModalityCount =
             (combinedImages.isEmpty ? 0 : 1)
@@ -2093,11 +2166,13 @@ final class WorkflowCanvasNSView: NSView {
             // Mixed multi-type card (e.g. downstream IO or mixed IO receiving images + texts + videos + audios simultaneously!)
             drawMixedModalityBody(
                 images: combinedImages,
-                imageURLs: !imageAttachments.isEmpty ? imageAttachments.map(\.url) : (liveBundle?.images.map(\.value) ?? []),
+                imageMeta: imgMetaList,
                 isOwnImageAttachments: !imageAttachments.isEmpty && !hasUpstream,
                 texts: combinedTexts,
                 videos: combinedVideos,
                 audios: combinedAudios,
+                isOwnVideoAttachments: !videoAttachments.isEmpty && !hasUpstream,
+                isOwnAudioAttachments: !audioAttachments.isEmpty && !hasUpstream,
                 in: bodyRect,
                 palette: palette,
                 node: node,
@@ -2105,11 +2180,6 @@ final class WorkflowCanvasNSView: NSView {
             )
         } else if !combinedImages.isEmpty {
             let isOwnEditable = !imageAttachments.isEmpty && !hasUpstream
-            let imgMetaList: [(url: String, name: String, attIdx: Int?)] = !imageAttachments.isEmpty
-                ? imageAttachments.enumerated().map { ($0.element.url, $0.element.name, $0.offset) }
-                : (liveBundle != nil && !(liveBundle?.images.isEmpty ?? true)
-                    ? liveBundle!.images.map { ($0.value, $0.displayName, nil) }
-                    : (resultPreview?.imageURLs ?? []).enumerated().map { ($0.element, "\(node.label) #\($0.offset + 1)", nil) })
 
             if combinedImages.count == 1 {
                 drawRoundedImage(combinedImages[0], in: bodyRect, cornerRadius: 11, palette: palette, aspectFit: true)
@@ -2123,6 +2193,7 @@ final class WorkflowCanvasNSView: NSView {
                             sourceNodeId: node.id,
                             isOwnAttachment: isOwnEditable,
                             attachmentIndex: meta.attIdx,
+                            slotId: meta.slotId,
                             kind: .image,
                             urlOrText: meta.url,
                             displayName: meta.name
@@ -2576,7 +2647,7 @@ final class WorkflowCanvasNSView: NSView {
 
     private func drawImageGrid(
         images: [NSImage?],
-        imageMeta: [(url: String, name: String, attIdx: Int?)],
+        imageMeta: [(url: String, name: String, attIdx: Int?, slotId: String?)],
         isOwnEditable: Bool,
         in rect: CGRect,
         palette: StudioPalette,
@@ -2610,6 +2681,7 @@ final class WorkflowCanvasNSView: NSView {
                         sourceNodeId: node.id,
                         isOwnAttachment: isOwnEditable,
                         attachmentIndex: meta.attIdx,
+                        slotId: meta.slotId,
                         kind: .image,
                         urlOrText: meta.url,
                         displayName: meta.name
@@ -2682,7 +2754,7 @@ final class WorkflowCanvasNSView: NSView {
         nodeId: String,
         isOwnEditable: Bool,
         kind: IONodeKind,
-        items: [(url: String, name: String)],
+        items: [(url: String, name: String, attIdx: Int?, slotId: String?)],
         in rect: CGRect,
         palette: StudioPalette
     ) {
@@ -2708,7 +2780,8 @@ final class WorkflowCanvasNSView: NSView {
                 payload: DraggedMediaItemPayload(
                     sourceNodeId: nodeId,
                     isOwnAttachment: isOwnEditable,
-                    attachmentIndex: isOwnEditable ? idx : nil,
+                    attachmentIndex: item.attIdx,
+                    slotId: item.slotId,
                     kind: kind,
                     urlOrText: item.url,
                     displayName: item.name
@@ -2745,12 +2818,12 @@ final class WorkflowCanvasNSView: NSView {
         }
     }
 
-    private func drawMultiTextBody(nodeId: String, texts: [String], in rect: CGRect, palette: StudioPalette) {
+    private func drawMultiTextBody(nodeId: String, texts: [(text: String, slotId: String?)], in rect: CGRect, palette: StudioPalette) {
         let visible = min(texts.count, 3)
         let gap: CGFloat = 5
         let itemH = max(32, (rect.height - gap * CGFloat(visible - 1)) / CGFloat(visible))
         var y = rect.minY
-        for (idx, txt) in texts.prefix(3).enumerated() {
+        for (idx, item) in texts.prefix(3).enumerated() {
             let box = CGRect(x: rect.minX, y: y, width: rect.width, height: itemH)
             mediaItemHitRects.append((
                 rect: box,
@@ -2758,8 +2831,9 @@ final class WorkflowCanvasNSView: NSView {
                     sourceNodeId: nodeId,
                     isOwnAttachment: false,
                     attachmentIndex: nil,
+                    slotId: item.slotId,
                     kind: .text,
-                    urlOrText: txt,
+                    urlOrText: item.text,
                     displayName: "文本 #\(idx + 1)"
                 ),
                 previewImage: nil
@@ -2778,18 +2852,20 @@ final class WorkflowCanvasNSView: NSView {
                 .foregroundColor: palette.nodeInkNS,
                 .paragraphStyle: para,
             ]
-            ("#\(idx + 1)  \(txt)" as NSString).draw(in: box.insetBy(dx: 8, dy: 5), withAttributes: attrs)
+            ("#\(idx + 1)  \(item.text)" as NSString).draw(in: box.insetBy(dx: 8, dy: 5), withAttributes: attrs)
             y += itemH + gap
         }
     }
 
     private func drawMixedModalityBody(
         images: [NSImage?],
-        imageURLs: [String],
+        imageMeta: [(url: String, name: String, attIdx: Int?, slotId: String?)],
         isOwnImageAttachments: Bool,
-        texts: [String],
-        videos: [(url: String, name: String)],
-        audios: [(url: String, name: String)],
+        texts: [(text: String, slotId: String?)],
+        videos: [(url: String, name: String, attIdx: Int?, slotId: String?)],
+        audios: [(url: String, name: String, attIdx: Int?, slotId: String?)],
+        isOwnVideoAttachments: Bool,
+        isOwnAudioAttachments: Bool,
         in rect: CGRect,
         palette: StudioPalette,
         node: WorkflowNode,
@@ -2809,16 +2885,18 @@ final class WorkflowCanvasNSView: NSView {
                 let cell = CGRect(x: imgArea.minX + CGFloat(idx) * (cellW + gap), y: imgArea.minY, width: cellW, height: imgArea.height)
                 drawRoundedImage(images[idx], in: cell, cornerRadius: 8, palette: palette, aspectFit: false)
                 drawIndexTag("图\(idx + 1)", in: cell)
-                if idx < imageURLs.count {
+                if idx < imageMeta.count {
+                    let meta = imageMeta[idx]
                     mediaItemHitRects.append((
                         rect: cell,
                         payload: DraggedMediaItemPayload(
                             sourceNodeId: node.id,
                             isOwnAttachment: isOwnImageAttachments,
-                            attachmentIndex: isOwnImageAttachments ? idx : nil,
+                            attachmentIndex: meta.attIdx,
+                            slotId: meta.slotId,
                             kind: .image,
-                            urlOrText: imageURLs[idx],
-                            displayName: "图\(idx + 1)"
+                            urlOrText: meta.url,
+                            displayName: meta.name
                         ),
                         previewImage: images[idx]
                     ))
@@ -2838,8 +2916,9 @@ final class WorkflowCanvasNSView: NSView {
                     sourceNodeId: node.id,
                     isOwnAttachment: false,
                     attachmentIndex: nil,
+                    slotId: texts[0].slotId,
                     kind: .text,
-                    urlOrText: texts.joined(separator: "\n\n"),
+                    urlOrText: texts.map(\.text).joined(separator: "\n\n"),
                     displayName: texts.count > 1 ? "文本 (\(texts.count))" : "文本"
                 ),
                 previewImage: nil
@@ -2850,8 +2929,8 @@ final class WorkflowCanvasNSView: NSView {
             let para = NSMutableParagraphStyle()
             para.lineBreakMode = .byTruncatingTail
             let previewStr = texts.count > 1
-                ? "[\(texts.count) 段文本] " + texts.prefix(2).joined(separator: " / ")
-                : texts[0]
+                ? "[\(texts.count) 段文本] " + texts.prefix(2).map(\.text).joined(separator: " / ")
+                : texts[0].text
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: NSFont.systemFont(ofSize: 10.5),
                 .foregroundColor: palette.nodeInkNS,
@@ -2872,8 +2951,9 @@ final class WorkflowCanvasNSView: NSView {
                     rect: vRect,
                     payload: DraggedMediaItemPayload(
                         sourceNodeId: node.id,
-                        isOwnAttachment: false,
-                        attachmentIndex: nil,
+                        isOwnAttachment: isOwnVideoAttachments,
+                        attachmentIndex: videos[0].attIdx,
+                        slotId: videos[0].slotId,
                         kind: .video,
                         urlOrText: videos[0].url,
                         displayName: videos[0].name
@@ -2899,8 +2979,9 @@ final class WorkflowCanvasNSView: NSView {
                     rect: aRect,
                     payload: DraggedMediaItemPayload(
                         sourceNodeId: node.id,
-                        isOwnAttachment: false,
-                        attachmentIndex: nil,
+                        isOwnAttachment: isOwnAudioAttachments,
+                        attachmentIndex: audios[0].attIdx,
+                        slotId: audios[0].slotId,
                         kind: .audio,
                         urlOrText: audios[0].url,
                         displayName: audios[0].name
@@ -2999,7 +3080,7 @@ final class WorkflowCanvasNSView: NSView {
         if let str = pb.string(forType: .string),
            let mediaPayload = DraggedMediaItemPayload.decodeFromPasteboardString(str) {
             let dropPos = WorkflowPosition(x: Double(canvasPoint.x - 140), y: Double(canvasPoint.y - 100))
-            onDropMediaItem?(mediaPayload, dropPos, targetNodeId, nil)
+            onDropMediaItem?(mediaPayload, dropPos, targetNodeId, nil, nil)
             return true
         }
 
@@ -3039,6 +3120,44 @@ final class WorkflowCanvasNSView: NSView {
             fileDropTargetNodeId = nil
         }
         needsDisplay = true
+    }
+
+    // MARK: - Live Coordinate Bridge for BottomNodeStylePanel Gesture Drags
+
+    func setExternalPanelDragHover(workspacePoint: CGPoint?, isMediaPayload: Bool) {
+        guard let workspacePoint else {
+            if fileDropCanvasPoint != nil || fileDropTargetNodeId != nil {
+                fileDropCanvasPoint = nil
+                fileDropTargetNodeId = nil
+                fileDropIsMediaPayload = false
+                needsDisplay = true
+            }
+            return
+        }
+        let canvasPoint = toCanvasPoint(workspacePoint)
+        fileDropCanvasPoint = canvasPoint
+        fileDropIsMediaPayload = isMediaPayload
+        if let nodes = preview?.document.nodes {
+            let rects = computeAbsoluteRects(nodes: nodes)
+            let hit = hitTestNode(at: canvasPoint, nodes: nodes, rects: rects)
+            fileDropTargetNodeId = (hit?.normalizedType == "io" || hit?.normalizedType == "ai") ? hit?.id : nil
+        } else {
+            fileDropTargetNodeId = nil
+        }
+        needsDisplay = true
+    }
+
+    func resolveExternalPanelDrop(workspacePoint: CGPoint) -> (canvasPosition: WorkflowPosition, targetNodeId: String?, targetNodeLabel: String?, targetNodeType: String?) {
+        let canvasPoint = toCanvasPoint(workspacePoint)
+        let dropPos = WorkflowPosition(x: Double(canvasPoint.x - 140), y: Double(canvasPoint.y - 100))
+        if let nodes = preview?.document.nodes {
+            let rects = computeAbsoluteRects(nodes: nodes)
+            if let hit = hitTestNode(at: canvasPoint, nodes: nodes, rects: rects),
+               hit.normalizedType == "io" || hit.normalizedType == "ai" {
+                return (dropPos, hit.id, hit.label, hit.normalizedType)
+            }
+        }
+        return (dropPos, nil, nil, nil)
     }
 }
 

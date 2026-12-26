@@ -31,6 +31,7 @@ struct ImageWorkspaceGalleryItem: Identifiable {
     let url: String
     let data: Data?
     let image: NSImage?
+    var attachment: WorkflowFileAttachment? = nil
 }
 
 struct EnhancementPreset: Identifiable {

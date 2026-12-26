@@ -32,6 +32,7 @@ struct BottomNodeStylePanel: View {
                 MultiSelectionBottomBar(model: model)
             }
         }
+        .modifier(PanelMediaDragModifier(model: model))
         .offset(isFloating ? floatOffset : .zero)
     }
 }
@@ -55,7 +56,6 @@ private struct AiBottomStylePanel: View {
     @State private var showRatioPopover = false
     @State private var showTaskPopover = false
     @State private var showPromptToolsPopover = false
-    @State private var draggingSlotId: String?
 
     private var palette: StudioPalette {
         StudioPalette(isDark: model.isDarkAppearance)
@@ -251,7 +251,8 @@ private struct AiBottomStylePanel: View {
                                         let token = slot.promptToken(for: node)
                                         let tint = slotColor(for: slot.kind)
                                         let sameKindSlots = upstreamBundle.slots.filter { $0.kind == slot.kind }
-                                        let isDraggingThis = draggingSlotId == slot.id
+                                        let payload = DraggedMediaItemPayload(nodeId: node.id, slot: slot)
+                                        let isDraggingThis = model.activePanelMediaDrag?.target == payload
 
                                         HStack(spacing: 4) {
                                             Button {
@@ -318,18 +319,7 @@ private struct AiBottomStylePanel: View {
                                             RoundedRectangle(cornerRadius: 8, style: .continuous)
                                                 .stroke(isDraggingThis ? tint : Color.clear, lineWidth: 1.2)
                                         )
-                                        .onDrag {
-                                            draggingSlotId = slot.id
-                                            return NSItemProvider(object: slot.id as NSString)
-                                        }
-                                        .onDrop(of: [.plainText], delegate: UpstreamSlotDropDelegate(
-                                            targetSlot: slot,
-                                            allSlots: upstreamBundle.slots,
-                                            draggingSlotId: $draggingSlotId,
-                                            canEdit: canEdit
-                                        ) { kind, newOrder in
-                                            model.reorderIncomingSlots(for: node.id, kind: kind, orderedIds: newOrder)
-                                        })
+                                        .panelMediaItem(payload)
                                     }
                                 }
                             }
@@ -707,11 +697,11 @@ private struct AiBottomStylePanel: View {
                 ("scene-swap", "换背景 / 棚拍 / 换装"),
                 ("face-edit", "换脸 / 表情微调"),
             ]
-            let studioTasks: [String: String] = ["inpaint": "局部重绘", "erase": "智能消除", "outpaint": "自由扩图"]
+            let studioTask = WorkflowDraft.StudioEditTask(rawValue: taskMode)
             let allTaskTitles = Dictionary(uniqueKeysWithValues: primaryTasks + advancedTasks)
-            let currentTaskTitle = studioTasks[taskMode] ?? allTaskTitles[taskMode] ?? "文生 / 图生图"
+            let currentTaskTitle = studioTask?.title ?? allTaskTitles[taskMode] ?? "文生 / 图生图"
 
-            if studioTasks[taskMode] != nil {
+            if studioTask != nil {
                 Button {
                     model.updateAIParameters(node.id, patch: ["imageTaskMode": nil, "mask": nil])
                 } label: {
@@ -1063,8 +1053,6 @@ private struct IoBottomStylePanel: View {
     @State private var fetchURLInput = ""
     @State private var fetchingURL = false
     @State private var fetchNotice: String?
-    @State private var draggingAttachmentIndex: Int?
-    @State private var draggingDownstreamSlotId: String?
 
     private var palette: StudioPalette {
         StudioPalette(isDark: model.isDarkAppearance)
@@ -1289,14 +1277,20 @@ private struct IoBottomStylePanel: View {
             HStack(spacing: 10) {
                 ForEach(Array(files.enumerated()), id: \.offset) { index, file in
                     let kind = file.kind.flatMap(IONodeKind.init(rawValue:)) ?? WorkflowNode.classifyURLKind(file.url)
-                    let isDraggingThis = draggingAttachmentIndex == index
+                    let payload = DraggedMediaItemPayload(
+                        sourceNodeId: node.id, isOwnAttachment: true, attachmentIndex: index,
+                        kind: kind, urlOrText: file.url, displayName: file.name
+                    )
+                    let isDraggingThis = model.activePanelMediaDrag?.target == payload
                     let kindTint: Color = kind == .video ? .orange : (kind == .audio ? .green : palette.accent)
 
                     VStack(spacing: 4) {
                         ZStack(alignment: .topLeading) {
                             Button {
                                 if kind == .image {
-                                    model.openNodeFullscreenWorkspace(for: node.id, initialImageIndex: index)
+                                    let gallery = model.buildImageWorkspaceGallery(for: node.id)
+                                    let imageIndex = gallery.firstIndex { $0.attachment == file } ?? 0
+                                    model.openNodeFullscreenWorkspace(for: node.id, initialImageIndex: imageIndex)
                                 } else {
                                     model.openPreview(for: file)
                                 }
@@ -1383,25 +1377,7 @@ private struct IoBottomStylePanel: View {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .stroke(isDraggingThis ? palette.accent : Color.clear, lineWidth: 1.5)
                     )
-                    .onDrag {
-                        draggingAttachmentIndex = index
-                        let payload = DraggedMediaItemPayload(
-                            sourceNodeId: node.id,
-                            isOwnAttachment: true,
-                            attachmentIndex: index,
-                            kind: kind,
-                            urlOrText: file.url,
-                            displayName: file.name
-                        )
-                        return NSItemProvider(object: payload.encodeToPasteboardString() as NSString)
-                    }
-                    .onDrop(of: [.plainText], delegate: AttachmentReorderDropDelegate(
-                        targetIndex: index,
-                        draggingIndex: $draggingAttachmentIndex,
-                        canEdit: canEdit
-                    ) { fromIdx, toIdx in
-                        model.reorderImages(node.id, from: fromIdx, to: toIdx)
-                    })
+                    .panelMediaItem(payload)
                 }
             }
         }
@@ -1449,7 +1425,8 @@ private struct IoBottomStylePanel: View {
                             case .video: Color(red: 0.961, green: 0.620, blue: 0.043)
                             case .audio: Color(red: 0.063, green: 0.725, blue: 0.506)
                             }
-                            let isDragging = draggingDownstreamSlotId == slot.id
+                            let payload = DraggedMediaItemPayload(nodeId: node.id, slot: slot)
+                            let isDragging = model.activePanelMediaDrag?.target == payload
 
                             Button {
                                 model.openSlotPreview(slot, onNodeId: node.id)
@@ -1512,26 +1489,7 @@ private struct IoBottomStylePanel: View {
                             }
                             .buttonStyle(.plain)
                             .help("点击预览「\(slot.displayName)」，同类型卡片可拖动排序")
-                            .onDrag {
-                                draggingDownstreamSlotId = slot.id
-                                let payload = DraggedMediaItemPayload(
-                                    sourceNodeId: node.id,
-                                    isOwnAttachment: false,
-                                    attachmentIndex: nil,
-                                    kind: slot.kind,
-                                    urlOrText: slot.value,
-                                    displayName: slot.displayName
-                                )
-                                return NSItemProvider(object: payload.encodeToPasteboardString() as NSString)
-                            }
-                            .onDrop(of: [.plainText], delegate: UpstreamSlotDropDelegate(
-                                targetSlot: slot,
-                                allSlots: bundle.slots,
-                                draggingSlotId: $draggingDownstreamSlotId,
-                                canEdit: canEdit
-                            ) { kind, newOrder in
-                                model.reorderIncomingSlots(for: node.id, kind: kind, orderedIds: newOrder)
-                            })
+                            .panelMediaItem(payload)
                         }
                     }
                 }
@@ -1809,60 +1767,107 @@ private struct InlinePromptComposer: NSViewRepresentable {
     }
 }
 
-// MARK: - Live Drag-and-Drop Reorder Delegates (IO Media Strip & AI/IO Upstream Chips)
+// MARK: - Panel media drag
 
-private struct AttachmentReorderDropDelegate: DropDelegate {
-    let targetIndex: Int
-    @Binding var draggingIndex: Int?
-    let canEdit: Bool
-    let onReorder: (Int, Int) -> Void
-
-    func dropEntered(info: DropInfo) {
-        guard canEdit, let from = draggingIndex, from != targetIndex else { return }
-        onReorder(from, targetIndex)
-        draggingIndex = targetIndex
-    }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: canEdit ? .move : .forbidden)
-    }
-
-    func performDrop(info: DropInfo) -> Bool {
-        draggingIndex = nil
-        return true
+private extension DraggedMediaItemPayload {
+    init(nodeId: String, slot: ResolvedUpstreamSlot) {
+        self.init(sourceNodeId: nodeId, isOwnAttachment: false, attachmentIndex: nil,
+                  slotId: slot.id, kind: slot.kind, urlOrText: slot.value, displayName: slot.displayName)
     }
 }
 
-private struct UpstreamSlotDropDelegate: DropDelegate {
-    let targetSlot: ResolvedUpstreamSlot
-    let allSlots: [ResolvedUpstreamSlot]
-    @Binding var draggingSlotId: String?
-    let canEdit: Bool
-    let onReorder: (IONodeKind, [String]) -> Void
+private struct PanelMediaItem: Equatable {
+    let payload: DraggedMediaItemPayload
+    let frame: CGRect
+}
 
-    func dropEntered(info: DropInfo) {
-        guard canEdit,
-              let dragId = draggingSlotId,
-              dragId != targetSlot.id,
-              let dragged = allSlots.first(where: { $0.id == dragId }),
-              dragged.kind == targetSlot.kind else { return }
+private struct PanelMediaFrames: PreferenceKey {
+    static let defaultValue: [PanelMediaItem] = []
+    static func reduce(value: inout [PanelMediaItem], nextValue: () -> [PanelMediaItem]) {
+        value.append(contentsOf: nextValue())
+    }
+}
 
-        let group = allSlots.filter { $0.kind == targetSlot.kind }
-        var ids = group.map(\.id)
-        guard let fromIdx = ids.firstIndex(of: dragId),
-              let toIdx = ids.firstIndex(of: targetSlot.id),
-              fromIdx != toIdx else { return }
-        let moved = ids.remove(at: fromIdx)
-        ids.insert(moved, at: toIdx)
-        onReorder(targetSlot.kind, ids)
+private extension View {
+    func panelMediaItem(_ payload: DraggedMediaItemPayload) -> some View {
+        background {
+            GeometryReader { proxy in
+                let frame = proxy.frame(in: .named("workspaceRoot"))
+                let viewport = proxy.bounds(of: .scrollView(axis: .horizontal))?
+                    .offsetBy(dx: frame.minX, dy: frame.minY) ?? frame
+                let visible = frame.intersection(viewport)
+                Color.clear.preference(key: PanelMediaFrames.self, value: visible.isEmpty ? [] : [
+                    PanelMediaItem(payload: payload, frame: visible)
+                ])
+            }
+        }
+    }
+}
+
+/// Resolve targets in the same coordinate space as the canvas. Hovering must never
+/// mutate the document: crossing multiple thumbnails should still be one undo step.
+private struct PanelMediaDragModifier: ViewModifier {
+    @ObservedObject var model: WorkspaceViewModel
+    @State private var items: [PanelMediaItem] = []
+    @State private var panel: CGRect = .zero
+    @GestureState private var dragging = false
+
+    func body(content: Content) -> some View {
+        content
+            .onPreferenceChange(PanelMediaFrames.self) { items = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("workspaceRoot")) } action: { panel = $0 }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 5, coordinateSpace: .named("workspaceRoot"))
+                    .updating($dragging) { _, active, _ in active = true }
+                    .onChanged { update($0, commit: false) }
+                    .onEnded { update($0, commit: true) }
+            )
+            .onChange(of: dragging) { _, active in if !active { clear() } }
+            .onDisappear { clear() }
     }
 
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: canEdit ? .move : .forbidden)
+    private func clear() {
+        guard model.activePanelMediaDrag != nil else { return }
+        model.canvasDropBridge.updateHover(workspacePoint: nil, isMediaPayload: false)
+        model.activePanelMediaDrag = nil
     }
 
-    func performDrop(info: DropInfo) -> Bool {
-        draggingSlotId = nil
-        return true
+    private func update(_ value: DragGesture.Value, commit: Bool) {
+        defer { if commit { clear() } }
+        guard let source = model.activePanelMediaDrag?.payload
+                ?? items.first(where: { $0.frame.contains(value.startLocation) })?.payload,
+              model.selectedNodeId == source.sourceNodeId, model.canEdit(source.sourceNodeId),
+              items.contains(where: { $0.payload == source }) else { return }
+        let point = value.location
+        let onCanvas = !panel.insetBy(dx: -8, dy: -8).contains(point)
+            && model.canvasDropBridge.canvasView?.bounds.contains(point) == true
+        let target = items.first { item in
+            item.frame.insetBy(dx: -3, dy: -3).contains(point)
+                && (source.isOwnAttachment || item.payload.kind == source.kind)
+        }?.payload
+        let hint: String
+        if onCanvas {
+            let drop = model.canvasDropBridge.resolveDrop(workspacePoint: point)
+            if commit {
+                model.handleDroppedMediaItem(source, at: drop.canvasPosition, targetNodeId: drop.targetNodeId)
+                return
+            }
+            hint = drop.targetNodeLabel.map { "拖到「\($0)」" } ?? "松手新建 IO 节点"
+        } else if let target, target != source {
+            if commit {
+                model.handleDroppedMediaItem(source, at: .init(x: 0, y: 0), targetNodeId: source.sourceNodeId,
+                                             targetReorderIndex: target.attachmentIndex, targetReorderSlotId: target.slotId)
+                return
+            }
+            hint = target.attachmentIndex.map { "松手移到第 \($0 + 1) 位" } ?? "松手调整输入顺序"
+        } else {
+            hint = source.isOwnAttachment ? "拖到其他缩略图上排序" : "拖到同类型素材上排序"
+        }
+        guard !commit else { return }
+        model.canvasDropBridge.updateHover(workspacePoint: onCanvas ? point : nil, isMediaPayload: true)
+        model.activePanelMediaDrag = ActivePanelMediaDrag(
+            payload: source, previewImage: model.thumbnails[source.urlOrText] ?? model.outputThumbnails[source.urlOrText],
+            workspacePoint: point, actionHint: hint, target: onCanvas ? nil : target
+        )
     }
 }

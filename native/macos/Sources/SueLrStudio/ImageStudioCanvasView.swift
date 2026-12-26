@@ -121,7 +121,7 @@ struct ImageStudioCanvasView: NSViewRepresentable {
         nsView.transformFrame = transformFrame
         nsView.outpaintExpand = outpaintExpand
 
-        if dimsChanged && !nsView.hasInitialFit {
+        if dimsChanged {
             nsView.fitCanvasToView()
         } else if nsView.lastHandledViewportCommandToken != viewportCommandToken {
             nsView.lastHandledViewportCommandToken = viewportCommandToken
@@ -175,7 +175,7 @@ final class ImageStudioStageNSView: NSView {
     var transformFrame: ImageStudioTransformFrame?
     var outpaintExpand: ImageStudioOutpaintExpand = .zero
 
-    var hasInitialFit = false
+    private var fittedSize: CGSize? = .zero
     var lastHandledViewportCommandToken = 0
 
     // Viewport state
@@ -282,7 +282,7 @@ final class ImageStudioStageNSView: NSView {
 
     override func layout() {
         super.layout()
-        if !hasInitialFit && bounds.width > 80 && bounds.height > 80 {
+        if let fittedSize, fittedSize != bounds.size {
             fitCanvasToView()
         }
     }
@@ -303,20 +303,28 @@ final class ImageStudioStageNSView: NSView {
 
     func fitCanvasToView() {
         guard bounds.width > 60, bounds.height > 60, canvasWidth > 0, canvasHeight > 0 else { return }
-        hasInitialFit = true
-        let pad: CGFloat = studioTab == .outpaint ? 110 : 56
+        fittedSize = bounds.size
+        let pad: CGFloat = studioTab == .outpaint ? 72 : 36
         let totalW = CGFloat(canvasWidth + (studioTab == .outpaint ? (outpaintExpand.left + outpaintExpand.right) : 0))
         let totalH = CGFloat(canvasHeight + (studioTab == .outpaint ? (outpaintExpand.top + outpaintExpand.bottom) : 0))
         let availW = max(80, bounds.width - pad * 2)
         let availH = max(80, bounds.height - pad * 2)
         let fitScale = min(availW / max(1, totalW), availH / max(1, totalH))
-        panOffset = .zero
-        setZoom(min(2.0, max(0.15, fitScale)))
+        setZoom(min(2.0, fitScale), fitting: true)
+        panOffset = studioTab == .outpaint ? CGPoint(
+            x: CGFloat(outpaintExpand.left - outpaintExpand.right) * zoom / 2,
+            y: CGFloat(outpaintExpand.top - outpaintExpand.bottom) * zoom / 2
+        ) : .zero
     }
 
-    private func setZoom(_ next: CGFloat) {
-        zoom = min(8.0, max(0.12, next))
-        onZoomPercentChanged?(Int((zoom * 100).rounded()))
+    private func setZoom(_ next: CGFloat, fitting: Bool = false) {
+        if !fitting { fittedSize = nil }
+        zoom = min(8.0, max(0.01, next))
+        // Layout and updateNSView must finish before the SwiftUI zoom label changes.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.onZoomPercentChanged?(Int((self.zoom * 100).rounded()))
+        }
         needsDisplay = true
     }
 
@@ -369,6 +377,7 @@ final class ImageStudioStageNSView: NSView {
             let factor = 1.0 + (event.scrollingDeltaY * 0.008)
             setZoom(zoom * max(0.5, min(1.5, factor)))
         } else {
+            fittedSize = nil
             panOffset.x += event.scrollingDeltaX
             panOffset.y += event.scrollingDeltaY
             needsDisplay = true
@@ -408,7 +417,7 @@ final class ImageStudioStageNSView: NSView {
         }
 
         // 2. Spacebar or Pan tool
-        if spacePressed || activeTool == .pan || studioTab == .color && !wbPickerActive {
+        if spacePressed || (studioTab == .draw && activeTool == .pan) || (studioTab == .color && !wbPickerActive) {
             if studioTab == .color && wbPickerActive {
                 onSampleColor?(cp, true)
                 return
@@ -508,6 +517,7 @@ final class ImageStudioStageNSView: NSView {
         case .none:
             break
         case .pan(let startView, let startPan):
+            fittedSize = nil
             panOffset = CGPoint(x: startPan.x + (vp.x - startView.x), y: startPan.y + (vp.y - startView.y))
         case .splitSlider:
             let r = canvasScreenRect
@@ -519,7 +529,7 @@ final class ImageStudioStageNSView: NSView {
             let rawRadius = max(0.5, (brushSize * pressure) / 2.0)
             let elapsedMs = max(1.0, (event.timestamp - lastStrokeTime) * 1000.0)
             lastStrokeTime = event.timestamp
-            if let prev = liveStrokePoints.last, stabilization > 0 {
+            if let prev = liveStrokePoints.last, studioTab == .draw, stabilization > 0 {
                 let w = CGFloat(-expm1(-elapsedMs / (8.0 + stabilization * 0.9)))
                 let sx = prev.x + (cp.x - prev.x) * w
                 let sy = prev.y + (cp.y - prev.y) * w
@@ -582,6 +592,8 @@ final class ImageStudioStageNSView: NSView {
         if spacePressed { NSCursor.openHand.set() } else { NSCursor.arrow.set() }
 
         switch finished {
+        case .outpaintEdge:
+            fitCanvasToView()
         case .stroke(let isEraser):
             let pts = liveStrokePoints
             liveStrokePoints = []
@@ -722,6 +734,10 @@ final class ImageStudioStageNSView: NSView {
         ctx.setStrokeColor((isDark ? NSColor.white.withAlphaComponent(0.16) : NSColor.black.withAlphaComponent(0.16)).cgColor)
         ctx.setLineWidth(1)
         ctx.stroke(r)
+
+        if studioTab == .outpaint {
+            drawOutpaintHandles(baseRect: r, in: ctx)
+        }
 
         // Hover brush cursor ring / Eyedropper loupe
         drawHoverCursor(in: ctx)
@@ -995,18 +1011,28 @@ final class ImageStudioStageNSView: NSView {
         ctx.restoreGState()
     }
 
-    private func drawOutpaintFrame(baseRect: CGRect, in ctx: CGContext) {
-        let expandedRect = CGRect(
+    private func expandedCanvasRect(_ baseRect: CGRect) -> CGRect {
+        CGRect(
             x: baseRect.minX - CGFloat(outpaintExpand.left) * zoom,
             y: baseRect.minY - CGFloat(outpaintExpand.top) * zoom,
             width: baseRect.width + CGFloat(outpaintExpand.left + outpaintExpand.right) * zoom,
             height: baseRect.height + CGFloat(outpaintExpand.top + outpaintExpand.bottom) * zoom
         )
+    }
+
+    private func drawOutpaintFrame(baseRect: CGRect, in ctx: CGContext) {
+        let expandedRect = expandedCanvasRect(baseRect)
         ctx.saveGState()
         drawCheckerboard(in: expandedRect, ctx: ctx)
         ctx.setFillColor(NSColor.systemBlue.withAlphaComponent(0.08).cgColor)
         ctx.fill(expandedRect)
 
+        ctx.restoreGState()
+    }
+
+    private func drawOutpaintHandles(baseRect: CGRect, in ctx: CGContext) {
+        let expandedRect = expandedCanvasRect(baseRect)
+        ctx.saveGState()
         ctx.setStrokeColor(NSColor.systemCyan.cgColor)
         ctx.setLineWidth(2)
         ctx.setLineDash(phase: 0, lengths: [7, 5])
@@ -1056,13 +1082,7 @@ final class ImageStudioStageNSView: NSView {
     // MARK: Hit-Testing Helpers
 
     private func hitTestOutpaintEdge(viewPoint vp: CGPoint) -> OutpaintEdge? {
-        let base = canvasScreenRect
-        let er = CGRect(
-            x: base.minX - CGFloat(outpaintExpand.left) * zoom,
-            y: base.minY - CGFloat(outpaintExpand.top) * zoom,
-            width: base.width + CGFloat(outpaintExpand.left + outpaintExpand.right) * zoom,
-            height: base.height + CGFloat(outpaintExpand.top + outpaintExpand.bottom) * zoom
-        )
+        let er = expandedCanvasRect(canvasScreenRect)
         let tol: CGFloat = 18
         if abs(vp.y - er.minY) <= tol && vp.x >= er.minX - tol && vp.x <= er.maxX + tol { return .top }
         if abs(vp.y - er.maxY) <= tol && vp.x >= er.minX - tol && vp.x <= er.maxX + tol { return .bottom }

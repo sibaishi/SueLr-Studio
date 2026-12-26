@@ -327,6 +327,9 @@ struct ImageTaskGridPopover: View {
     private func taskChoiceCard(id: String, label: String, symbol: String, active: Bool) -> some View {
         Button {
             var patch: [String: JSONValue?] = ["imageTaskMode": id == "generate" ? nil : .string(id)]
+            if let mode = node.data["imageTaskMode"]?.stringValue, WorkflowDraft.StudioEditTask(rawValue: mode) != nil {
+                patch.updateValue(nil, forKey: "mask")
+            }
             if id == "remove-bg" {
                 patch["background"] = .string("transparent")
                 patch["output_format"] = .string("png")

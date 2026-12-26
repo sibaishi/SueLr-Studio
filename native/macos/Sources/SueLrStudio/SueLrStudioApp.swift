@@ -62,9 +62,28 @@ struct DraggedMediaItemPayload: Codable, Equatable {
     let sourceNodeId: String
     let isOwnAttachment: Bool
     let attachmentIndex: Int?
+    let slotId: String?
     let kind: IONodeKind
     let urlOrText: String
     let displayName: String
+
+    init(
+        sourceNodeId: String,
+        isOwnAttachment: Bool,
+        attachmentIndex: Int?,
+        slotId: String? = nil,
+        kind: IONodeKind,
+        urlOrText: String,
+        displayName: String
+    ) {
+        self.sourceNodeId = sourceNodeId
+        self.isOwnAttachment = isOwnAttachment
+        self.attachmentIndex = attachmentIndex
+        self.slotId = slotId
+        self.kind = kind
+        self.urlOrText = urlOrText
+        self.displayName = displayName
+    }
 
     func encodeToPasteboardString() -> String {
         guard let data = try? JSONEncoder().encode(self) else { return "" }
@@ -76,6 +95,28 @@ struct DraggedMediaItemPayload: Codable, Equatable {
         let b64 = String(raw.dropFirst(pasteboardPrefix.count))
         guard let data = Data(base64Encoded: b64) else { return nil }
         return try? JSONDecoder().decode(DraggedMediaItemPayload.self, from: data)
+    }
+}
+
+struct ActivePanelMediaDrag {
+    let payload: DraggedMediaItemPayload
+    let previewImage: NSImage?
+    var workspacePoint: CGPoint
+    var actionHint: String
+    let target: DraggedMediaItemPayload?
+}
+
+@MainActor
+final class CanvasDropBridge {
+    weak var canvasView: WorkflowCanvasNSView?
+
+    func updateHover(workspacePoint: CGPoint?, isMediaPayload: Bool) {
+        canvasView?.setExternalPanelDragHover(workspacePoint: workspacePoint, isMediaPayload: isMediaPayload)
+    }
+
+    func resolveDrop(workspacePoint: CGPoint) -> (canvasPosition: WorkflowPosition, targetNodeId: String?, targetNodeLabel: String?, targetNodeType: String?) {
+        canvasView?.resolveExternalPanelDrop(workspacePoint: workspacePoint)
+            ?? (WorkflowPosition(x: Double(workspacePoint.x), y: Double(workspacePoint.y)), nil, nil, nil)
     }
 }
 
@@ -132,6 +173,8 @@ final class WorkspaceViewModel: ObservableObject {
     @Published var canvasCommand: CanvasViewportCommand?
     @Published var runBannerDismissed = false
     @Published var snapToGrid = true
+    @Published var activePanelMediaDrag: ActivePanelMediaDrag?
+    let canvasDropBridge = CanvasDropBridge()
 
     var appVersionLabel: String {
         let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
@@ -182,6 +225,7 @@ final class WorkspaceViewModel: ObservableObject {
     private(set) var settingsService: ModelSettingsService?
     private var apiClient: StudioAPIClient?
     private var executionService: WorkflowExecutionService?
+    var hasExecutionService: Bool { executionService != nil }
     private var executionTask: Task<Void, Never>?
     private var autoSaveTask: Task<Void, Never>?
     let projectStore: NativeProjectStore
@@ -963,17 +1007,33 @@ final class WorkspaceViewModel: ObservableObject {
         _ payload: DraggedMediaItemPayload,
         at canvasPosition: WorkflowPosition,
         targetNodeId: String?,
-        targetReorderIndex: Int? = nil
+        targetReorderIndex: Int? = nil,
+        targetReorderSlotId: String? = nil
     ) {
         guard !busy, draft != nil else { return }
 
-        // 1. Reorder within the exact same editable IO node
+        // 1. Reorder within the exact same node (editable IO attachments OR downstream IO/AI upstream slots!)
         if targetNodeId == payload.sourceNodeId {
             if payload.isOwnAttachment,
                let fromIdx = payload.attachmentIndex,
                let toIdx = targetReorderIndex,
                fromIdx != toIdx {
                 reorderImages(payload.sourceNodeId, from: fromIdx, to: toIdx)
+            } else if let fromSlotId = payload.slotId,
+                      let toSlotId = targetReorderSlotId,
+                      fromSlotId != toSlotId,
+                      let sourceNode = preview?.document.nodes.first(where: { $0.id == payload.sourceNodeId }) {
+                let bundle = sourceNode.normalizedType == "io"
+                    ? ioContentBundle(for: sourceNode)
+                    : upstreamBundle(for: sourceNode.id)
+                var ids = bundle.slots.filter { $0.kind == payload.kind }.map(\.id)
+                if let fromPos = ids.firstIndex(of: fromSlotId),
+                   let toPos = ids.firstIndex(of: toSlotId),
+                   fromPos != toPos {
+                    let moved = ids.remove(at: fromPos)
+                    ids.insert(moved, at: toPos)
+                    reorderIncomingSlots(for: payload.sourceNodeId, kind: payload.kind, orderedIds: ids)
+                }
             }
             return
         }
@@ -1317,6 +1377,26 @@ final class WorkspaceViewModel: ObservableObject {
         var items: [ImageWorkspaceGalleryItem] = []
         var seenURLs = Set<String>()
 
+        // IO node image attachments
+        for (idx, file) in node.attachments.enumerated() {
+            let kind = file.kind.flatMap(IONodeKind.init(rawValue:)) ?? WorkflowNode.classifyURLKind(file.url)
+            guard kind == .image else { continue }
+            seenURLs.insert(file.url)
+            let data = draft?.assetsByURL[file.url]?.data
+            let img = data.flatMap(NSImage.init(data:)) ?? thumbnails[file.url]
+            items.append(ImageWorkspaceGalleryItem(id: "io-\(idx)-\(file.url)", title: file.name, url: file.url, data: data, image: img, attachment: file))
+        }
+
+        // Downstream IO live upstream images (even before executing!)
+        if node.normalizedType == "io", let doc = preview?.document {
+            let bundle = WorkflowUpstreamResolver.resolveIONodeContent(for: node, in: doc, results: results)
+            for (idx, slot) in bundle.images.enumerated() where !slot.value.isEmpty && seenURLs.insert(slot.value).inserted {
+                let data = draft?.assetsByURL[slot.value]?.data ?? outputMediaByURL[slot.value]
+                let img = data.flatMap(NSImage.init(data:)) ?? thumbnails[slot.value] ?? outputThumbnails[slot.value]
+                items.append(ImageWorkspaceGalleryItem(id: "up-\(idx)-\(slot.id)", title: slot.displayName, url: slot.value, data: data, image: img))
+            }
+        }
+
         // Generated image versions (newest first, active version prioritized)
         let versions = results.versions(for: nodeId)
         for (vIdx, ver) in versions.enumerated() {
@@ -1330,24 +1410,6 @@ final class WorkspaceViewModel: ObservableObject {
             }
         }
 
-        // IO node image attachments
-        for (idx, file) in node.attachments.enumerated() {
-            let kind = file.kind.flatMap(IONodeKind.init(rawValue:)) ?? WorkflowNode.classifyURLKind(file.url)
-            guard kind == .image, seenURLs.insert(file.url).inserted else { continue }
-            let data = draft?.assetsByURL[file.url]?.data
-            let img = data.flatMap(NSImage.init(data:)) ?? thumbnails[file.url]
-            items.append(ImageWorkspaceGalleryItem(id: "io-\(idx)-\(file.url)", title: file.name, url: file.url, data: data, image: img))
-        }
-
-        // Downstream IO live upstream images (even before executing!)
-        if node.normalizedType == "io", let doc = preview?.document {
-            let bundle = WorkflowUpstreamResolver.resolveIONodeContent(for: node, in: doc, results: results)
-            for (idx, slot) in bundle.images.enumerated() where !slot.value.isEmpty && seenURLs.insert(slot.value).inserted {
-                let data = draft?.assetsByURL[slot.value]?.data ?? outputMediaByURL[slot.value]
-                let img = data.flatMap(NSImage.init(data:)) ?? thumbnails[slot.value] ?? outputThumbnails[slot.value]
-                items.append(ImageWorkspaceGalleryItem(id: "up-\(idx)-\(slot.id)", title: slot.displayName, url: slot.value, data: data, image: img))
-            }
-        }
         return items
     }
 
@@ -1622,115 +1684,40 @@ final class WorkspaceViewModel: ObservableObject {
 
     func commitImageStudioExport(
         pngData: Data,
-        sourceNodeId: String?,
-        activeImageURL: String?,
-        isSketch: Bool,
-        asNewNode: Bool,
-        suggestedLabel: String
-    ) {
-        guard draft != nil else { return }
-        do {
-            let fileName = WorkflowArchiveInspector.safeArchiveName(suggestedLabel) + ".png"
-            let input = try ImportedMediaInput.fromData(pngData, fileName: fileName, preferredMimeType: "image/png")
-
-            if !asNewNode,
-               let srcId = sourceNodeId,
-               let srcNode = preview?.document.nodes.first(where: { $0.id == srcId }),
-               srcNode.normalizedType == "io",
-               canEdit(srcId),
-               let doc = preview?.document,
-               !srcNode.hasUpstreamInput(in: doc) {
-                if !isSketch, let activeURL = activeImageURL,
-                   let matchIdx = srcNode.attachments.firstIndex(where: { $0.url == activeURL }) {
-                    // Replace the edited attachment (original remains safely recoverable via ⌘Z undo)
-                    try draft!.replaceAttachment(in: srcId, at: matchIdx, with: input)
-                } else {
-                    try draft!.addAttachments(to: srcId, inputs: [input])
-                }
-                selectedNodeIds = [srcId]
-                selectedEdgeId = nil
-                syncDraftAssets()
-                errorMessage = nil
-                appendLog(.success, nodeId: srcId, nodeLabel: srcNode.label, message: "图像工作室编辑结果已写回 IO 节点")
-                return
-            }
-
-            // Create a new IO node (preserves original AI/IO node immutably)
-            let srcPos = sourceNodeId.flatMap { id in preview?.document.nodes.first(where: { $0.id == id })?.position }
-                ?? WorkflowPosition(x: 240, y: 180)
-            let newPos = WorkflowPosition(x: srcPos.x + 340, y: srcPos.y + 30)
-            let created = try draft!.addNode(type: "io", position: newPos, label: suggestedLabel, ioKind: .image, snapToGrid: snapToGrid)
-            try draft!.addAttachments(to: created.id, inputs: [input])
-            selectedNodeIds = [created.id]
-            selectedEdgeId = nil
-            syncDraftAssets()
-            triggerCanvasCommand(.focusNode(created.id))
-            errorMessage = nil
-            appendLog(.success, nodeId: created.id, nodeLabel: suggestedLabel, message: "图像工作室已导出为新 IO 节点")
-        } catch {
-            errorMessage = "回填图像工作室结果失败：\(error.localizedDescription)"
+        context: ImageStudioLaunchContext,
+        destination: WorkflowDraft.StudioImageDestination
+    ) throws {
+        guard canSave, var draft, imageStudioContext?.id == context.id else {
+            throw ModelSettingsError.message("当前工作流暂时无法写入，请稍后重试。")
         }
-    }
-
-    func runAiEditFromImageStudio(request: ImageStudioAiEditRequest, sourceNodeId: String?) async throws {
-        guard draft != nil else { return }
-        let (client, service) = try await ensureConnectedClientAndService()
-        let baseName = request.taskMode == "outpaint" ? "outpaint-base.png" : "inpaint-base.png"
-        let maskName = request.taskMode == "outpaint" ? "outpaint-mask.png" : "inpaint-mask.png"
-
-        let maskAsset = InspectedArchiveAsset(
-            url: "/api/files/\(maskName)",
-            entry: "assets/\(maskName)",
-            fileName: maskName,
-            mimeType: "image/png",
-            data: request.maskPNG
-        )
-        let uploadedMaskURL = try await service.uploadAsset(maskAsset)
-        let baseInput = try ImportedMediaInput.fromData(request.basePNG, fileName: baseName, preferredMimeType: "image/png")
-
-        let baseLabel = request.taskMode == "outpaint" ? "扩图底图" : (request.taskMode == "erase" ? "消除底图" : "重绘底图")
-        let aiLabel = request.taskMode == "outpaint" ? "自由扩图" : (request.taskMode == "erase" ? "智能消除" : "局部重绘")
-
-        let srcPos = sourceNodeId.flatMap { id in preview?.document.nodes.first(where: { $0.id == id })?.position }
-            ?? WorkflowPosition(x: 180, y: 180)
-        let ioPos = WorkflowPosition(x: srcPos.x + 320, y: srcPos.y + 40)
-        let aiPos = WorkflowPosition(x: srcPos.x + 660, y: srcPos.y + 40)
-
-        let baseIO = try draft!.addNode(type: "io", position: ioPos, label: baseLabel, ioKind: .image, snapToGrid: snapToGrid)
-        try draft!.addAttachments(to: baseIO.id, inputs: [baseInput])
-
-        let created = try draft!.addNodeAndConnect(from: baseIO.id, type: "ai", position: aiPos, label: aiLabel, snapToGrid: snapToGrid)
-        _ = try draft!.switchAIMode(created.node.id, to: .image, catalog: catalog)
-        if let preferredModel = preferredModelId(for: .image) {
-            _ = try draft!.selectModel(preferredModel, for: created.node.id, catalog: catalog)
-        }
-
-        var patch: [String: JSONValue?] = [
-            "imageTaskMode": .string(request.taskMode),
-            "mask": .string(uploadedMaskURL),
-        ]
-        if !request.prompt.isEmpty {
-            patch["prompt"] = .string(request.prompt)
-        } else if request.taskMode == "erase" {
-            patch["prompt"] = .string("无痕消除蒙版区域内的物体，自然补全背景纹理与光影。")
-        } else if request.taskMode == "outpaint" {
-            patch["prompt"] = .string("自然延展原图边缘画面，保持原有风格、视角与光影连贯。")
-        }
-        if let ratio = request.ratio, !ratio.isEmpty {
-            patch["ratio"] = .string(ratio)
-        }
-        try draft!.updateAIParameters(created.node.id, patch: patch)
-
-        // Keep mask cached locally as well
-        outputMediaByURL[uploadedMaskURL] = request.maskPNG
-        _ = client
-
-        selectedNodeIds = [created.node.id]
+        let label = context.isSketch ? "手绘草图" : "\(context.nodeLabel) · 编辑"
+        let saved = try draft.saveStudioImage(png: pngData, label: label, to: destination)
+        self.draft = draft
+        selectedNodeIds = [saved.id]
         selectedEdgeId = nil
         syncDraftAssets()
-        triggerCanvasCommand(.focusNode(created.node.id))
-        appendLog(.info, nodeId: created.node.id, nodeLabel: aiLabel, message: "图像工作室已派发「\(aiLabel)」并开始执行")
-        runWorkflow(targetNodeId: created.node.id)
+        if case .newIO = destination { triggerCanvasCommand(.focusNode(saved.id)) }
+        errorMessage = nil
+        appendLog(.success, nodeId: saved.id, nodeLabel: saved.label, message: "图像工作室已保存到 IO 节点")
+    }
+
+    func runAiEditFromImageStudio(
+        context: ImageStudioLaunchContext, task: WorkflowDraft.StudioEditTask, modelID: String,
+        basePNG: Data, maskPNG: Data, prompt: String, ratio: String?
+    ) throws {
+        guard canSave, var draft, imageStudioContext?.id == context.id else {
+            throw ModelSettingsError.message("当前工作流暂时无法执行，请稍后重试。")
+        }
+        let target = try draft.addStudioEdit(
+            task: task, basePNG: basePNG, maskPNG: maskPNG, prompt: prompt, ratio: ratio,
+            modelID: modelID, catalog: catalog, sourceNodeID: context.sourceNodeId, snapToGrid: snapToGrid
+        )
+        self.draft = draft
+        selectedNodeIds = [target.id]
+        selectedEdgeId = nil
+        syncDraftAssets()
+        triggerCanvasCommand(.focusNode(target.id))
+        runWorkflow(targetNodeId: target.id)
     }
 
     // MARK: - Wave 0 Quick Actions, Inline Rename, Output Subset, Storyboard & Document Parsing
@@ -2544,6 +2531,7 @@ final class WorkspaceViewModel: ObservableObject {
             try draft?.reorderAttachments(id, from: from, to: to)
             syncDraftAssets()
             errorMessage = nil
+            scheduleAutoDraftSave()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -3228,39 +3216,39 @@ struct SueLrStudioApp: App {
                     model.newBlankWorkflow()
                 }
                 .keyboardShortcut("n", modifiers: [.command])
-                .disabled(model.busy)
+                .disabled(model.imageStudioContext != nil || model.busy)
 
                 Button("打开工作流副本（JSON / ZIP）…") {
                     model.openImportPanel()
                 }
                 .keyboardShortcut("o", modifiers: [.command])
-                .disabled(model.busy)
+                .disabled(model.imageStudioContext != nil || model.busy)
             }
             CommandGroup(replacing: .saveItem) {
                 Button("保存项目", action: model.saveManagedProject)
                     .keyboardShortcut("s", modifiers: [.command])
-                    .disabled(!model.canSave)
+                    .disabled(model.imageStudioContext != nil || !model.canSave)
                 Button("另存副本…", action: model.saveCopy)
                     .keyboardShortcut("s", modifiers: [.shift, .command])
-                    .disabled(!model.canSave)
+                    .disabled(model.imageStudioContext != nil || !model.canSave)
                 Button("跨端导出为 ZIP…", action: model.exportPortableZipForElectron)
-                    .disabled(!model.canSave)
+                    .disabled(model.imageStudioContext != nil || !model.canSave)
             }
             CommandGroup(replacing: .undoRedo) {
                 Button("撤销") {
                     if model.editingPrompt || model.showingModelSettings { NSApp.keyWindow?.undoManager?.undo() } else { model.undo() }
-                }.keyboardShortcut("z").disabled(!model.editingPrompt && !model.showingModelSettings && !model.canUndo)
+                }.keyboardShortcut("z").disabled(model.imageStudioContext != nil || !model.editingPrompt && !model.showingModelSettings && !model.canUndo)
                 Button("重做") {
                     if model.editingPrompt || model.showingModelSettings { NSApp.keyWindow?.undoManager?.redo() } else { model.redo() }
-                }.keyboardShortcut("z", modifiers: [.shift, .command]).disabled(!model.editingPrompt && !model.showingModelSettings && !model.canRedo)
+                }.keyboardShortcut("z", modifiers: [.shift, .command]).disabled(model.imageStudioContext != nil || !model.editingPrompt && !model.showingModelSettings && !model.canRedo)
             }
             CommandMenu("工作流") {
                 Button("添加 AI 节点") { model.addCanvasNode(type: "ai") }
-                    .disabled(model.busy)
+                    .disabled(model.imageStudioContext != nil || model.busy)
                 Button("添加 IO 节点") { model.addCanvasNode(type: "io") }
-                    .disabled(model.busy)
+                    .disabled(model.imageStudioContext != nil || model.busy)
                 Button("新建节点组") { model.addCanvasNode(type: "group") }
-                    .disabled(model.busy)
+                    .disabled(model.imageStudioContext != nil || model.busy)
                 Divider()
                 Button("打开图像工作室 / 绘制草图…") {
                     if let node = model.selectedNode {
@@ -3270,69 +3258,71 @@ struct SueLrStudioApp: App {
                     }
                 }
                 .keyboardShortcut("e", modifiers: [.shift, .command])
-                .disabled(model.busy)
+                .disabled(model.imageStudioContext != nil || model.busy)
                 Divider()
                 Button("整理布局（标准流程）") { model.autoArrangeCanvas(mode: .flow) }
-                    .disabled(model.busy)
+                    .disabled(model.imageStudioContext != nil || model.busy)
                 Divider()
                 Button("复制所选节点") { model.copySelection() }
                     .keyboardShortcut("c", modifiers: [.control])
-                    .disabled(model.busy || model.selectedNodeIds.isEmpty)
+                    .disabled(model.imageStudioContext != nil || model.busy || model.selectedNodeIds.isEmpty)
                 Button("粘贴节点") { model.pasteSelection() }
                     .keyboardShortcut("v", modifiers: [.control])
-                    .disabled(model.busy)
+                    .disabled(model.imageStudioContext != nil || model.busy)
                 Button("删除所选节点/连线") { model.deleteSelection() }
                     .keyboardShortcut(.delete, modifiers: [])
-                    .disabled(model.busy || (model.selectedNodeIds.isEmpty && model.selectedEdgeId == nil))
+                    .disabled(model.imageStudioContext != nil || model.busy || (model.selectedNodeIds.isEmpty && model.selectedEdgeId == nil))
                 Divider()
                 Button("分组所选节点") { model.groupSelection() }
                     .keyboardShortcut("g", modifiers: [.option])
-                    .disabled(model.busy || model.selectedNodeIds.isEmpty)
+                    .disabled(model.imageStudioContext != nil || model.busy || model.selectedNodeIds.isEmpty)
                 Button("锁定 / 解锁所选节点") { model.toggleLockSelection() }
                     .keyboardShortcut("l", modifiers: [.command])
-                    .disabled(model.busy || model.selectedNodeIds.isEmpty)
+                    .disabled(model.imageStudioContext != nil || model.busy || model.selectedNodeIds.isEmpty)
                 Divider()
                 Button("运行工作流") { model.runWorkflow() }
                     .keyboardShortcut(.return, modifiers: [.control, .shift])
-                    .disabled(!model.canRunWorkflow)
+                    .disabled(model.imageStudioContext != nil || !model.canRunWorkflow)
                 Button("运行至所选节点") {
                     if let node = model.selectedNode { model.runWorkflow(targetNodeId: node.id) }
                 }
-                .disabled(!model.canRunWorkflow || model.selectedNode == nil)
+                .disabled(model.imageStudioContext != nil || !model.canRunWorkflow || model.selectedNode == nil)
                 Button("取消运行") { model.cancelWorkflowRun() }
                     .disabled(!model.isRunning)
             }
             CommandMenu("视图") {
-                Button("适配画布") { model.triggerCanvasCommand(.fitToContent) }
-                    .keyboardShortcut("0", modifiers: [.command])
-                Button("重置缩放 100%") { model.triggerCanvasCommand(.resetZoom) }
-                    .keyboardShortcut("0", modifiers: [.option, .command])
-                Button("放大画布") { model.triggerCanvasCommand(.zoomIn) }
-                    .keyboardShortcut("=", modifiers: [.command])
-                Button("缩小画布") { model.triggerCanvasCommand(.zoomOut) }
-                    .keyboardShortcut("-", modifiers: [.command])
-                Divider()
-                Button(model.showingResultsDrawer ? "收起结果面板" : "展开结果面板") {
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        model.showingResultsDrawer.toggle()
+                if model.imageStudioContext == nil {
+                    Button("适配画布") { model.triggerCanvasCommand(.fitToContent) }
+                        .keyboardShortcut("0", modifiers: [.command])
+                    Button("重置缩放 100%") { model.triggerCanvasCommand(.resetZoom) }
+                        .keyboardShortcut("0", modifiers: [.option, .command])
+                    Button("放大画布") { model.triggerCanvasCommand(.zoomIn) }
+                        .keyboardShortcut("=", modifiers: [.command])
+                    Button("缩小画布") { model.triggerCanvasCommand(.zoomOut) }
+                        .keyboardShortcut("-", modifiers: [.command])
+                    Divider()
+                    Button(model.showingResultsDrawer ? "收起结果面板" : "展开结果面板") {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            model.showingResultsDrawer.toggle()
+                        }
                     }
-                }
-                .keyboardShortcut("p", modifiers: [.command])
-                Button("命令面板…") {
-                    model.showingCommandPalette = true
-                }
-                .keyboardShortcut("k", modifiers: [.command])
-                Button("工作流库…") {
-                    model.showingWorkflowLibrary = true
-                }
-                .keyboardShortcut("l", modifiers: [.shift, .command])
-                Divider()
-                Button("切换外观（当前：\(model.themeMode.title)）") {
-                    model.themeMode = model.themeMode.next
-                }
-                .keyboardShortcut("t", modifiers: [.command, .shift])
-                Button("切换连线风格（当前：\(model.edgeStyle.title)）") {
-                    model.edgeStyle = model.edgeStyle == .bezier ? .smoothstep : .bezier
+                    .keyboardShortcut("p", modifiers: [.command])
+                    Button("命令面板…") {
+                        model.showingCommandPalette = true
+                    }
+                    .keyboardShortcut("k", modifiers: [.command])
+                    Button("工作流库…") {
+                        model.showingWorkflowLibrary = true
+                    }
+                    .keyboardShortcut("l", modifiers: [.shift, .command])
+                    Divider()
+                    Button("切换外观（当前：\(model.themeMode.title)）") {
+                        model.themeMode = model.themeMode.next
+                    }
+                    .keyboardShortcut("t", modifiers: [.command, .shift])
+                    Button("切换连线风格（当前：\(model.edgeStyle.title)）") {
+                        model.edgeStyle = model.edgeStyle == .bezier ? .smoothstep : .bezier
+                    }
                 }
             }
         }

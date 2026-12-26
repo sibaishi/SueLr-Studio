@@ -191,7 +191,7 @@ func checkM1FullAcceptanceScenario(node: URL, backend: URL) async throws {
     mock.arguments = ["--input-type=module", "--eval", """
         import { createServer } from 'node:http';
         const pngB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
-        let chatCalls = 0;
+        let chatCalls = 0, studioCalls = 0;
         const server = createServer((req, res) => {
           let body = '';
           req.on('data', chunk => { body += chunk; });
@@ -202,6 +202,10 @@ func checkM1FullAcceptanceScenario(node: URL, backend: URL) async throws {
               return;
             }
             if (req.url?.startsWith('/v1/images/')) {
+              if (body.includes('name="image"') && body.includes('name="mask"') &&
+                  ['Inpainting', 'Erase', 'Outpainting'].some(task => body.includes(task))) {
+                studioCalls += 1;
+              }
               res.writeHead(200, {'Content-Type':'application/json'});
               res.end(JSON.stringify({ data: [{ b64_json: pngB64 }] }));
               return;
@@ -219,7 +223,7 @@ func checkM1FullAcceptanceScenario(node: URL, backend: URL) async throws {
             }
             if (req.url === '/_stats') {
               res.writeHead(200, {'Content-Type':'application/json'});
-              res.end(JSON.stringify({ chatCalls }));
+              res.end(JSON.stringify({ chatCalls, studioCalls }));
               return;
             }
             res.writeHead(404);
@@ -252,6 +256,9 @@ func checkM1FullAcceptanceScenario(node: URL, backend: URL) async throws {
     provider.models = try await settingsService.discover(provider, key: "accept-secret-key")
     try provider.addModel("mock-image-pro", kind: .image, manual: false)
     try provider.addModel("mock-chat-slow", kind: .chat, manual: false)
+    try provider.addModel("seedream-5.5", kind: .image, manual: true)
+    try provider.addModel("chat-image", kind: .image, manual: true)
+    provider.projectModels[3].endpointCategory = "chat"
     catalog = try await settingsService.save(provider, key: "accept-secret-key", in: catalog, makeActive: true)
 
     // 2. Build dual-image workflow -> replace & reorder ref images -> edit prompt -> select model -> run!
@@ -336,6 +343,8 @@ func checkM1FullAcceptanceScenario(node: URL, backend: URL) async throws {
     try expectEqual(checkedZip.assets.count, 2, "Electron ZIP has both reference images")
     try expectEqual(checkedZip.preview.edgeCount, 2, "Electron ZIP preserves edges")
 
+    try await checkStudioEdits(catalog: catalog, service: execService, directory: tempRoot)
+
     // 4. Mid-run cancellation check: slow chat node cancelled mid-flight, zero duplicate provider submissions!
     var slowDraft = WorkflowDraft.blank(name: "取消测试")
     let slowAI = try slowDraft.addNode(type: "ai", position: WorkflowPosition(x: 40, y: 40), label: "慢速对话", aiMode: .chat)
@@ -363,5 +372,50 @@ func checkM1FullAcceptanceScenario(node: URL, backend: URL) async throws {
     // Verify provider only received 1 request (never auto-resent!)
     let (statsData, _) = try await URLSession.shared.data(from: URL(string: "http://127.0.0.1:\(port)/_stats")!)
     let stats = try JSONDecoder().decode(JSONValue.self, from: statsData)
+    try expectEqual(stats["studioCalls"]?.intValue, 3, "provider received all three studio tasks with base and mask")
     try expectEqual(stats["chatCalls"]?.intValue, 1, "provider received at most 1 call (no auto-retry)")
+}
+
+private func checkStudioEdits(catalog: ModelCatalog, service: WorkflowExecutionService, directory: URL) async throws {
+    let image = ImageStudioCodec.makeEmptyImage(width: 64, height: 48, fill: .init(r: 0, g: 1, b: 0))
+    let doc = try ImageStudioDocument.fromImageData(ImageStudioCodec.encodePNG(image), layerName: "原图")
+    doc.ensureMaskLayer()
+    try doc.applyBrushStroke(points: [.init(x: 25, y: 15, radius: 8)], color: .init(r: 1, g: 0, b: 0), opacity: 1, isEraser: false)
+    let painted = try doc.exportInpaintBaseAndMask()
+    let expanded = try doc.exportOutpaintBaseAndMask(expand: .init(right: 16))
+    var draft = WorkflowDraft.blank()
+    try expectEqual(catalog.studioEditOptions.map(\.modelId), ["mock-image-pro"], "exclude paths without mask support")
+    guard let route = catalog.studioEditOptions.first?.id else { throw CheckFailure(description: "missing studio model") }
+    do {
+        _ = try draft.addStudioEdit(task: .erase, basePNG: painted.basePNG, maskPNG: painted.maskPNG, prompt: "",
+                                    ratio: nil, modelID: route, catalog: ModelCatalog(), sourceNodeID: nil, snapToGrid: false)
+        throw CheckFailure(description: "accepted unavailable model")
+    } catch is ModelSettingsError {}
+    try expect(!draft.canUndo && draft.assetsByURL.isEmpty, "missing model must not leave partial studio nodes")
+    var previousTarget: WorkflowNode?
+    for task in WorkflowDraft.StudioEditTask.allCases {
+        let base = task == .outpaint ? expanded.paddedPNG : painted.basePNG
+        let mask = task == .outpaint ? expanded.maskPNG : painted.maskPNG
+        let target = try draft.addStudioEdit(
+            task: task, basePNG: base, maskPNG: mask, prompt: task == .inpaint ? "修复" : "", ratio: nil,
+            modelID: route, catalog: catalog, sourceNodeID: nil, snapToGrid: false
+        )
+        let maskURL = target.data["mask"]?.stringValue ?? ""
+        try expectEqual(target.data["imageTaskMode"]?.stringValue, task.rawValue, "studio task")
+        if let previousTarget {
+            try expect(target.position.y >= previousTarget.position.y + previousTarget.height, "studio branches do not overlap")
+        }
+        let count = draft.preview.nodeCount
+        try expect(draft.preview.canExecuteSafely && draft.liveAssets().count == count, "studio assets resolved")
+        draft.undo()
+        try expect(draft.preview.nodeCount == count - 2 && draft.liveAssets().count == count - 2, "one undo removes whole studio branch")
+        draft.redo()
+        let archive = directory.appendingPathComponent("\(task.rawValue).zip")
+        try draft.writeCopy(to: archive)
+        let reopened = WorkflowDraft(try WorkflowImport.read(archive))
+        try expect(reopened.preview.canExecuteSafely && reopened.assetsByURL[maskURL]?.data == mask, "reopened mask")
+        let outcome = await service.execute(draft: reopened, targetNodeId: target.id) { _ in }
+        try expectEqual(outcome.phase, .completed, "studio \(task.rawValue) execution: \(outcome.message ?? "")")
+        previousTarget = target
+    }
 }

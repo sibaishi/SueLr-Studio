@@ -332,3 +332,60 @@ func checkM2InpaintOutpaintMasksAndProjectRoundTrip() throws {
     }
     try expect(caughtInvalid, "incompatible/corrupt .sstudio archive surfaces explicit error")
 }
+
+func checkStudioIOAndPanelReorder() throws {
+    var draft = WorkflowDraft.blank()
+    let io = try draft.addNode(type: "io", position: .init())
+    let ai = try draft.addNode(type: "ai", position: .init(x: 400), aiMode: .image)
+    let downstream = try draft.addNode(type: "io", position: .init(x: 400, y: 300))
+    let png = try ImageStudioCodec.encodePNG(makeSolidImage(width: 64, height: 48, r: 200, g: 50, b: 0, a: 255))
+    let sketch = try draft.saveStudioImage(png: png, label: "草图", to: .currentIO(nodeId: io.id, attachment: nil))
+    try expectEqual(sketch.attachments.count, 1, "sketch fills empty IO")
+    try draft.addAttachments(to: io.id, inputs: [.fromData(png, fileName: "第二张.png")])
+    _ = try draft.connect(source: io.id, target: ai.id)
+    _ = try draft.connect(source: io.id, target: downstream.id)
+    try draft.updatePrompt(ai.id, text: "参考 @image1 和 @image2")
+    let original = draft.preview.document
+    let files = original.nodes[0].attachments
+    let ids = original.nodes[1].promptReferences.map(\.slotId)
+    try expectEqual(ids.count, 2, "two bound images")
+    try draft.reorderAttachments(io.id, from: 0, to: 1)
+    try expectEqual(draft.preview.document.nodes[1].data["prompt"], .string("参考 @image2 和 @image1"), "IO drag with AI and IO consumers")
+    draft.undo()
+    try expectEqual(draft.preview.document, original, "one undo restores source and references")
+
+    for target in [ai, downstream] {
+        let slots = WorkflowUpstreamResolver.resolveUpstream(for: target.id, in: original, results: .init()).images
+        try draft.reorderIncomingSlots(for: target.id, kind: .image, orderedEdgeOrSlotIds: slots.reversed().map(\.id))
+        let bundle = WorkflowUpstreamResolver.resolveUpstream(for: target.id, in: draft.preview.document, results: .init())
+        try expectEqual(bundle.images.map(\.value), files.reversed().map(\.url), "panel orders files on the same edge")
+    }
+    try expectEqual(draft.preview.document.nodes[1].data["prompt"], .string("参考 @image2 和 @image1"), "AI drag syncs tokens")
+    try expectEqual(draft.preview.document.nodes[1].promptReferences.map(\.slotId), ids, "AI drag preserves bindings")
+    try expectEqual(draft.preview.document.nodes[0].attachments, files, "input order is local to the target")
+    try expect(!draft.canSaveStudioImage(to: downstream.id, replacing: nil), "passthrough IO is read-only")
+    try expect(!draft.canSaveStudioImage(to: ai.id, replacing: nil), "AI results require a new IO")
+
+    let doc = try ImageStudioDocument.fromImageData(png, layerName: "第二张")
+    doc.applyCrop(.init(x: 0, y: 0, width: 32, height: 32))
+    let edited = try doc.exportFlattenedPNG()
+    let destination = WorkflowDraft.StudioImageDestination.currentIO(nodeId: io.id, attachment: files[1])
+    let before = draft.preview.document
+    let saved = try draft.saveStudioImage(png: edited, label: "裁剪", to: destination)
+    try expectEqual(saved.attachments[0], files[0], "first file untouched")
+    try expectEqual(saved.attachments[1].id, files[1].id, "replacement keeps its slot")
+    try expectEqual(draft.thumbnails[saved.attachments[1].url]?.width, 32, "thumbnail refreshed")
+    try expectEqual(draft.assetsByURL[saved.attachments[1].url]?.data, edited, "saved flattened bytes")
+    try expectThrows(IOEditError.notEditableIO, "stale attachment cannot overwrite new edit") {
+        try draft.saveStudioImage(png: png, label: "过期", to: destination)
+    }
+    draft.undo()
+    try expectEqual(draft.preview.document, before, "one undo restores the edited image")
+    let copy = try draft.saveStudioImage(png: edited, label: "副本", to: .newIO(position: .init(x: 700), snapToGrid: false))
+    try expectEqual(copy.attachments.count, 1, "copy contains edit")
+    try expectEqual(draft.preview.document.nodes[0].attachments, files, "copy preserves source")
+    draft.undo()
+    try expectEqual(draft.preview.document, before, "undo copy leaves no empty IO")
+    draft.setLocked([io.id], locked: true)
+    try expect(!draft.canSaveStudioImage(to: io.id, replacing: files[1]), "locked IO is read-only")
+}

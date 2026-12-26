@@ -1,6 +1,7 @@
 import { activePromptFields } from '../../../src/shared/workflow/prompt-images.ts';
 import { WORKFLOW_SSE_EVENTS } from '../platform/logging/workflow-events.ts';
 import { getNodeTypeLabel } from './contracts/node-registry.ts';
+import { classifyByValue } from './nodes/ai/helpers.ts';
 import { inputMediaIds } from './nodes/ai/prompt-images.ts';
 import type { WorkflowNode } from './nodes/types.ts';
 
@@ -168,6 +169,20 @@ function applyAiSelectedOutputFilter(value: unknown, sourceNode: WorkflowNode | 
   return subset.length === 1 ? subset[0] : subset;
 }
 
+// Native panels can interleave individual files from the same edge with
+// other inputs. Keep each value, reference ID and source together when sorting.
+function slotOrderFor(node: WorkflowNode) {
+  const order = node.data?.inputOrder;
+  if (!order || typeof order !== 'object' || Array.isArray(order)) return null;
+  const ranks = new Map<string, Map<string, number>>();
+  for (const [kind, keys] of Object.entries(order)) {
+    if (!['text', 'image', 'video', 'audio'].includes(kind) || !Array.isArray(keys)) continue;
+    if (!keys.some((key) => typeof key === 'string' && /\/(?:f.+|text|out_\d+|pass_\d+)$/.test(key))) continue;
+    ranks.set(kind, new Map(keys.map((key, index) => [key, index])));
+  }
+  return ranks.size ? ranks : null;
+}
+
 export function collectInputs(
   node: WorkflowNode,
   edges: WorkflowEdge[],
@@ -186,8 +201,11 @@ export function collectInputs(
         .map((field) => node.data?.[field])
         .join('\n')
     : '';
-  const labels: string[] = [];
-  const media = (['image', 'video', 'audio'] as const).filter((type) => new RegExp(`@${type}\\d`, 'i').test(prompts));
+  let labels: string[] = [];
+  const order = isAi || node.type === 'io' ? slotOrderFor(node) : null;
+  const media = (['image', 'video', 'audio'] as const).filter(
+    (type) => order?.has(type) || new RegExp(`@${type}\\d`, 'i').test(prompts),
+  );
   const mediaIds: Record<string, string[][]> = { image: [], video: [], audio: [] };
   edges
     .filter((edge) => edge.target === node.id)
@@ -201,7 +219,7 @@ export function collectInputs(
         const rawValue = directValue !== undefined ? directValue : resolveLegacyOutputAlias(sourceOutput, sourceHandle);
         const value = applyAiSelectedOutputFilter(rawValue, sourceNode);
         if (value !== undefined) {
-          if (isAi && targetHandle === 'input') {
+          if ((isAi || order) && targetHandle === 'input') {
             labels.push(
               String(
                 sourceNode?.data?.label ||
@@ -226,6 +244,42 @@ export function collectInputs(
         }
       }
     });
+  if (order && collected.input) {
+    const slots = collected.input.flatMap((value, index) => {
+      const edge = collectedEdgeIds.input[index];
+      const counts = { text: 0, image: 0, video: 0, audio: 0 };
+      return (Array.isArray(value) ? value : [value]).map((item, offset) => {
+        const kind = classifyByValue(item) ?? 'text';
+        const position = counts[kind]++;
+        const id = mediaIds[kind]?.[index]?.[position];
+        const ranks = order.get(kind);
+        const rank =
+          ranks?.get(kind === 'text' ? `${edge}/text` : (id ?? '')) ??
+          ranks?.get(`${edge}/out_${offset}`) ??
+          ranks?.get(`${edge}/pass_${offset}`) ??
+          ranks?.get(edge);
+        return { item, index, edge, kind, id, rank };
+      });
+    });
+    if (slots.some((slot) => slot.rank !== undefined)) {
+      // Only permute positions of the same modality. Unlisted items stay in source order.
+      for (const kind of order.keys()) {
+        const group = slots.filter((slot) => slot.kind === kind);
+        group.sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity));
+        let next = 0;
+        for (const [index, slot] of slots.entries()) {
+          if (slot.kind === kind) slots[index] = group[next++];
+        }
+      }
+      collected.input = slots.map((slot) => slot.item);
+      collectedEdgeIds.input = slots.map((slot) => slot.edge);
+      if (typeMap) collectedTypes.input = slots.map((slot) => collectedTypes.input[slot.index]);
+      labels = slots.map((slot) => labels[slot.index]);
+      for (const type of media) {
+        mediaIds[type] = slots.map((slot) => (slot.kind === type && slot.id !== undefined ? [slot.id] : []));
+      }
+    }
+  }
   const result: Record<string, unknown> = Object.fromEntries(
     Object.entries(collected).map(([key, values]) => [key, values.length === 1 ? values[0] : values]),
   );

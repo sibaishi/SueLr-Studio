@@ -93,19 +93,22 @@ extension WorkflowDocument {
         else { throw ImageEditError.unsupported }
         let order = target.data["inputOrder"]
         let priority = order?["image"]?.arrayValue?.compactMap(\.stringValue)
-            ?? order?.arrayValue?.compactMap { $0.stringValue?.components(separatedBy: "/").first } ?? []
-        let incoming = edges.filter { $0.target == target.id }.sorted {
-            (priority.firstIndex(of: $0.id) ?? Int.max) < (priority.firstIndex(of: $1.id) ?? Int.max)
-        }
-        var images: [ReferenceImage] = []
+            ?? order?.arrayValue?.compactMap(\.stringValue) ?? []
+        let incoming = edges.filter { $0.target == target.id }
+        // A panel order can interleave individual files from several edges.
+        // Prefer the exact slot over legacy edge-only priorities, as in resolveUpstream.
+        var ranked: [(image: ReferenceImage, rank: Int)] = []
         for edge in incoming {
             guard let node = nodes.first(where: { $0.id == edge.source }), node.normalizedType == "io",
                   !edges.contains(where: { $0.target == node.id }),
                   ["input", "in"].contains(edge.targetHandle ?? "input") else { throw ImageEditError.unsupported }
             for file in try node.imageFiles() {
-                images.append(ReferenceImage(id: "\(edge.id)/f\(file.id)", file: file))
+                let image = ReferenceImage(id: "\(edge.id)/f\(file.id)", file: file)
+                let rank = priority.firstIndex(of: image.id) ?? priority.firstIndex(of: edge.id) ?? Int.max
+                ranked.append((image, rank))
             }
         }
+        let images = ranked.sorted { $0.rank < $1.rank }.map(\.image)
         let model = target.data["model"]?.stringValue?.lowercased().filter { !$0.isWhitespace }
         let expanded = target.data["mode"]?.stringValue == "image" &&
             model?.components(separatedBy: "::").last == "seedream-5.5"

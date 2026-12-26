@@ -17,12 +17,16 @@ struct ImageStudioLaunchContext: Identifiable {
     let initialInpaintTaskMode: ImageStudioInpaintTaskMode
 }
 
-struct ImageStudioAiEditRequest {
-    let taskMode: String // "inpaint" | "erase" | "outpaint"
-    let basePNG: Data
-    let maskPNG: Data
-    let prompt: String
-    let ratio: String?
+// Keep source decoding scoped to one launch, even as the workspace publishes viewport changes.
+struct ImageStudioSession: View, Equatable {
+    let model: WorkspaceViewModel
+    let context: ImageStudioLaunchContext
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.context.id == rhs.context.id }
+
+    var body: some View {
+        ImageStudioView(model: model, context: context) { model.imageStudioContext = nil }
+    }
 }
 
 // MARK: - Main Native Image Studio View (Draw + Color + Inpaint + Outpaint)
@@ -37,6 +41,7 @@ struct ImageStudioView: View {
     @State private var activeTool: ImageStudioTool = .brush
     @State private var compareMode: ImageStudioCompareMode = .single
     @State private var selectedImageIndex: Int
+    @State private var sourceLoaded = true
 
     // Tool options
     @State private var brushSize: CGFloat = 26
@@ -79,10 +84,12 @@ struct ImageStudioView: View {
 
     // Inpaint & Outpaint state
     @State private var inpaintTaskMode: ImageStudioInpaintTaskMode
-    @State private var aiEditPrompt: String = ""
+    @State private var editPrompts: [WorkflowDraft.StudioEditTask: String] = [:]
+    @State private var editModelID = ""
+    @State private var hasMask = false
+    @State private var previousLayerID: String?
     @State private var outpaintRatio: String = "自由"
     @State private var outpaintExpand: ImageStudioOutpaintExpand = .zero
-    @State private var isRunningAiEdit: Bool = false
 
     // Layer rename / Render cache / UI feedback
     @State private var renamingLayerId: String?
@@ -90,6 +97,7 @@ struct ImageStudioView: View {
     @State private var renderedDisplay: CGImage
     @State private var renderedBefore: CGImage?
     @State private var renderedMaskOverlay: CGImage?
+    @State private var compactHeader = false
     @State private var zoomPercent: Int = 100
     @State private var viewportCommandToken: Int = 0
     @State private var requestedZoomAction: ImageStudioCanvasView.StageZoomAction?
@@ -113,19 +121,22 @@ struct ImageStudioView: View {
         self.onDismiss = onDismiss
 
         let doc: ImageStudioDocument
-        if let multi = context.initialLayers, !multi.isEmpty,
-           let created = try? ImageStudioDocument.fromMultipleImages(multi) {
-            doc = created
-        } else if !context.isSketch, !context.images.isEmpty {
-            let safeIdx = min(max(0, context.initialImageIndex), context.images.count - 1)
-            if let data = context.images[safeIdx].data,
-               let created = try? ImageStudioDocument.fromImageData(data, layerName: context.images[safeIdx].title) {
-                doc = created
-            } else {
+        do {
+            if let multi = context.initialLayers {
+                doc = try ImageStudioDocument.fromMultipleImages(multi)
+            } else if context.isSketch {
                 doc = ImageStudioDocument.blankSketch()
+            } else {
+                let safeIdx = min(max(0, context.initialImageIndex), context.images.count - 1)
+                guard context.images.indices.contains(safeIdx), let data = context.images[safeIdx].data else {
+                    throw ImageStudioError.invalidImageData
+                }
+                doc = try ImageStudioDocument.fromImageData(data, layerName: context.images[safeIdx].title)
             }
-        } else {
+        } catch {
             doc = ImageStudioDocument.blankSketch()
+            _sourceLoaded = State(initialValue: false)
+            _errorBanner = State(initialValue: error.localizedDescription)
         }
 
         _document = State(initialValue: doc)
@@ -163,7 +174,7 @@ struct ImageStudioView: View {
                         canvasHeight: document.height,
                         studioTab: activeTab,
                         activeTool: activeTool,
-                        compareMode: compareMode,
+                        compareMode: isEditingMask ? .single : compareMode,
                         isDark: model.isDarkAppearance,
                         isSketch: document.snapshot.isSketch,
                         brushSize: brushSize,
@@ -249,16 +260,26 @@ struct ImageStudioView: View {
                 rightInspectorPanel
             }
         }
-        .frame(minWidth: 1120, minHeight: 740)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onGeometryChange(for: Bool.self) { $0.size.width < 1140 } action: { compactHeader = $0 }
         .onAppear {
+            NSApp.keyWindow?.makeFirstResponder(nil)
             customPresets = ColorPresetStore.loadCustomPresets(layout: model.storageLayout)
             if activeTab == .inpaint {
+                previousLayerID = document.snapshot.activeLayerId
                 _ = document.ensureMaskLayer()
                 activeTool = .brush
             }
             refreshStagePreview(recomputeHistogram: true)
         }
-        .onChange(of: activeTab) { _, nextTab in
+        .onChange(of: activeTab) { oldTab, nextTab in
+            if oldTab == .inpaint {
+                if let layer = document.snapshot.layers.first(where: { $0.id == previousLayerID && !$0.isMaskLayer })
+                    ?? document.snapshot.layers.first(where: { !$0.isMaskLayer }) {
+                    document.selectLayer(layer.id)
+                }
+                activeTool = .brush
+            }
             wbPickerActive = false
             cropRect = nil
             if transformFrame != nil {
@@ -266,9 +287,11 @@ struct ImageStudioView: View {
                 transformFrame = nil
             }
             if nextTab == .inpaint {
+                previousLayerID = document.snapshot.activeLayerId
                 _ = document.ensureMaskLayer()
                 activeTool = .brush
-            } else if nextTab == .outpaint {
+            }
+            if oldTab == .outpaint || nextTab == .outpaint {
                 triggerZoom(.fit)
             }
             refreshStagePreview(recomputeHistogram: nextTab == .color)
@@ -289,26 +312,19 @@ struct ImageStudioView: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
             .keyboardShortcut(.cancelAction)
+            .fixedSize()
 
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
+            if !compactHeader {
+                VStack(alignment: .leading, spacing: 1) {
                     Text(context.nodeLabel.isEmpty ? "图像工作室" : "\(context.nodeLabel) · 图像工作室")
                         .font(.callout.weight(.semibold))
                         .lineLimit(1)
                     Text("\(document.width) × \(document.height)")
                         .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.secondary.opacity(0.12))
-                        .clipShape(Capsule())
-                    Text(document.snapshot.colorProfileName)
-                        .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.secondary.opacity(0.08))
-                        .clipShape(Capsule())
+                        .fixedSize()
                 }
+                .help("\(context.nodeLabel) · \(document.snapshot.colorProfileName)")
             }
 
             Spacer(minLength: 8)
@@ -334,12 +350,13 @@ struct ImageStudioView: View {
                         }
                     }
                 } label: {
-                    Label(compareMode.title, systemImage: "rectangle.split.2x1")
+                    Label(isEditingMask ? ImageStudioCompareMode.single.title : compareMode.title, systemImage: "rectangle.split.2x1")
                         .font(.caption)
                 }
                 .menuStyle(.borderlessButton)
                 .frame(width: 82)
                 .help("原图/效果对比视图")
+                .disabled(isEditingMask)
 
                 Divider().frame(height: 16)
 
@@ -381,30 +398,48 @@ struct ImageStudioView: View {
                         .frame(width: 26, height: 26)
                 }
                 .menuStyle(.borderlessButton)
+                .frame(width: 38)
                 .help("工程与磁盘导出")
 
-                Menu {
-                    if context.sourceNodeId != nil {
-                        Button("写回当前节点（保留原图不覆写）") { commitToWorkflow(asNewNode: false) }
-                        Button("保存为新 IO 节点") { commitToWorkflow(asNewNode: true) }
-                    } else {
-                        Button("保存为新 IO 节点") { commitToWorkflow(asNewNode: true) }
-                    }
-                    Divider()
-                    Button("导出 PNG 到磁盘…") { exportFlattenedToDisk() }
-                } label: {
-                    Label("完成并输出", systemImage: "square.and.arrow.down")
-                        .font(.caption.weight(.semibold))
-                } primaryAction: {
-                    commitToWorkflow(asNewNode: context.sourceNodeId == nil)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                workflowSaveButtons
+                    .fixedSize()
+                    .controlSize(.small)
+                    .disabled(!sourceLoaded || !model.canSave)
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
         .background(StudioVisualEffectBackdrop(material: .headerView, blendingMode: .withinWindow, isDark: model.isDarkAppearance))
+    }
+
+    private var currentIODestination: WorkflowDraft.StudioImageDestination? {
+        guard let id = context.sourceNodeId else { return nil }
+        let attachment = context.images.indices.contains(selectedImageIndex)
+            ? context.images[selectedImageIndex].attachment : nil
+        guard context.isSketch || attachment != nil,
+              model.draft?.canSaveStudioImage(to: id, replacing: attachment) == true else { return nil }
+        return .currentIO(nodeId: id, attachment: attachment)
+    }
+
+    @ViewBuilder
+    private var workflowSaveButtons: some View {
+        if let current = currentIODestination {
+            Button("另存为新 IO") { saveToNewIO() }
+                .help("保留当前图片，将合并后的图片保存到新 IO 节点")
+            Button("保存到当前 IO") { commitToWorkflow(current) }
+                .buttonStyle(.borderedProminent)
+                .help(context.isSketch ? "将草图添加到当前 IO 节点" : "替换正在编辑的图片，回到画布后可按 ⌘Z 撤销")
+        } else {
+            Button("保存到新 IO 节点") { saveToNewIO() }
+                .buttonStyle(.borderedProminent)
+                .help("将合并后的图片保存到独立的 IO 节点")
+        }
+    }
+
+    private func saveToNewIO() {
+        let origin = model.preview?.document.nodes.first { $0.id == context.sourceNodeId }?.position
+            ?? WorkflowPosition(x: 240, y: 180)
+        commitToWorkflow(.newIO(position: .init(x: origin.x + 340, y: origin.y + 30), snapToGrid: model.snapToGrid))
     }
 
     // MARK: - Context-Sensitive Tool Options Bar
@@ -807,10 +842,8 @@ struct ImageStudioView: View {
                     refreshStagePreview(recomputeHistogram: true)
                 }
             )
-        case .inpaint:
-            inpaintInspector
-        case .outpaint:
-            outpaintInspector
+        case .inpaint, .outpaint:
+            aiEditInspector
         }
     }
 
@@ -1056,35 +1089,82 @@ struct ImageStudioView: View {
 
     // MARK: - Inpaint / Erase Inspector
 
+    private var isEditingMask: Bool { activeTab == .inpaint || activeTab == .outpaint }
+
+    private var editTask: WorkflowDraft.StudioEditTask {
+        activeTab == .outpaint ? .outpaint : (inpaintTaskMode == .erase ? .erase : .inpaint)
+    }
+
+    private var editPrompt: Binding<String> {
+        let task = editTask
+        return Binding(get: { editPrompts[task] ?? "" }, set: { editPrompts[task] = $0 })
+    }
+
+    private var aiEditInspector: some View {
+        let options = model.catalog.studioEditOptions
+        let route = options.first(where: { $0.id == editModelID })?.id ?? options.first?.id ?? ""
+        let dims = outpaintExpand.outputDimensions(forWidth: document.width, height: document.height)
+        let overLimit = max(dims.width, dims.height) > ImageStudioCodec.maxImageSide
+        let ready = activeTab == .inpaint ? hasMask : (outpaintExpand.totalExpand > 0 && !overLimit)
+        return VStack(alignment: .leading, spacing: 12) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if activeTab == .inpaint {
+                        inpaintInspector
+                    } else {
+                        outpaintInspector
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            Divider()
+            if model.checkingEngine {
+                Text("正在连接本地引擎…").font(.caption)
+            } else if !model.hasExecutionService {
+                Button("连接本地引擎") { Task { await model.connectEngine() } }
+                if let error = model.catalogError { Text(error).font(.caption).lineLimit(2).help(error) }
+            } else if options.isEmpty {
+                Text("请在模型设置中启用支持蒙版编辑的图片模型。").font(.caption)
+                Button("打开模型设置") { model.showingModelSettings = true }
+            } else {
+                Picker("图片模型", selection: Binding(get: { route }, set: { editModelID = $0 })) {
+                    ForEach(options) { option in Text(option.label).tag(option.id) }
+                }
+                .font(.caption)
+            }
+            if activeTab == .outpaint && !ready {
+                Text(overLimit ? "扩图后单边不能超过 \(ImageStudioCodec.maxImageSide) 像素。" : "请拖动边缘、填写边距或选择目标比例。")
+                    .font(.caption).foregroundStyle(overLimit ? Color.red : Color.secondary)
+            }
+            Button { submitEdit(modelID: route) } label: {
+                Text("执行\(editTask.title)").font(.callout.weight(.semibold)).frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(!ready || !sourceLoaded || !model.canSave || !model.hasExecutionService ||
+                      model.checkingEngine || route.isEmpty)
+        }
+        .padding(14)
+        .frame(width: 296)
+        .background(StudioVisualEffectBackdrop(material: .sidebar, blendingMode: .withinWindow, isDark: isDark))
+    }
+
     private var inpaintInspector: some View {
-        let hasMask = document.hasMaskPaintPixels()
-        return VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(inpaintTaskMode == .inpaint ? "局部重绘（Inpaint）" : "智能消除（Erase）")
                     .font(.callout.weight(.semibold))
-                Text("在左侧画布上用红色蒙版画笔涂抹需要重绘或消除的区域，提交后将自动派生已连线 AI 节点并执行。")
+                Text("用画笔涂抹要修改的区域，用橡皮擦去多余的蒙版。执行后会在画布上新建底图和 AI 节点，保留原图。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("模式")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Picker("模式", selection: $inpaintTaskMode) {
-                    ForEach(ImageStudioInpaintTaskMode.allCases) { m in
-                        Text(m.title).tag(m)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
             }
 
             VStack(alignment: .leading, spacing: 6) {
                 Text(inpaintTaskMode == .inpaint ? "重绘提示词" : "消除说明（可选）")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
-                TextEditor(text: $aiEditPrompt)
+                TextEditor(text: editPrompt)
                     .font(.callout)
                     .frame(height: 112)
                     .padding(6)
@@ -1096,30 +1176,11 @@ struct ImageStudioView: View {
             HStack(spacing: 8) {
                 Image(systemName: hasMask ? "checkmark.circle.fill" : "circle.dashed")
                     .foregroundStyle(hasMask ? .green : .secondary)
-                Text(hasMask ? "已涂抹蒙版区域（白=重绘区，黑=保留区）" : "尚未涂抹蒙版区域")
+                Text(hasMask ? "已选中红色覆盖区域" : "请先涂抹要修改的区域")
                     .font(.caption)
                     .foregroundStyle(hasMask ? .primary : .secondary)
             }
-
-            Spacer()
-
-            Button {
-                submitInpaintOrErase()
-            } label: {
-                HStack {
-                    if isRunningAiEdit { ProgressView().controlSize(.small) }
-                    Text(isRunningAiEdit ? "正在派发到画布…" : (inpaintTaskMode == .inpaint ? "执行局部重绘" : "执行智能消除"))
-                        .font(.callout.weight(.semibold))
-                }
-                .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .disabled(!hasMask || isRunningAiEdit)
         }
-        .padding(14)
-        .frame(width: 296)
-        .background(StudioVisualEffectBackdrop(material: .sidebar, blendingMode: .withinWindow, isDark: isDark))
     }
 
     // MARK: - Outpaint Inspector
@@ -1127,7 +1188,6 @@ struct ImageStudioView: View {
     private var outpaintInspector: some View {
         let dims = outpaintExpand.outputDimensions(forWidth: document.width, height: document.height)
         let overLimit = dims.width > ImageStudioCodec.maxImageSide || dims.height > ImageStudioCodec.maxImageSide
-        let canExecute = outpaintExpand.totalExpand > 0 && !overLimit && !isRunningAiEdit
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -1175,14 +1235,15 @@ struct ImageStudioView: View {
                         outpaintExpand = .zero
                         document.outpaintExpand = .zero
                         outpaintRatio = "自由"
+                        triggerZoom(.fit)
                     }
                     .controlSize(.mini)
                 }
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                    outpaintEdgeField("向上", value: Binding(get: { outpaintExpand.top }, set: { outpaintExpand.top = $0; document.outpaintExpand = outpaintExpand; outpaintRatio = "自由" }))
-                    outpaintEdgeField("向下", value: Binding(get: { outpaintExpand.bottom }, set: { outpaintExpand.bottom = $0; document.outpaintExpand = outpaintExpand; outpaintRatio = "自由" }))
-                    outpaintEdgeField("向左", value: Binding(get: { outpaintExpand.left }, set: { outpaintExpand.left = $0; document.outpaintExpand = outpaintExpand; outpaintRatio = "自由" }))
-                    outpaintEdgeField("向右", value: Binding(get: { outpaintExpand.right }, set: { outpaintExpand.right = $0; document.outpaintExpand = outpaintExpand; outpaintRatio = "自由" }))
+                    outpaintEdgeField("向上", edge: \.top)
+                    outpaintEdgeField("向下", edge: \.bottom)
+                    outpaintEdgeField("向左", edge: \.left)
+                    outpaintEdgeField("向右", edge: \.right)
                 }
                 Text("也可直接在画布上拖动四条虚线边缘手柄微调扩图范围。")
                     .font(.caption2)
@@ -1191,7 +1252,7 @@ struct ImageStudioView: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("扩图提示词（可选）").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                TextEditor(text: $aiEditPrompt)
+                TextEditor(text: editPrompt)
                     .font(.callout)
                     .frame(height: 92)
                     .padding(6)
@@ -1199,30 +1260,17 @@ struct ImageStudioView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(palette.hairlineBorder, lineWidth: 0.7))
             }
-
-            Spacer()
-
-            Button {
-                submitOutpaint()
-            } label: {
-                HStack {
-                    if isRunningAiEdit { ProgressView().controlSize(.small) }
-                    Text(isRunningAiEdit ? "正在生成扩图节点…" : "执行自由扩图")
-                        .font(.callout.weight(.semibold))
-                }
-                .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .disabled(!canExecute)
         }
-        .padding(14)
-        .frame(width: 296)
-        .background(StudioVisualEffectBackdrop(material: .sidebar, blendingMode: .withinWindow, isDark: isDark))
     }
 
-    private func outpaintEdgeField(_ label: String, value: Binding<Int>) -> some View {
-        HStack(spacing: 4) {
+    private func outpaintEdgeField(_ label: String, edge: WritableKeyPath<ImageStudioOutpaintExpand, Int>) -> some View {
+        let value = Binding(get: { outpaintExpand[keyPath: edge] }, set: { pixels in
+            outpaintExpand[keyPath: edge] = min(ImageStudioCodec.maxImageSide, max(0, pixels))
+            document.outpaintExpand = outpaintExpand
+            outpaintRatio = "自由"
+            triggerZoom(.fit)
+        })
+        return HStack(spacing: 4) {
             Text(label).font(.caption2).foregroundStyle(.secondary).frame(width: 28, alignment: .leading)
             TextField("0", value: value, format: .number)
                 .textFieldStyle(.roundedBorder)
@@ -1297,6 +1345,7 @@ struct ImageStudioView: View {
     }
 
     private func refreshStagePreview(recomputeHistogram: Bool = false) {
+        hasMask = activeTab == .inpaint && document.hasMaskPaintPixels()
         let base = document.renderComposite(includeMaskOverlay: false, excludeMaskLayer: true, applyGrading: false)
         renderedBefore = base
         let graded = ImageStudioColorEngine.applyGrading(
@@ -1492,8 +1541,12 @@ struct ImageStudioView: View {
         do {
             document = try ImageStudioDocument.fromImageData(data, layerName: context.images[idx].title)
             selectedImageIndex = idx
+            sourceLoaded = true
+            errorBanner = nil
             colorGrading = .default
             outpaintExpand = .zero
+            outpaintRatio = "自由"
+            editPrompts = [:]
             cubeLut = nil
             refTransfer = nil
             cropRect = nil
@@ -1547,8 +1600,12 @@ struct ImageStudioView: View {
             do {
                 let loaded = try ImageStudioProjectCodec.loadProject(from: url)
                 document = loaded
+                sourceLoaded = true
+                errorBanner = nil
                 colorGrading = loaded.colorGrading
                 outpaintExpand = loaded.outpaintExpand
+                outpaintRatio = "自由"
+                editPrompts = [:]
                 refreshStagePreview(recomputeHistogram: true)
                 triggerZoom(.fit)
                 showTemporaryStatus("已打开工程：\(url.lastPathComponent)")
@@ -1591,72 +1648,34 @@ struct ImageStudioView: View {
         }
     }
 
-    private func commitToWorkflow(asNewNode: Bool) {
+    private func commitToWorkflow(_ destination: WorkflowDraft.StudioImageDestination) {
         do {
+            document.colorGrading = colorGrading
             let png = try document.exportFlattenedPNG(cubeLut: cubeLut, refTransfer: refTransfer)
-            let activeURL = (selectedImageIndex < context.images.count) ? context.images[selectedImageIndex].url : nil
-            model.commitImageStudioExport(
-                pngData: png,
-                sourceNodeId: context.sourceNodeId,
-                activeImageURL: activeURL,
-                isSketch: context.isSketch,
-                asNewNode: asNewNode,
-                suggestedLabel: context.isSketch ? "手绘草图" : "\(context.nodeLabel) · 编辑"
-            )
+            try model.commitImageStudioExport(pngData: png, context: context, destination: destination)
             onDismiss()
         } catch {
             errorBanner = error.localizedDescription
         }
     }
 
-    private func submitInpaintOrErase() {
-        isRunningAiEdit = true
+    private func submitEdit(modelID: String) {
         do {
-            let exported = try document.exportInpaintBaseAndMask(cubeLut: cubeLut, refTransfer: refTransfer)
-            let req = ImageStudioAiEditRequest(
-                taskMode: inpaintTaskMode.rawValue,
-                basePNG: exported.basePNG,
-                maskPNG: exported.maskPNG,
-                prompt: aiEditPrompt.trimmingCharacters(in: .whitespacesAndNewlines),
-                ratio: nil
-            )
-            Task {
-                defer { isRunningAiEdit = false }
-                do {
-                    try await model.runAiEditFromImageStudio(request: req, sourceNodeId: context.sourceNodeId)
-                    onDismiss()
-                } catch {
-                    errorBanner = error.localizedDescription
-                }
+            let base: Data
+            let mask: Data
+            if editTask == .outpaint {
+                let exported = try document.exportOutpaintBaseAndMask(expand: outpaintExpand, cubeLut: cubeLut, refTransfer: refTransfer)
+                (base, mask) = (exported.paddedPNG, exported.maskPNG)
+            } else {
+                let exported = try document.exportInpaintBaseAndMask(cubeLut: cubeLut, refTransfer: refTransfer)
+                (base, mask) = (exported.basePNG, exported.maskPNG)
             }
-        } catch {
-            isRunningAiEdit = false
-            errorBanner = error.localizedDescription
-        }
-    }
-
-    private func submitOutpaint() {
-        isRunningAiEdit = true
-        do {
-            let exported = try document.exportOutpaintBaseAndMask(expand: outpaintExpand, cubeLut: cubeLut, refTransfer: refTransfer)
-            let req = ImageStudioAiEditRequest(
-                taskMode: "outpaint",
-                basePNG: exported.paddedPNG,
-                maskPNG: exported.maskPNG,
-                prompt: aiEditPrompt.trimmingCharacters(in: .whitespacesAndNewlines),
-                ratio: outpaintRatio == "自由" ? nil : outpaintRatio
+            try model.runAiEditFromImageStudio(
+                context: context, task: editTask, modelID: modelID, basePNG: base, maskPNG: mask,
+                prompt: editPrompts[editTask] ?? "", ratio: outpaintRatio == "自由" ? nil : outpaintRatio
             )
-            Task {
-                defer { isRunningAiEdit = false }
-                do {
-                    try await model.runAiEditFromImageStudio(request: req, sourceNodeId: context.sourceNodeId)
-                    onDismiss()
-                } catch {
-                    errorBanner = error.localizedDescription
-                }
-            }
+            onDismiss()
         } catch {
-            isRunningAiEdit = false
             errorBanner = error.localizedDescription
         }
     }

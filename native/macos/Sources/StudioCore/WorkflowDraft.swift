@@ -259,6 +259,16 @@ public struct WorkflowDraft: Sendable {
         aiMode: AIPrimaryMode? = nil,
         snapToGrid: Bool = true
     ) throws -> WorkflowNode {
+        let node = try makeNode(type: type, position: position, label: label, ioKind: ioKind,
+                                aiMode: aiMode, snapToGrid: snapToGrid)
+        commitGraph(nodes: preview.document.nodes + [node])
+        return node
+    }
+
+    private func makeNode(
+        type: String, position: WorkflowPosition, label: String?,
+        ioKind: IONodeKind?, aiMode: AIPrimaryMode?, snapToGrid: Bool
+    ) throws -> WorkflowNode {
         let normalized = type == "aiV3" ? "ai" : type
         guard WorkflowNode.canonicalSupportedTypes.contains(normalized) else {
             throw CanvasEditError.unsupportedNodeType(type)
@@ -289,11 +299,121 @@ public struct WorkflowDraft: Sendable {
             break
         }
 
-        let node = WorkflowNode(id: newId, type: normalized, version: 1, position: pos, data: data, ui: ui)
-        var nodes = preview.document.nodes
-        nodes.append(node)
-        commitGraph(nodes: nodes)
-        return node
+        return WorkflowNode(id: newId, type: normalized, version: 1, position: pos, data: data, ui: ui)
+    }
+
+    public enum StudioImageDestination: Sendable {
+        case currentIO(nodeId: String, attachment: WorkflowFileAttachment?)
+        case newIO(position: WorkflowPosition, snapToGrid: Bool)
+    }
+
+    /// A nil attachment is a sketch started on an empty IO. Never overwrite a
+    /// different file if the gallery or the workflow changed during editing.
+    public func canSaveStudioImage(to id: String, replacing attachment: WorkflowFileAttachment?) -> Bool {
+        guard canEdit(id), let index = nodeIndex(id) else { return false }
+        let node = preview.document.nodes[index]
+        guard node.normalizedType == "io", !node.hasUpstreamInput(in: preview.document) else { return false }
+        if let attachment {
+            let kind = attachment.kind.flatMap(IONodeKind.init(rawValue:)) ?? WorkflowNode.classifyURLKind(attachment.url)
+            return kind == .image && node.attachments.contains(attachment)
+        }
+        return node.attachments.isEmpty && node.ioText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    @discardableResult
+    public mutating func saveStudioImage(
+        png: Data, label: String, to destination: StudioImageDestination
+    ) throws -> WorkflowNode {
+        let fileName = String(WorkflowArchiveInspector.safeArchiveName(label).prefix(176)) + ".png"
+        let input = try ImportedMediaInput.fromData(png, fileName: fileName, preferredMimeType: "image/png")
+        switch destination {
+        case let .currentIO(id, attachment):
+            guard canSaveStudioImage(to: id, replacing: attachment), let index = nodeIndex(id) else {
+                throw IOEditError.notEditableIO
+            }
+            if let attachment {
+                guard let slot = preview.document.nodes[index].attachments.firstIndex(of: attachment) else {
+                    throw IOEditError.invalidAttachmentIndex
+                }
+                try replaceAttachment(in: id, at: slot, with: input)
+            } else {
+                try addAttachments(to: id, inputs: [input])
+            }
+            return preview.document.nodes[index]
+        case let .newIO(position, snapToGrid):
+            var node = try makeNode(type: "io", position: position, label: label, ioKind: .image,
+                                    aiMode: nil, snapToGrid: snapToGrid)
+            let asset = input.makeAsset()
+            try node.appendAttachment(asset: asset, kind: .image)
+            assetsByURL[asset.url] = asset
+            thumbnails[asset.url] = ThumbnailGenerator.makeThumbnail(for: png, mimeType: asset.mimeType)
+            commitGraph(nodes: preview.document.nodes + [node])
+            return node
+        }
+    }
+
+    public enum StudioEditTask: String, CaseIterable, Sendable {
+        case inpaint, erase, outpaint
+
+        public var title: String {
+            switch self {
+            case .inpaint: "局部重绘"
+            case .erase: "智能消除"
+            case .outpaint: "自由扩图"
+            }
+        }
+    }
+
+    /// Stage both assets and the IO → AI branch before publishing one undoable edit.
+    public mutating func addStudioEdit(
+        task: StudioEditTask, basePNG: Data, maskPNG: Data, prompt: String, ratio: String?,
+        modelID: String, catalog: ModelCatalog, sourceNodeID: String?, snapToGrid: Bool
+    ) throws -> WorkflowNode {
+        guard catalog.studioEditOptions.contains(where: { $0.id == modelID }) else {
+            throw ModelSettingsError.message("请先在模型设置中启用支持蒙版编辑的图片模型。")
+        }
+        let source = preview.document.nodes.first { $0.id == sourceNodeID }
+        let origin = source?.position ?? .init(x: 180, y: 180)
+        let left = origin.x + (source?.width ?? 280) + 40
+        var top = origin.y + 40
+        // Repeated edits of the same source should not cover earlier branches.
+        for node in preview.document.nodes.sorted(by: { $0.position.y < $1.position.y })
+        where node.position.x < left + 640 && node.position.x + node.width > left - 20 {
+            if node.position.y < top + 280 && node.position.y + node.height > top - 20 {
+                top = node.position.y + node.height + 40
+            }
+        }
+        var staged = self
+        let base = try staged.saveStudioImage(
+            png: basePNG, label: "\(task.title)底图",
+            to: .newIO(position: .init(x: left, y: top), snapToGrid: snapToGrid)
+        )
+        let ai = try staged.addNodeAndConnect(
+            from: base.id, type: "ai", position: .init(x: left + 340, y: top),
+            label: task.title, snapToGrid: snapToGrid
+        ).node
+        let mask = try ImportedMediaInput.fromData(maskPNG, fileName: "\(task.rawValue)-mask.png", preferredMimeType: "image/png").makeAsset()
+        staged.assetsByURL[mask.url] = mask
+        try staged.switchAIMode(ai.id, to: .image, catalog: catalog)
+        try staged.selectModel(modelID, for: ai.id, catalog: catalog)
+        var patch: [String: JSONValue?] = [
+            "imageTaskMode": .string(task.rawValue), "mask": .string(mask.url),
+            "prompt": .string(prompt.trimmingCharacters(in: .whitespacesAndNewlines))
+        ]
+        if task == .outpaint, let ratio { patch["ratio"] = .string(ratio) }
+        try staged.updateAIParameters(ai.id, patch: patch)
+
+        let doc = staged.preview.document
+        guard staged.preview.canExecuteSafely, let target = doc.nodes.first(where: { $0.id == ai.id }) else {
+            throw ModelSettingsError.message("工作流存在缺失素材或不支持的节点，请先检查工作流。")
+        }
+        if let issue = ExecutionPayloadBuilder.preflightValidate(document: doc, targetNodeId: ai.id, catalog: catalog).first {
+            throw ModelSettingsError.message(issue.message)
+        }
+        assetsByURL = staged.assetsByURL
+        thumbnails = staged.thumbnails
+        commitGraph(nodes: doc.nodes, edges: doc.edges)
+        return target
     }
 
     /// Atomically creates a new node and connects `sourceNodeId` -> new node in a single undo step.
@@ -634,7 +754,7 @@ public struct WorkflowDraft: Sendable {
             let afterRefs = (try? nextDoc.referenceImages(for: updated)) ?? []
             if !beforeRefs.isEmpty && beforeRefs.count == afterRefs.count {
                 for field in ["prompt", "systemPrompt"] {
-                    try? PromptBindings.update(&updated, field: field, text: updated.data[field]?.stringValue ?? "", previous: beforeRefs, current: afterRefs, reordering: true)
+                    try PromptBindings.update(&updated, field: field, text: updated.data[field]?.stringValue ?? "", previous: beforeRefs, current: afterRefs, reordering: true)
                 }
                 nextDoc.nodes[idx] = updated
             }
@@ -1528,18 +1648,9 @@ public struct WorkflowDraft: Sendable {
         }
         guard from != to else { return }
 
-        // If all direct downstream targets are strictly pure-image AI nodes, use atomic prompt-binding sync;
-        // otherwise still allow reordering attachments safely (e.g. when connected to downstream IO, video AI, or mixed-input AI)!
         if (try? source.imageFiles()) != nil {
-            let targets = Set(document.edges.filter { $0.source == id }.map(\.target))
-            let allStrictImageAI = !targets.isEmpty && targets.allSatisfy { tid in
-                guard let tNode = document.nodes.first(where: { $0.id == tid }) else { return false }
-                return (try? document.referenceImages(for: tNode)) != nil
-            }
-            if allStrictImageAI || targets.isEmpty {
-                try reorderImages(id, from: from, to: to)
-                return
-            }
+            try reorderImages(id, from: from, to: to, allowOtherTargets: true)
+            return
         }
 
         var nodes = document.nodes
@@ -1676,6 +1787,10 @@ public struct WorkflowDraft: Sendable {
     }
 
     public mutating func reorderImages(_ id: String, from: Int, to: Int) throws {
+        try reorderImages(id, from: from, to: to, allowOtherTargets: false)
+    }
+
+    private mutating func reorderImages(_ id: String, from: Int, to: Int, allowOtherTargets: Bool) throws {
         guard canEdit(id), let index = nodeIndex(id) else { throw ImageEditError.locked }
         let document = preview.document
         let source = document.nodes[index]
@@ -1689,7 +1804,13 @@ public struct WorkflowDraft: Sendable {
         for target in targets {
             guard let position = next.nodes.firstIndex(where: { $0.id == target }) else { throw ImageEditError.unsupported }
             let ai = document.nodes[position]
-            let before = try document.referenceImages(for: ai)
+            // A second connection to a passthrough IO must not suppress prompt updates on this AI.
+            let before: [ReferenceImage]
+            do {
+                before = try document.referenceImages(for: ai)
+            } catch ImageEditError.unsupported where allowOtherTargets {
+                continue
+            }
             let after = try next.referenceImages(for: ai)
             guard canEdit(target) else { throw ImageEditError.locked }
             var updated = ai

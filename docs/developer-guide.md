@@ -959,6 +959,12 @@ StudioCore 的 `WorkflowDraft` 持有一次导入的快照。AppKit 只在拖动
 
 ### Mac 原生客户端 M2 · 图像工作室（2026-12-27）
 
+- `MainWorkspaceView` 在主窗口内叠加 `ImageStudioSession`，用启动 ID 保留当前文档，编辑时隔离工作流快捷键和鼠标事件。`ImageStudioStageNSView` 在适配模式下随窗口变化缩放，扩图时以包含边距的完整画幅居中。
+- `WorkflowDraft.addStudioEdit` 在草稿副本中建立底图 IO、AI 节点和连线，并把蒙版注册为独立的本地素材。`ModelCatalog.studioEditOptions` 只从已启用模型中筛选可传递蒙版的接口。通过预检后整组提交一次，执行时通过 `syncDraftAssets` 和 `buildPayload` 同步并重映射底图及蒙版。`StudioCoreChecks/ExecutionChecks.swift` 通过隔离引擎和本地模拟服务验证三种任务的归档重开和实际请求。
+- `BottomNodeStylePanel.swift` 在 `workspaceRoot` 坐标系中记录缩略图位置，松手时通过 `handleDroppedMediaItem` 提交一次排序。独立 IO 改附件顺序，AI 和承接上游的 IO 按类型写入 `inputOrder`。解析图片引用时优先匹配槽位 ID，再兼容旧的连线 ID。执行时，后端 `collectInputs` 依据同一顺序排列素材、引用 ID 和来源信息，允许一条连线中的多张图分别排序。
+- `ImageStudioView` 将合成 PNG 和目标交给 `WorkflowDraft.saveStudioImage`。写回前核对来源附件及 IO 编辑权限。另存时将新节点和图片放在同一次撤销操作中。保存成功后刷新缩略图、选中目标节点并退出工作室，失败时保留编辑现场。
+
+
 - **核心文档与编解码层（`StudioCore/ImageStudioDocument.swift`）**：`ImageStudioCodec` 通过 ImageIO 校验并烘焙 `kCGImagePropertyOrientation`（1–8），保留 `premultipliedLast` Alpha 与 Display P3 / sRGB `CGColorSpace`，支持 8K（`7680×4320`）无损导入/裁剪/PNG 导出；`ImageStudioDocument` 维护有界快照撤销栈、15 种 `CGBlendMode` 图层合成、选区 Alpha 遮罩（矩形/椭圆/套索/魔棒 + 布尔运算 + Core Image 高斯羽化）、压感防抖笔刷、RDP 形状识别、`⌘T` 自由变换、局部重绘/消除黑白蒙版导出、自由扩图画布与蒙版合成，以及复用 `ZipCopyWriter`/`ZipArchiveReader` 的非破坏性 `.sstudio` 工程归档（`ImageStudioProjectCodec`）。
 - **专业调色引擎（`StudioCore/ImageStudioColorEngine.swift`）**：结合 Core Image GPU 滤镜链（`CIExposureAdjust`、`CITemperatureAndTint`、`CIHighlightShadowAdjust`、`CIColorControls`、`CIVibrance`、`CIUnsharpMask`、`CISharpenLuminance`、`CIBloom`、移轴景深 `CIBlendWithMask`、`CIVignette`、胶片颗粒与 `CIColorCubeWithColorSpace` 3D `.cube` LUT）与精确像素管线（色阶、Fritsch-Carlson 单调三次样条四通道曲线、三色轮、8 色域 HSL、Reinhard Lab 参考图仿色、直方图与溢色警告）；自定义调色预设保存在独立目录 `SueLr-Studio-Mac/config/color-presets.json`。
 - **原生界面与工作流联动（`SueLrStudio/ImageStudioCanvasView.swift`、`ImageStudioColorPanel.swift`、`ImageStudioView.swift`）**：AppKit `ImageStudioStageNSView` 承担画布渲染、实时笔触/图形/选区/裁剪/变换/四边扩图手柄拖拽及原图对比视图；工作流画布通过 `NodeQuickActionBar`、`BottomNodeStylePanel`、`NodeImageWorkspaceSheet` 与 `⇧⌘E` 菜单全面打通单图编辑、专业调色、空 IO「绘制草图」、多选「图层融合」以及局部重绘/智能消除/自由扩图自动派生 `IO → AI` 并执行链路。`StudioCoreChecks/ImageStudioChecks.swift` 覆盖 4K/8K EXIF/Alpha/P3、15 混合模式、选区裁剪、3D LUT、Lab 仿色、蒙版坐标对齐与 `.sstudio` 往返校验。

@@ -40,6 +40,7 @@ struct MainWorkspaceView: View {
                     panMode: model.panMode,
                     isDark: model.isDarkAppearance,
                     viewportCommand: model.canvasCommand,
+                    dropBridge: model.canvasDropBridge,
                     canMove: model.canEdit,
                     onMoveNodes: model.moveNodes,
                     onSelectNodes: { ids in model.selectedNodeIds = ids },
@@ -68,8 +69,14 @@ struct MainWorkspaceView: View {
                     onDropWireOnBlank: { sourceId, pos in model.openCenteredNodePicker(at: pos, connectingFrom: sourceId) },
                     onDropReverseWireOnBlank: { targetId, pos in model.openCenteredNodePicker(at: pos, connectingTo: targetId) },
                     onDropFilesOnCanvas: { urls, pos, targetId in model.handleCanvasFileDrop(urls: urls, at: pos, targetNodeId: targetId) },
-                    onDropMediaItem: { payload, pos, targetId, reorderIdx in
-                        model.handleDroppedMediaItem(payload, at: pos, targetNodeId: targetId, targetReorderIndex: reorderIdx)
+                    onDropMediaItem: { payload, pos, targetId, reorderIdx, reorderSlotId in
+                        model.handleDroppedMediaItem(
+                            payload,
+                            at: pos,
+                            targetNodeId: targetId,
+                            targetReorderIndex: reorderIdx,
+                            targetReorderSlotId: reorderSlotId
+                        )
                     },
                     onConnectBatch: { sources, target in model.connectBatch(sources: sources, target: target) },
                     onDropBatchWireOnBlank: { sources, pos in model.openCenteredNodePicker(at: pos, connectingBatch: sources) },
@@ -183,9 +190,65 @@ struct MainWorkspaceView: View {
                     NodePickerOverlay(model: model, canvasPosition: pickerPos)
                         .transition(.opacity)
                 }
+
+                // 8. Live Floating Drag Ghost for Bottom-Panel Media Reorder & Drag-to-Canvas
+                if let panelDrag = model.activePanelMediaDrag {
+                    VStack(spacing: 5) {
+                        Text(panelDrag.actionHint)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(palette.accent)
+                            .clipShape(Capsule())
+                            .shadow(color: Color.black.opacity(0.28), radius: 6, y: 2)
+
+                        Group {
+                            if let img = panelDrag.previewImage {
+                                Image(nsImage: img)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: 78, height: 54)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            } else {
+                                HStack(spacing: 5) {
+                                    Image(systemName: panelDrag.payload.kind == .video ? "film.fill" : (panelDrag.payload.kind == .audio ? "waveform" : "text.alignleft"))
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(palette.accent)
+                                    Text(panelDrag.payload.displayName)
+                                        .font(.system(size: 11, weight: .medium))
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                                .background(.regularMaterial)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            }
+                        }
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(palette.accent, lineWidth: 1.8)
+                        )
+                        .shadow(color: Color.black.opacity(0.26), radius: 8, y: 4)
+                    }
+                    .position(x: panelDrag.workspacePoint.x, y: max(44, panelDrag.workspacePoint.y - 26))
+                    .allowsHitTesting(false)
+                }
             }
+            .coordinateSpace(name: "workspaceRoot")
         }
         .ignoresSafeArea()
+        .disabled(model.imageStudioContext != nil)
+        .allowsHitTesting(model.imageStudioContext == nil)
+        .accessibilityHidden(model.imageStudioContext != nil)
+        .overlay {
+            if let context = model.imageStudioContext {
+                ImageStudioSession(model: model, context: context)
+                    .equatable()
+                    .id(context.id)
+                    .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
+            }
+        }
         .sheet(isPresented: $model.showingModelSettings) {
             ModelSettingsView(model: model).interactiveDismissDisabled()
         }
@@ -207,11 +270,6 @@ struct MainWorkspaceView: View {
         .sheet(item: $model.imageWorkspaceContext) { ctx in
             NodeImageWorkspaceSheet(model: model, context: ctx) {
                 model.imageWorkspaceContext = nil
-            }
-        }
-        .sheet(item: $model.imageStudioContext) { ctx in
-            ImageStudioView(model: model, context: ctx) {
-                model.imageStudioContext = nil
             }
         }
         .sheet(item: $model.textWorkspaceContext) { ctx in

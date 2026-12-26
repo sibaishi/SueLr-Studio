@@ -229,20 +229,17 @@ export async function execute(
   });
 
   // Build edge index → edge ID mapping, then per-type ordered indices
-  const edgeIdToIdx = new Map(edgeIds.map((id, i) => [id, i]));
   const nodeData = { ...node.data };
   const inputOrder = nodeData.inputOrder as Record<string, string[]> | undefined;
 
   function getOrderedEdgeIndices(type: string): number[] {
     const order = inputOrder?.[type];
-    if (order && order.length > 0) {
-      const ordered = order.map((eid) => edgeIdToIdx.get(eid)).filter((i): i is number => i !== undefined);
-      for (let i = 0; i < edgesData.length; i++) {
-        if (!ordered.includes(i)) ordered.push(i);
-      }
-      return ordered;
-    }
-    return [...Array(edgesData.length).keys()];
+    const indices = [...Array(edgesData.length).keys()];
+    if (!Array.isArray(order) || !order.length) return indices;
+    // collectInputs can split one edge into several ordered slots. Keep all
+    // occurrences together for modalities that still use edge-only ordering.
+    const rank = new Map(order.map((id, index) => [id, index]));
+    return indices.sort((a, b) => (rank.get(edgeIds[a]) ?? Infinity) - (rank.get(edgeIds[b]) ?? Infinity));
   }
 
   // Process per-type with independent edge ordering

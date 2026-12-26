@@ -700,6 +700,9 @@ struct StudioCoreChecksRunner {
         await run("M2 Image Studio: inpaint/outpaint mask pixel alignment & non-destructive .sstudio round-trip") {
             try checkM2InpaintOutpaintMasksAndProjectRoundTrip()
         }
+        await run("M2 Image Studio IO save, panel image order, stable references and undo") {
+            try checkStudioIOAndPanelReorder()
+        }
         await run("Multi-modality IO/AI upstream resolution, mixed prompt editing, reverse wiring & safe drag reorder") {
             var draft = WorkflowDraft.blank(name: "多模态汇聚回归")
             let txtA = try draft.addNode(type: "io", position: WorkflowPosition(x: 40, y: 40), label: "文本A", ioKind: .text)

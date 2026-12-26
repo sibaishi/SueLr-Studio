@@ -162,3 +162,21 @@ test('video generation uses per-type media order and rejects removed audio befor
   assert.ok(body.includes(videos[0]) && body.indexOf(videos[0]) < body.indexOf(videos[1]));
   assert.ok(body.includes(audio));
 });
+
+test('native thumbnail order keeps input values, reference IDs and source types together', () => {
+  const source = { id: 'source', type: 'io', data: { _rawImageIds: [1, 2], label: '原图' } };
+  const generated = { id: 'generated', type: 'ai', data: { label: '生成图' } };
+  const edges = [edge, { ...edge, id: 'b', source: generated.id }];
+  const other = 'data:image/png;base64,Yw==';
+  const outputs = { source: { result: ['文本', red, blue] }, generated: { result: other } };
+  for (const type of ['ai', 'io']) {
+    const target = { id: node.id, type, data: { inputOrder: { image: ['a/f2', 'b/out_0', 'a/f1'] } } };
+    const inputs = collectInputs(target, edges, outputs, [source, generated, target]);
+    assert.deepEqual(inputs.input, ['文本', blue, other, red]);
+    assert.deepEqual(inputs._inputTypes, ['io', 'io', 'ai', 'io']);
+    assert.deepEqual(inputs._inputEdgeIds, ['a', 'a', 'b', 'a']);
+    assert.deepEqual(inputs._inputImageIds, [[], ['a/f2'], ['b'], ['a/f1']]);
+    assert.deepEqual(inputs._inputLabels, ['原图', '原图', '生成图', '原图']);
+  }
+  assert.deepEqual(outputs.source.result, ['文本', red, blue]);
+});

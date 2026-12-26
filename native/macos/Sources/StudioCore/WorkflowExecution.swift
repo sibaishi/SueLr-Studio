@@ -347,14 +347,13 @@ public enum ExecutionPayloadBuilder {
                     let mappedURL = urlMap[file.url] ?? file.url
                     guard !mappedURL.isEmpty else { continue }
                     combined.append(.string(mappedURL))
-                    if let numericId = Int64(file.id) {
-                        let kind = file.kind.flatMap(IONodeKind.init(rawValue:)) ?? WorkflowNode.classifyURLKind(mappedURL)
-                        switch kind {
-                        case .image: rawImageIds.append(.int(numericId))
-                        case .video: rawVideoIds.append(.int(numericId))
-                        case .audio: rawAudioIds.append(.int(numericId))
-                        case .text: break
-                        }
+                    let fileID = Int64(file.id).map(JSONValue.int) ?? .string(file.id)
+                    let kind = file.kind.flatMap(IONodeKind.init(rawValue:)) ?? WorkflowNode.classifyURLKind(mappedURL)
+                    switch kind {
+                    case .image: rawImageIds.append(fileID)
+                    case .video: rawVideoIds.append(fileID)
+                    case .audio: rawAudioIds.append(fileID)
+                    case .text: break
                     }
                 }
                 if combined.count == 1 {
