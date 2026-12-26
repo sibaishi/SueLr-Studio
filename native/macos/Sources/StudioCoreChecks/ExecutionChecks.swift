@@ -1,0 +1,333 @@
+import Foundation
+import StudioCore
+
+func checkExecutionPayloadAndSSEParsing() throws {
+    let raw = """
+    {"id":"wf_m15","name":"M1.5 执行测试","nodes":[
+      {"id":"io_a","type":"io","data":{"label":"文案","ioKind":"text","text":"生成一只橘猫"}},
+      {"id":"io_img","type":"io","data":{"label":"参考图","ioKind":"image","_fileIds":[1],"_fileKinds":["image"],"_fileNames":["cat.png"],"content":["/api/files/local-cat.png"]}},
+      {"id":"ai_1","type":"ai","data":{"label":"AI生图","mode":"image","model":"conn1::img-pro","prompt":"参考 @image1","ratio":"16:9","n":2}},
+      {"id":"io_out","type":"io","data":{"label":"输出"}},
+      {"id":"io_unrelated","type":"io","data":{"label":"无关节点","text":"不应包含"}}
+    ],"edges":[
+      {"id":"e1","source":"io_a","target":"ai_1","sourceHandle":"result","targetHandle":"input"},
+      {"id":"e2","source":"io_img","target":"ai_1","sourceHandle":"result","targetHandle":"input"},
+      {"id":"e3","source":"ai_1","target":"io_out","sourceHandle":"result","targetHandle":"input"}
+    ]}
+    """
+    let doc = try JSONDecoder().decode(WorkflowDocument.self, from: Data(raw.utf8))
+
+    // 1. Single-node / run-to-node subgraph selection excludes unrelated & downstream nodes
+    let (subNodes, subEdges) = ExecutionPayloadBuilder.selectSubgraph(document: doc, targetNodeId: "ai_1")
+    try expectEqual(Set(subNodes.map(\.id)), Set(["io_a", "io_img", "ai_1"]), "run-to-node includes upstream only")
+    try expectEqual(Set(subEdges.map(\.id)), Set(["e1", "e2"]), "run-to-node edges")
+
+    // 2. Payload builder remaps asset URLs and synthesizes _rawContent for standalone IO nodes
+    let payload = ExecutionPayloadBuilder.buildPayload(
+        document: doc,
+        targetNodeId: "ai_1",
+        urlMap: ["/api/files/local-cat.png": "/api/files/uploaded-cat-999.png"]
+    )
+    try expectEqual(payload["source"], .string("draft"), "draft source")
+    let nodes = payload["nodes"]?.arrayValue ?? []
+    let ioTextNode = nodes.first { $0["id"]?.stringValue == "io_a" }
+    try expectEqual(ioTextNode?["data"]?["_rawContent"], .string("生成一只橘猫"), "standalone text IO _rawContent")
+    let ioImgNode = nodes.first { $0["id"]?.stringValue == "io_img" }
+    try expectEqual(ioImgNode?["data"]?["_rawContent"], .string("/api/files/uploaded-cat-999.png"), "remapped image IO _rawContent")
+
+    // 3. SSE event parsing covers runId, progress/stream chunks, outputs, failures, and cancellation
+    var parser = SSEEventParser()
+    let stream = """
+    event: workflow_snapshot_built
+    data: {"runId":"run_abc_123"}
+
+    event: workflow_run_started
+    data: {"totalSteps":3}
+
+    event: workflow_node_started
+    data: {"nodeId":"ai_1"}
+
+    event: workflow_node_progress
+    data: {"nodeId":"ai_1","message":"正在生成…","chunk":"你好","progress":0.5}
+
+    event: workflow_node_completed
+    data: {"nodeId":"ai_1","duration":1234,"outputs":{"result":["/api/outputs/images/out1.png","文字摘要"]}}
+
+    event: workflow_run_completed
+    data: {"successCount":3,"failCount":0,"totalDuration":1500}
+
+    """ + "\n"
+    let events = parser.feed(stream).compactMap(ExecutionPayloadBuilder.parseSSEEvent)
+    try expectEqual(events.count, 6, "parsed 6 SSE events")
+    try expectEqual(events[0], .runIdentified(runId: "run_abc_123"), "runId event")
+    try expectEqual(events[3], .nodeProgress(nodeId: "ai_1", message: "正在生成…", streamChunk: "你好", progress: 0.5), "progress event")
+
+    if case .nodeCompleted(let nid, let outputs, let dur) = events[4] {
+        try expectEqual(nid, "ai_1", "completed nodeId")
+        try expectEqual(dur, 1234, "duration")
+        let items = ExecutionPayloadBuilder.extractOutputItems(from: outputs)
+        try expectEqual(items.count, 2, "extracted 2 output items")
+        try expectEqual(items[0].kind, .image, "first item image")
+        try expectEqual(items[0].mediaURL, "/api/outputs/images/out1.png", "image URL")
+        try expectEqual(items[1].kind, .text, "second item text")
+        try expectEqual(items[1].textContent, "文字摘要", "text content")
+    } else {
+        throw CheckFailure(description: "expected nodeCompleted event")
+    }
+
+    // 4. Parameter summary captures model/mode/ratio/count
+    let params = ExecutionPayloadBuilder.summarizeParameters(for: doc.nodes[2])
+    try expectEqual(params["模式"], "图片", "param mode")
+    try expectEqual(params["模型"], "conn1::img-pro", "param model")
+    try expectEqual(params["比例"], "16:9", "param ratio")
+    try expectEqual(params["数量"], "2", "param count")
+}
+
+func checkLiveEngineWorkflowExecutionAndCancel(node: URL, backend: URL) async throws {
+    let tempRoot = FileManager.default.temporaryDirectory
+        .appendingPathComponent("suelr-m15-exec-\(UUID().uuidString)", isDirectory: true)
+    let layout = MacNativeStorageLayout(rootDirectory: tempRoot)
+    defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+    let engine = EngineProcess()
+    defer { engine.stop() }
+    let conn = try await engine.startManaged(nodeExecutableURL: node, backendEntryURL: backend, storageLayout: layout)
+    let client = StudioAPIClient(baseURL: conn.baseURL, sessionToken: conn.sessionToken)
+    let execService = WorkflowExecutionService(client: client)
+
+    // Build a simple IO -> IO workflow with an embedded PNG asset (executes locally with zero paid API calls!)
+    var draft = WorkflowDraft.blank(name: "实测引擎执行")
+    let ioIn = try draft.addNode(type: "io", position: WorkflowPosition(x: 40, y: 40), label: "输入图", ioKind: .image)
+    let ioOut = try draft.addNode(type: "io", position: WorkflowPosition(x: 380, y: 40), label: "输出节点")
+    _ = try draft.connect(source: ioIn.id, target: ioOut.id)
+
+    let png = Data([
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137,
+        0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 96, 0, 0, 0, 2, 0, 1, 226, 33, 188, 51, 0, 0, 0, 0, 73, 69, 78, 68, 174,
+        66, 96, 130,
+    ])
+    let imgInput = try ImportedMediaInput.fromData(png, fileName: "exec-test.png", preferredMimeType: "image/png")
+    _ = try draft.addAttachments(to: ioIn.id, inputs: [imgInput])
+
+    actor Collector {
+        var events: [WorkflowExecutionEvent] = []
+        func append(_ e: WorkflowExecutionEvent) { events.append(e) }
+        func snapshot() -> [WorkflowExecutionEvent] { events }
+    }
+    let collector = Collector()
+    let outcome = await execService.execute(draft: draft) { event in
+        await collector.append(event)
+    }
+
+    try expectEqual(outcome.phase, .completed, "workflow execution completed: \(outcome.message ?? "")")
+    try expect(outcome.runId != nil, "runId captured")
+    try expect(!outcome.needsStatusVerification, "clean completion needs no verification")
+
+    let recorded = await collector.snapshot()
+    let completedIds = recorded.compactMap { event -> String? in
+        if case .nodeCompleted(let id, _, _) = event { return id }
+        return nil
+    }
+    try expect(completedIds.contains(ioIn.id) && completedIds.contains(ioOut.id), "both IO nodes completed")
+
+    // Verify status endpoint confirms completed run
+    if let runId = outcome.runId {
+        let status = try await execService.fetchRunStatus(runId: runId)
+        try expectEqual(status.status, "completed", "run status verified via API")
+    }
+}
+
+private final class TrialMemoryKeys: ProviderKeyStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [String: Data] = [:]
+    func read(_ reference: String) -> Data? { lock.withLock { items[reference] } }
+    func add(_ data: Data, reference: String) { lock.withLock { items[reference] = data } }
+    func remove(_ reference: String) { lock.withLock { items[reference] = nil } }
+}
+
+func checkM1FullAcceptanceScenario(node: URL, backend: URL) async throws {
+    let tempRoot = FileManager.default.temporaryDirectory
+        .appendingPathComponent("suelr-m1-accept-\(UUID().uuidString)", isDirectory: true)
+    let layout = MacNativeStorageLayout(rootDirectory: tempRoot)
+    defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+    // Spawn mock AI provider supporting models, chat (normal + slow for cancel), and image generation
+    let mock = Process()
+    mock.executableURL = node
+    mock.arguments = ["--input-type=module", "--eval", """
+        import { createServer } from 'node:http';
+        const pngB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+        let chatCalls = 0;
+        const server = createServer((req, res) => {
+          let body = '';
+          req.on('data', chunk => { body += chunk; });
+          req.on('end', () => {
+            if (req.url === '/v1/models') {
+              res.writeHead(200, {'Content-Type':'application/json'});
+              res.end(JSON.stringify({ data: [{ id: 'mock-image-pro' }, { id: 'mock-chat-slow' }] }));
+              return;
+            }
+            if (req.url?.startsWith('/v1/images/')) {
+              res.writeHead(200, {'Content-Type':'application/json'});
+              res.end(JSON.stringify({ data: [{ b64_json: pngB64 }] }));
+              return;
+            }
+            if (req.url === '/v1/chat/completions') {
+              chatCalls += 1;
+              const timer = setTimeout(() => {
+                if (!res.writableEnded) {
+                  res.writeHead(200, {'Content-Type':'application/json'});
+                  res.end(JSON.stringify({ choices: [{ message: { content: 'slow-reply' } }] }));
+                }
+              }, 8000);
+              req.on('close', () => clearTimeout(timer));
+              return;
+            }
+            if (req.url === '/_stats') {
+              res.writeHead(200, {'Content-Type':'application/json'});
+              res.end(JSON.stringify({ chatCalls }));
+              return;
+            }
+            res.writeHead(404);
+            res.end();
+          });
+        });
+        server.listen(0, '127.0.0.1', () => console.log(server.address().port));
+        """]
+    let outPipe = Pipe()
+    mock.standardOutput = outPipe
+    try mock.run()
+    defer { mock.terminate() }
+
+    guard let port = Int(String(decoding: outPipe.fileHandleForReading.availableData, as: UTF8.self)
+        .trimmingCharacters(in: .whitespacesAndNewlines)) else {
+        throw CheckFailure(description: "mock provider port")
+    }
+
+    let engine = EngineProcess()
+    defer { engine.stop() }
+    let conn = try await engine.startManaged(nodeExecutableURL: node, backendEntryURL: backend, storageLayout: layout)
+    let client = StudioAPIClient(baseURL: conn.baseURL, sessionToken: conn.sessionToken)
+    let settingsService = ModelSettingsService(client: client, keys: TrialMemoryKeys())
+    let execService = WorkflowExecutionService(client: client)
+    let projectStore = NativeProjectStore(layout: layout)
+
+    // 1. Configure provider, discover models, explicitly enable mock-image-pro & mock-chat-slow
+    var catalog = try await settingsService.load()
+    var provider = ProviderConnection(name: "验收模拟供应商", base: "http://127.0.0.1:\(port)/v1")
+    provider.models = try await settingsService.discover(provider, key: "accept-secret-key")
+    try provider.addModel("mock-image-pro", kind: .image, manual: false)
+    try provider.addModel("mock-chat-slow", kind: .chat, manual: false)
+    catalog = try await settingsService.save(provider, key: "accept-secret-key", in: catalog, makeActive: true)
+
+    // 2. Build dual-image workflow -> replace & reorder ref images -> edit prompt -> select model -> run!
+    var draft = WorkflowDraft.blank(name: "M1 首个试用版验收")
+    let ioRef = try draft.addNode(type: "io", position: WorkflowPosition(x: 40, y: 60), label: "双参考图", ioKind: .image)
+    let aiImg = try draft.addNode(type: "ai", position: WorkflowPosition(x: 380, y: 60), label: "图像生成", aiMode: .image)
+    let ioOut = try draft.addNode(type: "io", position: WorkflowPosition(x: 720, y: 60), label: "结果输出")
+    _ = try draft.connect(source: ioRef.id, target: aiImg.id)
+    _ = try draft.connect(source: aiImg.id, target: ioOut.id)
+
+    let png1 = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
+    let png2 = Data([
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137,
+        0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 96, 0, 0, 0, 2, 0, 1, 226, 33, 188, 51, 0, 0, 0, 0, 73, 69, 78, 68, 174,
+        66, 96, 130,
+    ])
+    _ = try draft.addAttachments(to: ioRef.id, inputs: [
+        try ImportedMediaInput.fromData(png1, fileName: "ref1.png", preferredMimeType: "image/png"),
+        try ImportedMediaInput.fromData(png2, fileName: "ref2.png", preferredMimeType: "image/png"),
+    ])
+    try draft.updatePrompt(aiImg.id, text: "结合 @image1 和 @image2 生成商业海报")
+    try draft.reorderAttachments(ioRef.id, from: 0, to: 1)
+    try expectEqual(
+        draft.preview.document.nodes.first(where: { $0.id == aiImg.id })?.data["prompt"]?.stringValue,
+        "结合 @image2 和 @image1 生成商业海报",
+        "prompt refs updated after reorder"
+    )
+    _ = try draft.selectModel("\(provider.id)::mock-image-pro", for: aiImg.id, catalog: catalog)
+
+    actor ResultCollector {
+        var results = WorkflowResultsStore()
+        var lastRunId: String?
+        func record(_ event: WorkflowExecutionEvent, nodes: [WorkflowNode]) {
+            switch event {
+            case .runIdentified(let id): lastRunId = id
+            case .nodeCompleted(let nodeId, let outputs, let dur):
+                let items = ExecutionPayloadBuilder.extractOutputItems(from: outputs)
+                if !items.isEmpty {
+                    let node = nodes.first { $0.id == nodeId }
+                    let params = node.map(ExecutionPayloadBuilder.summarizeParameters(for:)) ?? [:]
+                    results.record(GenerationResultVersion(
+                        runId: lastRunId ?? "run",
+                        nodeId: nodeId,
+                        nodeLabel: node?.label ?? nodeId,
+                        durationMs: dur,
+                        items: items,
+                        parameters: params,
+                        rawOutputs: outputs
+                    ))
+                }
+            default: break
+            }
+        }
+        func snapshot() -> WorkflowResultsStore { results }
+    }
+
+    let collector = ResultCollector()
+    let nodesSnap = draft.preview.document.nodes
+    let outcome = await execService.execute(draft: draft) { event in
+        await collector.record(event, nodes: nodesSnap)
+    }
+    try expectEqual(outcome.phase, .completed, "M1 dual-ref AI generation completed: \(outcome.message ?? "")")
+
+    let recordedResults = await collector.snapshot()
+    let aiVersion = recordedResults.activeVersion(for: aiImg.id)
+    try expect(aiVersion != nil, "AI node produced a generation result version")
+    guard let outURL = aiVersion?.items.first?.mediaURL else {
+        throw CheckFailure(description: "AI node result missing media URL")
+    }
+    let outBytes = try await client.fetchMediaData(relativeAPIPath: outURL)
+    try expect(!outBytes.isEmpty, "generated output image downloaded")
+
+    // 3. Save project, reopen project, verify artifact & parameters survive, export ZIP for Electron!
+    let saved = try projectStore.saveProject(draft: draft, results: recordedResults, outputMediaByURL: [outURL: outBytes])
+    let reopened = try projectStore.openManagedProject(id: saved.id)
+    try expectEqual(reopened.outputMediaByURL[outURL], outBytes, "reopened project preserves generated image bytes")
+    try expectEqual(reopened.results.activeVersion(for: aiImg.id)?.parameters["模型"], "\(provider.id)::mock-image-pro", "reopened params preserved")
+
+    let electronZip = tempRoot.appendingPathComponent("roundtrip-to-electron.zip")
+    try reopened.draft.writeCopy(to: electronZip)
+    let checkedZip = try WorkflowImport.read(electronZip)
+    try expectEqual(checkedZip.assets.count, 2, "Electron ZIP has both reference images")
+    try expectEqual(checkedZip.preview.edgeCount, 2, "Electron ZIP preserves edges")
+
+    // 4. Mid-run cancellation check: slow chat node cancelled mid-flight, zero duplicate provider submissions!
+    var slowDraft = WorkflowDraft.blank(name: "取消测试")
+    let slowAI = try slowDraft.addNode(type: "ai", position: WorkflowPosition(x: 40, y: 40), label: "慢速对话", aiMode: .chat)
+    _ = try slowDraft.selectModel("\(provider.id)::mock-chat-slow", for: slowAI.id, catalog: catalog)
+    try slowDraft.updatePrompt(slowAI.id, text: "请等待取消")
+
+    actor CancelCoordinator {
+        var cancelled = false
+        func triggerIfNeeded(runId: String, service: WorkflowExecutionService) async {
+            guard !cancelled else { return }
+            cancelled = true
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            _ = try? await service.cancel(runId: runId)
+        }
+    }
+    let cancelCoord = CancelCoordinator()
+    let cancelOutcome = await execService.execute(draft: slowDraft) { event in
+        if case .runIdentified(let runId) = event {
+            Task { await cancelCoord.triggerIfNeeded(runId: runId, service: execService) }
+        }
+    }
+    try expectEqual(cancelOutcome.phase, .cancelled, "slow run cancelled cleanly: \(cancelOutcome.message ?? "")")
+    try expect(cancelOutcome.runId != nil, "cancelled runId preserved")
+
+    // Verify provider only received 1 request (never auto-resent!)
+    let (statsData, _) = try await URLSession.shared.data(from: URL(string: "http://127.0.0.1:\(port)/_stats")!)
+    let stats = try JSONDecoder().decode(JSONValue.self, from: statsData)
+    try expectEqual(stats["chatCalls"]?.intValue, 1, "provider received at most 1 call (no auto-retry)")
+}

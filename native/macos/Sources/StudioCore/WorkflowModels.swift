@@ -94,6 +94,24 @@ public struct WorkflowNode: Sendable, Equatable, Codable, Identifiable {
         }
     }
 
+    public init(
+        id: String,
+        type: String,
+        version: Int = 1,
+        position: WorkflowPosition = WorkflowPosition(),
+        data: [String: JSONValue] = [:],
+        ui: [String: JSONValue] = [:],
+        extraFields: [String: JSONValue] = [:]
+    ) {
+        self.id = id
+        self.type = type
+        self.version = version
+        self.position = position
+        self.data = data
+        self.ui = ui
+        self.extraFields = extraFields
+    }
+
     private static let knownKeys: Set<String> = ["id", "type", "version", "position", "data", "ui"]
 
     public init(from decoder: Decoder) throws {
@@ -133,6 +151,22 @@ public struct WorkflowEdge: Sendable, Equatable, Codable, Identifiable {
     public var sourceHandle: String?
     public var targetHandle: String?
     public var extraFields: [String: JSONValue]
+
+    public init(
+        id: String,
+        source: String,
+        target: String,
+        sourceHandle: String? = "result",
+        targetHandle: String? = "input",
+        extraFields: [String: JSONValue] = [:]
+    ) {
+        self.id = id
+        self.source = source
+        self.target = target
+        self.sourceHandle = sourceHandle
+        self.targetHandle = targetHandle
+        self.extraFields = extraFields
+    }
 
     private static let knownKeys: Set<String> = ["id", "source", "target", "sourceHandle", "targetHandle"]
 
@@ -179,6 +213,34 @@ public struct WorkflowDocument: Sendable, Equatable, Codable, Identifiable {
     public var settings: [String: JSONValue]
     public var metadata: [String: JSONValue]?
     public var extraFields: [String: JSONValue]
+
+    public init(
+        id: String,
+        name: String,
+        description: String? = nil,
+        version: Int = WorkflowDocument.currentSchemaVersion,
+        createdAt: Int64? = nil,
+        updatedAt: Int64? = nil,
+        coverUrl: String? = nil,
+        nodes: [WorkflowNode] = [],
+        edges: [WorkflowEdge] = [],
+        settings: [String: JSONValue] = [:],
+        metadata: [String: JSONValue]? = nil,
+        extraFields: [String: JSONValue] = [:]
+    ) {
+        self.id = id
+        self.name = name
+        self.description = description
+        self.version = version
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.coverUrl = coverUrl
+        self.nodes = nodes
+        self.edges = edges
+        self.settings = settings
+        self.metadata = metadata
+        self.extraFields = extraFields
+    }
 
     private static let knownKeys: Set<String> = [
         "id", "name", "description", "version", "createdAt", "updatedAt",
@@ -429,6 +491,52 @@ public enum WorkflowInspector {
             }
         }
         return result
+    }
+
+    public static func buildPreview(
+        document: WorkflowDocument,
+        resolvedAssetURLs: Set<String> = []
+    ) -> WorkflowImportPreview {
+        let orderedRefs: [String]
+        if let raw = try? JSONEncoder().encode(document),
+           let json = try? JSONDecoder().decode(JSONValue.self, from: raw) {
+            orderedRefs = extractOrderedAssetReferences(from: json)
+        } else {
+            orderedRefs = []
+        }
+        let unresolvedRefs = orderedRefs.filter { !resolvedAssetURLs.contains($0) }
+        var issues: [WorkflowImportIssue] = []
+        var unsupportedNodeIds: [String] = []
+        var groupCount = 0
+        for node in document.nodes {
+            if node.normalizedType == "group" { groupCount += 1 }
+            if !node.isSupportedType {
+                unsupportedNodeIds.append(node.id)
+                issues.append(WorkflowImportIssue(
+                    severity: .error,
+                    location: "节点 \(node.id)",
+                    message: "暂不支持的节点类型「\(node.type)」，已阻止执行并保留原文"
+                ))
+            }
+        }
+        for missingURL in unresolvedRefs {
+            issues.append(WorkflowImportIssue(
+                severity: .warning,
+                location: missingURL,
+                message: "缺少本地素材副本（禁止跨库默默绑定同名文件），请使用便携 ZIP 包导入"
+            ))
+        }
+        return WorkflowImportPreview(
+            document: document,
+            nodeCount: document.nodes.count,
+            groupCount: groupCount,
+            edgeCount: document.edges.count,
+            orderedAssetReferences: orderedRefs,
+            unresolvedAssetReferences: unresolvedRefs,
+            unsupportedNodeIds: unsupportedNodeIds,
+            projectedDirectEdges: projectDirectEdges(document: document),
+            issues: issues
+        )
     }
 
     /// Read-only inspection of a JSON workflow payload. Performs zero network requests and zero disk writes.

@@ -6,8 +6,45 @@ enum PromptBindings {
         pattern: #"@(image|图|text|audio|video)([0-9]+)"#, options: .caseInsensitive
     )
 
+    static func usages(in node: WorkflowNode, slotIDs: Set<String>) -> [ReferencedAttachmentUsage] {
+        guard !slotIDs.isEmpty, node.normalizedType == "ai" else { return [] }
+        var found: [ReferencedAttachmentUsage] = []
+        for field in ["prompt", "systemPrompt"] {
+            let key = field == "systemPrompt" ? "systemPromptRefs" :
+                (node.data["promptRefs"] == nil && node.data["promptImageRefs"] != nil ? "promptImageRefs" : "promptRefs")
+            let text = (node.data[field]?.stringValue ?? "") as NSString
+            let raw = node.data[key]?.arrayValue ?? []
+            var tokensBySlot: [String: [String]] = [:]
+            for item in raw {
+                guard let obj = item.objectValue,
+                      let slotId = (obj["id"] ?? obj["slotId"])?.stringValue,
+                      slotIDs.contains(slotId) else { continue }
+                let offset = (obj["offset"] ?? obj["start"])?.intValue ?? -1
+                let length = obj["length"]?.intValue ?? 0
+                let token: String
+                if offset >= 0, length > 0, offset + length <= text.length {
+                    token = text.substring(with: NSRange(location: offset, length: length))
+                } else {
+                    token = "@image"
+                }
+                tokensBySlot[slotId, default: []].append(token)
+            }
+            for (slotId, tokens) in tokensBySlot.sorted(by: { $0.key < $1.key }) {
+                found.append(ReferencedAttachmentUsage(
+                    nodeId: node.id,
+                    nodeLabel: node.label,
+                    field: field,
+                    slotId: slotId,
+                    tokens: tokens
+                ))
+            }
+        }
+        return found
+    }
+
     static func update(_ node: inout WorkflowNode, field: String, text: String,
-                       previous: [ReferenceImage], current: [ReferenceImage], reordering: Bool) throws {
+                       previous: [ReferenceImage], current: [ReferenceImage], reordering: Bool,
+                       removingIDs: Set<String> = []) throws {
         let key = field == "systemPrompt" ? "systemPromptRefs" :
             (node.data["promptRefs"] == nil && node.data["promptImageRefs"] != nil ? "promptImageRefs" : "promptRefs")
         let oldText = node.data[field]?.stringValue ?? ""
@@ -20,7 +57,7 @@ enum PromptBindings {
         let matches = pattern.matches(in: text, range: NSRange(location: 0, length: source.length))
         // An edit to the surrounding prose must not repair an obsolete ID by silently
         // assigning today's occupant of the same number. Explicitly clearing all tags is safe.
-        if !reordering && !raw.isEmpty && !matches.isEmpty {
+        if !reordering && removingIDs.isEmpty && !raw.isEmpty && !matches.isEmpty {
             var checked = node
             try update(&checked, field: field, text: oldText,
                        previous: previous, current: previous, reordering: true)
@@ -75,6 +112,13 @@ enum PromptBindings {
                         throw ImageEditError.invalidReference(token)
                     }
                     id = previous[number - 1].id
+                }
+                if removingIDs.contains(id) {
+                    if let index { used.insert(index) }
+                    output += source.substring(with: NSRange(location: cursor, length: start - cursor))
+                    outputLength += start - cursor
+                    cursor = NSMaxRange(span)
+                    continue
                 }
                 guard let position = current.firstIndex(where: { $0.id == id }) else {
                     throw ImageEditError.invalidReference(token)

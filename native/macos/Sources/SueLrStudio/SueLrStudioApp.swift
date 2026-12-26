@@ -9,31 +9,848 @@ final class WorkspaceViewModel: ObservableObject {
     @Published var saving = false
     @Published var editingPrompt = false
     @Published var showingModelSettings = false
+    @Published var previewItem: MediaPreviewItem?
+    @Published var snapToGrid = true
+    @Published var selectedNodeIds: Set<String> = []
+    @Published var selectedEdgeId: String?
+    @Published var nodeRunStates: [String: String] = [:]
+    @Published var runPhase: WorkflowRunPhase = .idle
+    @Published var activeRunId: String?
+    @Published var runStatusMessage: String?
+    @Published var needsRunVerification = false
+    @Published var nodeProgressMessages: [String: String] = [:]
+    @Published var nodeStreamingText: [String: String] = [:]
+    @Published var nodeFailures: [String: NodeExecutionFailure] = [:]
+    @Published var results = WorkflowResultsStore()
+    @Published var outputMediaByURL: [String: Data] = [:]
+    @Published var outputThumbnails: [String: NSImage] = [:]
+    @Published var currentProjectId: String?
+    @Published var recentProjects: [RecentProjectEntry] = []
+    @Published var recoverableDraft: RecoveredDraftSnapshot?
+    private var clipboard: WorkflowClipboardPayload?
     @Published private(set) var catalog = ModelCatalog()
     @Published private(set) var checkingEngine = false
     @Published private(set) var catalogError: String?
     private(set) var settingsService: ModelSettingsService?
+    private var apiClient: StudioAPIClient?
+    private var executionService: WorkflowExecutionService?
+    private var executionTask: Task<Void, Never>?
+    private var autoSaveTask: Task<Void, Never>?
+    let projectStore: NativeProjectStore
     var preview: WorkflowImportPreview? { draft?.preview }
-    var busy: Bool { loading != nil || saving || editingPrompt || showingModelSettings }
+    var isRunning: Bool { runPhase == .uploadingAssets || runPhase == .running || runPhase == .cancelling }
+    var busy: Bool { loading != nil || saving || editingPrompt || showingModelSettings || isRunning }
     var canUndo: Bool { !busy && draft?.canUndo == true }
     var canRedo: Bool { !busy && draft?.canRedo == true }
     var canSave: Bool { !busy && draft != nil }
+    var canRunWorkflow: Bool { !busy && draft != nil && preview?.canExecuteSafely == true && !(preview?.document.nodes.isEmpty ?? true) }
 
-    func undo() { if canUndo { draft?.undo() } }
-    func redo() { if canRedo { draft?.redo() } }
+    var selectedNodeId: String? {
+        get { selectedNodeIds.count == 1 ? selectedNodeIds.first : nil }
+        set {
+            selectedNodeIds = newValue.map { [$0] } ?? []
+        }
+    }
+
+    private func syncDraftAssets() {
+        guard let draft else {
+            orderedAssets = []
+            thumbnails = [:]
+            return
+        }
+        orderedAssets = draft.liveAssets()
+        thumbnails = draft.thumbnails.mapValues { NSImage(cgImage: $0, size: .zero) }
+        scheduleAutoDraftSave()
+    }
+
+    private func scheduleAutoDraftSave() {
+        autoSaveTask?.cancel()
+        guard let draft else { return }
+        let projectId = currentProjectId
+        let fileName = sourceFileName ?? "\(draft.preview.document.name).json"
+        let currentResults = results
+        let media = outputMediaByURL
+        let marker: ActiveRunMarker? = activeRunId.map {
+            ActiveRunMarker(
+                runId: $0,
+                workflowId: draft.preview.document.id,
+                phase: runPhase,
+                confirmedTerminal: runPhase == .completed || runPhase == .failed || runPhase == .cancelled
+            )
+        }
+        let store = projectStore
+        autoSaveTask = Task {
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            guard !Task.isCancelled else { return }
+            try? await Task.detached(priority: .utility) {
+                try store.saveAutoDraft(
+                    projectId: projectId,
+                    sourceFileName: fileName,
+                    draft: draft,
+                    results: currentResults,
+                    outputMediaByURL: media,
+                    activeRun: marker
+                )
+            }.value
+        }
+    }
+
+    // MARK: - M1.5 Workflow Execution
+
+    func runWorkflow(targetNodeId: String? = nil) {
+        guard canRunWorkflow, let currentDraft = draft else { return }
+        errorMessage = nil
+        needsRunVerification = false
+        nodeFailures = [:]
+        nodeProgressMessages = [:]
+        nodeStreamingText = [:]
+        if targetNodeId == nil {
+            nodeRunStates = [:]
+        } else if let targetNodeId {
+            nodeRunStates[targetNodeId] = "running"
+        }
+        runPhase = .uploadingAssets
+        runStatusMessage = "正在准备引擎与素材…"
+
+        executionTask = Task { [weak self] in
+            guard let self else { return }
+            if self.executionService == nil {
+                await self.connectEngine()
+            }
+            guard let service = self.executionService else {
+                self.runPhase = .failed
+                self.runStatusMessage = "未连接到本地引擎，无法执行。"
+                return
+            }
+
+            self.runPhase = .running
+            self.runStatusMessage = targetNodeId == nil ? "正在运行工作流…" : "正在运行至所选节点…"
+
+            let outcome = await service.execute(draft: currentDraft, targetNodeId: targetNodeId) { [weak self] event in
+                await MainActor.run {
+                    self?.handleExecutionEvent(event)
+                }
+            }
+
+            self.runPhase = outcome.phase
+            self.activeRunId = outcome.runId ?? self.activeRunId
+            self.runStatusMessage = outcome.message
+            self.needsRunVerification = outcome.needsStatusVerification
+            self.scheduleAutoDraftSave()
+        }
+    }
+
+    private func handleExecutionEvent(_ event: WorkflowExecutionEvent) {
+        switch event {
+        case .runIdentified(let runId):
+            activeRunId = runId
+            scheduleAutoDraftSave()
+        case .runStarted(let totalSteps):
+            runStatusMessage = "正在执行（共 \(totalSteps) 步）…"
+        case .nodeStarted(let nodeId):
+            nodeRunStates[nodeId] = "running"
+            nodeProgressMessages[nodeId] = "运行中…"
+            nodeStreamingText[nodeId] = ""
+            nodeFailures.removeValue(forKey: nodeId)
+        case .nodeProgress(let nodeId, let message, let chunk, _):
+            if !message.isEmpty { nodeProgressMessages[nodeId] = message }
+            if let chunk, !chunk.isEmpty {
+                nodeStreamingText[nodeId, default: ""].append(chunk)
+            }
+        case .nodeCompleted(let nodeId, let outputs, let durationMs):
+            nodeRunStates[nodeId] = "completed"
+            nodeProgressMessages[nodeId] = durationMs.map { "已完成（\(String(format: "%.1f", Double($0) / 1000.0))s）" } ?? "已完成"
+            let node = preview?.document.nodes.first(where: { $0.id == nodeId })
+            let items = ExecutionPayloadBuilder.extractOutputItems(from: outputs)
+            if !items.isEmpty {
+                let params = node.map(ExecutionPayloadBuilder.summarizeParameters(for:)) ?? [:]
+                let version = GenerationResultVersion(
+                    runId: activeRunId ?? "run",
+                    nodeId: nodeId,
+                    nodeLabel: node?.label ?? nodeId,
+                    durationMs: durationMs,
+                    items: items,
+                    parameters: params,
+                    rawOutputs: outputs
+                )
+                results.record(version)
+                prefetchOutputMedia(for: items)
+            }
+        case .nodeFailed(let nodeId, let error, let interrupted):
+            nodeRunStates[nodeId] = interrupted ? "cancelled" : "failed"
+            nodeProgressMessages[nodeId] = interrupted ? "已中断" : "执行失败"
+            let label = preview?.document.nodes.first(where: { $0.id == nodeId })?.label ?? nodeId
+            nodeFailures[nodeId] = NodeExecutionFailure(nodeId: nodeId, nodeLabel: label, message: error, interrupted: interrupted)
+        case .runCompleted(let ok, let fail, _):
+            runPhase = .completed
+            runStatusMessage = "执行完成（成功 \(ok) 步，失败 \(fail) 步）"
+        case .runFailed(let error), .validationFailed(let error):
+            runPhase = .failed
+            runStatusMessage = error
+            errorMessage = error
+        case .runCancelled(let message):
+            runPhase = .cancelled
+            runStatusMessage = message
+        }
+    }
+
+    func cancelWorkflowRun() {
+        guard isRunning else { return }
+        runPhase = .cancelling
+        runStatusMessage = "正在发送取消请求…"
+        guard let runId = activeRunId, let service = executionService else {
+            executionTask?.cancel()
+            runPhase = .uncertain
+            needsRunVerification = true
+            runStatusMessage = "尚未获得任务标识，已中止本地等待。请核对后再重试。"
+            return
+        }
+        Task { [weak self] in
+            do {
+                let message = try await service.cancel(runId: runId)
+                self?.runStatusMessage = message
+            } catch {
+                self?.runPhase = .uncertain
+                self?.needsRunVerification = true
+                self?.runStatusMessage = "取消请求未获确认（任务 \(runId)）：\(error.localizedDescription)。请核对任务状态。"
+            }
+        }
+    }
+
+    func verifyUncertainRunStatus() {
+        guard let runId = activeRunId else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            if self.executionService == nil {
+                await self.connectEngine()
+            }
+            guard let service = self.executionService else {
+                self.runStatusMessage = "无法连接本地引擎核对任务（\(runId)）状态。"
+                return
+            }
+            do {
+                let snapshot = try await service.fetchRunStatus(runId: runId)
+                switch snapshot.status {
+                case "running":
+                    self.runPhase = .running
+                    self.needsRunVerification = true
+                    self.runStatusMessage = "任务（\(runId)）仍在引擎端运行中，请勿重复提交。"
+                case "completed":
+                    self.runPhase = .completed
+                    self.needsRunVerification = false
+                    self.runStatusMessage = "已核对：任务（\(runId)）已完成。"
+                case "cancelled":
+                    self.runPhase = .cancelled
+                    self.needsRunVerification = false
+                    self.runStatusMessage = "已核对：任务（\(runId)）已取消。"
+                case "failed":
+                    self.runPhase = .failed
+                    self.needsRunVerification = false
+                    self.runStatusMessage = "已核对：任务（\(runId)）执行失败：\(snapshot.error ?? "")"
+                default:
+                    self.runPhase = .uncertain
+                    self.needsRunVerification = true
+                    self.runStatusMessage = "引擎未记录进行中的任务（\(runId)），若确认供应商未计费可手动重试。"
+                }
+                self.scheduleAutoDraftSave()
+            } catch {
+                self.runStatusMessage = "核对任务（\(runId)）状态失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func locateNode(_ nodeId: String) {
+        selectedNodeIds = [nodeId]
+        selectedEdgeId = nil
+    }
+
+    // MARK: - M1.6 Generation Results & History
+
+    private func prefetchOutputMedia(for items: [GeneratedOutputItem]) {
+        guard let client = apiClient else { return }
+        for item in items {
+            guard let url = item.mediaURL, WorkflowInspector.isLocalAssetURL(url), outputMediaByURL[url] == nil else { continue }
+            Task { [weak self] in
+                guard let data = try? await client.fetchMediaData(relativeAPIPath: url) else { return }
+                let mime = WorkflowArchiveInspector.resolveMimeType(fileName: URL(string: url)?.lastPathComponent ?? "out.png", rawType: nil) ?? "application/octet-stream"
+                let cgThumb = ThumbnailGenerator.makeThumbnail(for: data, mimeType: mime, maxPixelSize: 512)
+                self?.outputMediaByURL[url] = data
+                if let cgThumb {
+                    self?.outputThumbnails[url] = NSImage(cgImage: cgThumb, size: .zero)
+                }
+                self?.scheduleAutoDraftSave()
+            }
+        }
+    }
+
+    func selectResultVersion(_ versionId: String, for nodeId: String) {
+        results.selectVersion(versionId, for: nodeId)
+        if let active = results.activeVersion(for: nodeId) {
+            prefetchOutputMedia(for: active.items)
+        }
+    }
+
+    func previewResultItem(_ item: GeneratedOutputItem, title: String) {
+        switch item {
+        case .text(_, let content):
+            previewItem = MediaPreviewItem(title: title, mimeType: "text/plain", kind: .text, data: nil, text: content)
+        case .image(_, let url), .video(_, let url), .audio(_, let url):
+            let fileName = URL(string: url)?.lastPathComponent ?? title
+            let mime = WorkflowArchiveInspector.resolveMimeType(fileName: fileName, rawType: nil) ?? "application/octet-stream"
+            if let data = outputMediaByURL[url] {
+                previewItem = MediaPreviewItem(title: fileName, mimeType: mime, kind: item.kind, data: data, text: nil)
+            } else if let client = apiClient {
+                Task { [weak self] in
+                    do {
+                        let data = try await client.fetchMediaData(relativeAPIPath: url)
+                        self?.outputMediaByURL[url] = data
+                        self?.previewItem = MediaPreviewItem(title: fileName, mimeType: mime, kind: item.kind, data: data, text: nil)
+                    } catch {
+                        self?.errorMessage = "无法读取生成结果文件：\(error.localizedDescription)"
+                    }
+                }
+            } else {
+                errorMessage = "未缓存该结果文件，请先连接本地引擎。"
+            }
+        }
+    }
+
+    func saveResultItemToDisk(_ item: GeneratedOutputItem, suggestedTitle: String) {
+        let panel = NSSavePanel()
+        panel.title = "保存生成结果到本地"
+        switch item {
+        case .text(_, let content):
+            panel.allowedContentTypes = [.plainText]
+            panel.nameFieldStringValue = WorkflowArchiveInspector.safeArchiveName(suggestedTitle) + ".txt"
+            guard panel.runModal() == .OK, let dest = panel.url else { return }
+            do {
+                try Data(content.utf8).write(to: dest, options: .atomic)
+                errorMessage = nil
+            } catch {
+                errorMessage = "保存文本失败：\(error.localizedDescription)"
+            }
+        case .image(_, let url), .video(_, let url), .audio(_, let url):
+            let remoteName = URL(string: url)?.lastPathComponent ?? (suggestedTitle + ".png")
+            panel.nameFieldStringValue = WorkflowArchiveInspector.safeArchiveName(remoteName)
+            guard panel.runModal() == .OK, let dest = panel.url else { return }
+            if let cached = outputMediaByURL[url] {
+                do {
+                    try cached.write(to: dest, options: .atomic)
+                    errorMessage = nil
+                } catch {
+                    errorMessage = "保存文件失败：\(error.localizedDescription)"
+                }
+            } else if let client = apiClient {
+                Task { [weak self] in
+                    do {
+                        let data = try await client.fetchMediaData(relativeAPIPath: url)
+                        self?.outputMediaByURL[url] = data
+                        try data.write(to: dest, options: .atomic)
+                        self?.errorMessage = nil
+                    } catch {
+                        self?.errorMessage = "下载并保存文件失败：\(error.localizedDescription)"
+                    }
+                }
+            }
+        }
+    }
+
+    func reuseResultVersionAsInput(version: GenerationResultVersion, itemIndex: Int?) {
+        guard !busy, draft != nil else { return }
+        do {
+            let (ioId, _) = try WorkflowResultsStore.reuseAsInput(
+                version: version,
+                itemIndex: itemIndex,
+                mediaBytes: outputMediaByURL,
+                into: &draft!
+            )
+            selectedNodeIds = [ioId]
+            selectedEdgeId = nil
+            syncDraftAssets()
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - M1.7 Managed Projects, Recent Projects, Recovery & Asset Relink
+
+    func saveManagedProject() {
+        guard let currentDraft = draft, canSave else { return }
+        saving = true
+        errorMessage = nil
+        let targetId = currentProjectId ?? currentDraft.preview.document.id
+        let currentResults = results
+        let media = outputMediaByURL
+        let store = projectStore
+        Task {
+            defer { saving = false }
+            do {
+                let entry = try await Task.detached(priority: .userInitiated) {
+                    try store.saveProject(id: targetId, draft: currentDraft, results: currentResults, outputMediaByURL: media)
+                }.value
+                self.currentProjectId = entry.id
+                self.draft?.markSaved()
+                self.sourceFileName = entry.name
+                self.recentProjects = store.listRecentProjects()
+                self.scheduleAutoDraftSave()
+            } catch {
+                self.errorMessage = "保存项目失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func openRecentProject(_ entry: RecentProjectEntry) {
+        guard !busy, confirmDiscard() else { return }
+        if !entry.isManagedProject {
+            openCopy(from: URL(fileURLWithPath: entry.filePath))
+            return
+        }
+        errorMessage = nil
+        do {
+            let loaded = try projectStore.openManagedProject(id: entry.id)
+            draft = loaded.draft
+            currentProjectId = loaded.projectId
+            sourceFileName = loaded.sourceFileName
+            results = loaded.results
+            outputMediaByURL = loaded.outputMediaByURL
+            outputThumbnails = buildOutputThumbnails(from: loaded.outputMediaByURL)
+            selectedNodeIds = loaded.draft.preview.document.nodes.first.map { [$0.id] } ?? []
+            selectedEdgeId = nil
+            nodeRunStates = [:]
+            nodeFailures = [:]
+            runPhase = .idle
+            activeRunId = nil
+            runStatusMessage = nil
+            recentProjects = projectStore.listRecentProjects()
+            syncDraftAssets()
+        } catch {
+            errorMessage = "打开项目失败：\(error.localizedDescription)"
+        }
+    }
+
+    func exportPortableZipForElectron() {
+        guard let draft, canSave else { return }
+        let panel = NSSavePanel()
+        panel.title = "导出便携 ZIP 给 Electron"
+        panel.message = "导出包含 workflow.json、assets.json 与全部内嵌素材的跨端便携包。"
+        panel.allowedContentTypes = [.zip]
+        panel.nameFieldStringValue = WorkflowArchiveInspector.safeArchiveName(draft.preview.document.name) + "-跨端导出.zip"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        saving = true
+        errorMessage = nil
+        Task {
+            defer { saving = false }
+            do {
+                try await Task.detached(priority: .userInitiated) { try draft.writeCopy(to: url) }.value
+            } catch POSIXError.EEXIST {
+                errorMessage = "文件已存在，请换一个名称导出。"
+            } catch {
+                errorMessage = "跨端导出失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func relinkMissingAsset(_ missingURL: String) {
+        guard !busy, draft != nil else { return }
+        let panel = NSOpenPanel()
+        panel.title = "重新关联缺失素材：\(URL(string: missingURL)?.lastPathComponent ?? missingURL)"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.image, .movie, .audio]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let input = try ImportedMediaInput.fromFileURL(url)
+            try draft?.relinkMissingAsset(for: missingURL, with: input)
+            syncDraftAssets()
+            errorMessage = nil
+        } catch {
+            errorMessage = "素材重连失败：\(error.localizedDescription)"
+        }
+    }
+
+    func restoreRecoveredDraft() {
+        guard let recovered = recoverableDraft else { return }
+        draft = recovered.draft
+        currentProjectId = recovered.metadata.projectId
+        sourceFileName = recovered.metadata.sourceFileName
+        results = recovered.results
+        outputMediaByURL = recovered.outputMediaByURL
+        outputThumbnails = buildOutputThumbnails(from: recovered.outputMediaByURL)
+        selectedNodeIds = recovered.draft.preview.document.nodes.first.map { [$0.id] } ?? []
+        selectedEdgeId = nil
+        if let activeRun = recovered.metadata.activeRun, !activeRun.confirmedTerminal {
+            activeRunId = activeRun.runId
+            runPhase = .uncertain
+            needsRunVerification = true
+            runStatusMessage = "恢复到上次中断草稿。检测到未确认终态的任务（\(activeRun.runId)），请先点击「核对任务状态」避免重复付费。"
+        }
+        recoverableDraft = nil
+        syncDraftAssets()
+    }
+
+    func discardRecoveredDraft() {
+        projectStore.clearAutoDraft()
+        recoverableDraft = nil
+    }
+
+    private func buildOutputThumbnails(from media: [String: Data]) -> [String: NSImage] {
+        var result: [String: NSImage] = [:]
+        for (url, data) in media {
+            let fileName = URL(string: url)?.lastPathComponent ?? "out.png"
+            let mime = WorkflowArchiveInspector.resolveMimeType(fileName: fileName, rawType: nil) ?? ""
+            if let cg = ThumbnailGenerator.makeThumbnail(for: data, mimeType: mime, maxPixelSize: 512) {
+                result[url] = NSImage(cgImage: cg, size: .zero)
+            }
+        }
+        return result
+    }
+
+    func undo() {
+        if canUndo {
+            draft?.undo()
+            syncDraftAssets()
+        }
+    }
+
+    func redo() {
+        if canRedo {
+            draft?.redo()
+            syncDraftAssets()
+        }
+    }
+
     func canEdit(_ id: String) -> Bool { !busy && draft?.canEdit(id) == true }
     func move(_ id: String, to position: WorkflowPosition) {
-        if canEdit(id) { draft?.move(id, to: position) }
+        if canEdit(id) { draft?.move(id, to: position, snapToGrid: snapToGrid) }
+    }
+
+    func moveNodes(_ updates: [String: WorkflowPosition]) {
+        guard !busy else { return }
+        draft?.moveNodes(updates, snapToGrid: snapToGrid)
+    }
+
+    func newBlankWorkflow() {
+        guard !busy, confirmDiscard() else { return }
+        cancelImport()
+        draft = WorkflowDraft.blank(name: "未命名工作流")
+        sourceFileName = "未命名工作流.json"
+        selectedNodeIds = []
+        selectedEdgeId = nil
+        nodeRunStates = [:]
+        errorMessage = nil
+        syncDraftAssets()
+    }
+
+    func addCanvasNode(type: String, label: String? = nil, ioKind: IONodeKind? = nil, aiMode: AIPrimaryMode? = nil) {
+        guard !busy else { return }
+        if draft == nil {
+            draft = WorkflowDraft.blank(name: "未命名工作流")
+            sourceFileName = "未命名工作流.json"
+        }
+        let existingCount = preview?.document.nodes.count ?? 0
+        let pos = WorkflowPosition(x: 80 + Double(existingCount % 4) * 340, y: 100 + Double(existingCount / 4) * 240)
+        do {
+            if let created = try draft?.addNode(type: type, position: pos, label: label, ioKind: ioKind, aiMode: aiMode, snapToGrid: snapToGrid) {
+                selectedNodeIds = [created.id]
+                selectedEdgeId = nil
+                errorMessage = nil
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func connectNodes(source: String, target: String) {
+        guard !busy else { return }
+        do {
+            let edge = try draft?.connect(source: source, target: target)
+            selectedEdgeId = edge?.id
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func disconnectEdge(_ edgeId: String) {
+        guard !busy else { return }
+        do {
+            try draft?.disconnect(edgeId: edgeId)
+            if selectedEdgeId == edgeId { selectedEdgeId = nil }
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func deleteSelection() {
+        guard !busy else { return }
+        if let edgeId = selectedEdgeId {
+            disconnectEdge(edgeId)
+            return
+        }
+        guard !selectedNodeIds.isEmpty else { return }
+        do {
+            try draft?.removeNodes(selectedNodeIds)
+            selectedNodeIds = []
+            syncDraftAssets()
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func copySelection() {
+        guard !busy, !selectedNodeIds.isEmpty, let draft else { return }
+        let payload = draft.copyNodes(selectedNodeIds)
+        if !payload.nodes.isEmpty {
+            clipboard = payload
+            errorMessage = nil
+        }
+    }
+
+    func pasteSelection() {
+        guard !busy else { return }
+        if let clipboard, !clipboard.nodes.isEmpty, let pasted = draft?.pasteNodes(clipboard, snapToGrid: snapToGrid) {
+            selectedNodeIds = Set(pasted)
+            selectedEdgeId = nil
+            syncDraftAssets()
+            errorMessage = nil
+            return
+        }
+        if let node = selectedNode, node.normalizedType == "io", canEdit(node.id) {
+            pasteImageIntoIO(node.id)
+        }
+    }
+
+    func groupSelection() {
+        guard !busy, !selectedNodeIds.isEmpty else { return }
+        do {
+            if let group = try draft?.groupNodes(selectedNodeIds) {
+                selectedNodeIds = [group.id]
+                selectedEdgeId = nil
+                errorMessage = nil
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func ungroupSelected() {
+        guard !busy, let node = selectedNode, node.normalizedType == "group" else { return }
+        do {
+            try draft?.ungroup(node.id)
+            selectedNodeIds = []
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func toggleLockSelection() {
+        guard !busy, !selectedNodeIds.isEmpty, let preview else { return }
+        let anyUnlocked = selectedNodeIds.contains { id in
+            preview.document.nodes.first(where: { $0.id == id })?.data["locked"]?.boolValue != true
+        }
+        draft?.setLocked(selectedNodeIds, locked: anyUnlocked)
     }
 
     func reorderImages(_ id: String, from: Int, to: Int) {
         guard canEdit(id) else { return }
         do {
-            try draft?.reorderImages(id, from: from, to: to)
+            try draft?.reorderAttachments(id, from: from, to: to)
+            syncDraftAssets()
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    func updateIOText(_ id: String, text: String) {
+        guard canEdit(id) else { return }
+        do {
+            try draft?.updateIOText(id, text: text)
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func switchIOKind(_ id: String, to kind: IONodeKind) {
+        guard canEdit(id) else { return }
+        do {
+            try draft?.setIOKind(id, to: kind, forceClear: false)
+            syncDraftAssets()
+            errorMessage = nil
+        } catch IOEditError.attachmentReferenced(_, let usages) {
+            let targets = Array(Set(usages.map(\.nodeLabel))).sorted().joined(separator: "、")
+            let alert = NSAlert()
+            alert.messageText = "切换 IO 类型并移除引用？"
+            alert.informativeText = "当前素材正被「\(targets)」的提示词引用。切换到「\(kind.title)」将清空当前素材并同步移除对应引用（支持撤销）。"
+            alert.addButton(withTitle: "确认切换").hasDestructiveAction = true
+            alert.addButton(withTitle: "取消")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            do {
+                try draft?.setIOKind(id, to: kind, forceClear: true)
+                syncDraftAssets()
+                errorMessage = nil
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        } catch IOEditError.kindSwitchWouldClearContent(let current) {
+            let alert = NSAlert()
+            alert.messageText = "切换 IO 类型？"
+            alert.informativeText = "切换到「\(kind.title)」将清空当前的「\(current.title)」内容（支持撤销）。"
+            alert.addButton(withTitle: "确认切换").hasDestructiveAction = true
+            alert.addButton(withTitle: "取消")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            do {
+                try draft?.setIOKind(id, to: kind, forceClear: true)
+                syncDraftAssets()
+                errorMessage = nil
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func pickFilesForIO(_ id: String) {
+        guard canEdit(id), let node = preview?.document.nodes.first(where: { $0.id == id }) else { return }
+        let panel = NSOpenPanel()
+        panel.title = "添加素材文件"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        switch node.ioKind {
+        case .image: panel.allowedContentTypes = [.image]
+        case .video: panel.allowedContentTypes = [.movie, .video]
+        case .audio: panel.allowedContentTypes = [.audio]
+        case .text: panel.allowedContentTypes = [.plainText, .json]
+        case nil: panel.allowedContentTypes = [.image, .movie, .audio, .plainText, .json]
+        }
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+        importFilesIntoIO(id, urls: panel.urls)
+    }
+
+    func importFilesIntoIO(_ id: String, urls: [URL]) {
+        guard canEdit(id), !urls.isEmpty else { return }
+        do {
+            var mediaInputs: [ImportedMediaInput] = []
+            var textSnippets: [String] = []
+            for url in urls {
+                if let media = try? ImportedMediaInput.fromFileURL(url) {
+                    mediaInputs.append(media)
+                } else {
+                    let content = try ImportedMediaInput.readPlainText(from: url)
+                    textSnippets.append("[\(url.lastPathComponent)]\n\(content)")
+                }
+            }
+            if !mediaInputs.isEmpty {
+                try draft?.addAttachments(to: id, inputs: mediaInputs)
+                syncDraftAssets()
+            }
+            if !textSnippets.isEmpty, let node = preview?.document.nodes.first(where: { $0.id == id }) {
+                let merged = ([node.ioText] + textSnippets).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.joined(separator: "\n")
+                try draft?.updateIOText(id, text: merged)
+            }
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func pasteImageIntoIO(_ id: String) {
+        guard canEdit(id) else { return }
+        let pb = NSPasteboard.general
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
+            importFilesIntoIO(id, urls: urls)
+            return
+        }
+        let pngData: Data?
+        if let directPNG = pb.data(forType: .png) {
+            pngData = directPNG
+        } else if let tiff = pb.data(forType: .tiff), let rep = NSBitmapImageRep(data: tiff) {
+            pngData = rep.representation(using: .png, properties: [:])
+        } else {
+            pngData = nil
+        }
+        guard let data = pngData, !data.isEmpty else {
+            errorMessage = "剪贴板中没有可粘贴的图片或文件。"
+            return
+        }
+        let stamp = Int(Date().timeIntervalSince1970)
+        do {
+            let input = try ImportedMediaInput.fromData(data, fileName: "粘贴图片-\(stamp).png", preferredMimeType: "image/png")
+            try draft?.addAttachments(to: id, inputs: [input])
+            syncDraftAssets()
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func replaceAttachmentForIO(_ id: String, at index: Int) {
+        guard canEdit(id), let node = preview?.document.nodes.first(where: { $0.id == id }) else { return }
+        let panel = NSOpenPanel()
+        panel.title = "替换素材文件"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        switch node.ioKind {
+        case .image: panel.allowedContentTypes = [.image]
+        case .video: panel.allowedContentTypes = [.movie, .video]
+        case .audio: panel.allowedContentTypes = [.audio]
+        default: panel.allowedContentTypes = [.image, .movie, .audio]
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let input = try ImportedMediaInput.fromFileURL(url)
+            try draft?.replaceAttachment(in: id, at: index, with: input)
+            syncDraftAssets()
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func removeAttachmentForIO(_ id: String, at index: Int) {
+        guard canEdit(id), let draft else { return }
+        let usages = draft.downstreamReferences(for: id, attachmentIndex: index)
+        if !usages.isEmpty {
+            let fileName = preview?.document.nodes.first(where: { $0.id == id })?.attachments[safe: index]?.name ?? "该素材"
+            let targets = Array(Set(usages.map(\.nodeLabel))).sorted().joined(separator: "、")
+            let tokens = Array(Set(usages.flatMap(\.tokens))).sorted().joined(separator: "、")
+            let alert = NSAlert()
+            alert.messageText = "删除被引用的素材？"
+            alert.informativeText = "「\(fileName)」正被「\(targets)」的提示词引用（\(tokens)）。删除后将同步移除对应引用并重排后续编号（支持撤销）。"
+            alert.addButton(withTitle: "确认删除").hasDestructiveAction = true
+            alert.addButton(withTitle: "取消")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        do {
+            try self.draft?.removeAttachment(in: id, at: index, force: true)
+            syncDraftAssets()
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func openPreview(for file: WorkflowFileAttachment) {
+        let asset = draft?.assetsByURL[file.url]
+        let mime = asset?.mimeType ?? file.mimeType ?? "application/octet-stream"
+        let kind: IONodeKind = if mime.hasPrefix("image/") { .image }
+            else if mime.hasPrefix("video/") { .video }
+            else if mime.hasPrefix("audio/") { .audio }
+            else { WorkflowNode.classifyURLKind(file.url) }
+        previewItem = MediaPreviewItem(title: file.name, mimeType: mime, kind: kind, data: asset?.data, text: nil)
+    }
+
+    func openTextPreview(title: String, text: String) {
+        previewItem = MediaPreviewItem(title: title, mimeType: "text/plain", kind: .text, data: nil, text: text)
     }
 
     func renameSelected() {
@@ -77,9 +894,9 @@ final class WorkspaceViewModel: ObservableObject {
         let panel = NSSavePanel()
         panel.title = "另存工作流副本"
         panel.message = "请选择新文件名，已有文件将受到保护。"
-        panel.allowedContentTypes = draft.isArchive ? [.zip] : [.json]
+        panel.allowedContentTypes = draft.prefersArchiveExport ? [.zip] : [.json]
         let stem = (sourceFileName as NSString).deletingPathExtension
-        panel.nameFieldStringValue = stem + "-副本" + (draft.isArchive ? ".zip" : ".json")
+        panel.nameFieldStringValue = stem + "-副本" + (draft.prefersArchiveExport ? ".zip" : ".json")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         saving = true
         errorMessage = nil
@@ -126,10 +943,14 @@ final class WorkspaceViewModel: ObservableObject {
             }
             let service = ModelSettingsService(client: client, keys: providerKeys)
             let loaded = try await service.load()
+            apiClient = client
+            executionService = WorkflowExecutionService(client: client)
             settingsService = service
             catalog = loaded
             engineStatus = "已连接 · 端口 " + String(connection.port)
         } catch {
+            apiClient = nil
+            executionService = nil
             settingsService = nil
             catalog = ModelCatalog()
             engineStatus = "未连接"
@@ -146,17 +967,45 @@ final class WorkspaceViewModel: ObservableObject {
     func chooseModel(_ id: String, for node: String) {
         guard canEdit(node) else { return }
         do {
-            try draft?.selectModel(id, for: node, catalog: catalog)
+            _ = try draft?.selectModel(id, for: node, catalog: catalog)
+            errorMessage = nil
+        } catch { errorMessage = error.localizedDescription }
+    }
+
+    func switchAIMode(_ nodeId: String, to mode: AIPrimaryMode) {
+        guard canEdit(nodeId) else { return }
+        do {
+            _ = try draft?.switchAIMode(nodeId, to: mode, catalog: catalog)
+            errorMessage = nil
+        } catch { errorMessage = error.localizedDescription }
+    }
+
+    func updateAIParameters(_ nodeId: String, patch: [String: JSONValue?]) {
+        guard canEdit(nodeId) else { return }
+        do {
+            try draft?.updateAIParameters(nodeId, patch: patch)
+            errorMessage = nil
+        } catch { errorMessage = error.localizedDescription }
+    }
+
+    func resetIncompatibleAIParameters(_ nodeId: String) {
+        guard canEdit(nodeId) else { return }
+        do {
+            try draft?.resetIncompatibleAIParameters(nodeId)
             errorMessage = nil
         } catch { errorMessage = error.localizedDescription }
     }
 
     func shutdown() {
         cancelImport()
+        executionTask?.cancel()
+        autoSaveTask?.cancel()
+        if !needsRunVerification && !isRunning {
+            projectStore.clearAutoDraft()
+        }
         engine.stop()
     }
     @Published var orderedAssets: [InspectedArchiveAsset] = []
-    @Published var selectedNodeId: String?
     @Published var sourceFileName: String?
     @Published var errorMessage: String?
     @Published var isDarkAppearance: Bool = true
@@ -169,7 +1018,10 @@ final class WorkspaceViewModel: ObservableObject {
         self.engine = engine
         self.providerKeys = providerKeys
         self.storageLayout = storageLayout
+        self.projectStore = NativeProjectStore(layout: storageLayout)
         self.legacyLibrary = storageLayout.probeLegacyElectronLibrary()
+        self.recentProjects = projectStore.listRecentProjects()
+        self.recoverableDraft = projectStore.loadRecoverableDraft()
     }
 
     func openImportPanel() {
@@ -214,10 +1066,26 @@ final class WorkspaceViewModel: ObservableObject {
                 } onCancel: { worker.cancel() }
                 guard let self, self.requestID == id else { return }
                 self.draft = WorkflowDraft(result)
+                self.currentProjectId = nil
+                self.results = WorkflowResultsStore()
+                self.outputMediaByURL = [:]
+                self.outputThumbnails = [:]
+                self.nodeRunStates = [:]
+                self.nodeFailures = [:]
+                self.runPhase = .idle
+                self.activeRunId = nil
+                self.runStatusMessage = nil
                 self.orderedAssets = result.assets
                 self.thumbnails = result.thumbnails.mapValues { NSImage(cgImage: $0, size: .zero) }
                 self.sourceFileName = fileURL.lastPathComponent
                 self.selectedNodeId = result.preview.document.nodes.first?.id
+                self.projectStore.recordRecentExternalFile(
+                    url: fileURL,
+                    name: result.preview.document.name,
+                    nodeCount: result.preview.nodeCount
+                )
+                self.recentProjects = self.projectStore.listRecentProjects()
+                self.scheduleAutoDraftSave()
             } catch {
                 guard let self, self.requestID == id else { return }
                 self.errorMessage = error.localizedDescription
@@ -229,6 +1097,12 @@ final class WorkspaceViewModel: ObservableObject {
     var selectedNode: WorkflowNode? {
         guard let selectedNodeId, let preview else { return nil }
         return preview.document.nodes.first(where: { $0.id == selectedNodeId })
+    }
+}
+
+private extension Array {
+    subscript(safe index: Int) -> Element? {
+        indices.contains(index) ? self[index] : nil
     }
 }
 
@@ -277,6 +1151,12 @@ struct SueLrStudioApp: App {
                     .keyboardShortcut(",").disabled(model.busy)
             }
             CommandGroup(replacing: .newItem) {
+                Button("新建空白工作流") {
+                    model.newBlankWorkflow()
+                }
+                .keyboardShortcut("n", modifiers: [.command])
+                .disabled(model.busy)
+
                 Button("打开工作流副本（JSON / ZIP）…") {
                     model.openImportPanel()
                 }
@@ -284,8 +1164,13 @@ struct SueLrStudioApp: App {
                 .disabled(model.busy)
             }
             CommandGroup(replacing: .saveItem) {
+                Button("保存项目", action: model.saveManagedProject)
+                    .keyboardShortcut("s", modifiers: [.command])
+                    .disabled(!model.canSave)
                 Button("另存副本…", action: model.saveCopy)
                     .keyboardShortcut("s", modifiers: [.shift, .command])
+                    .disabled(!model.canSave)
+                Button("跨端导出为 ZIP…", action: model.exportPortableZipForElectron)
                     .disabled(!model.canSave)
             }
             CommandGroup(replacing: .undoRedo) {
@@ -297,12 +1182,39 @@ struct SueLrStudioApp: App {
                 }.keyboardShortcut("z", modifiers: [.shift, .command]).disabled(!model.editingPrompt && !model.showingModelSettings && !model.canRedo)
             }
             CommandMenu("工作流") {
-                Button("分组所选节点（待开放）") {}
+                Button("添加输入节点 (IO)") { model.addCanvasNode(type: "io", label: "输入节点", ioKind: .image) }
+                    .disabled(model.busy)
+                Button("添加 AI 节点") { model.addCanvasNode(type: "ai", label: "AI 节点", aiMode: .image) }
+                    .disabled(model.busy)
+                Button("添加输出节点 (IO)") { model.addCanvasNode(type: "io", label: "输出节点") }
+                    .disabled(model.busy)
+                Divider()
+                Button("复制所选节点") { model.copySelection() }
+                    .keyboardShortcut("c", modifiers: [.control])
+                    .disabled(model.busy || model.selectedNodeIds.isEmpty)
+                Button("粘贴节点") { model.pasteSelection() }
+                    .keyboardShortcut("v", modifiers: [.control])
+                    .disabled(model.busy)
+                Button("删除所选节点/连线") { model.deleteSelection() }
+                    .keyboardShortcut(.delete, modifiers: [])
+                    .disabled(model.busy || (model.selectedNodeIds.isEmpty && model.selectedEdgeId == nil))
+                Divider()
+                Button("分组所选节点") { model.groupSelection() }
                     .keyboardShortcut("g", modifiers: [.option])
-                    .disabled(true)
-                Button("运行工作流（待开放）") {}
+                    .disabled(model.busy || model.selectedNodeIds.isEmpty)
+                Button("锁定 / 解锁所选节点") { model.toggleLockSelection() }
+                    .keyboardShortcut("l", modifiers: [.command])
+                    .disabled(model.busy || model.selectedNodeIds.isEmpty)
+                Divider()
+                Button("运行工作流") { model.runWorkflow() }
                     .keyboardShortcut(.return, modifiers: [.control, .shift])
-                    .disabled(true)
+                    .disabled(!model.canRunWorkflow)
+                Button("运行至所选节点") {
+                    if let node = model.selectedNode { model.runWorkflow(targetNodeId: node.id) }
+                }
+                .disabled(!model.canRunWorkflow || model.selectedNode == nil)
+                Button("取消运行") { model.cancelWorkflowRun() }
+                    .disabled(!model.isRunning)
             }
             CommandMenu("外观") {
                 Button(model.isDarkAppearance ? "切换为浅色主题" : "切换为深色主题") {

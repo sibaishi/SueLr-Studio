@@ -9,6 +9,26 @@ public struct WorkflowImport: Sendable {
     public let assets: [InspectedArchiveAsset]
     public let thumbnails: [String: CGImage]
 
+    public static func blank(name: String = "未命名工作流") -> Self {
+        let id = "wf_\(UUID().uuidString.prefix(12).lowercased())"
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let doc = WorkflowDocument(
+            id: id,
+            name: name,
+            version: WorkflowDocument.currentSchemaVersion,
+            createdAt: now,
+            updatedAt: now,
+            nodes: [],
+            edges: [],
+            settings: [:]
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        let json = (try? encoder.encode(doc)) ?? Data("{\"id\":\"\(id)\",\"name\":\"\(name)\",\"version\":1,\"nodes\":[],\"edges\":[],\"settings\":{}}".utf8)
+        let preview = WorkflowInspector.buildPreview(document: doc)
+        return Self(sourceJSON: json, archiveEntries: nil, preview: preview, assets: [], thumbnails: [:])
+    }
+
     public static func read(_ url: URL, progress: @Sendable (String) -> Void = { _ in }) throws -> Self {
         try Task.checkCancellation()
         let isZip = url.pathExtension.lowercased() == "zip"

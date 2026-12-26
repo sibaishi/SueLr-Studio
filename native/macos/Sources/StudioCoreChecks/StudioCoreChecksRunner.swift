@@ -308,6 +308,13 @@ struct StudioCoreChecksRunner {
         await run("shared images, system prompts, UTF-16 and atomic history") { try checkSharedImages() }
         await run("invalid references and locked downstream nodes reject the whole change") { try checkImageEditFailures() }
         await run("input order and double-digit image bindings") { try checkImageNumberChanges() }
+        await run("M1.2 IO text/image replace, undo/redo, and portable ZIP round-trip") { try checkIOInputReplaceUndoAndRoundTrip() }
+        await run("M1.2 IO referenced-image delete guard, video/audio reorder, and type switching") { try checkIODeleteReferencedImageAndTypeSwitching() }
+        await run("M1.3 AI mode switching, capability checks, incompatibility warnings, and persistence") { try checkAIModeSwitchingAndCapabilities() }
+        await run("M1.4 blank canvas, node/edge/group/lock/copy-paste topology editing, and undo/redo") { try checkCanvasTopologyEditingAndUndo() }
+        await run("M1.5 execution subgraph builder, _rawContent synthesis, and SSE event parsing") { try checkExecutionPayloadAndSSEParsing() }
+        await run("M1.6 generation results history, parameter snapshots, and non-destructive reuse as input") { try checkResultsHistoryAndNonDestructiveReuse() }
+        await run("M1.7 managed project persistence, crash/run recovery, asset relink, and cross-client ZIP export") { try checkProjectPersistenceRecoveryRelinkAndCrossClientExport() }
 
         await run("portable edited copy preserves manifest, media, edges, and prompt slots") {
             let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".zip")
@@ -566,6 +573,14 @@ struct StudioCoreChecksRunner {
         await run("native provider discovery, explicit project models, routing and session recovery") {
             guard let node = findNodeExecutable() else { throw CheckFailure(description: "Node executable not found") }
             try await checkModelSettings(node: node, backend: repoRootURL().appendingPathComponent("backend/server.ts"))
+        }
+        await run("M1.5 live isolated engine asset upload, SSE workflow execution, and run status verification") {
+            guard let node = findNodeExecutable() else { throw CheckFailure(description: "Node executable not found") }
+            try await checkLiveEngineWorkflowExecutionAndCancel(node: node, backend: repoRootURL().appendingPathComponent("backend/server.ts"))
+        }
+        await run("M1 full acceptance: dual-ref edit + AI execution + result persistence + Electron ZIP + mid-run cancel") {
+            guard let node = findNodeExecutable() else { throw CheckFailure(description: "Node executable not found") }
+            try await checkM1FullAcceptanceScenario(node: node, backend: repoRootURL().appendingPathComponent("backend/server.ts"))
         }
 
         print("\nStudioCoreChecks summary: \(passed) passed, \(failed) failed.")

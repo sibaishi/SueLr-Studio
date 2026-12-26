@@ -932,3 +932,12 @@ StudioCore 的 `WorkflowDraft` 持有一次导入的快照。AppKit 只在拖动
 - `MacNativeStorageLayout` 对托管引擎设置 `APP_NATIVE_SESSION_KEYS=1`。引擎开启会话认证后，`POST /api/settings/session-keys` 校验全部记录再替换内存中的密钥集合。进程重启时由客户端恢复。常规 Electron 和 Web 后端不注册该路由。缺失密钥时保留项目配置并隐藏相应选项。
 - `WorkflowDraft.selectModel` 将 `连接ID::模型ID`、运行模式及 `_modeModels` 作为同一步历史记录，保留其他模式的选择。切换到图片上限更低的模型时会检查现有直接输入。未知路由不会自动替换。
 - `npm run native:test` 包含 `StudioCoreChecks/ModelSettingsChecks.swift`，使用临时目录、内存密钥存储、真实托管引擎和回环地址模拟供应商。覆盖认证、显式导入、设置与副本无明文密钥、重启恢复、密钥轮换及删除。
+
+### Mac 原生客户端 M1.2–M1.7 完整闭环（2026-12-26）
+
+- **M1.2 IO 输入与内嵌素材管理（`StudioCore/WorkflowIO.swift`、`SueLrStudio/MediaPreviewSheet.swift`）**：`WorkflowDraft` 维护内存资产表 `assetsByURL` 与缩略图缓存，支持文本输入、图片/视频/音频增删替换、排序、类型切换与 `AVKit` / ImageIO 预览。替换参考图保留稳定 `_fileId` 并支持撤销还原原图；删除被下游引用的图片先由 `downstreamReferences` 阻断并提示，确认后原子移除引用并重排后续编号；`ZipCopyWriter.writeArchive` 在素材变动时自动重建符合 Electron 契约的 `assets.json` 与 `assets/`，未变动原包时保持清单字节不变。
+- **M1.3 AI 模式与模型能力（`StudioCore/AIParameterCapabilities.swift`、`SueLrStudio/AIParametersSection.swift`）**：对齐 `src/shared/workflow/image-capabilities.ts` 与 `video-capabilities.ts`，覆盖 Nano Banana 3（8K）、Seedream 5.5（2K/4K、10 图）、Seedance 1.0/2.0/2.5、Kling、Wan、Sora、Veo、Vidu、Runway、Hailuo、Luma 等模型能力。支持四模式切换与 `_modeModels` 恢复、不兼容参数检测（`incompatibleAIParameters`）及一键重置。
+- **M1.4 画布拓扑编辑（`StudioCore/WorkflowCanvasEditing.swift`、`SueLrStudio/WorkflowCanvasView.swift`）**：`WorkflowDraft` 升级为全图快照历史（`nodes` + `edges` + `name`）且 `editedJSON` 对未改动节点/边与未知扩展字段仍保持无损修补。`CanvasTopologyHelper` 拦截自环、重复、分组端口、非法句柄与 DAG 环路；AppKit 画布支持新建空白流、多选框选、端口拖拽连线、网格吸附、锁定、分组（`⌥G`）、复制粘贴（`⌃C`/`⌃V`）与删除。
+- **M1.5–M1.6 执行引擎与结果历史（`StudioCore/WorkflowExecution.swift`、`WorkflowResultsStore.swift`、`SueLrStudio/ResultsInspectorSection.swift`）**：`WorkflowExecutionService` 自动上传子图素材（`/api/files/upload`）、按 Electron 契约合成独立 IO 节点 `_rawContent`、流式解析 `/api/execute/:id` SSE 事件并支持单节点/全流程运行与取消；连接中断或未收到终态时仅做只读 `GET /api/execute/runs/:runId/status` 核对，绝不自动重发计费请求。`WorkflowResultsStore` 按节点维护历史版本与参数快照，支持预览、落盘保存与非破坏性复用为 IO 输入。
+- **M1.7 项目持久化与恢复（`StudioCore/NativeProjectStore.swift`）**：在独立 `SueLr-Studio-Mac` 目录下管理项目快照（`workflow.zip`/`json` + `results.json` + `outputs/`）、最近项目清单、自动草稿及未确认任务标记 `ActiveRunMarker`，并支持缺失素材重连（`relinkMissingAsset`）与跨端 ZIP 导出。
+- **验证覆盖**：`StudioCoreChecks` 新增 `IOEditingChecks.swift`、`AIParametersChecks.swift`、`CanvasEditingChecks.swift`、`ExecutionChecks.swift` 与 `ResultsAndProjectChecks.swift`，覆盖从双图替换/换序/选模到模拟供应商真实生成、项目重开、跨端 ZIP 回传及中途取消无重发的完整 M1 验收闭环。

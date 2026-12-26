@@ -1,83 +1,560 @@
 import Foundation
+import ImageIO
 
-/// Each history step includes all affected nodes. Failed edits leave the draft untouched.
+/// Full graph draft supporting atomic node/edge/IO/AI edits, undo/redo, and lossless round-trip serialization.
 public struct WorkflowDraft: Sendable {
     public let id = UUID()
     public private(set) var preview: WorkflowImportPreview
     private let source: WorkflowImport
-    private let indices: [String: Int]
-    private var savedNodes: [WorkflowNode]
-    private var changedIndices = Set<Int>()
-    private struct Edit: Sendable {
-        let index: Int
-        let before: WorkflowNode
-        let after: WorkflowNode
+
+    private struct GraphState: Sendable, Equatable {
+        let name: String
+        let nodes: [WorkflowNode]
+        let edges: [WorkflowEdge]
     }
-    private var undoStack: [[Edit]] = []
-    private var redoStack: [[Edit]] = []
+
+    private var savedState: GraphState
+    private var undoStack: [GraphState] = []
+    private var redoStack: [GraphState] = []
+    public private(set) var assetsByURL: [String: InspectedArchiveAsset]
+    public private(set) var thumbnails: [String: CGImage]
 
     public init(_ source: WorkflowImport) {
         self.source = source
-        preview = source.preview
-        savedNodes = source.preview.document.nodes
-        indices = Dictionary(uniqueKeysWithValues: savedNodes.enumerated().map { ($1.id, $0) })
+        self.preview = source.preview
+        self.savedState = GraphState(
+            name: source.preview.document.name,
+            nodes: source.preview.document.nodes,
+            edges: source.preview.document.edges
+        )
+        self.assetsByURL = Dictionary(source.assets.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
+        self.thumbnails = source.thumbnails
+    }
+
+    public static func blank(name: String = "未命名工作流") -> WorkflowDraft {
+        WorkflowDraft(WorkflowImport.blank(name: name))
+    }
+
+    private var currentState: GraphState {
+        GraphState(
+            name: preview.document.name,
+            nodes: preview.document.nodes,
+            edges: preview.document.edges
+        )
     }
 
     public var isArchive: Bool { source.archiveEntries != nil }
-    public var isModified: Bool { !changedIndices.isEmpty }
+    public var prefersArchiveExport: Bool { isArchive || !liveAssets().isEmpty }
+    public var isModified: Bool { currentState != savedState }
     public var canUndo: Bool { !undoStack.isEmpty }
     public var canRedo: Bool { !redoStack.isEmpty }
 
-    public mutating func markSaved() {
-        savedNodes = preview.document.nodes
-        changedIndices.removeAll()
+    private func nodeIndex(_ id: String) -> Int? {
+        preview.document.nodes.firstIndex(where: { $0.id == id })
     }
 
-    private mutating func apply(_ node: WorkflowNode, at index: Int) {
-        preview.document.nodes[index] = node
-        if savedNodes[index] == node {
-            changedIndices.remove(index)
-        } else {
-            changedIndices.insert(index)
+    public func liveAssets() -> [InspectedArchiveAsset] {
+        guard let raw = try? JSONEncoder().encode(preview.document),
+              let json = try? JSONDecoder().decode(JSONValue.self, from: raw) else {
+            return source.assets
         }
+        let refs = WorkflowInspector.extractOrderedAssetReferences(from: json)
+        return refs.compactMap { assetsByURL[$0] }
+    }
+
+    public mutating func relinkMissingAsset(for missingURL: String, with input: ImportedMediaInput) throws {
+        guard WorkflowInspector.isLocalAssetURL(missingURL) else {
+            throw IOEditError.unsupportedFile(missingURL)
+        }
+        let asset = InspectedArchiveAsset(
+            url: missingURL,
+            entry: "assets/\(input.fileName)",
+            fileName: input.fileName,
+            mimeType: input.mimeType,
+            data: input.data
+        )
+        assetsByURL[missingURL] = asset
+        if let thumb = ThumbnailGenerator.makeThumbnail(for: asset.data, mimeType: asset.mimeType) {
+            thumbnails[missingURL] = thumb
+        }
+        preview = WorkflowInspector.buildPreview(document: preview.document, resolvedAssetURLs: Set(assetsByURL.keys))
+    }
+
+    public mutating func markSaved() {
+        savedState = currentState
+    }
+
+    private mutating func applyGraph(_ state: GraphState) {
+        var doc = preview.document
+        doc.name = state.name
+        doc.nodes = state.nodes
+        doc.edges = state.edges
+        preview = WorkflowInspector.buildPreview(document: doc, resolvedAssetURLs: Set(assetsByURL.keys))
+    }
+
+    private mutating func commitGraph(name: String? = nil, nodes: [WorkflowNode]? = nil, edges: [WorkflowEdge]? = nil) {
+        let before = currentState
+        let after = GraphState(
+            name: name ?? before.name,
+            nodes: nodes ?? before.nodes,
+            edges: edges ?? before.edges
+        )
+        guard before != after else { return }
+        undoStack.append(before)
+        redoStack.removeAll()
+        applyGraph(after)
     }
 
     public func canEdit(_ id: String) -> Bool {
+        let byId = Dictionary(preview.document.nodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var current: String? = id
         var visited = Set<String>()
         while let key = current {
-            guard let index = indices[key], visited.insert(key).inserted else { return false }
-            let node = preview.document.nodes[index]
+            guard let node = byId[key], visited.insert(key).inserted else { return false }
             guard node.isSupportedType, node.data["locked"]?.boolValue != true else { return false }
             current = node.parentId
         }
         return true
     }
 
+    public func isAncestorLocked(_ id: String) -> Bool {
+        let byId = Dictionary(preview.document.nodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        guard let selfNode = byId[id] else { return false }
+        var current = selfNode.parentId
+        var visited: Set<String> = [id]
+        while let key = current {
+            guard let node = byId[key], visited.insert(key).inserted else { return true }
+            if node.data["locked"]?.boolValue == true { return true }
+            current = node.parentId
+        }
+        return false
+    }
+
+    public mutating func renameDocument(to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != preview.document.name else { return }
+        commitGraph(name: trimmed)
+    }
+
     public mutating func rename(_ id: String, to name: String) {
         let text = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !WorkflowInspector.isLocalAssetURL(text) else { return }
-        edit(id) { node in
+        editNode(id) { node in
             if text != node.label, !WorkflowInspector.isLocalAssetURL(node.label) {
                 node.data[node.nameKey] = .string(text)
             }
         }
     }
 
-    public mutating func move(_ id: String, to position: WorkflowPosition) {
+    public mutating func move(_ id: String, to position: WorkflowPosition, snapToGrid: Bool = false) {
         guard position.x.isFinite, position.y.isFinite else { return }
-        edit(id) { $0.position = position }
+        let target = CanvasTopologyHelper.snap(position, enabled: snapToGrid)
+        editNode(id) { $0.position = target }
     }
 
-    public mutating func selectModel(_ route: String, for id: String, catalog: ModelCatalog) throws {
-        guard canEdit(id), let index = indices[id], preview.document.nodes[index].normalizedType == "ai" else {
+    public mutating func moveNodes(_ updates: [String: WorkflowPosition], snapToGrid: Bool = false) {
+        guard !updates.isEmpty else { return }
+        var nodes = preview.document.nodes
+        var changed = false
+        for (id, rawPos) in updates {
+            guard rawPos.x.isFinite, rawPos.y.isFinite, canEdit(id),
+                  let idx = nodes.firstIndex(where: { $0.id == id }) else { continue }
+            let snapped = CanvasTopologyHelper.snap(rawPos, enabled: snapToGrid)
+            if nodes[idx].position != snapped {
+                nodes[idx].position = snapped
+                changed = true
+            }
+        }
+        if changed { commitGraph(nodes: nodes) }
+    }
+
+    public mutating func setLocked(_ ids: Set<String>, locked: Bool) {
+        var nodes = preview.document.nodes
+        var changed = false
+        for id in ids {
+            guard let idx = nodes.firstIndex(where: { $0.id == id }),
+                  nodes[idx].isSupportedType,
+                  !isAncestorLocked(id) else { continue }
+            let currentlyLocked = nodes[idx].data["locked"]?.boolValue == true
+            guard currentlyLocked != locked else { continue }
+            if locked {
+                nodes[idx].data["locked"] = .bool(true)
+            } else {
+                nodes[idx].data.removeValue(forKey: "locked")
+            }
+            changed = true
+        }
+        if changed { commitGraph(nodes: nodes) }
+    }
+
+    private mutating func editNode(_ id: String, change: (inout WorkflowNode) -> Void) {
+        guard let index = nodeIndex(id), canEdit(id) else { return }
+        var nodes = preview.document.nodes
+        let before = nodes[index]
+        change(&nodes[index])
+        guard nodes[index] != before else { return }
+        commitGraph(nodes: nodes)
+    }
+
+    // MARK: - M1.4 Canvas Topology Editing
+
+    @discardableResult
+    public mutating func addNode(
+        type: String,
+        position: WorkflowPosition,
+        label: String? = nil,
+        ioKind: IONodeKind? = nil,
+        aiMode: AIPrimaryMode? = nil,
+        snapToGrid: Bool = true
+    ) throws -> WorkflowNode {
+        let normalized = type == "aiV3" ? "ai" : type
+        guard WorkflowNode.canonicalSupportedTypes.contains(normalized) else {
+            throw CanvasEditError.unsupportedNodeType(type)
+        }
+        let pos = CanvasTopologyHelper.snap(position, enabled: snapToGrid)
+        let prefix = normalized == "group" ? "group" : normalized
+        let newId = "\(prefix)_\(UUID().uuidString.prefix(8).lowercased())"
+        var data: [String: JSONValue] = [:]
+        var ui: [String: JSONValue] = [:]
+
+        switch normalized {
+        case "io":
+            data["label"] = .string(label ?? "IO 节点")
+            if let ioKind { data["ioKind"] = .string(ioKind.rawValue) }
+            ui["width"] = .int(280)
+            ui["height"] = .int(180)
+        case "ai":
+            data["label"] = .string(label ?? "AI 节点")
+            data["mode"] = .string((aiMode ?? .image).rawValue)
+            data["model"] = .string("")
+            ui["width"] = .int(280)
+            ui["height"] = .int(180)
+        case "group":
+            data["title"] = .string(label ?? "节点组")
+            ui["width"] = .int(420)
+            ui["height"] = .int(280)
+        default:
+            break
+        }
+
+        let node = WorkflowNode(id: newId, type: normalized, version: 1, position: pos, data: data, ui: ui)
+        var nodes = preview.document.nodes
+        nodes.append(node)
+        commitGraph(nodes: nodes)
+        return node
+    }
+
+    public mutating func removeNodes(_ ids: Set<String>) throws {
+        guard !ids.isEmpty else { return }
+        let existingIds = Set(preview.document.nodes.map(\.id))
+        let targetIds = ids.intersection(existingIds)
+        guard !targetIds.isEmpty else { return }
+        for id in targetIds {
+            guard canEdit(id) else { throw CanvasEditError.locked }
+        }
+
+        let beforeDoc = preview.document
+        var remainingNodes = beforeDoc.nodes.filter { !targetIds.contains($0.id) }
+
+        // Detach children of deleted groups into absolute canvas coordinates
+        for idx in remainingNodes.indices {
+            if let parentId = remainingNodes[idx].parentId, targetIds.contains(parentId) {
+                let abs = CanvasTopologyHelper.absolutePosition(of: remainingNodes[idx].id, in: beforeDoc.nodes)
+                remainingNodes[idx].position = abs
+                remainingNodes[idx].ui.removeValue(forKey: "parentId")
+                remainingNodes[idx].extraFields.removeValue(forKey: "parentId")
+            }
+        }
+
+        let removedEdges = beforeDoc.edges.filter { targetIds.contains($0.source) || targetIds.contains($0.target) }
+        let remainingEdges = beforeDoc.edges.filter { !targetIds.contains($0.source) && !targetIds.contains($0.target) }
+
+        var nextDoc = beforeDoc
+        nextDoc.nodes = remainingNodes
+        nextDoc.edges = remainingEdges
+
+        // Clean prompt bindings on surviving AI nodes whose incoming edges were removed
+        let affectedAIIds = Set(removedEdges.map(\.target)).subtracting(targetIds)
+        for aiId in affectedAIIds {
+            guard let idx = nextDoc.nodes.firstIndex(where: { $0.id == aiId }),
+                  nextDoc.nodes[idx].normalizedType == "ai" else { continue }
+            let removedEdgeIds = Set(removedEdges.filter { $0.target == aiId }.map(\.id))
+            let beforeRefs = (try? beforeDoc.referenceImages(for: beforeDoc.nodes.first { $0.id == aiId }!)) ?? []
+            let afterRefs = (try? nextDoc.referenceImages(for: nextDoc.nodes[idx])) ?? []
+            let removingSlots = Set(beforeRefs.filter { ref in
+                removedEdgeIds.contains(ref.id.components(separatedBy: "/").first ?? "")
+            }.map(\.id))
+            if !removingSlots.isEmpty {
+                var updatedAI = nextDoc.nodes[idx]
+                for field in ["prompt", "systemPrompt"] {
+                    let key = field == "systemPrompt" ? "systemPromptRefs" :
+                        (updatedAI.data["promptRefs"] == nil && updatedAI.data["promptImageRefs"] != nil ? "promptImageRefs" : "promptRefs")
+                    if updatedAI.data[key]?.arrayValue?.isEmpty == false {
+                        try? PromptBindings.update(
+                            &updatedAI,
+                            field: field,
+                            text: updatedAI.data[field]?.stringValue ?? "",
+                            previous: beforeRefs,
+                            current: afterRefs,
+                            reordering: true,
+                            removingIDs: removingSlots
+                        )
+                    }
+                }
+                nextDoc.nodes[idx] = updatedAI
+            }
+        }
+
+        commitGraph(nodes: nextDoc.nodes, edges: nextDoc.edges)
+    }
+
+    public func copyNodes(_ ids: Set<String>) -> WorkflowClipboardPayload {
+        guard !ids.isEmpty else { return WorkflowClipboardPayload(nodes: [], edges: []) }
+        var includedIds = Set<String>()
+        var queue = Array(ids)
+        while !queue.isEmpty {
+            let current = queue.removeFirst()
+            guard includedIds.insert(current).inserted else { continue }
+            // Include child nodes inside copied groups
+            for child in preview.document.nodes where child.parentId == current {
+                queue.append(child.id)
+            }
+        }
+        let copiedNodes = preview.document.nodes.filter { includedIds.contains($0.id) && $0.isSupportedType }
+        let finalIds = Set(copiedNodes.map(\.id))
+        let copiedEdges = preview.document.edges.filter { finalIds.contains($0.source) && finalIds.contains($0.target) }
+        return WorkflowClipboardPayload(nodes: copiedNodes, edges: copiedEdges)
+    }
+
+    @discardableResult
+    public mutating func pasteNodes(
+        _ payload: WorkflowClipboardPayload,
+        offset: WorkflowPosition = WorkflowPosition(x: 40, y: 40),
+        snapToGrid: Bool = true
+    ) -> [String] {
+        guard !payload.nodes.isEmpty else { return [] }
+        let copiedIds = Set(payload.nodes.map(\.id))
+        var nodeIdMap: [String: String] = [:]
+        for node in payload.nodes {
+            let prefix = node.normalizedType == "group" ? "group" : node.normalizedType
+            nodeIdMap[node.id] = "\(prefix)_\(UUID().uuidString.prefix(8).lowercased())"
+        }
+        var edgeIdMap: [String: String] = [:]
+        for edge in payload.edges {
+            edgeIdMap[edge.id] = "edge_\(UUID().uuidString.prefix(8).lowercased())"
+        }
+
+        var newNodes: [WorkflowNode] = []
+        for original in payload.nodes {
+            guard let newId = nodeIdMap[original.id] else { continue }
+            var copy = original
+            copy.id = newId
+            copy.data.removeValue(forKey: "locked")
+            if let parentId = original.parentId, let mappedParent = nodeIdMap[parentId], copiedIds.contains(parentId) {
+                copy.ui["parentId"] = .string(mappedParent)
+                copy.extraFields.removeValue(forKey: "parentId")
+            } else {
+                copy.ui.removeValue(forKey: "parentId")
+                copy.extraFields.removeValue(forKey: "parentId")
+                copy.position = CanvasTopologyHelper.snap(
+                    WorkflowPosition(x: original.position.x + offset.x, y: original.position.y + offset.y),
+                    enabled: snapToGrid
+                )
+            }
+            // Remap edge IDs inside promptRefs / promptImageRefs / systemPromptRefs
+            for refKey in ["promptRefs", "promptImageRefs", "systemPromptRefs"] {
+                if var list = copy.data[refKey]?.arrayValue {
+                    for i in list.indices {
+                        if var obj = list[i].objectValue {
+                            for idField in ["id", "slotId"] {
+                                if let oldSlot = obj[idField]?.stringValue {
+                                    let parts = oldSlot.split(separator: "/", maxSplits: 1).map(String.init)
+                                    if parts.count == 2, let mappedEdge = edgeIdMap[parts[0]] {
+                                        obj[idField] = .string("\(mappedEdge)/\(parts[1])")
+                                    }
+                                }
+                            }
+                            list[i] = .object(obj)
+                        }
+                    }
+                    copy.data[refKey] = .array(list)
+                }
+            }
+            newNodes.append(copy)
+        }
+
+        var newEdges: [WorkflowEdge] = []
+        for original in payload.edges {
+            guard let newId = edgeIdMap[original.id],
+                  let newSource = nodeIdMap[original.source],
+                  let newTarget = nodeIdMap[original.target] else { continue }
+            var copy = original
+            copy.id = newId
+            copy.source = newSource
+            copy.target = newTarget
+            newEdges.append(copy)
+        }
+
+        commitGraph(
+            nodes: preview.document.nodes + newNodes,
+            edges: preview.document.edges + newEdges
+        )
+        return newNodes.map(\.id)
+    }
+
+    @discardableResult
+    public mutating func connect(
+        source: String,
+        sourceHandle: String = "result",
+        target: String,
+        targetHandle: String = "input"
+    ) throws -> WorkflowEdge {
+        guard canEdit(source), canEdit(target) else {
+            throw CanvasEditError.locked
+        }
+        try CanvasTopologyHelper.validateConnection(
+            source: source,
+            sourceHandle: sourceHandle,
+            target: target,
+            targetHandle: targetHandle,
+            nodes: preview.document.nodes,
+            edges: preview.document.edges
+        )
+        let edge = WorkflowEdge(
+            id: "edge_\(UUID().uuidString.prefix(8).lowercased())",
+            source: source,
+            target: target,
+            sourceHandle: sourceHandle,
+            targetHandle: targetHandle
+        )
+        commitGraph(edges: preview.document.edges + [edge])
+        return edge
+    }
+
+    public mutating func disconnect(edgeId: String) throws {
+        guard let edge = preview.document.edges.first(where: { $0.id == edgeId }) else {
+            throw CanvasEditError.edgeNotFound(edgeId)
+        }
+        guard canEdit(edge.source) || canEdit(edge.target) else {
+            throw CanvasEditError.locked
+        }
+        let beforeDoc = preview.document
+        var nextDoc = beforeDoc
+        nextDoc.edges.removeAll { $0.id == edgeId }
+
+        if let aiIndex = nextDoc.nodes.firstIndex(where: { $0.id == edge.target }),
+           nextDoc.nodes[aiIndex].normalizedType == "ai" {
+            let beforeRefs = (try? beforeDoc.referenceImages(for: beforeDoc.nodes[aiIndex])) ?? []
+            let afterRefs = (try? nextDoc.referenceImages(for: nextDoc.nodes[aiIndex])) ?? []
+            let removingSlots = Set(beforeRefs.filter {
+                $0.id.hasPrefix("\(edgeId)/")
+            }.map(\.id))
+            if !removingSlots.isEmpty {
+                guard canEdit(edge.target) else { throw CanvasEditError.locked }
+                var updatedAI = nextDoc.nodes[aiIndex]
+                for field in ["prompt", "systemPrompt"] {
+                    let key = field == "systemPrompt" ? "systemPromptRefs" :
+                        (updatedAI.data["promptRefs"] == nil && updatedAI.data["promptImageRefs"] != nil ? "promptImageRefs" : "promptRefs")
+                    if updatedAI.data[key]?.arrayValue?.isEmpty == false {
+                        try? PromptBindings.update(
+                            &updatedAI,
+                            field: field,
+                            text: updatedAI.data[field]?.stringValue ?? "",
+                            previous: beforeRefs,
+                            current: afterRefs,
+                            reordering: true,
+                            removingIDs: removingSlots
+                        )
+                    }
+                }
+                nextDoc.nodes[aiIndex] = updatedAI
+            }
+        }
+        commitGraph(nodes: nextDoc.nodes, edges: nextDoc.edges)
+    }
+
+    @discardableResult
+    public mutating func groupNodes(_ ids: Set<String>, title: String = "节点组") throws -> WorkflowNode {
+        let members = preview.document.nodes.filter {
+            ids.contains($0.id) && $0.normalizedType != "group" && canEdit($0.id)
+        }
+        guard !members.isEmpty else { throw CanvasEditError.invalidGroupSelection }
+
+        var minX = Double.infinity
+        var minY = Double.infinity
+        var maxX = -Double.infinity
+        var maxY = -Double.infinity
+        var absMap: [String: WorkflowPosition] = [:]
+        for member in members {
+            let abs = CanvasTopologyHelper.absolutePosition(of: member.id, in: preview.document.nodes)
+            absMap[member.id] = abs
+            minX = min(minX, abs.x)
+            minY = min(minY, abs.y)
+            maxX = max(maxX, abs.x + member.width)
+            maxY = max(maxY, abs.y + member.height)
+        }
+
+        let padX = 32.0
+        let padTop = 52.0
+        let padBottom = 32.0
+        let groupOrigin = WorkflowPosition(x: minX - padX, y: minY - padTop)
+        let groupWidth = max(360.0, (maxX - minX) + padX * 2)
+        let groupHeight = max(240.0, (maxY - minY) + padTop + padBottom)
+
+        let groupId = "group_\(UUID().uuidString.prefix(8).lowercased())"
+        let groupNode = WorkflowNode(
+            id: groupId,
+            type: "group",
+            version: 1,
+            position: groupOrigin,
+            data: ["title": .string(title)],
+            ui: ["width": .double(groupWidth), "height": .double(groupHeight)]
+        )
+
+        var nodes = preview.document.nodes
+        let memberIds = Set(members.map(\.id))
+        for i in nodes.indices where memberIds.contains(nodes[i].id) {
+            if let abs = absMap[nodes[i].id] {
+                nodes[i].position = WorkflowPosition(x: abs.x - groupOrigin.x, y: abs.y - groupOrigin.y)
+            }
+            nodes[i].ui["parentId"] = .string(groupId)
+            nodes[i].extraFields.removeValue(forKey: "parentId")
+        }
+        // Insert group before its children so serialization matches React Flow parent-before-child order
+        nodes.insert(groupNode, at: 0)
+        commitGraph(nodes: nodes)
+        return groupNode
+    }
+
+    public mutating func ungroup(_ groupId: String) throws {
+        guard let group = preview.document.nodes.first(where: { $0.id == groupId && $0.normalizedType == "group" }) else {
+            throw CanvasEditError.missingNode(groupId)
+        }
+        guard canEdit(groupId) else { throw CanvasEditError.locked }
+        var nodes = preview.document.nodes
+        for i in nodes.indices where nodes[i].parentId == groupId {
+            let abs = CanvasTopologyHelper.absolutePosition(of: nodes[i].id, in: preview.document.nodes)
+            nodes[i].position = abs
+            nodes[i].ui.removeValue(forKey: "parentId")
+            nodes[i].extraFields.removeValue(forKey: "parentId")
+        }
+        nodes.removeAll { $0.id == group.id }
+        let edges = preview.document.edges.filter { $0.source != groupId && $0.target != groupId }
+        commitGraph(nodes: nodes, edges: edges)
+    }
+
+    // MARK: - M1.1 & M1.3 AI Model & Parameter Editing
+
+    @discardableResult
+    public mutating func selectModel(_ route: String, for id: String, catalog: ModelCatalog) throws -> [AIParameterIncompatibility] {
+        guard canEdit(id), let index = nodeIndex(id), preview.document.nodes[index].normalizedType == "ai" else {
             throw ModelSettingsError.message("无法修改这个节点的模型。")
         }
         let node = preview.document.nodes[index]
         guard let option = catalog.options(for: node).first(where: { $0.id == route }) else {
             throw ModelSettingsError.message("模型不可用，请检查连接、启用状态和节点类型。")
         }
-        guard node.data["model"]?.stringValue != route else { return }
+        guard node.data["model"]?.stringValue != route else { return node.incompatibleAIParameters() }
         var updated = node
         updated.data["model"] = .string(route)
         updated.data["mode"] = .string(option.kind.rawValue)
@@ -88,27 +565,378 @@ public struct WorkflowDraft: Sendable {
            images.count > 9, (try? preview.document.referenceImages(for: updated)) == nil {
             throw ModelSettingsError.message("新模型最多支持 9 张参考图，请先减少输入图片。")
         }
-        commit([Edit(index: index, before: node, after: updated)])
+        var nodes = preview.document.nodes
+        nodes[index] = updated
+        commitGraph(nodes: nodes)
+        return updated.incompatibleAIParameters()
     }
 
-    private mutating func edit(_ id: String, change: (inout WorkflowNode) -> Void) {
-        guard let index = indices[id], canEdit(id) else { return }
-        let before = preview.document.nodes[index]
-        var after = before
-        change(&after)
-        guard before != after else { return }
-        commit([Edit(index: index, before: before, after: after)])
+    @discardableResult
+    public mutating func switchAIMode(_ id: String, to mode: AIPrimaryMode, catalog: ModelCatalog? = nil) throws -> [AIParameterIncompatibility] {
+        guard canEdit(id), let index = nodeIndex(id) else { throw ModelSettingsError.message("节点已锁定，无法切换模式。") }
+        let node = preview.document.nodes[index]
+        guard node.normalizedType == "ai" else { throw ModelSettingsError.message("只有 AI 节点支持模式切换。") }
+
+        let oldCategory = node.aiPrimaryMode.rawValue
+        let targetCategory = mode.rawValue
+        if oldCategory == targetCategory && node.data["mode"]?.stringValue != nil {
+            return node.incompatibleAIParameters()
+        }
+
+        var updated = node
+        var modeModels = node.data["_modeModels"]?.objectValue ?? [:]
+        if let currentModel = node.data["model"]?.stringValue, !currentModel.isEmpty {
+            modeModels[oldCategory] = .string(currentModel)
+        }
+        updated.data["_modeModels"] = .object(modeModels)
+
+        let restoredRoute = modeModels[targetCategory]?.stringValue ?? ""
+        if !restoredRoute.isEmpty {
+            updated.data["model"] = .string(restoredRoute)
+            if let catalog, let opt = catalog.options.first(where: { $0.id == restoredRoute && $0.kind.category == targetCategory }) {
+                updated.data["mode"] = .string(opt.kind.rawValue)
+            } else {
+                updated.data["mode"] = .string(targetCategory)
+            }
+        } else {
+            updated.data["mode"] = .string(targetCategory)
+            updated.data["model"] = .string("")
+        }
+
+        var nodes = preview.document.nodes
+        nodes[index] = updated
+        commitGraph(nodes: nodes)
+        return updated.incompatibleAIParameters()
     }
 
-    private mutating func commit(_ changes: [Edit]) {
-        guard !changes.isEmpty else { return }
-        for edit in changes { apply(edit.after, at: edit.index) }
-        undoStack.append(changes)
-        redoStack.removeAll()
+    public mutating func updateAIParameters(_ id: String, patch: [String: JSONValue?]) throws {
+        guard canEdit(id), let index = nodeIndex(id) else { throw ModelSettingsError.message("节点已锁定，无法修改参数。") }
+        let node = preview.document.nodes[index]
+        guard node.normalizedType == "ai" else { throw ModelSettingsError.message("只有 AI 节点支持参数配置。") }
+        var updated = node
+        for (key, maybeValue) in patch {
+            if let value = maybeValue {
+                updated.data[key] = value
+            } else {
+                updated.data.removeValue(forKey: key)
+            }
+        }
+        guard updated != node else { return }
+        var nodes = preview.document.nodes
+        nodes[index] = updated
+        commitGraph(nodes: nodes)
+    }
+
+    public mutating func resetIncompatibleAIParameters(_ id: String) throws {
+        guard canEdit(id), let index = nodeIndex(id) else { throw ModelSettingsError.message("节点已锁定，无法重置参数。") }
+        let node = preview.document.nodes[index]
+        guard node.normalizedType == "ai" else { return }
+        let warnings = node.incompatibleAIParameters()
+        guard !warnings.isEmpty else { return }
+
+        var updated = node
+        for warning in warnings {
+            switch warning.key {
+            case "imageResolution":
+                updated.data["imageResolution"] = .string("auto")
+            case "n":
+                updated.data["n"] = .int(1)
+            case "duration":
+                let fallback = updated.videoCapabilities.durationValues.first ?? 5
+                updated.data["duration"] = .int(Int64(fallback))
+            case "ratio":
+                updated.data["ratio"] = .string(updated.videoCapabilities.ratios.first ?? "auto")
+            case "videoResolution":
+                if let first = updated.videoCapabilities.resolutions.first {
+                    updated.data["videoResolution"] = .string(first)
+                } else {
+                    updated.data.removeValue(forKey: "videoResolution")
+                }
+            case "firstLastFrame":
+                updated.data["firstLastFrame"] = .bool(false)
+            case "watermark":
+                updated.data.removeValue(forKey: "watermark")
+            case "generateAudio":
+                updated.data.removeValue(forKey: "generateAudio")
+            default:
+                break
+            }
+        }
+        guard updated != node else { return }
+        var nodes = preview.document.nodes
+        nodes[index] = updated
+        commitGraph(nodes: nodes)
+    }
+
+    // MARK: - M1.2 IO Input Editing
+
+    public mutating func updateIOText(_ id: String, text: String) throws {
+        guard canEdit(id), let index = nodeIndex(id) else { throw IOEditError.locked }
+        let node = preview.document.nodes[index]
+        guard node.normalizedType == "io", !node.hasUpstreamInput(in: preview.document) else {
+            throw IOEditError.notEditableIO
+        }
+        guard !WorkflowInspector.isLocalAssetURL(text) else {
+            throw IOEditError.unsupportedFile(text)
+        }
+        if let existingKind = node.ioKind, existingKind.isMedia, !node.attachments.isEmpty {
+            throw IOEditError.kindMismatch(expected: existingKind, actual: .text)
+        }
+        guard text != node.ioText else { return }
+        var updated = node
+        updated.data["text"] = .string(text)
+        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            updated.data["ioKind"] = .string(IONodeKind.text.rawValue)
+        } else if updated.attachments.isEmpty, updated.data["ioKind"]?.stringValue == IONodeKind.text.rawValue {
+            updated.data["ioKind"] = .string(IONodeKind.text.rawValue)
+        }
+        var nodes = preview.document.nodes
+        nodes[index] = updated
+        commitGraph(nodes: nodes)
+    }
+
+    public mutating func setIOKind(_ id: String, to targetKind: IONodeKind, forceClear: Bool = false) throws {
+        guard canEdit(id), let index = nodeIndex(id) else { throw IOEditError.locked }
+        let document = preview.document
+        let node = document.nodes[index]
+        guard node.normalizedType == "io", !node.hasUpstreamInput(in: document) else {
+            throw IOEditError.notEditableIO
+        }
+        let currentKind = node.ioKind
+        if currentKind == targetKind && node.data["ioKind"]?.stringValue == targetKind.rawValue {
+            return
+        }
+
+        let hasText = !node.ioText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasFiles = !node.attachments.isEmpty
+        let hasIncompatibleContent = (targetKind == .text && hasFiles)
+            || (targetKind.isMedia && (hasText || (hasFiles && currentKind != nil && currentKind != targetKind)))
+
+        if hasIncompatibleContent {
+            if hasFiles {
+                var allUsages: [ReferencedAttachmentUsage] = []
+                for idx in node.attachments.indices {
+                    allUsages.append(contentsOf: downstreamReferences(for: id, attachmentIndex: idx))
+                }
+                if !allUsages.isEmpty && !forceClear {
+                    let firstFile = node.attachments.first?.name ?? "附件"
+                    throw IOEditError.attachmentReferenced(fileName: firstFile, usages: allUsages)
+                }
+            }
+            if !forceClear, let currentKind {
+                throw IOEditError.kindSwitchWouldClearContent(current: currentKind)
+            }
+        }
+
+        var next = document
+        var updated = node
+        if hasIncompatibleContent {
+            updated.clearIOContent(keepKind: targetKind)
+        } else {
+            updated.data["ioKind"] = .string(targetKind.rawValue)
+        }
+        next.nodes[index] = updated
+
+        if hasIncompatibleContent && hasFiles {
+            let removedSlotIDs = Set(slotIDsForAllAttachments(of: node, in: document))
+            try applyDownstreamRebindAfterRemoval(
+                sourceID: id,
+                removingSlotIDs: removedSlotIDs,
+                from: document,
+                to: &next
+            )
+        }
+        commitGraph(nodes: next.nodes)
+    }
+
+    @discardableResult
+    public mutating func addAttachments(to id: String, inputs: [ImportedMediaInput]) throws -> [InspectedArchiveAsset] {
+        guard !inputs.isEmpty else { return [] }
+        guard canEdit(id), let index = nodeIndex(id) else { throw IOEditError.locked }
+        let node = preview.document.nodes[index]
+        guard node.normalizedType == "io", !node.hasUpstreamInput(in: preview.document) else {
+            throw IOEditError.notEditableIO
+        }
+
+        let firstKind = inputs[0].kind
+        for input in inputs where input.kind != firstKind {
+            throw IOEditError.kindMismatch(expected: firstKind, actual: input.kind)
+        }
+        if let existingKind = node.ioKind, existingKind != firstKind {
+            let hasContent = existingKind == .text
+                ? !node.ioText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                : !node.attachments.isEmpty
+            if hasContent {
+                throw IOEditError.kindMismatch(expected: existingKind, actual: firstKind)
+            }
+        }
+
+        var updated = node
+        var createdAssets: [InspectedArchiveAsset] = []
+        var createdThumbs: [String: CGImage] = [:]
+        for input in inputs {
+            let asset = input.makeAsset()
+            try updated.appendAttachment(asset: asset, kind: input.kind)
+            createdAssets.append(asset)
+            if let thumb = ThumbnailGenerator.makeThumbnail(for: asset.data, mimeType: asset.mimeType) {
+                createdThumbs[asset.url] = thumb
+            }
+        }
+
+        for asset in createdAssets { assetsByURL[asset.url] = asset }
+        for (url, thumb) in createdThumbs { thumbnails[url] = thumb }
+        var nodes = preview.document.nodes
+        nodes[index] = updated
+        commitGraph(nodes: nodes)
+        return createdAssets
+    }
+
+    @discardableResult
+    public mutating func replaceAttachment(in id: String, at attachmentIndex: Int, with input: ImportedMediaInput) throws -> InspectedArchiveAsset {
+        guard canEdit(id), let index = nodeIndex(id) else { throw IOEditError.locked }
+        let node = preview.document.nodes[index]
+        guard node.normalizedType == "io", !node.hasUpstreamInput(in: preview.document) else {
+            throw IOEditError.notEditableIO
+        }
+        let files = node.attachments
+        guard files.indices.contains(attachmentIndex) else { throw IOEditError.invalidAttachmentIndex }
+
+        if let existingKind = node.ioKind, existingKind.isMedia, existingKind != input.kind, files.count > 1 {
+            throw IOEditError.kindMismatch(expected: existingKind, actual: input.kind)
+        }
+
+        let asset = input.makeAsset()
+        var updated = node
+        try updated.replaceAttachment(at: attachmentIndex, asset: asset, kind: input.kind)
+
+        assetsByURL[asset.url] = asset
+        if let thumb = ThumbnailGenerator.makeThumbnail(for: asset.data, mimeType: asset.mimeType) {
+            thumbnails[asset.url] = thumb
+        }
+        var nodes = preview.document.nodes
+        nodes[index] = updated
+        commitGraph(nodes: nodes)
+        return asset
+    }
+
+    public func downstreamReferences(for id: String, attachmentIndex: Int) -> [ReferencedAttachmentUsage] {
+        guard let index = nodeIndex(id) else { return [] }
+        let document = preview.document
+        let node = document.nodes[index]
+        let files = node.attachments
+        guard files.indices.contains(attachmentIndex) else { return [] }
+        let file = files[attachmentIndex]
+
+        let outgoingEdges = document.edges.filter { $0.source == id }
+        var usages: [ReferencedAttachmentUsage] = []
+        for edge in outgoingEdges {
+            guard let targetNode = document.nodes.first(where: { $0.id == edge.target }) else { continue }
+            let slotId = "\(edge.id)/f\(file.id)"
+            usages.append(contentsOf: PromptBindings.usages(in: targetNode, slotIDs: [slotId]))
+        }
+        return usages
+    }
+
+    public mutating func removeAttachment(in id: String, at attachmentIndex: Int, force: Bool = false) throws {
+        guard canEdit(id), let index = nodeIndex(id) else { throw IOEditError.locked }
+        let document = preview.document
+        let sourceNode = document.nodes[index]
+        guard sourceNode.normalizedType == "io", !sourceNode.hasUpstreamInput(in: document) else {
+            throw IOEditError.notEditableIO
+        }
+        let files = sourceNode.attachments
+        guard files.indices.contains(attachmentIndex) else { throw IOEditError.invalidAttachmentIndex }
+
+        let usages = downstreamReferences(for: id, attachmentIndex: attachmentIndex)
+        if !usages.isEmpty && !force {
+            throw IOEditError.attachmentReferenced(fileName: files[attachmentIndex].name, usages: usages)
+        }
+
+        var next = document
+        let removedFile = try next.nodes[index].removeAttachment(at: attachmentIndex)
+
+        let outgoingEdges = document.edges.filter { $0.source == id }
+        let removedSlotIDs = Set(outgoingEdges.map { "\($0.id)/f\(removedFile.id)" })
+        try applyDownstreamRebindAfterRemoval(
+            sourceID: id,
+            removingSlotIDs: removedSlotIDs,
+            from: document,
+            to: &next
+        )
+        commitGraph(nodes: next.nodes)
+    }
+
+    private func slotIDsForAllAttachments(of node: WorkflowNode, in document: WorkflowDocument) -> [String] {
+        let outgoing = document.edges.filter { $0.source == node.id }
+        var slots: [String] = []
+        for edge in outgoing {
+            for file in node.attachments {
+                slots.append("\(edge.id)/f\(file.id)")
+            }
+        }
+        return slots
+    }
+
+    private func applyDownstreamRebindAfterRemoval(
+        sourceID: String,
+        removingSlotIDs: Set<String>,
+        from beforeDoc: WorkflowDocument,
+        to afterDoc: inout WorkflowDocument
+    ) throws {
+        let targets = Set(beforeDoc.edges.filter { $0.source == sourceID }.map(\.target))
+        for target in targets {
+            guard let position = afterDoc.nodes.firstIndex(where: { $0.id == target }) else { continue }
+            let ai = beforeDoc.nodes[position]
+            guard ai.normalizedType == "ai" else { continue }
+            let usages = PromptBindings.usages(in: ai, slotIDs: removingSlotIDs)
+            let beforeRefs = (try? beforeDoc.referenceImages(for: ai)) ?? []
+            let afterRefs = (try? afterDoc.referenceImages(for: ai)) ?? []
+            guard !usages.isEmpty || !ai.promptReferences.isEmpty || ai.data["systemPromptRefs"]?.arrayValue?.isEmpty == false else {
+                continue
+            }
+            guard canEdit(target) else { throw IOEditError.locked }
+            var updated = ai
+            for field in ["prompt", "systemPrompt"] {
+                let text = ai.data[field]?.stringValue ?? ""
+                let key = field == "systemPrompt" ? "systemPromptRefs" :
+                    (ai.data["promptRefs"] == nil && ai.data["promptImageRefs"] != nil ? "promptImageRefs" : "promptRefs")
+                if ai.data[key]?.arrayValue?.isEmpty == false {
+                    try PromptBindings.update(
+                        &updated,
+                        field: field,
+                        text: text,
+                        previous: beforeRefs,
+                        current: afterRefs,
+                        reordering: true,
+                        removingIDs: removingSlotIDs
+                    )
+                }
+            }
+            afterDoc.nodes[position] = updated
+        }
+    }
+
+    public mutating func reorderAttachments(_ id: String, from: Int, to: Int) throws {
+        guard canEdit(id), let index = nodeIndex(id) else { throw ImageEditError.locked }
+        let document = preview.document
+        let source = document.nodes[index]
+        guard source.normalizedType == "io", !source.hasUpstreamInput(in: document) else {
+            throw ImageEditError.unsupported
+        }
+        guard from != to else { return }
+
+        if source.ioKind == .image || (try? source.imageFiles()) != nil {
+            try reorderImages(id, from: from, to: to)
+            return
+        }
+
+        var nodes = document.nodes
+        try nodes[index].reorderAttachments(from: from, to: to)
+        commitGraph(nodes: nodes)
     }
 
     public mutating func updatePrompt(_ id: String, text: String) throws {
-        guard canEdit(id), let index = indices[id] else { throw ImageEditError.locked }
+        guard canEdit(id), let index = nodeIndex(id) else { throw ImageEditError.locked }
         let node = preview.document.nodes[index]
         guard node.normalizedType == "ai" else { throw ImageEditError.unsupported }
         let field = node.promptField
@@ -116,11 +944,13 @@ public struct WorkflowDraft: Sendable {
         let images = (try? preview.document.referenceImages(for: node)) ?? []
         var updated = node
         try PromptBindings.update(&updated, field: field, text: text, previous: images, current: images, reordering: false)
-        commit([Edit(index: index, before: node, after: updated)])
+        var nodes = preview.document.nodes
+        nodes[index] = updated
+        commitGraph(nodes: nodes)
     }
 
     public mutating func reorderImages(_ id: String, from: Int, to: Int) throws {
-        guard canEdit(id), let index = indices[id] else { throw ImageEditError.locked }
+        guard canEdit(id), let index = nodeIndex(id) else { throw ImageEditError.locked }
         let document = preview.document
         let source = document.nodes[index]
         guard source.normalizedType == "io", !document.edges.contains(where: { $0.target == id }) else {
@@ -129,10 +959,9 @@ public struct WorkflowDraft: Sendable {
         guard from != to else { return }
         var next = document
         try next.nodes[index].reorderImages(from: from, to: to)
-        var changes = [Edit(index: index, before: source, after: next.nodes[index])]
         let targets = Set(document.edges.filter { $0.source == id }.map(\.target))
         for target in targets {
-            guard let position = indices[target] else { throw ImageEditError.unsupported }
+            guard let position = next.nodes.firstIndex(where: { $0.id == target }) else { throw ImageEditError.unsupported }
             let ai = document.nodes[position]
             let before = try document.referenceImages(for: ai)
             let after = try next.referenceImages(for: ai)
@@ -142,69 +971,158 @@ public struct WorkflowDraft: Sendable {
                 try PromptBindings.update(&updated, field: field, text: ai.data[field]?.stringValue ?? "",
                                           previous: before, current: after, reordering: true)
             }
-            if ai != updated { changes.append(Edit(index: position, before: ai, after: updated)) }
+            next.nodes[position] = updated
         }
-        commit(changes)
+        commitGraph(nodes: next.nodes)
     }
 
     public mutating func undo() {
-        guard let item = undoStack.popLast() else { return }
-        for change in item { apply(change.before, at: change.index) }
-        redoStack.append(item)
+        guard let prev = undoStack.popLast() else { return }
+        redoStack.append(currentState)
+        applyGraph(prev)
     }
 
     public mutating func redo() {
-        guard let item = redoStack.popLast() else { return }
-        for change in item { apply(change.after, at: change.index) }
-        undoStack.append(item)
+        guard let next = redoStack.popLast() else { return }
+        undoStack.append(currentState)
+        applyGraph(next)
     }
 
     // Patch the source object so absent defaults, explicit nulls and extension fields survive.
-    private func editedJSON() throws -> Data {
-        let original = source.preview.document.nodes
-        guard original != preview.document.nodes else { return source.sourceJSON }
-        guard var root = try JSONSerialization.jsonObject(with: source.sourceJSON) as? [String: Any],
-              var nodes = root["nodes"] as? [[String: Any]], nodes.count == original.count else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
-        for (i, node) in preview.document.nodes.enumerated() where node != original[i] {
-            guard nodes[i]["id"] as? String == node.id else { throw CocoaError(.fileReadCorruptFile) }
-            if node.position != original[i].position {
-                var position = nodes[i]["position"] as? [String: Any] ?? [:]
-                position["x"] = node.position.x
-                position["y"] = node.position.y
-                nodes[i]["position"] = position
-            }
-            if node.data != original[i].data {
-                var data = nodes[i]["data"] as? [String: Any] ?? [:]
-                for (key, value) in node.data where value != original[i].data[key] {
-                    data[key] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(value), options: .fragmentsAllowed)
-                }
-                nodes[i]["data"] = data
-            }
-        }
-        root["nodes"] = nodes
-        let result = try JSONSerialization.data(withJSONObject: root, options: [.withoutEscapingSlashes])
-        let checked = try WorkflowInspector.inspectJSONData(result, resolvedAssetURLs: Set(source.assets.map(\.url)))
-        guard Set(checked.orderedAssetReferences) == Set(source.preview.orderedAssetReferences) else {
-            throw WorkflowArchiveInspectionError.incompleteAssetManifest
-        }
-        return result
+    public func serializedJSON() throws -> Data {
+        try editedJSON().data
     }
 
-    public func writeCopy(to url: URL) throws {
-        guard url.isFileURL, url.pathExtension.lowercased() == (isArchive ? "zip" : "json") else {
+    private func editedJSON() throws -> (data: Data, orderedRefs: [String]) {
+        let origDoc = source.preview.document
+        let currDoc = preview.document
+        let result: Data
+        if origDoc.name == currDoc.name && origDoc.nodes == currDoc.nodes && origDoc.edges == currDoc.edges {
+            result = source.sourceJSON
+        } else {
+            guard var root = try JSONSerialization.jsonObject(with: source.sourceJSON) as? [String: Any] else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            if currDoc.name != origDoc.name {
+                root["name"] = currDoc.name
+            }
+
+            let rawOrigNodes = root["nodes"] as? [[String: Any]] ?? []
+            var rawNodeById: [String: [String: Any]] = [:]
+            for item in rawOrigNodes {
+                if let id = item["id"] as? String { rawNodeById[id] = item }
+            }
+            let origNodeById = Dictionary(origDoc.nodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let encoder = JSONEncoder()
+
+            var nextRawNodes: [[String: Any]] = []
+            nextRawNodes.reserveCapacity(currDoc.nodes.count)
+            for node in currDoc.nodes {
+                if let origNode = origNodeById[node.id], var rawNode = rawNodeById[node.id] {
+                    if node != origNode {
+                        if node.position != origNode.position {
+                            var position = rawNode["position"] as? [String: Any] ?? [:]
+                            position["x"] = node.position.x
+                            position["y"] = node.position.y
+                            rawNode["position"] = position
+                        }
+                        if node.data != origNode.data {
+                            var data = rawNode["data"] as? [String: Any] ?? [:]
+                            for key in origNode.data.keys where node.data[key] == nil {
+                                data.removeValue(forKey: key)
+                            }
+                            for (key, value) in node.data where value != origNode.data[key] {
+                                data[key] = try JSONSerialization.jsonObject(with: encoder.encode(value), options: .fragmentsAllowed)
+                            }
+                            rawNode["data"] = data
+                        }
+                        if node.ui != origNode.ui {
+                            var ui = rawNode["ui"] as? [String: Any] ?? [:]
+                            for key in origNode.ui.keys where node.ui[key] == nil {
+                                ui.removeValue(forKey: key)
+                            }
+                            for (key, value) in node.ui where value != origNode.ui[key] {
+                                ui[key] = try JSONSerialization.jsonObject(with: encoder.encode(value), options: .fragmentsAllowed)
+                            }
+                            if ui.isEmpty { rawNode.removeValue(forKey: "ui") } else { rawNode["ui"] = ui }
+                        }
+                        if node.extraFields != origNode.extraFields {
+                            for key in origNode.extraFields.keys where node.extraFields[key] == nil {
+                                rawNode.removeValue(forKey: key)
+                            }
+                        }
+                    }
+                    nextRawNodes.append(rawNode)
+                } else {
+                    let encoded = try JSONSerialization.jsonObject(with: encoder.encode(node))
+                    guard let dict = encoded as? [String: Any] else { throw CocoaError(.fileReadCorruptFile) }
+                    nextRawNodes.append(dict)
+                }
+            }
+            root["nodes"] = nextRawNodes
+
+            let rawOrigEdges = root["edges"] as? [[String: Any]] ?? []
+            var rawEdgeById: [String: [String: Any]] = [:]
+            for item in rawOrigEdges {
+                if let id = item["id"] as? String { rawEdgeById[id] = item }
+            }
+            let origEdgeById = Dictionary(origDoc.edges.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            var nextRawEdges: [[String: Any]] = []
+            nextRawEdges.reserveCapacity(currDoc.edges.count)
+            for edge in currDoc.edges {
+                if let origEdge = origEdgeById[edge.id], origEdge == edge, let rawEdge = rawEdgeById[edge.id] {
+                    nextRawEdges.append(rawEdge)
+                } else {
+                    let encoded = try JSONSerialization.jsonObject(with: encoder.encode(edge))
+                    guard let dict = encoded as? [String: Any] else { throw CocoaError(.fileReadCorruptFile) }
+                    nextRawEdges.append(dict)
+                }
+            }
+            root["edges"] = nextRawEdges
+
+            result = try JSONSerialization.data(withJSONObject: root, options: [.withoutEscapingSlashes])
+        }
+        let checked = try WorkflowInspector.inspectJSONData(result, resolvedAssetURLs: Set(assetsByURL.keys))
+        return (result, checked.orderedAssetReferences)
+    }
+
+    public func writeCopy(to url: URL, allowOverwrite: Bool = false) throws {
+        let ext = url.pathExtension.lowercased()
+        let writeZip = ext == "zip"
+        guard url.isFileURL, (writeZip || (!isArchive && ext == "json")) else {
             throw CocoaError(.fileWriteInvalidFileName)
         }
-        let json = try editedJSON()
+        let (json, orderedRefs) = try editedJSON()
         guard json.count <= ZipArchiveReader.maxArchiveBytes else { throw ZipArchiveError.sizeLimitExceeded }
+
         let temp = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).tmp")
         try Data().write(to: temp, options: .withoutOverwriting)
         defer { try? FileManager.default.removeItem(at: temp) }
         let file = try FileHandle(forWritingTo: temp)
         do {
-            if let entries = source.archiveEntries {
-                try ZipCopyWriter.write(entries, workflow: json, to: file)
+            if writeZip {
+                let originalRefSet = Set(source.preview.orderedAssetReferences)
+                let currentRefSet = Set(orderedRefs)
+                let originalAssetsUnchanged = source.archiveEntries != nil
+                    && originalRefSet == currentRefSet
+                    && orderedRefs.allSatisfy { url in
+                        guard let orig = source.assets.first(where: { $0.url == url }),
+                              let curr = assetsByURL[url] else { return false }
+                        return orig == curr
+                    }
+                if originalAssetsUnchanged, let entries = source.archiveEntries {
+                    try ZipCopyWriter.write(entries, workflow: json, to: file)
+                } else {
+                    var resolvedAssets: [InspectedArchiveAsset] = []
+                    resolvedAssets.reserveCapacity(orderedRefs.count)
+                    for ref in orderedRefs {
+                        guard let asset = assetsByURL[ref] else {
+                            throw WorkflowArchiveInspectionError.incompleteAssetManifest
+                        }
+                        resolvedAssets.append(asset)
+                    }
+                    try ZipCopyWriter.writeArchive(workflow: json, assets: resolvedAssets, to: file)
+                }
             } else {
                 try file.write(contentsOf: json)
             }
@@ -213,9 +1131,13 @@ public struct WorkflowDraft: Sendable {
             try? file.close()
             throw error
         }
-        // A destination created while writing must never be replaced, including a symlink.
-        guard renamex_np(temp.path, url.path, UInt32(RENAME_EXCL)) == 0 else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        if allowOverwrite {
+            _ = try FileManager.default.replaceItemAt(url, withItemAt: temp)
+        } else {
+            // A destination created while writing must never be replaced, including a symlink.
+            guard renamex_np(temp.path, url.path, UInt32(RENAME_EXCL)) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
         }
     }
 }

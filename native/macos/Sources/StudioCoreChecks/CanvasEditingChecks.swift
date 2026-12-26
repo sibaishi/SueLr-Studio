@@ -1,0 +1,103 @@
+import Foundation
+import StudioCore
+
+func checkCanvasTopologyEditingAndUndo() throws {
+    // 1. Create blank workflow and build IO -> AI -> IO pipeline
+    var draft = WorkflowDraft.blank(name: "空白测试流程")
+    try expectEqual(draft.preview.nodeCount, 0, "blank node count")
+    try expectEqual(draft.preview.edgeCount, 0, "blank edge count")
+
+    let ioIn = try draft.addNode(type: "io", position: WorkflowPosition(x: 43, y: 88), label: "输入节点", ioKind: .text, snapToGrid: true)
+    try expectEqual(ioIn.position, WorkflowPosition(x: 40, y: 80), "snapped to 20px grid")
+    let ai = try draft.addNode(type: "ai", position: WorkflowPosition(x: 380, y: 80), label: "AI 节点", aiMode: .image, snapToGrid: true)
+    let ioOut = try draft.addNode(type: "io", position: WorkflowPosition(x: 720, y: 80), label: "输出节点", snapToGrid: true)
+
+    let edge1 = try draft.connect(source: ioIn.id, target: ai.id)
+    let edge2 = try draft.connect(source: ai.id, target: ioOut.id)
+    try expectEqual(draft.preview.edgeCount, 2, "two edges connected")
+
+    // 2. Invalid connections must be rejected atomically
+    do {
+        _ = try draft.connect(source: ai.id, target: ai.id)
+        throw CheckFailure(description: "self loop accepted")
+    } catch CanvasEditError.selfLoop {}
+
+    do {
+        _ = try draft.connect(source: ioIn.id, target: ai.id)
+        throw CheckFailure(description: "duplicate edge accepted")
+    } catch CanvasEditError.duplicateEdge {}
+
+    do {
+        _ = try draft.connect(source: ioOut.id, target: ioIn.id)
+        throw CheckFailure(description: "cycle accepted")
+    } catch CanvasEditError.cycleDetected {}
+
+    do {
+        _ = try draft.connect(source: ioIn.id, sourceHandle: "bad", target: ioOut.id)
+        throw CheckFailure(description: "invalid handle accepted")
+    } catch CanvasEditError.invalidPort {}
+
+    // 3. Group selected nodes, verify group connection rejection, lock/unlock, ungroup
+    let group = try draft.groupNodes([ioIn.id, ai.id], title: "主流程组")
+    try expectEqual(draft.preview.groupCount, 1, "one group created")
+    try expectEqual(draft.preview.document.nodes.first(where: { $0.id == ioIn.id })?.parentId, group.id, "ioIn inside group")
+    try expectEqual(draft.preview.document.nodes.first(where: { $0.id == ai.id })?.parentId, group.id, "ai inside group")
+
+    do {
+        _ = try draft.connect(source: group.id, target: ioOut.id)
+        throw CheckFailure(description: "group direct edge accepted")
+    } catch CanvasEditError.groupPortUnsupported {}
+
+    // Lock group -> child cannot be moved or deleted; unlock restores editability
+    draft.setLocked([group.id], locked: true)
+    try expect(!draft.canEdit(ioIn.id), "child locked by group")
+    do {
+        try draft.removeNodes([ioIn.id])
+        throw CheckFailure(description: "locked child removed")
+    } catch CanvasEditError.locked {}
+
+    draft.setLocked([group.id], locked: false)
+    try expect(draft.canEdit(ioIn.id), "unlocked child editable")
+
+    // 4. Copy & paste group (copies group + children + internal edge!)
+    let clipboard = draft.copyNodes([group.id])
+    try expectEqual(clipboard.nodes.count, 3, "copied group + 2 children")
+    try expectEqual(clipboard.edges.count, 1, "copied internal edge")
+    let pastedIds = draft.pasteNodes(clipboard, offset: WorkflowPosition(x: 60, y: 260))
+    try expectEqual(pastedIds.count, 3, "pasted 3 nodes")
+    try expectEqual(draft.preview.nodeCount, 7, "4 original + 3 pasted")
+    try expectEqual(draft.preview.edgeCount, 3, "2 original + 1 pasted")
+
+    // 5. Disconnect edge & delete pasted nodes, then Undo/Redo full topology!
+    try draft.disconnect(edgeId: edge2.id)
+    try expectEqual(draft.preview.edgeCount, 2, "edge2 disconnected")
+    try draft.removeNodes(Set(pastedIds))
+    try expectEqual(draft.preview.nodeCount, 4, "pasted nodes deleted")
+
+    // Undo deletion -> pasted nodes & edge come back!
+    draft.undo()
+    try expectEqual(draft.preview.nodeCount, 7, "undo restored pasted nodes")
+    // Undo disconnect -> edge2 comes back!
+    draft.undo()
+    try expectEqual(draft.preview.edgeCount, 3, "undo restored disconnected edge")
+    try expect(draft.preview.document.edges.contains(where: { $0.id == edge2.id }), "edge2 present")
+    // Redo both -> back to 4 nodes, 1 edge (edge1)
+    draft.redo()
+    draft.redo()
+    try expectEqual(draft.preview.nodeCount, 4, "redo removed pasted nodes")
+    try expectEqual(draft.preview.edgeCount, 1, "redo kept only edge1")
+    try expectEqual(draft.preview.document.edges.first?.id, edge1.id, "edge1 intact")
+
+    // 6. Ungroup & verify JSON export/reopen
+    try draft.ungroup(group.id)
+    try expectEqual(draft.preview.groupCount, 0, "ungrouped")
+    try expect(draft.preview.document.nodes.first(where: { $0.id == ioIn.id })?.parentId == nil, "parentId cleared")
+
+    let outJSON = FileManager.default.temporaryDirectory.appendingPathComponent("m14-\(UUID().uuidString).json")
+    defer { try? FileManager.default.removeItem(at: outJSON) }
+    try draft.writeCopy(to: outJSON)
+    let reopened = try WorkflowImport.read(outJSON)
+    try expectEqual(reopened.preview.nodeCount, 3, "reopened 3 nodes")
+    try expectEqual(reopened.preview.edgeCount, 1, "reopened 1 edge")
+    try expectEqual(reopened.preview.document.name, "空白测试流程", "reopened workflow name")
+}

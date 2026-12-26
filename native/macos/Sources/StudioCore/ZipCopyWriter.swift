@@ -1,8 +1,40 @@
 import Foundation
 import zlib
 
-/// Emit ZIP32 stored entries from the validated import. Stream media directly to the file.
+/// Emit ZIP32 stored entries from the validated import or rebuilt archive manifest.
 enum ZipCopyWriter {
+    static func writeArchive(workflow: Data, assets: [InspectedArchiveAsset], to file: FileHandle) throws {
+        var entries: [String: ZipArchiveEntry] = [
+            "workflow.json": ZipArchiveEntry(name: "workflow.json", uncompressedSize: UInt32(workflow.count), data: workflow),
+        ]
+        var manifest: [WorkflowArchiveManifestAsset] = []
+        manifest.reserveCapacity(assets.count)
+        for (index, asset) in assets.enumerated() {
+            let safeName = WorkflowArchiveInspector.safeArchiveName(asset.fileName)
+            let entryPath = "assets/\(index + 1)-\(safeName)"
+            entries[entryPath] = ZipArchiveEntry(
+                name: entryPath,
+                uncompressedSize: UInt32(asset.data.count),
+                data: asset.data
+            )
+            manifest.append(WorkflowArchiveManifestAsset(
+                url: asset.url,
+                entry: entryPath,
+                fileName: safeName,
+                type: asset.mimeType
+            ))
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        let manifestData = try encoder.encode(manifest)
+        entries["assets.json"] = ZipArchiveEntry(
+            name: "assets.json",
+            uncompressedSize: UInt32(manifestData.count),
+            data: manifestData
+        )
+        try write(entries, workflow: workflow, to: file)
+    }
+
     static func write(_ entries: [String: ZipArchiveEntry], workflow: Data, to file: FileHandle) throws {
         guard entries.count < UInt16.max else { throw ZipArchiveError.sizeLimitExceeded }
         var directory = Data()
