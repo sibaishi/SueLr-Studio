@@ -148,13 +148,63 @@ public final class EngineProcess: @unchecked Sendable {
         return connection
     }
 
-    public func startBundled(storageLayout: MacNativeStorageLayout, bundle: Bundle = .main) async throws -> RunningEngineConnection {
+    public struct ResolvedEngineLaunchTarget: Sendable, Equatable {
+        public let nodeExecutableURL: URL
+        public let backendEntryURL: URL
+        public let isDevFallback: Bool
+    }
+
+    /// Resolves engine paths for app startup: prefers the signed `.app` bundle layout and
+    /// only falls back to explicit developer env vars (`SUELR_NATIVE_DEV_NODE` / `SUELR_NATIVE_DEV_BACKEND`)
+    /// when running outside a packaged app bundle (e.g. `npm run native:dev`).
+    public static func resolveLaunchTarget(
+        bundle: Bundle = .main,
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        fileManager: FileManager = .default
+    ) throws -> ResolvedEngineLaunchTarget {
+        if let contents = bundle.resourceURL?.deletingLastPathComponent() {
+            let bundledNode = contents.appendingPathComponent("Helpers/node")
+            let bundledBackend = contents.appendingPathComponent("Resources/engine/backend/server.ts")
+            if fileManager.isExecutableFile(atPath: bundledNode.path),
+               fileManager.fileExists(atPath: bundledBackend.path) {
+                return ResolvedEngineLaunchTarget(
+                    nodeExecutableURL: bundledNode,
+                    backendEntryURL: bundledBackend,
+                    isDevFallback: false
+                )
+            }
+        }
+
+        if let devNode = environment["SUELR_NATIVE_DEV_NODE"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !devNode.isEmpty,
+           let devBackend = environment["SUELR_NATIVE_DEV_BACKEND"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !devBackend.isEmpty {
+            return ResolvedEngineLaunchTarget(
+                nodeExecutableURL: URL(fileURLWithPath: devNode),
+                backendEntryURL: URL(fileURLWithPath: devBackend),
+                isDevFallback: true
+            )
+        }
+
         guard let contents = bundle.resourceURL?.deletingLastPathComponent() else {
             throw EngineProcessError.missingNodeExecutable("请使用原生应用包")
         }
-        return try await startManaged(
+        return ResolvedEngineLaunchTarget(
             nodeExecutableURL: contents.appendingPathComponent("Helpers/node"),
             backendEntryURL: contents.appendingPathComponent("Resources/engine/backend/server.ts"),
+            isDevFallback: false
+        )
+    }
+
+    public func startBundled(
+        storageLayout: MacNativeStorageLayout,
+        bundle: Bundle = .main,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) async throws -> RunningEngineConnection {
+        let target = try Self.resolveLaunchTarget(bundle: bundle, environment: environment)
+        return try await startManaged(
+            nodeExecutableURL: target.nodeExecutableURL,
+            backendEntryURL: target.backendEntryURL,
             storageLayout: storageLayout
         )
     }

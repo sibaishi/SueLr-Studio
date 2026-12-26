@@ -108,6 +108,9 @@ final class WorkspaceViewModel: ObservableObject {
         if let short, !short.isEmpty {
             return "v\(short)"
         }
+        if let devVersion = ProcessInfo.processInfo.environment["SUELR_NATIVE_DEV_VERSION"], !devVersion.isEmpty {
+            return "v\(devVersion) · dev"
+        }
         return "for Mac"
     }
 
@@ -2387,6 +2390,32 @@ final class WorkspaceViewModel: ObservableObject {
         }
         engine.stop()
     }
+
+    func shutdownForDevReload() {
+        cancelImport()
+        executionTask?.cancel()
+        autoSaveTask?.cancel()
+        if let draft, draft.isModified || needsRunVerification || isRunning {
+            let fileName = sourceFileName ?? "\(draft.preview.document.name).json"
+            let marker: ActiveRunMarker? = activeRunId.map {
+                ActiveRunMarker(
+                    runId: $0,
+                    workflowId: draft.preview.document.id,
+                    phase: runPhase,
+                    confirmedTerminal: runPhase == .completed || runPhase == .failed || runPhase == .cancelled
+                )
+            }
+            try? projectStore.saveAutoDraft(
+                projectId: currentProjectId,
+                sourceFileName: fileName,
+                draft: draft,
+                results: results,
+                outputMediaByURL: outputMediaByURL,
+                activeRun: marker
+            )
+        }
+        engine.stop()
+    }
     @Published var orderedAssets: [InspectedArchiveAsset] = []
     @Published var sourceFileName: String?
     @Published var errorMessage: String?
@@ -2571,11 +2600,17 @@ private extension Array {
     }
 }
 
+@MainActor
 final class NativeAppDelegate: NSObject, NSApplicationDelegate {
     weak var model: WorkspaceViewModel?
     var reopen: (() -> Void)?
+    private var devReloadSignalSource: DispatchSourceSignal?
+    private var bypassDiscardPromptOnTerminate = false
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if bypassDiscardPromptOnTerminate {
+            return .terminateNow
+        }
         if model?.confirmDiscard() == false {
             reopen?()
             return .terminateCancel
@@ -2586,7 +2621,28 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        if let iconPath = ProcessInfo.processInfo.environment["SUELR_NATIVE_DEV_ICON"],
+           let icon = NSImage(contentsOfFile: iconPath) {
+            NSApp.applicationIconImage = icon
+        }
+        installDevReloadSignalHandlerIfNeeded()
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func installDevReloadSignalHandlerIfNeeded() {
+        guard ProcessInfo.processInfo.environment["SUELR_NATIVE_DEV_WATCH"] == "1" else { return }
+        signal(SIGTERM, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        source.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.bypassDiscardPromptOnTerminate = true
+                self.model?.shutdownForDevReload()
+                NSApp.terminate(nil)
+            }
+        }
+        source.resume()
+        devReloadSignalSource = source
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

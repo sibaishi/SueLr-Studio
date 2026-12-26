@@ -48,6 +48,7 @@
     "test:e2e:install": "playwright install --with-deps chromium",
     "version:bump": "node scripts/sync-version.mjs --bump",
     "check:version": "node scripts/sync-version.mjs --check",
+    "native:dev": "node scripts/dev-native-macos.mjs",
     "native:pack": "node scripts/build-native-macos.mjs",
     "native:build": "swift build --package-path native/macos",
     "native:test": "swift run --package-path native/macos StudioCoreChecks",

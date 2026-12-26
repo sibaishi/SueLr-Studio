@@ -1,4 +1,5 @@
 import Foundation
+import LocalAuthentication
 import Security
 
 public protocol ProviderKeyStore: Sendable {
@@ -19,9 +20,16 @@ public struct KeychainProviderKeys: ProviderKeyStore {
     public func read(_ reference: String) throws -> Data? {
         var request = query(reference)
         request[kSecReturnData as String] = true
+        let suppressUI = ProcessInfo.processInfo.environment["SUELR_NATIVE_DEV_NO_KEYCHAIN_UI"] == "1"
+        if suppressUI {
+            let context = LAContext()
+            context.interactionNotAllowed = true
+            request[kSecUseAuthenticationContext as String] = context
+        }
         var result: CFTypeRef?
         let status = SecItemCopyMatching(request as CFDictionary, &result)
         if status == errSecItemNotFound { return nil }
+        if suppressUI && status == errSecInteractionNotAllowed { return nil }
         guard status == errSecSuccess, let data = result as? Data else {
             throw ModelSettingsError.message("无法读取钥匙串，请检查访问权限。")
         }

@@ -642,6 +642,52 @@ struct StudioCoreChecksRunner {
             try expect(allNode.selectedOutputIndices(totalCount: 4) == nil, "selecting all clears selectedOutputIndices")
         }
 
+        await run("EngineProcess dev-mode launch target fallback and bundle precedence") {
+            let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("suelr-engine-target-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+            let fakeNode = tmpDir.appendingPathComponent("dev-node")
+            let fakeBackend = tmpDir.appendingPathComponent("server.ts")
+            try "#!/bin/sh\nexit 0\n".write(to: fakeNode, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeNode.path)
+            try "// backend".write(to: fakeBackend, atomically: true, encoding: .utf8)
+
+            let devTarget = try EngineProcess.resolveLaunchTarget(
+                bundle: Bundle(path: tmpDir.path) ?? .main,
+                environment: [
+                    "SUELR_NATIVE_DEV_NODE": fakeNode.path,
+                    "SUELR_NATIVE_DEV_BACKEND": fakeBackend.path,
+                ]
+            )
+            try expectEqual(devTarget.isDevFallback, true, "falls back to explicit dev env vars outside .app")
+            try expectEqual(devTarget.nodeExecutableURL.standardizedFileURL, fakeNode.standardizedFileURL, "dev node URL matches")
+            try expectEqual(devTarget.backendEntryURL.standardizedFileURL, fakeBackend.standardizedFileURL, "dev backend URL matches")
+
+            // Verify real .app bundle structure always takes precedence over dev env vars
+            let fakeApp = tmpDir.appendingPathComponent("Fake.app", isDirectory: true)
+            let helpersDir = fakeApp.appendingPathComponent("Contents/Helpers", isDirectory: true)
+            let engineDir = fakeApp.appendingPathComponent("Contents/Resources/engine/backend", isDirectory: true)
+            try FileManager.default.createDirectory(at: helpersDir, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: engineDir, withIntermediateDirectories: true)
+            let bundledNode = helpersDir.appendingPathComponent("node")
+            let bundledBackend = engineDir.appendingPathComponent("server.ts")
+            try "#!/bin/sh\nexit 0\n".write(to: bundledNode, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bundledNode.path)
+            try "// bundled".write(to: bundledBackend, atomically: true, encoding: .utf8)
+
+            let appBundle = Bundle(url: fakeApp)!
+            let bundledTarget = try EngineProcess.resolveLaunchTarget(
+                bundle: appBundle,
+                environment: [
+                    "SUELR_NATIVE_DEV_NODE": fakeNode.path,
+                    "SUELR_NATIVE_DEV_BACKEND": fakeBackend.path,
+                ]
+            )
+            try expectEqual(bundledTarget.isDevFallback, false, "bundled .app layout takes precedence over dev env vars")
+            try expectEqual(bundledTarget.nodeExecutableURL.standardizedFileURL, bundledNode.standardizedFileURL, "bundled node URL selected")
+        }
+
         print("\nStudioCoreChecks summary: \(passed) passed, \(failed) failed.")
         if failed > 0 {
             exit(1)
