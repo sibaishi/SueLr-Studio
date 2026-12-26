@@ -265,6 +265,42 @@ public struct NativeProjectStore: Sendable {
         try encoder.encode(list).write(to: recentProjectsFile, options: .atomic)
     }
 
+    public func removeRecentEntry(id: String) throws {
+        var list = listRecentProjects()
+        list.removeAll { $0.id == id }
+        try FileManager.default.createDirectory(at: layout.rootDirectory, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        try encoder.encode(list).write(to: recentProjectsFile, options: .atomic)
+    }
+
+    public func deleteManagedProject(id: String) throws {
+        let dir = projectDirectory(for: id)
+        if FileManager.default.fileExists(atPath: dir.path) {
+            try FileManager.default.removeItem(at: dir)
+        }
+        try removeRecentEntry(id: id)
+    }
+
+    public func renameManagedProject(id: String, to newName: String) throws {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let loaded = try openManagedProject(id: id)
+        var draft = loaded.draft
+        draft.renameWorkflow(to: trimmed)
+        _ = try saveProject(id: id, draft: draft, results: loaded.results, outputMediaByURL: loaded.outputMediaByURL)
+    }
+
+    @discardableResult
+    public func duplicateManagedProject(id: String) throws -> RecentProjectEntry {
+        let loaded = try openManagedProject(id: id)
+        let copyName = "\(loaded.draft.preview.document.name) 副本"
+        var draft = loaded.draft
+        draft.renameWorkflow(to: copyName)
+        let newId = "wf_\(UUID().uuidString.prefix(10).lowercased())"
+        return try saveProject(id: newId, draft: draft, results: loaded.results, outputMediaByURL: loaded.outputMediaByURL)
+    }
+
     // MARK: - Auto-Draft & Abnormal Exit Recovery
 
     public func saveAutoDraft(

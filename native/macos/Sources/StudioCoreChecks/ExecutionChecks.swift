@@ -99,6 +99,22 @@ func checkExecutionPayloadAndSSEParsing() throws {
     try expectEqual(params["模型"], "conn1::img-pro", "param model")
     try expectEqual(params["比例"], "16:9", "param ratio")
     try expectEqual(params["数量"], "2", "param count")
+
+    // 5. Preflight validation catches untyped AI node & missing model; DAG fingerprints invalidate downstream on upstream edit
+    var preflightDraft = WorkflowDraft.blank(name: "预检与缓存测试")
+    let ioNode = try preflightDraft.addNode(type: "io", position: WorkflowPosition(x: 0, y: 0), label: "文字源", ioKind: .text)
+    let untypedAI = try preflightDraft.addNode(type: "ai", position: WorkflowPosition(x: 340, y: 0))
+    _ = try preflightDraft.connect(source: ioNode.id, target: untypedAI.id)
+    let warnings = ExecutionPayloadBuilder.preflightValidate(document: preflightDraft.preview.document, targetNodeId: nil, catalog: ModelCatalog())
+    try expectEqual(warnings.count, 1, "untyped AI node flagged by preflight")
+    let fpBefore = ExecutionPayloadBuilder.computeNodeFingerprints(document: preflightDraft.preview.document)
+    try preflightDraft.updateIOText(ioNode.id, text: "修改了上游文本")
+    let fpAfter = ExecutionPayloadBuilder.computeNodeFingerprints(document: preflightDraft.preview.document)
+    try expect(fpBefore[ioNode.id] != fpAfter[ioNode.id], "upstream fingerprint changed")
+    try expect(fpBefore[untypedAI.id] != fpAfter[untypedAI.id], "downstream fingerprint invalidated automatically")
+    preflightDraft.applyGenerationParameters(["比例": "9:16", "数量": "3", "提示词": "复用的提示词"], to: untypedAI.id)
+    try expectEqual(preflightDraft.preview.document.nodes.first(where: { $0.id == untypedAI.id })?.data["ratio"]?.stringValue, "9:16", "reused ratio applied")
+    try expectEqual(preflightDraft.preview.document.nodes.first(where: { $0.id == untypedAI.id })?.data["n"]?.intValue, 3, "reused count applied")
 }
 
 func checkLiveEngineWorkflowExecutionAndCancel(node: URL, backend: URL) async throws {

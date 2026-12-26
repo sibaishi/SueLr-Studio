@@ -223,33 +223,59 @@ private struct AiBottomStylePanel: View {
                     // Top attachment & identity row
                     HStack(spacing: 8) {
                         if !references.isEmpty {
+                            let multiSourceEdges = (model.preview?.document.edges.filter { $0.target == node.id } ?? []).count >= 2
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 6) {
                                     ForEach(Array(references.enumerated()), id: \.element.id) { index, ref in
                                         let token = node.imageToken(index)
-                                        Button {
-                                            insertTokenRequest = InsertTokenRequest(token: token, replaceTrailingAt: false)
-                                        } label: {
-                                            HStack(spacing: 5) {
-                                                if let img = model.thumbnails[ref.file.url] {
-                                                    Image(nsImage: img)
-                                                        .resizable()
-                                                        .scaledToFill()
-                                                        .frame(width: 22, height: 22)
-                                                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                        HStack(spacing: 3) {
+                                            Button {
+                                                insertTokenRequest = InsertTokenRequest(token: token, replaceTrailingAt: false)
+                                            } label: {
+                                                HStack(spacing: 5) {
+                                                    if let img = model.thumbnails[ref.file.url] {
+                                                        Image(nsImage: img)
+                                                            .resizable()
+                                                            .scaledToFill()
+                                                            .frame(width: 22, height: 22)
+                                                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                                    }
+                                                    Text(token)
+                                                        .font(.caption2.monospaced().weight(.semibold))
+                                                        .foregroundStyle(modalityColor)
                                                 }
-                                                Text(token)
-                                                    .font(.caption2.monospaced().weight(.semibold))
-                                                    .foregroundStyle(modalityColor)
                                             }
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 3)
-                                            .background(modalityColor.opacity(0.12))
-                                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                            .buttonStyle(.plain)
+                                            .help("点击在光标处插入 \(token)（\(ref.file.name)）")
+                                            .accessibilityLabel("插入参考图引用 \(token)")
+
+                                            if multiSourceEdges && index > 0 {
+                                                Button {
+                                                    model.reorderAIIncomingEdges(for: node.id, from: index, to: index - 1)
+                                                } label: {
+                                                    Image(systemName: "chevron.left").font(.system(size: 8.5, weight: .bold))
+                                                }
+                                                .buttonStyle(.plain)
+                                                .foregroundStyle(.secondary)
+                                                .disabled(!canEdit)
+                                                .help("前移输入顺序")
+                                            }
+                                            if multiSourceEdges && index < references.count - 1 {
+                                                Button {
+                                                    model.reorderAIIncomingEdges(for: node.id, from: index, to: index + 1)
+                                                } label: {
+                                                    Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .bold))
+                                                }
+                                                .buttonStyle(.plain)
+                                                .foregroundStyle(.secondary)
+                                                .disabled(!canEdit)
+                                                .help("后移输入顺序")
+                                            }
                                         }
-                                        .buttonStyle(.plain)
-                                        .help("点击在光标处插入 \(token)（\(ref.file.name)）")
-                                        .accessibilityLabel("插入参考图引用 \(token)")
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 3)
+                                        .background(modalityColor.opacity(0.12))
+                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                                     }
                                 }
                             }
@@ -376,6 +402,7 @@ private struct AiBottomStylePanel: View {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 6) {
                                 inlineCapabilityPills
+                                promptSnippetsPill
                             }
                         }
 
@@ -718,6 +745,34 @@ private struct AiBottomStylePanel: View {
         default:
             EmptyView()
         }
+    }
+
+    private var promptSnippetsPill: some View {
+        let snippets: [(String, String)] = [
+            ("商业棚拍质感", "商业静物棚拍质感，柔和漫射主光，细腻材质反光，自然接触阴影，干净无文字水印。"),
+            ("35mm 电影胶片", "35mm 胶片电影质感，浅景深自然散景，细腻颗粒，克制电影色调，高动态范围光影。"),
+            ("角色一致三视图", "严格保持人物面容、发型、服装与配饰完全一致，生成正面/侧面/背面全身三视图设定，浅灰纯色背景。"),
+            ("保持原图细节", "严格保持参考图主体轮廓、材质肌理、包装文字与商标不变，仅提升画面光影与清晰度。"),
+        ]
+        return Menu {
+            ForEach(snippets, id: \.0) { title, body in
+                Button(title) {
+                    insertTokenRequest = InsertTokenRequest(token: body, replaceTrailingAt: false)
+                }
+            }
+        } label: {
+            Label("词条", systemImage: "text.badge.plus")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(Color.secondary.opacity(0.10))
+                .clipShape(Capsule())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .disabled(!canEdit)
+        .help("一键插入常用提示词词条")
     }
 
     private func compactMenuPill<MenuContent: View>(

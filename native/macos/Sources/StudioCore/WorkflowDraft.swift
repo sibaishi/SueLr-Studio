@@ -550,6 +550,81 @@ public struct WorkflowDraft: Sendable {
         return (node, created)
     }
 
+    /// Reorders incoming upstream edges for an AI node (updates `data.inputOrder` and keeps `@imageN` prompt bindings synchronized).
+    public mutating func reorderIncomingEdges(for nodeId: String, from: Int, to: Int) throws {
+        guard canEdit(nodeId), let idx = nodeIndex(nodeId) else { throw CanvasEditError.locked }
+        let doc = preview.document
+        let node = doc.nodes[idx]
+        guard node.normalizedType == "ai" else { return }
+
+        let incomingEdges = doc.edges.filter { $0.target == nodeId }
+        guard incomingEdges.count >= 2 else { return }
+
+        // Resolve current edge order
+        var orderedIds = incomingEdges.map(\.id)
+        if let existing = node.data["inputOrder"]?.objectValue?["image"]?.arrayValue?.compactMap(\.stringValue), !existing.isEmpty {
+            let valid = existing.filter { orderedIds.contains($0) }
+            let missing = orderedIds.filter { !valid.contains($0) }
+            orderedIds = valid + missing
+        }
+        guard orderedIds.indices.contains(from), orderedIds.indices.contains(to), from != to else { return }
+
+        let beforeRefs = (try? doc.referenceImages(for: node)) ?? []
+        let moved = orderedIds.remove(at: from)
+        orderedIds.insert(moved, at: to)
+
+        var nextDoc = doc
+        var updated = node
+        var orderObj = updated.data["inputOrder"]?.objectValue ?? [:]
+        orderObj["image"] = .array(orderedIds.map { .string($0) })
+        updated.data["inputOrder"] = .object(orderObj)
+        nextDoc.nodes[idx] = updated
+
+        let afterRefs = (try? nextDoc.referenceImages(for: updated)) ?? []
+        if !beforeRefs.isEmpty && beforeRefs.count == afterRefs.count {
+            for field in ["prompt", "systemPrompt"] {
+                try? PromptBindings.update(&updated, field: field, text: updated.data[field]?.stringValue ?? "", previous: beforeRefs, current: afterRefs, reordering: true)
+            }
+            nextDoc.nodes[idx] = updated
+        }
+        commitGraph(nodes: nextDoc.nodes)
+    }
+
+    /// Backfills recorded generation parameters from a historical result back onto an AI node in one undoable step.
+    public mutating func applyGenerationParameters(_ parameters: [String: String], to nodeId: String) {
+        editNode(nodeId) { node in
+            guard node.normalizedType == "ai" else { return }
+            if let prompt = parameters["提示词"], !prompt.isEmpty {
+                node.data[node.promptField] = .string(prompt)
+            }
+            if let ratio = parameters["比例"], !ratio.isEmpty {
+                node.data["ratio"] = .string(ratio)
+            }
+            if let res = parameters["分辨率"], !res.isEmpty {
+                node.data["imageResolution"] = .string(res)
+            }
+            if let vres = parameters["视频分辨率"], !vres.isEmpty {
+                node.data["videoResolution"] = .string(vres)
+            }
+            if let nStr = parameters["数量"], let n = Int64(nStr), (1...8).contains(n) {
+                node.data["n"] = .int(n)
+            }
+            if let durStr = parameters["时长"] {
+                if durStr == "自动" {
+                    node.data["duration"] = .int(-1)
+                } else if let sec = Int64(durStr.replacingOccurrences(of: " 秒", with: "").trimmingCharacters(in: .whitespaces)) {
+                    node.data["duration"] = .int(sec)
+                }
+            }
+            if let fl = parameters["首尾帧"] {
+                node.data["firstLastFrame"] = .bool(fl == "开启")
+            }
+            if let voice = parameters["音色"], !voice.isEmpty {
+                node.data["voice"] = .string(voice)
+            }
+        }
+    }
+
     public mutating func autoArrange(mode: CanvasLayoutMode, selectedIds: Set<String>? = nil) {
         var nodes = preview.document.nodes
         let edges = preview.document.edges

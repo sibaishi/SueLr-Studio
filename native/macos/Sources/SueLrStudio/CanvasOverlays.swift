@@ -354,21 +354,44 @@ struct SelectedNodeActionBar: View {
     }
 }
 
-// MARK: - Slide-In Right Results Drawer (Hidden by Default, mirrors ResultsPanel)
+// MARK: - Slide-In Right Results Drawer (3-Tab Results / Logs / History matching ResultsPanel.tsx)
 
 struct ResultsDrawerView: View {
     @ObservedObject var model: WorkspaceViewModel
+    @State private var activeTab: Int = 0
 
     private var palette: StudioPalette {
         StudioPalette(isDark: model.isDarkAppearance)
+    }
+
+    private var statusDisplay: (text: String, tint: Color) {
+        if model.isRunning { return ("运行中", palette.accent) }
+        if !model.nodeWarnings.isEmpty { return ("预检提醒", palette.warning) }
+        if model.needsRunVerification { return ("待核对", palette.warning) }
+        if model.runPhase == .failed || !model.nodeFailures.isEmpty { return ("有失败", palette.danger) }
+        if model.runPhase == .completed { return ("已完成", palette.success) }
+        if model.runPhase == .cancelled { return ("已取消", .secondary) }
+        return ("空闲", .secondary)
+    }
+
+    private var durationOrStepText: String {
+        if model.isRunning, let step = model.runStepProgress {
+            return step
+        }
+        if let ms = model.lastRunDurationMs {
+            return String(format: "%.1fs", Double(ms) / 1000.0)
+        }
+        return "—"
     }
 
     var body: some View {
         FloatingPillSurface(isDark: model.isDarkAppearance, cornerRadius: 18) {
             VStack(spacing: 0) {
                 HStack {
-                    Label("结果与经过", systemImage: "sparkles.rectangle.stack")
-                        .font(.headline)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("结果与经过").font(.headline)
+                        Text("画布运行产物、日志与历史记录").font(.caption2).foregroundStyle(.secondary)
+                    }
                     Spacer()
                     Button {
                         withAnimation(.easeInOut(duration: 0.18)) {
@@ -384,83 +407,239 @@ struct ResultsDrawerView: View {
                     .accessibilityLabel("收起结果抽屉")
                 }
                 .padding(.horizontal, 14)
-                .padding(.vertical, 12)
+                .padding(.top, 12)
+                .padding(.bottom, 8)
+
+                // Top 2 Summary Cards (Status + Step/Duration)
+                HStack(spacing: 8) {
+                    summaryCard(label: "运行状态", value: statusDisplay.text, tint: statusDisplay.tint)
+                    summaryCard(label: model.isRunning ? "执行进度" : "上次耗时", value: durationOrStepText, tint: .primary)
+                }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 8)
+
+                Picker("结果抽屉分页", selection: $activeTab) {
+                    Text("结果").tag(0)
+                    Text("日志 (\(model.executionLogs.count))").tag(1)
+                    Text("历史 (\(model.runHistory.count))").tag(2)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .padding(.horizontal, 14)
+                .padding(.bottom, 10)
 
                 Divider()
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
-                        if model.runPhase != .idle || !model.nodeFailures.isEmpty {
-                            runSummaryCard
-                        }
-
-                        if let node = model.selectedNode, node.normalizedType != "group" {
-                            InspectorCard(isDark: model.isDarkAppearance) {
-                                ResultsInspectorSection(model: model, node: node)
-                            }
-                        }
-
-                        let allResultNodes = (model.preview?.document.nodes ?? []).filter {
-                            $0.id != model.selectedNodeId && !model.results.versions(for: $0.id).isEmpty
-                        }
-                        if !allResultNodes.isEmpty {
-                            Text("其他节点产物")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .padding(.top, 4)
-                            ForEach(allResultNodes) { node in
-                                InspectorCard(isDark: model.isDarkAppearance) {
-                                    HStack {
-                                        Text(node.label).font(.subheadline.weight(.semibold))
-                                        Spacer()
-                                        Button("定位") { model.locateNode(node.id) }
-                                            .controlSize(.mini)
-                                        Button("预览") { model.openResultComparison(for: node.id) }
-                                            .controlSize(.mini)
-                                    }
-                                    if let active = model.results.activeVersion(for: node.id),
-                                       let first = active.items.first {
-                                        switch first {
-                                        case .image(_, let url):
-                                            if let img = model.outputThumbnails[url] {
-                                                Button {
-                                                    model.openResultComparison(for: node.id, initialVersionId: active.id)
-                                                } label: {
-                                                    Image(nsImage: img)
-                                                        .resizable()
-                                                        .scaledToFit()
-                                                        .frame(maxWidth: .infinity, maxHeight: 140)
-                                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                                }
-                                                .buttonStyle(.plain)
-                                            }
-                                        case .text(_, let content):
-                                            Text(content).font(.caption).lineLimit(4)
-                                        case .video(_, let url), .audio(_, let url):
-                                            Text(URL(string: url)?.lastPathComponent ?? url).font(.caption)
-                                        }
-                                    }
-                                }
-                            }
-                        } else if model.selectedNode == nil && model.runPhase == .idle {
-                            VStack(spacing: 8) {
-                                Image(systemName: "tray")
-                                    .font(.title2)
-                                    .foregroundStyle(.secondary)
-                                Text("点击右上角「运行」或选中任意节点查看生成产物。")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .multilineTextAlignment(.center)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 36)
+                        if activeTab == 0 {
+                            resultsTabContent
+                        } else if activeTab == 1 {
+                            logsTabContent
+                        } else {
+                            historyTabContent
                         }
                     }
                     .padding(14)
                 }
             }
         }
-        .frame(width: 336)
+        .frame(width: 344)
+    }
+
+    private func summaryCard(label: String, value: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label).font(.caption2).foregroundStyle(.secondary)
+            Text(value).font(.callout.weight(.semibold)).foregroundStyle(tint).lineLimit(1)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.cardSurface)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(palette.hairlineBorder, lineWidth: 1))
+    }
+
+    @ViewBuilder
+    private var resultsTabContent: some View {
+        if !model.nodeWarnings.isEmpty {
+            InspectorCard(isDark: model.isDarkAppearance) {
+                Label("运行前预检提醒（\(model.nodeWarnings.count)）", systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption.bold())
+                    .foregroundStyle(palette.warning)
+                ForEach(Array(model.nodeWarnings.values)) { warn in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(warn.nodeLabel).font(.caption.weight(.semibold))
+                        Text(warn.message).font(.caption2).foregroundStyle(.secondary)
+                        HStack(spacing: 8) {
+                            Button("定位节点") { model.locateNode(warn.nodeId) }
+                                .controlSize(.mini)
+                            if warn.needsModelSettings {
+                                Button("模型设置") { model.showingModelSettings = true }
+                                    .controlSize(.mini)
+                            }
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+            }
+        }
+
+        if model.runPhase != .idle || !model.nodeFailures.isEmpty {
+            runSummaryCard
+        }
+
+        if let node = model.selectedNode, node.normalizedType != "group" {
+            InspectorCard(isDark: model.isDarkAppearance) {
+                ResultsInspectorSection(model: model, node: node)
+            }
+        }
+
+        let allResultNodes = (model.preview?.document.nodes ?? []).filter {
+            $0.id != model.selectedNodeId && !model.results.versions(for: $0.id).isEmpty
+        }
+        if !allResultNodes.isEmpty {
+            Text("其他节点产物")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.top, 4)
+            ForEach(allResultNodes) { node in
+                InspectorCard(isDark: model.isDarkAppearance) {
+                    HStack {
+                        Text(node.label).font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Button("定位") { model.locateNode(node.id) }
+                            .controlSize(.mini)
+                        Button("预览") { model.openResultComparison(for: node.id) }
+                            .controlSize(.mini)
+                    }
+                    if let active = model.results.activeVersion(for: node.id),
+                       let first = active.items.first {
+                        switch first {
+                        case .image(_, let url):
+                            if let img = model.outputThumbnails[url] {
+                                Button {
+                                    model.openResultComparison(for: node.id, initialVersionId: active.id)
+                                } label: {
+                                    Image(nsImage: img)
+                                        .resizable()
+                                        .scaledToFit()
+                                        .frame(maxWidth: .infinity, maxHeight: 140)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        case .text(_, let content):
+                            Text(content).font(.caption).lineLimit(4)
+                        case .video(_, let url), .audio(_, let url):
+                            Text(URL(string: url)?.lastPathComponent ?? url).font(.caption)
+                        }
+                    }
+                }
+            }
+        } else if model.selectedNode == nil && model.runPhase == .idle && model.nodeWarnings.isEmpty {
+            VStack(spacing: 8) {
+                Image(systemName: "tray")
+                    .font(.title2)
+                    .foregroundStyle(.secondary)
+                Text("点击右上角「运行」或选中任意节点查看生成产物。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 36)
+        }
+    }
+
+    @ViewBuilder
+    private var logsTabContent: some View {
+        if model.executionLogs.isEmpty {
+            Text("暂无执行日志。运行工作流后将实时记录每个节点的执行经过。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.vertical, 36)
+        } else {
+            HStack {
+                Text("共 \(model.executionLogs.count) 条记录").font(.caption2).foregroundStyle(.secondary)
+                Spacer()
+                Button("清空日志", role: .destructive, action: model.clearExecutionLogs)
+                    .controlSize(.mini)
+            }
+            ForEach(model.executionLogs) { entry in
+                let tint: Color = switch entry.level {
+                case .info: .secondary
+                case .success: palette.success
+                case .warning: palette.warning
+                case .error: palette.danger
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Circle().fill(tint).frame(width: 6, height: 6)
+                        if let label = entry.nodeLabel, let nid = entry.nodeId {
+                            Button(label) { model.locateNode(nid) }
+                                .buttonStyle(.plain)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.accent)
+                        }
+                        Spacer()
+                        Text(formatLogTime(entry.timestamp))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(entry.message)
+                        .font(.caption)
+                        .foregroundStyle(entry.level == .error ? palette.danger : .primary)
+                        .textSelection(.enabled)
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.cardSurface)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var historyTabContent: some View {
+        if model.runHistory.isEmpty {
+            Text("暂无运行历史记录。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.vertical, 36)
+        } else {
+            ForEach(model.runHistory) { rec in
+                InspectorCard(isDark: model.isDarkAppearance) {
+                    HStack {
+                        Text(rec.status)
+                            .font(.caption.bold())
+                            .foregroundStyle(rec.status == "已完成" ? palette.success : (rec.status == "失败" ? palette.danger : palette.warning))
+                        Spacer()
+                        if let ms = rec.durationMs {
+                            Text(String(format: "%.1fs", Double(ms) / 1000.0))
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(formatLogTime(rec.startedAt))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(rec.summary).font(.caption).lineLimit(3)
+                    Text("任务：\(rec.runId)")
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func formatLogTime(_ ms: Int64) -> String {
+        let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000.0)
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        return f.string(from: date)
     }
 
     private var runSummaryCard: some View {
@@ -497,6 +676,11 @@ struct ResultsDrawerView: View {
                 }
                 if !model.isRunning && (model.runPhase == .failed || model.runPhase == .uncertain || model.runPhase == .cancelled) {
                     Button("重试") { model.runWorkflow() }
+                        .controlSize(.small)
+                        .disabled(!model.canRunWorkflow)
+                }
+                if !model.isRunning && model.runPhase == .completed {
+                    Button("强制重跑（忽略缓存）") { model.runWorkflow(ignoreCache: true) }
                         .controlSize(.small)
                         .disabled(!model.canRunWorkflow)
                 }
@@ -685,6 +869,33 @@ struct WorkflowLibrarySheet: View {
                                     Text("\(entry.outputCount) 产物")
                                         .font(.caption)
                                         .foregroundStyle(palette.success)
+                                }
+                                Spacer(minLength: 0)
+                                HStack(spacing: 6) {
+                                    if entry.isManagedProject {
+                                        Button {
+                                            model.renameManagedProject(entry)
+                                        } label: {
+                                            Image(systemName: "pencil").font(.caption2)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .help("重命名项目")
+
+                                        Button {
+                                            model.duplicateManagedProject(entry)
+                                        } label: {
+                                            Image(systemName: "doc.on.doc").font(.caption2)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .help("复制项目")
+                                    }
+                                    Button(role: .destructive) {
+                                        model.deleteManagedProject(entry)
+                                    } label: {
+                                        Image(systemName: "trash").font(.caption2).foregroundStyle(palette.danger)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help(entry.isManagedProject ? "删除本地项目" : "从最近记录移除")
                                 }
                             }
                         }

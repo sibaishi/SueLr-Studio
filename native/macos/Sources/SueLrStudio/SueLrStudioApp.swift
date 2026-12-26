@@ -89,13 +89,24 @@ final class WorkspaceViewModel: ObservableObject {
     @Published var selectedNodeIds: Set<String> = []
     @Published var selectedEdgeId: String?
     @Published var nodeRunStates: [String: String] = [:]
+    @Published var nodeDurationsMs: [String: Int] = [:]
+    @Published var nodeWarnings: [String: PreflightWarning] = [:]
     @Published var runPhase: WorkflowRunPhase = .idle
     @Published var activeRunId: String?
     @Published var runStatusMessage: String?
+    @Published var lastRunDurationMs: Int?
+    @Published var runStepProgress: String?
     @Published var needsRunVerification = false
     @Published var nodeProgressMessages: [String: String] = [:]
     @Published var nodeStreamingText: [String: String] = [:]
     @Published var nodeFailures: [String: NodeExecutionFailure] = [:]
+    @Published var executionLogs: [ExecutionLogEntry] = []
+    @Published var runHistory: [ExecutionRunRecord] = []
+    @Published var showMiniMap: Bool = true
+    private var cachedOutputsByNode: [String: (fingerprint: String, outputs: [String: JSONValue])] = [:]
+    private var currentRunStartedAt: Int64?
+    private var currentRunTotalSteps: Int = 0
+    private var currentRunDoneSteps: Int = 0
     @Published var results = WorkflowResultsStore()
     @Published var outputMediaByURL: [String: Data] = [:]
     @Published var outputThumbnails: [String: NSImage] = [:]
@@ -171,10 +182,52 @@ final class WorkspaceViewModel: ObservableObject {
         }
     }
 
-    // MARK: - M1.5 Workflow Execution
+    // MARK: - M1.5 Workflow Execution (with Preflight + DAG Incremental Cache + Logs/History)
 
-    func runWorkflow(targetNodeId: String? = nil) {
+    func appendLog(_ level: ExecutionLogLevel, nodeId: String? = nil, nodeLabel: String? = nil, message: String) {
+        executionLogs.insert(
+            ExecutionLogEntry(level: level, nodeId: nodeId, nodeLabel: nodeLabel, message: message),
+            at: 0
+        )
+        if executionLogs.count > 200 {
+            executionLogs = Array(executionLogs.prefix(200))
+        }
+    }
+
+    func clearExecutionLogs() {
+        executionLogs = []
+    }
+
+    func runWorkflow(targetNodeId: String? = nil, ignoreCache: Bool = false) {
         guard canRunWorkflow, let currentDraft = draft else { return }
+
+        // Preflight check before launching billed execution
+        let preflight = ExecutionPayloadBuilder.preflightValidate(
+            document: currentDraft.preview.document,
+            targetNodeId: targetNodeId,
+            catalog: catalog
+        )
+        nodeWarnings = Dictionary(preflight.map { ($0.nodeId, $0) }, uniquingKeysWith: { first, _ in first })
+        if !preflight.isEmpty {
+            showingResultsDrawer = true
+            runStatusMessage = "运行前预检发现 \(preflight.count) 项待处理问题，请先完善后再执行。"
+            appendLog(.warning, message: "运行前预检拦截：\(preflight.map { "\($0.nodeLabel)：\($0.message)" }.joined(separator: "；"))")
+            return
+        }
+
+        // Compute valid DAG incremental cached outputs for unchanged upstream nodes
+        let currentFingerprints = ExecutionPayloadBuilder.computeNodeFingerprints(document: currentDraft.preview.document)
+        var validCache: [String: [String: JSONValue]] = [:]
+        if !ignoreCache {
+            for (nid, cached) in cachedOutputsByNode {
+                // Never reuse cache for the explicitly targeted node (user clicked "运行至此" on it!)
+                if nid == targetNodeId { continue }
+                if currentFingerprints[nid] == cached.fingerprint {
+                    validCache[nid] = cached.outputs
+                }
+            }
+        }
+
         errorMessage = nil
         needsRunVerification = false
         nodeFailures = [:]
@@ -182,13 +235,20 @@ final class WorkspaceViewModel: ObservableObject {
         nodeStreamingText = [:]
         if targetNodeId == nil {
             nodeRunStates = [:]
+            nodeDurationsMs = [:]
         } else if let targetNodeId {
             nodeRunStates[targetNodeId] = "running"
+            nodeDurationsMs.removeValue(forKey: targetNodeId)
         }
         runPhase = .uploadingAssets
         runBannerDismissed = false
         showingResultsDrawer = true
-        runStatusMessage = "正在准备引擎与素材…"
+        currentRunStartedAt = Int64(Date().timeIntervalSince1970 * 1000)
+        currentRunTotalSteps = 0
+        currentRunDoneSteps = 0
+        runStepProgress = nil
+        runStatusMessage = validCache.isEmpty ? "正在准备引擎与素材…" : "正在准备执行（复用 \(validCache.count) 个未改动上游缓存）…"
+        appendLog(.info, message: targetNodeId == nil ? "开始运行完整工作流\(validCache.isEmpty ? "" : "（增量缓存 \(validCache.count) 步）")" : "开始运行至所选节点\(validCache.isEmpty ? "" : "（增量缓存 \(validCache.count) 步）")")
 
         executionTask = Task { [weak self] in
             guard let self else { return }
@@ -198,15 +258,20 @@ final class WorkspaceViewModel: ObservableObject {
             guard let service = self.executionService else {
                 self.runPhase = .failed
                 self.runStatusMessage = "未连接到本地引擎，无法执行。"
+                self.appendLog(.error, message: "未连接到本地引擎，执行中止。")
                 return
             }
 
             self.runPhase = .running
             self.runStatusMessage = targetNodeId == nil ? "正在运行工作流…" : "正在运行至所选节点…"
 
-            let outcome = await service.execute(draft: currentDraft, targetNodeId: targetNodeId) { [weak self] event in
+            let outcome = await service.execute(
+                draft: currentDraft,
+                targetNodeId: targetNodeId,
+                cachedNodeOutputs: validCache.isEmpty ? nil : validCache
+            ) { [weak self] event in
                 await MainActor.run {
-                    self?.handleExecutionEvent(event)
+                    self?.handleExecutionEvent(event, fingerprints: currentFingerprints)
                 }
             }
 
@@ -218,34 +283,52 @@ final class WorkspaceViewModel: ObservableObject {
         }
     }
 
-    private func handleExecutionEvent(_ event: WorkflowExecutionEvent) {
+    private func handleExecutionEvent(_ event: WorkflowExecutionEvent, fingerprints: [String: String]) {
         switch event {
         case .runIdentified(let runId):
             activeRunId = runId
+            appendLog(.info, message: "引擎分配任务标识：\(runId)")
             scheduleAutoDraftSave()
         case .runStarted(let totalSteps):
+            currentRunTotalSteps = totalSteps
+            currentRunDoneSteps = 0
+            runStepProgress = "0 / \(totalSteps)"
             runStatusMessage = "正在执行（共 \(totalSteps) 步）…"
         case .nodeStarted(let nodeId):
+            let label = preview?.document.nodes.first(where: { $0.id == nodeId })?.label ?? nodeId
             nodeRunStates[nodeId] = "running"
             nodeProgressMessages[nodeId] = "运行中…"
             nodeStreamingText[nodeId] = ""
             nodeFailures.removeValue(forKey: nodeId)
+            nodeWarnings.removeValue(forKey: nodeId)
+            appendLog(.info, nodeId: nodeId, nodeLabel: label, message: "开始执行")
         case .nodeProgress(let nodeId, let message, let chunk, _):
             if !message.isEmpty { nodeProgressMessages[nodeId] = message }
             if let chunk, !chunk.isEmpty {
                 nodeStreamingText[nodeId, default: ""].append(chunk)
             }
         case .nodeCompleted(let nodeId, let outputs, let durationMs):
+            currentRunDoneSteps += 1
+            if currentRunTotalSteps > 0 {
+                runStepProgress = "\(min(currentRunDoneSteps, currentRunTotalSteps)) / \(currentRunTotalSteps)"
+            }
             nodeRunStates[nodeId] = "completed"
-            nodeProgressMessages[nodeId] = durationMs.map { "已完成（\(String(format: "%.1f", Double($0) / 1000.0))s）" } ?? "已完成"
+            if let durationMs { nodeDurationsMs[nodeId] = durationMs }
+            let durText = durationMs.map { "\(String(format: "%.1f", Double($0) / 1000.0))s" }
+            nodeProgressMessages[nodeId] = durText.map { "已完成（\($0)）" } ?? "已完成"
             let node = preview?.document.nodes.first(where: { $0.id == nodeId })
+            let label = node?.label ?? nodeId
+            if let fp = fingerprints[nodeId] {
+                cachedOutputsByNode[nodeId] = (fp, outputs)
+            }
             let items = ExecutionPayloadBuilder.extractOutputItems(from: outputs)
+            appendLog(.success, nodeId: nodeId, nodeLabel: label, message: "执行完成\(durText.map { "（\($0)）" } ?? "")，产出 \(items.count) 项")
             if !items.isEmpty {
                 let params = node.map(ExecutionPayloadBuilder.summarizeParameters(for:)) ?? [:]
                 let version = GenerationResultVersion(
                     runId: activeRunId ?? "run",
                     nodeId: nodeId,
-                    nodeLabel: node?.label ?? nodeId,
+                    nodeLabel: label,
                     durationMs: durationMs,
                     items: items,
                     parameters: params,
@@ -261,19 +344,57 @@ final class WorkspaceViewModel: ObservableObject {
             nodeFailures[nodeId] = NodeExecutionFailure(nodeId: nodeId, nodeLabel: label, message: error, interrupted: interrupted)
             runBannerDismissed = false
             showingResultsDrawer = true
-        case .runCompleted(let ok, let fail, _):
+            appendLog(.error, nodeId: nodeId, nodeLabel: label, message: error)
+        case .runCompleted(let ok, let fail, let totalDurationMs):
             runPhase = .completed
             runBannerDismissed = false
-            runStatusMessage = "执行完成（成功 \(ok) 步，失败 \(fail) 步）"
+            let elapsed = totalDurationMs ?? currentRunStartedAt.map { Int(Int64(Date().timeIntervalSince1970 * 1000) - $0) }
+            lastRunDurationMs = elapsed
+            let summary = "成功 \(ok) 步，失败 \(fail) 步"
+            runStatusMessage = "执行完成（\(summary)）"
+            appendLog(fail > 0 ? .warning : .success, message: "本次运行结束：\(summary)")
+            runHistory.insert(ExecutionRunRecord(
+                runId: activeRunId ?? "run",
+                startedAt: currentRunStartedAt ?? Int64(Date().timeIntervalSince1970 * 1000),
+                durationMs: elapsed,
+                status: fail > 0 ? "部分失败" : "已完成",
+                successCount: ok,
+                failCount: fail,
+                summary: summary
+            ), at: 0)
         case .runFailed(let error), .validationFailed(let error):
             runPhase = .failed
             runBannerDismissed = false
+            let elapsed = currentRunStartedAt.map { Int(Int64(Date().timeIntervalSince1970 * 1000) - $0) }
+            lastRunDurationMs = elapsed
             runStatusMessage = error
             errorMessage = error
+            appendLog(.error, message: error)
+            runHistory.insert(ExecutionRunRecord(
+                runId: activeRunId ?? "run",
+                startedAt: currentRunStartedAt ?? Int64(Date().timeIntervalSince1970 * 1000),
+                durationMs: elapsed,
+                status: "失败",
+                successCount: currentRunDoneSteps,
+                failCount: max(1, nodeFailures.count),
+                summary: error
+            ), at: 0)
         case .runCancelled(let message):
             runPhase = .cancelled
             runBannerDismissed = false
+            let elapsed = currentRunStartedAt.map { Int(Int64(Date().timeIntervalSince1970 * 1000) - $0) }
+            lastRunDurationMs = elapsed
             runStatusMessage = message
+            appendLog(.warning, message: message)
+            runHistory.insert(ExecutionRunRecord(
+                runId: activeRunId ?? "run",
+                startedAt: currentRunStartedAt ?? Int64(Date().timeIntervalSince1970 * 1000),
+                durationMs: elapsed,
+                status: "已取消",
+                successCount: currentRunDoneSteps,
+                failCount: 0,
+                summary: message
+            ), at: 0)
         }
     }
 
@@ -632,6 +753,80 @@ final class WorkspaceViewModel: ObservableObject {
     func clearOtherResultVersions(keeping versionId: String, for nodeId: String) {
         results.clearOtherVersions(keeping: versionId, for: nodeId)
         scheduleAutoDraftSave()
+    }
+
+    func reuseGenerationParameters(from version: GenerationResultVersion) {
+        guard canEdit(version.nodeId) else { return }
+        draft?.applyGenerationParameters(version.parameters, to: version.nodeId)
+        selectedNodeIds = [version.nodeId]
+        selectedEdgeId = nil
+        scheduleAutoDraftSave()
+    }
+
+    func reorderAIIncomingEdges(for nodeId: String, from: Int, to: Int) {
+        guard canEdit(nodeId) else { return }
+        do {
+            try draft?.reorderIncomingEdges(for: nodeId, from: from, to: to)
+            errorMessage = nil
+            scheduleAutoDraftSave()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func deleteManagedProject(_ entry: RecentProjectEntry) {
+        let alert = NSAlert()
+        alert.messageText = entry.isManagedProject ? "删除本地项目「\(entry.name)」？" : "从最近列表移除「\(entry.name)」？"
+        alert.informativeText = entry.isManagedProject ? "将删除该项目及其保存的产物，无法撤销。" : "仅从最近记录移除，不会删除磁盘上的原文件。"
+        alert.addButton(withTitle: "确认删除").hasDestructiveAction = true
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        do {
+            if entry.isManagedProject {
+                try projectStore.deleteManagedProject(id: entry.id)
+                if currentProjectId == entry.id { currentProjectId = nil }
+            } else {
+                try projectStore.removeRecentEntry(id: entry.id)
+            }
+            recentProjects = projectStore.listRecentProjects()
+        } catch {
+            errorMessage = "删除项目失败：\(error.localizedDescription)"
+        }
+    }
+
+    func duplicateManagedProject(_ entry: RecentProjectEntry) {
+        guard entry.isManagedProject else { return }
+        do {
+            _ = try projectStore.duplicateManagedProject(id: entry.id)
+            recentProjects = projectStore.listRecentProjects()
+        } catch {
+            errorMessage = "复制项目失败：\(error.localizedDescription)"
+        }
+    }
+
+    func renameManagedProject(_ entry: RecentProjectEntry) {
+        guard entry.isManagedProject else { return }
+        let panel = NSAlert()
+        panel.messageText = "重命名项目"
+        let input = NSTextField(string: entry.name)
+        input.frame = NSRect(x: 0, y: 0, width: 280, height: 24)
+        panel.accessoryView = input
+        panel.window.initialFirstResponder = input
+        panel.addButton(withTitle: "确定")
+        panel.addButton(withTitle: "取消")
+        guard panel.runModal() == .alertFirstButtonReturn else { return }
+        let name = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        do {
+            try projectStore.renameManagedProject(id: entry.id, to: name)
+            if currentProjectId == entry.id {
+                draft?.renameWorkflow(to: name)
+                sourceFileName = name
+            }
+            recentProjects = projectStore.listRecentProjects()
+        } catch {
+            errorMessage = "重命名项目失败：\(error.localizedDescription)"
+        }
     }
 
     func modelCountsByMode() -> [AIPrimaryMode: Int] {

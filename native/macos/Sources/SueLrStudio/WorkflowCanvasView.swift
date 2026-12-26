@@ -14,6 +14,9 @@ struct WorkflowCanvasView: NSViewRepresentable {
     let selectedNodeIds: Set<String>
     let selectedEdgeId: String?
     let nodeStates: [String: String]
+    let nodeDurationsMs: [String: Int]
+    let nodeWarnings: [String: String]
+    let showMiniMap: Bool
     let snapToGrid: Bool
     let isDark: Bool
     let viewportCommand: CanvasViewportCommand?
@@ -89,6 +92,9 @@ struct WorkflowCanvasView: NSViewRepresentable {
             selectedNodeIds: selectedNodeIds,
             selectedEdgeId: selectedEdgeId,
             nodeStates: nodeStates,
+            nodeDurationsMs: nodeDurationsMs,
+            nodeWarnings: nodeWarnings,
+            showMiniMap: showMiniMap,
             snapToGrid: snapToGrid,
             isDark: isDark,
             viewportCommand: viewportCommand
@@ -206,8 +212,12 @@ final class WorkflowCanvasNSView: NSView {
     private var selectedNodeIds: Set<String> = []
     private var selectedEdgeId: String?
     private var nodeStates: [String: String] = [:]
+    private var nodeDurationsMs: [String: Int] = [:]
+    private var nodeWarnings: [String: String] = [:]
+    private var showMiniMap = true
     private var snapToGrid = true
     private var isDark = true
+    private var draggingMiniMap = false
 
     private var panOffset = CGPoint(x: 80, y: 80)
     private var zoomScale: CGFloat = 1.0
@@ -251,6 +261,9 @@ final class WorkflowCanvasNSView: NSView {
         selectedNodeIds: Set<String>,
         selectedEdgeId: String?,
         nodeStates: [String: String],
+        nodeDurationsMs: [String: Int],
+        nodeWarnings: [String: String],
+        showMiniMap: Bool,
         snapToGrid: Bool,
         isDark: Bool,
         viewportCommand: CanvasViewportCommand?
@@ -271,6 +284,9 @@ final class WorkflowCanvasNSView: NSView {
         self.selectedNodeIds = selectedNodeIds
         self.selectedEdgeId = selectedEdgeId
         self.nodeStates = nodeStates
+        self.nodeDurationsMs = nodeDurationsMs
+        self.nodeWarnings = nodeWarnings
+        self.showMiniMap = showMiniMap
         self.snapToGrid = snapToGrid
         self.isDark = isDark
         self.thumbnailCache = thumbnails
@@ -528,6 +544,11 @@ final class WorkflowCanvasNSView: NSView {
         guard let last = lastPanLocation else { return }
         fitOnLayout = false
         let current = convert(event.locationInWindow, from: nil)
+
+        if draggingMiniMap, let nodes = preview?.document.nodes, !nodes.isEmpty {
+            panViewportFromMiniMap(localPoint: current, mapRect: miniMapFrame(), rects: computeAbsoluteRects(nodes: nodes))
+            return
+        }
         panOffset.x += current.x - last.x
         panOffset.y += current.y - last.y
         lastPanLocation = current
@@ -549,7 +570,18 @@ final class WorkflowCanvasNSView: NSView {
         dropTargetGroupId = nil
         marquee = nil
         lastPanLocation = nil
+        draggingMiniMap = false
         alignmentGuides = []
+
+        // Check interactive MiniMap hit first (bottom-left above status bar)
+        if showMiniMap, let nodes = preview?.document.nodes, !nodes.isEmpty {
+            let mapRect = miniMapFrame()
+            if mapRect.contains(local) {
+                draggingMiniMap = true
+                panViewportFromMiniMap(localPoint: local, mapRect: mapRect, rects: computeAbsoluteRects(nodes: nodes))
+                return
+            }
+        }
 
         let canvasPoint = toCanvasPoint(local)
         let shift = event.modifierFlags.contains(.shift)
@@ -694,6 +726,11 @@ final class WorkflowCanvasNSView: NSView {
     override func mouseDragged(with event: NSEvent) {
         fitOnLayout = false
         let current = convert(event.locationInWindow, from: nil)
+
+        if draggingMiniMap, let nodes = preview?.document.nodes, !nodes.isEmpty {
+            panViewportFromMiniMap(localPoint: current, mapRect: miniMapFrame(), rects: computeAbsoluteRects(nodes: nodes))
+            return
+        }
 
         if let last = lastPanLocation {
             panOffset.x += current.x - last.x
@@ -852,6 +889,7 @@ final class WorkflowCanvasNSView: NSView {
         dropTargetGroupId = nil
         marquee = nil
         lastPanLocation = nil
+        draggingMiniMap = false
         alignmentGuides = []
         NSCursor.arrow.set()
         needsDisplay = true
@@ -1312,6 +1350,85 @@ final class WorkflowCanvasNSView: NSView {
         }
 
         ctx.restoreGState()
+
+        // 7. Interactive MiniMap overlay in screen space (bottom-left above status bar)
+        if showMiniMap && !preview.document.nodes.isEmpty {
+            drawMiniMap(nodes: preview.document.nodes, rects: rects, palette: palette)
+        }
+    }
+
+    private func miniMapFrame() -> CGRect {
+        let w: CGFloat = 154
+        let h: CGFloat = 104
+        return CGRect(x: 74, y: max(80, bounds.height - h - 64), width: w, height: h)
+    }
+
+    private func miniMapWorldBounds(rects: [String: CGRect]) -> CGRect {
+        let content = rects.values.reduce(CGRect.null) { $0.union($1) }
+        guard !content.isNull else { return CGRect(x: 0, y: 0, width: 1000, height: 600) }
+        return content.insetBy(dx: -180, dy: -140)
+    }
+
+    private func panViewportFromMiniMap(localPoint: CGPoint, mapRect: CGRect, rects: [String: CGRect]) {
+        fitOnLayout = false
+        let world = miniMapWorldBounds(rects: rects)
+        let inner = mapRect.insetBy(dx: 8, dy: 8)
+        let scale = min(inner.width / max(1, world.width), inner.height / max(1, world.height))
+        let offsetX = inner.midX - world.midX * scale
+        let offsetY = inner.midY - world.midY * scale
+        let canvasX = (localPoint.x - offsetX) / max(0.0001, scale)
+        let canvasY = (localPoint.y - offsetY) / max(0.0001, scale)
+        panOffset = CGPoint(x: bounds.midX - canvasX * zoomScale, y: bounds.midY - canvasY * zoomScale)
+        needsDisplay = true
+    }
+
+    private func drawMiniMap(nodes: [WorkflowNode], rects: [String: CGRect], palette: StudioPalette) {
+        let mapRect = miniMapFrame()
+        let bgPath = NSBezierPath(roundedRect: mapRect, xRadius: 12, yRadius: 12)
+        (isDark ? NSColor(srgbRed: 0.12, green: 0.13, blue: 0.16, alpha: 0.92) : NSColor(white: 1.0, alpha: 0.92)).setFill()
+        bgPath.fill()
+        palette.nodeBorderStrongNS.setStroke()
+        bgPath.lineWidth = 1.0
+        bgPath.stroke()
+
+        let world = miniMapWorldBounds(rects: rects)
+        let inner = mapRect.insetBy(dx: 8, dy: 8)
+        let scale = min(inner.width / max(1, world.width), inner.height / max(1, world.height))
+        let offsetX = inner.midX - world.midX * scale
+        let offsetY = inner.midY - world.midY * scale
+
+        for node in nodes {
+            guard let r = rects[node.id] else { continue }
+            let mr = CGRect(
+                x: r.minX * scale + offsetX,
+                y: r.minY * scale + offsetY,
+                width: max(4, r.width * scale),
+                height: max(3, r.height * scale)
+            )
+            let col = StudioPalette.modalityNSColor(for: node)
+            (node.normalizedType == "group" ? col.withAlphaComponent(0.25) : col.withAlphaComponent(selectedNodeIds.contains(node.id) ? 1.0 : 0.72)).setFill()
+            NSBezierPath(roundedRect: mr, xRadius: 2, yRadius: 2).fill()
+        }
+
+        // Live viewport indicator box
+        let visMinX = (0 - panOffset.x) / zoomScale
+        let visMinY = (0 - panOffset.y) / zoomScale
+        let visW = bounds.width / zoomScale
+        let visH = bounds.height / zoomScale
+        let vpRect = CGRect(
+            x: visMinX * scale + offsetX,
+            y: visMinY * scale + offsetY,
+            width: visW * scale,
+            height: visH * scale
+        ).intersection(inner)
+        if !vpRect.isNull && !vpRect.isEmpty {
+            palette.accentNS.withAlphaComponent(0.14).setFill()
+            NSBezierPath(roundedRect: vpRect, xRadius: 3, yRadius: 3).fill()
+            palette.accentNS.withAlphaComponent(0.85).setStroke()
+            let vpStroke = NSBezierPath(roundedRect: vpRect, xRadius: 3, yRadius: 3)
+            vpStroke.lineWidth = 1.2
+            vpStroke.stroke()
+        }
     }
 
     private func drawGrid(in ctx: CGContext, palette: StudioPalette) {
@@ -1655,6 +1772,30 @@ final class WorkflowCanvasNSView: NSView {
                 isInvalidTarget: false,
                 modalityColor: modalityColor,
                 palette: palette
+            )
+        }
+
+        // Bottom Status / Duration / Warning Appendix (mirrors WorkflowNodeStatus below card)
+        if let warn = nodeWarnings[node.id], !warn.isEmpty {
+            drawFloatingPill(
+                text: "⚠ \(warn.count > 26 ? String(warn.prefix(25)) + "…" : warn)",
+                at: CGPoint(x: rect.minX + 6, y: rect.maxY + 6),
+                bgColor: palette.warningNS.withAlphaComponent(0.92),
+                textColor: .black
+            )
+        } else if runState == "completed", let ms = nodeDurationsMs[node.id] {
+            drawFloatingPill(
+                text: "✓ 已完成 · \(String(format: "%.1f", Double(ms) / 1000.0))s",
+                at: CGPoint(x: rect.minX + 6, y: rect.maxY + 6),
+                bgColor: palette.successNS.withAlphaComponent(0.18),
+                textColor: palette.successNS
+            )
+        } else if runState == "running" {
+            drawFloatingPill(
+                text: "⏳ 正在执行…",
+                at: CGPoint(x: rect.minX + 6, y: rect.maxY + 6),
+                bgColor: palette.warningNS.withAlphaComponent(0.20),
+                textColor: palette.warningNS
             )
         }
     }

@@ -128,7 +128,7 @@ struct ResultsInspectorSection: View {
 
                     if !active.parameters.isEmpty {
                         DisclosureGroup("本次生成参数（\(active.parameters.count)）") {
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: 6) {
                                 ForEach(active.parameters.keys.sorted(), id: \.self) { key in
                                     if let val = active.parameters[key] {
                                         HStack(alignment: .top, spacing: 6) {
@@ -140,6 +140,13 @@ struct ResultsInspectorSection: View {
                                                 .textSelection(.enabled)
                                         }
                                     }
+                                }
+                                if node.normalizedType == "ai" {
+                                    Button("一键复用参数到当前节点", systemImage: "arrow.uturn.backward.circle") {
+                                        model.reuseGenerationParameters(from: active)
+                                    }
+                                    .controlSize(.mini)
+                                    .disabled(!model.canEdit(node.id))
                                 }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)

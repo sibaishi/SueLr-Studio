@@ -90,6 +90,84 @@ public struct GenerationResultVersion: Sendable, Equatable, Codable, Identifiabl
     }
 }
 
+public struct PreflightWarning: Sendable, Equatable, Identifiable {
+    public var id: String { "\(nodeId):\(message)" }
+    public let nodeId: String
+    public let nodeLabel: String
+    public let message: String
+    public let needsModelSettings: Bool
+
+    public init(nodeId: String, nodeLabel: String, message: String, needsModelSettings: Bool = false) {
+        self.nodeId = nodeId
+        self.nodeLabel = nodeLabel
+        self.message = message
+        self.needsModelSettings = needsModelSettings
+    }
+}
+
+public enum ExecutionLogLevel: String, Sendable, Codable {
+    case info
+    case success
+    case warning
+    case error
+}
+
+public struct ExecutionLogEntry: Sendable, Identifiable, Equatable {
+    public let id: String
+    public let timestamp: Int64
+    public let level: ExecutionLogLevel
+    public let nodeId: String?
+    public let nodeLabel: String?
+    public let message: String
+
+    public init(
+        id: String = UUID().uuidString.lowercased(),
+        timestamp: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
+        level: ExecutionLogLevel,
+        nodeId: String? = nil,
+        nodeLabel: String? = nil,
+        message: String
+    ) {
+        self.id = id
+        self.timestamp = timestamp
+        self.level = level
+        self.nodeId = nodeId
+        self.nodeLabel = nodeLabel
+        self.message = message
+    }
+}
+
+public struct ExecutionRunRecord: Sendable, Identifiable, Equatable {
+    public let id: String
+    public let runId: String
+    public let startedAt: Int64
+    public let durationMs: Int?
+    public let status: String
+    public let successCount: Int
+    public let failCount: Int
+    public let summary: String
+
+    public init(
+        id: String = UUID().uuidString.lowercased(),
+        runId: String,
+        startedAt: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
+        durationMs: Int?,
+        status: String,
+        successCount: Int,
+        failCount: Int,
+        summary: String
+    ) {
+        self.id = id
+        self.runId = runId
+        self.startedAt = startedAt
+        self.durationMs = durationMs
+        self.status = status
+        self.successCount = successCount
+        self.failCount = failCount
+        self.summary = summary
+    }
+}
+
 public struct NodeExecutionFailure: Sendable, Equatable, Identifiable {
     public var id: String { "\(nodeId):\(message)" }
     public let nodeId: String
@@ -444,6 +522,92 @@ public enum ExecutionPayloadBuilder {
             if let voice = node.data["voice"]?.stringValue, !voice.isEmpty { params["音色"] = voice }
         }
         return params
+    }
+
+    /// Preflight checks enabled nodes in the target subgraph before launching a billed run.
+    public static func preflightValidate(
+        document: WorkflowDocument,
+        targetNodeId: String?,
+        catalog: ModelCatalog
+    ) -> [PreflightWarning] {
+        let (subNodes, subEdges) = selectSubgraph(document: document, targetNodeId: targetNodeId)
+        let incomingTargets = Set(subEdges.map(\.target))
+        var warnings: [PreflightWarning] = []
+
+        for node in subNodes {
+            guard node.normalizedType != "group", node.data["disabled"]?.boolValue != true else { continue }
+            if node.normalizedType == "ai" {
+                guard node.explicitAIMode != nil else {
+                    warnings.append(PreflightWarning(
+                        nodeId: node.id,
+                        nodeLabel: node.label,
+                        message: "尚未选择 AI 节点类型（对话 / 图像 / 视频 / 音频）。",
+                        needsModelSettings: false
+                    ))
+                    continue
+                }
+                let selectedModel = node.data["model"]?.stringValue ?? ""
+                let available = catalog.options(for: node)
+                if selectedModel.isEmpty {
+                    warnings.append(PreflightWarning(
+                        nodeId: node.id,
+                        nodeLabel: node.label,
+                        message: available.isEmpty
+                            ? "暂无已启用的\(node.aiPrimaryMode.title)模型，请先在模型设置中导入并启用。"
+                            : "尚未选择\(node.aiPrimaryMode.title)模型。",
+                        needsModelSettings: available.isEmpty
+                    ))
+                } else if !available.isEmpty && !available.contains(where: { $0.id == selectedModel }) {
+                    warnings.append(PreflightWarning(
+                        nodeId: node.id,
+                        nodeLabel: node.label,
+                        message: "已选模型「\(selectedModel)」未在当前已启用的连接中匹配，请重新选择或检查密钥。",
+                        needsModelSettings: true
+                    ))
+                }
+            } else if node.normalizedType == "io" && !incomingTargets.contains(node.id) {
+                if node.data["requireReferenceImage"]?.boolValue == true && node.attachments.isEmpty {
+                    warnings.append(PreflightWarning(
+                        nodeId: node.id,
+                        nodeLabel: node.label,
+                        message: "该模板节点需要先上传参考图后再运行。",
+                        needsModelSettings: false
+                    ))
+                }
+            }
+        }
+        return warnings
+    }
+
+    /// Computes a deterministic per-node DAG fingerprint (node data + upstream ancestors' fingerprints)
+    /// so unchanged upstream nodes can reuse `cachedNodeOutputs` without re-running billed AI calls.
+    public static func computeNodeFingerprints(document: WorkflowDocument) -> [String: String] {
+        let byId = Dictionary(document.nodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let sortedEdges = sortEdgesByInputOrder(nodes: document.nodes, edges: document.edges)
+        var incoming: [String: [WorkflowEdge]] = [:]
+        for edge in sortedEdges {
+            incoming[edge.target, default: []].append(edge)
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        var memo: [String: String] = [:]
+        var visiting = Set<String>()
+
+        func fingerprint(_ id: String) -> String {
+            if let existing = memo[id] { return existing }
+            guard let node = byId[id], visiting.insert(id).inserted else { return id }
+            defer { visiting.remove(id) }
+            let dataStr = (try? String(data: encoder.encode(node.data), encoding: .utf8)) ?? ""
+            let upParts = (incoming[id] ?? []).map { "\($0.source):\($0.sourceHandle ?? "result")->\($0.targetHandle ?? "input")[\(fingerprint($0.source))]" }
+            let combined = "\(node.normalizedType)|\(dataStr)|\(upParts.joined(separator: ","))"
+            memo[id] = combined
+            return combined
+        }
+
+        for node in document.nodes {
+            _ = fingerprint(node.id)
+        }
+        return memo
     }
 }
 

@@ -32,6 +32,9 @@ struct MainWorkspaceView: View {
                     selectedNodeIds: model.selectedNodeIds,
                     selectedEdgeId: model.selectedEdgeId,
                     nodeStates: model.nodeRunStates,
+                    nodeDurationsMs: model.nodeDurationsMs,
+                    nodeWarnings: model.nodeWarnings.mapValues(\.message),
+                    showMiniMap: model.showMiniMap,
                     snapToGrid: model.snapToGrid,
                     isDark: model.isDarkAppearance,
                     viewportCommand: model.canvasCommand,
@@ -549,6 +552,9 @@ struct MainWorkspaceView: View {
 
                 statusSep
 
+                statusBtn(symbol: "map", help: model.showMiniMap ? "隐藏小地图" : "显示小地图", active: model.showMiniMap) {
+                    model.showMiniMap.toggle()
+                }
                 statusBtn(symbol: "keyboard", help: "快捷键与手势速查") {
                     model.showingShortcutHelp = true
                 }
