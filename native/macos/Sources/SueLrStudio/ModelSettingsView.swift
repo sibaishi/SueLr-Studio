@@ -34,6 +34,9 @@ struct NodeModelPicker: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .disabled(options.isEmpty || !model.canEdit(node.id))
+                if let current {
+                    Text("接口：\(current.endpointLabel)").font(.caption2).foregroundStyle(.secondary)
+                }
                 if current == nil && !selected.isEmpty {
                     Text("原模型尚未匹配 · \(selected)").font(.caption).foregroundStyle(.orange).textSelection(.enabled)
                 }

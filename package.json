@@ -1,7 +1,7 @@
 {
   "name": "suelr-studio",
   "private": true,
-  "version": "2.1.23",
+  "version": "2.1.24",
   "description": "Local-first multimodal AI studio",
   "author": "SueLr",
   "license": "UNLICENSED",

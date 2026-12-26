@@ -183,6 +183,61 @@ public enum ExecutionPayloadBuilder {
         }
     }
 
+    /// Sorts incoming edges for multi-input AI/IO nodes by `inputOrder` matching Electron's `sortEdgesByInputOrder`.
+    private static func sortEdgesByInputOrder(nodes: [WorkflowNode], edges: [WorkflowEdge]) -> [WorkflowEdge] {
+        let multiInputById = Dictionary(
+            nodes.filter { $0.normalizedType == "ai" || $0.normalizedType == "io" }.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        var targetGroups: [String: [WorkflowEdge]] = [:]
+        var targetOrder: [String] = []
+        var otherEdges: [WorkflowEdge] = []
+
+        for edge in edges {
+            if multiInputById[edge.target] != nil {
+                if targetGroups[edge.target] == nil { targetOrder.append(edge.target) }
+                targetGroups[edge.target, default: []].append(edge)
+            } else {
+                otherEdges.append(edge)
+            }
+        }
+
+        let typeKeys = ["text", "image", "video", "audio", "_legacy"]
+        var sorted = otherEdges
+        for targetId in targetOrder {
+            var group = targetGroups[targetId] ?? []
+            if group.count > 1, let node = multiInputById[targetId], let rawOrder = node.data["inputOrder"] {
+                var orderedEdgeIds: [String] = []
+                var seen = Set<String>()
+                if let obj = rawOrder.objectValue {
+                    for key in typeKeys {
+                        for entry in obj[key]?.arrayValue ?? [] {
+                            if let eid = entry.stringValue, seen.insert(eid).inserted {
+                                orderedEdgeIds.append(eid)
+                            }
+                        }
+                    }
+                } else if let arr = rawOrder.arrayValue {
+                    for entry in arr {
+                        if let eid = entry.stringValue?.components(separatedBy: "/").first, seen.insert(eid).inserted {
+                            orderedEdgeIds.append(eid)
+                        }
+                    }
+                }
+                if !orderedEdgeIds.isEmpty {
+                    let rank = Dictionary(uniqueKeysWithValues: orderedEdgeIds.enumerated().map { ($1, $0) })
+                    group.sort { a, b in
+                        let ra = rank[a.id] ?? Int.max
+                        let rb = rank[b.id] ?? Int.max
+                        return ra < rb
+                    }
+                }
+            }
+            sorted.append(contentsOf: group)
+        }
+        return sorted
+    }
+
     /// Builds the POST /api/execute/:id payload matching Electron's draft execution contract.
     public static func buildPayload(
         document: WorkflowDocument,
@@ -190,7 +245,8 @@ public enum ExecutionPayloadBuilder {
         urlMap: [String: String] = [:],
         cachedNodeOutputs: [String: [String: JSONValue]]? = nil
     ) -> [String: JSONValue] {
-        let (rawNodes, rawEdges) = selectSubgraph(document: document, targetNodeId: targetNodeId)
+        let (rawNodes, unsortedEdges) = selectSubgraph(document: document, targetNodeId: targetNodeId)
+        let rawEdges = sortEdgesByInputOrder(nodes: rawNodes, edges: unsortedEdges)
         let upstreamTargets = Set(rawEdges.map(\.target))
 
         var preparedNodes: [JSONValue] = []
@@ -198,17 +254,29 @@ public enum ExecutionPayloadBuilder {
             var node = original
             var remappedData = node.data.mapValues { remapURLs(in: $0, urlMap: urlMap) }
 
-            // Synthesize _rawContent for standalone IO nodes (payload only, never mutated on draft)
+            // Synthesize _rawContent + _rawImageIds/_rawVideoIds/_rawAudioIds for standalone IO nodes (payload only)
             if node.normalizedType == "io" && !upstreamTargets.contains(node.id) {
                 var combined: [JSONValue] = []
+                var rawImageIds: [JSONValue] = []
+                var rawVideoIds: [JSONValue] = []
+                var rawAudioIds: [JSONValue] = []
+
                 let text = remappedData["text"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 if !text.isEmpty {
                     combined.append(.string(text))
                 }
                 for file in node.attachments {
                     let mappedURL = urlMap[file.url] ?? file.url
-                    if !mappedURL.isEmpty {
-                        combined.append(.string(mappedURL))
+                    guard !mappedURL.isEmpty else { continue }
+                    combined.append(.string(mappedURL))
+                    if let numericId = Int64(file.id) {
+                        let kind = file.kind.flatMap(IONodeKind.init(rawValue:)) ?? WorkflowNode.classifyURLKind(mappedURL)
+                        switch kind {
+                        case .image: rawImageIds.append(.int(numericId))
+                        case .video: rawVideoIds.append(.int(numericId))
+                        case .audio: rawAudioIds.append(.int(numericId))
+                        case .text: break
+                        }
                     }
                 }
                 if combined.count == 1 {
@@ -216,6 +284,9 @@ public enum ExecutionPayloadBuilder {
                 } else if combined.count > 1 {
                     remappedData["_rawContent"] = .array(combined)
                 }
+                if !rawImageIds.isEmpty { remappedData["_rawImageIds"] = .array(rawImageIds) }
+                if !rawVideoIds.isEmpty { remappedData["_rawVideoIds"] = .array(rawVideoIds) }
+                if !rawAudioIds.isEmpty { remappedData["_rawAudioIds"] = .array(rawAudioIds) }
             }
             node.data = remappedData
             if let encoded = try? JSONEncoder().encode(node),

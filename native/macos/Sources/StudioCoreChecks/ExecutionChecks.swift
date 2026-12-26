@@ -22,7 +22,7 @@ func checkExecutionPayloadAndSSEParsing() throws {
     try expectEqual(Set(subNodes.map(\.id)), Set(["io_a", "io_img", "ai_1"]), "run-to-node includes upstream only")
     try expectEqual(Set(subEdges.map(\.id)), Set(["e1", "e2"]), "run-to-node edges")
 
-    // 2. Payload builder remaps asset URLs and synthesizes _rawContent for standalone IO nodes
+    // 2. Payload builder remaps asset URLs and synthesizes _rawContent + _rawImageIds for standalone IO nodes
     let payload = ExecutionPayloadBuilder.buildPayload(
         document: doc,
         targetNodeId: "ai_1",
@@ -34,6 +34,24 @@ func checkExecutionPayloadAndSSEParsing() throws {
     try expectEqual(ioTextNode?["data"]?["_rawContent"], .string("生成一只橘猫"), "standalone text IO _rawContent")
     let ioImgNode = nodes.first { $0["id"]?.stringValue == "io_img" }
     try expectEqual(ioImgNode?["data"]?["_rawContent"], .string("/api/files/uploaded-cat-999.png"), "remapped image IO _rawContent")
+    try expectEqual(ioImgNode?["data"]?["_rawImageIds"], .array([.int(1)]), "standalone image IO _rawImageIds")
+
+    // Verify Gemini / Nano Banana image models infer gemini-generate-content endpoint category
+    try expectEqual(
+        ProjectModel(modelId: "nano-banana-2.1", kind: .image, manual: false).endpointCategory,
+        "gemini-generate-content",
+        "nano-banana-2.1 infers gemini-generate-content"
+    )
+    try expectEqual(
+        ProjectModel(modelId: "gemini-3.1-flash-image-preview", kind: .image, manual: false).endpointCategory,
+        "gemini-generate-content",
+        "gemini image preview infers gemini-generate-content"
+    )
+    try expectEqual(
+        ProjectModel(modelId: "seedream-5.5", kind: .image, manual: false).endpointCategory,
+        "image",
+        "seedream infers standard image endpoint"
+    )
 
     // 3. SSE event parsing covers runId, progress/stream chunks, outputs, failures, and cancellation
     var parser = SSEEventParser()

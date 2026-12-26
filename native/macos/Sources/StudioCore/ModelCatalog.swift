@@ -44,13 +44,24 @@ public struct ProjectModel: Codable, Identifiable, Sendable, Equatable {
         enabled && kind != nil && (endpointMode == "custom" ? !customEndpoint.isEmpty : !endpointCategory.isEmpty)
     }
 
+    public static func inferredEndpointCategory(modelId: String, kind: ModelKind) -> String {
+        if kind == .image {
+            let lower = modelId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if lower.range(of: #"nano[-_.\s]?banana"#, options: .regularExpression) != nil
+                || lower.range(of: #"(?:^|[-_/])gemini.*image"#, options: .regularExpression) != nil {
+                return "gemini-generate-content"
+            }
+        }
+        return kind.category
+    }
+
     public init(modelId: String, kind: ModelKind, manual: Bool) {
         self.modelId = modelId
         id = modelId
         enabled = true
         type = kind.rawValue
         endpointMode = "category"
-        endpointCategory = kind.category
+        endpointCategory = Self.inferredEndpointCategory(modelId: modelId, kind: kind)
         customEndpoint = ""
         source = manual ? "manual" : "imported"
         createdAt = Int64(Date().timeIntervalSince1970 * 1000)
@@ -60,7 +71,7 @@ public struct ProjectModel: Codable, Identifiable, Sendable, Equatable {
     public mutating func changeKind(_ kind: ModelKind) {
         type = kind.rawValue
         endpointMode = "category"
-        endpointCategory = kind.category
+        endpointCategory = Self.inferredEndpointCategory(modelId: modelId, kind: kind)
         customEndpoint = ""
         nativeWebSearch = nil
     }
@@ -135,6 +146,7 @@ public struct ModelOption: Identifiable, Equatable, Sendable {
     public let connection: String
     public let modelId: String
     public let kind: ModelKind
+    public let endpointLabel: String
     public var label: String { "\(modelId) · \(connection)" }
 }
 
@@ -148,12 +160,28 @@ public struct ModelCatalog: Sendable, Equatable {
     public internal(set) var warning: String?
     public init() { runtime = Runtime(configs: [], activeConfigId: "") }
 
+    private static func endpointDisplayName(for model: ProjectModel) -> String {
+        if model.endpointMode == "custom" {
+            return model.customEndpoint.isEmpty ? "自定义路径" : model.customEndpoint
+        }
+        switch model.endpointCategory {
+        case "gemini-generate-content": return "Gemini 原生接口"
+        case "image": return "图片生成 (/v1/images/generations)"
+        case "image-edit": return "图片编辑 (/v1/images/edits)"
+        case "chat": return "对话 (/v1/chat/completions)"
+        case "video": return "视频 (/v1/video/generations)"
+        case "audio": return "音频 (/v1/audio/speech)"
+        default: return model.endpointCategory
+        }
+    }
+
     public var options: [ModelOption] {
         runtime.configs.filter { $0.enabled && ready.contains($0.id) }.flatMap { config in
             config.projectModels.compactMap { model -> ModelOption? in
                 guard let kind = model.kind, model.configured else { return nil }
                 return ModelOption(id: "\(config.id)::\(model.modelId)", connection: config.displayName,
-                                   modelId: model.modelId, kind: kind)
+                                   modelId: model.modelId, kind: kind,
+                                   endpointLabel: Self.endpointDisplayName(for: model))
             }
         }
     }

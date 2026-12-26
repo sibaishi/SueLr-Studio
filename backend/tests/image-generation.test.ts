@@ -2161,3 +2161,49 @@ test('generateImages maps 8k to Gemini imageSize 8K for Nano Banana 3', async ()
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test('generateImages retries without response_format when provider rejects response_format=url with "requires"', async () => {
+  const originalFetch = globalThis.fetch;
+  const bodies = [];
+
+  globalThis.fetch = async (_url, options = {}) => {
+    const parsed = JSON.parse(String(options.body || '{}'));
+    bodies.push(parsed);
+    if (parsed.response_format === 'url') {
+      return new Response(
+        JSON.stringify({ error: { message: 'response_format=url requires a Google image URI delivery option' } }),
+        { status: 400, headers: { 'content-type': 'application/json' } },
+      );
+    }
+    return new Response(JSON.stringify({ data: [{ b64_json: 'YWJj' }] }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  };
+
+  try {
+    const result = await generateImages(
+      { model: 'nano-banana-2.1', prompt: 'a blue cat on windowsill' },
+      createRuntimeConfig({
+        projectModels: [
+          {
+            id: 'nano-banana-2.1',
+            modelId: 'nano-banana-2.1',
+            type: 'image',
+            enabled: true,
+            endpointMode: 'category',
+            endpointCategory: 'image',
+          },
+        ],
+      }),
+    );
+
+    assertGeneratedPngOutput(result);
+    assert.equal(bodies.length, 2);
+    assert.equal(bodies[0].response_format, 'url');
+    assert.equal(bodies[1].response_format, undefined);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

@@ -41,7 +41,7 @@ function shouldRetryWithoutResponseFormat(error: unknown): boolean {
   return (
     /API 调用失败 \([45]\d\d\)/.test(message) &&
     /response_format/i.test(message) &&
-    /(unsupported|not supported|rejected|unknown|unrecognized|invalid|extra|cannot unmarshal|type|required|不支持|未知|无效)/i.test(
+    /(unsupported|not supported|rejected|unknown|unrecognized|invalid|extra|cannot unmarshal|type|require[ds]?|不支持|未知|无效)/i.test(
       message,
     )
   );
@@ -52,7 +52,7 @@ function shouldRetryWithoutOutputFormat(error: unknown): boolean {
   return (
     /API 调用失败 \([45]\d\d\)/.test(message) &&
     /output_format/i.test(message) &&
-    /(unsupported|not supported|rejected|unknown|unrecognized|invalid|extra|cannot unmarshal|type|required|不支持|未知|无效)/i.test(
+    /(unsupported|not supported|rejected|unknown|unrecognized|invalid|extra|cannot unmarshal|type|require[ds]?|不支持|未知|无效)/i.test(
       message,
     )
   );
@@ -63,7 +63,7 @@ function shouldRetryWithoutBackground(error: unknown): boolean {
   return (
     /API 调用失败 \([45]\d\d\)/.test(message) &&
     /\bbackground\b/i.test(message) &&
-    /(unsupported|not supported|rejected|unknown|unrecognized|invalid|extra|cannot unmarshal|type|required|不支持|未知|无效)/i.test(
+    /(unsupported|not supported|rejected|unknown|unrecognized|invalid|extra|cannot unmarshal|type|require[ds]?|不支持|未知|无效)/i.test(
       message,
     )
   );
