@@ -3,6 +3,39 @@ import StudioCore
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum InspectorTab: String, CaseIterable {
+    case properties = "属性与参数"
+    case results = "执行与结果"
+}
+
+enum CanvasViewportAction: Equatable {
+    case zoomIn
+    case zoomOut
+    case resetZoom
+    case fitToContent
+    case focusNode(String)
+}
+
+struct CanvasViewportCommand: Equatable {
+    let id = UUID()
+    let action: CanvasViewportAction
+}
+
+struct ResultComparisonContext: Identifiable {
+    let id = UUID()
+    let nodeId: String
+    let nodeLabel: String
+    let initialVersionId: String?
+    let initialItemIndex: Int
+}
+
+struct CanvasNodeResultPreview {
+    let versionCount: Int
+    let latestImage: NSImage?
+    let latestText: String?
+    let latestKind: IONodeKind?
+}
+
 @MainActor
 final class WorkspaceViewModel: ObservableObject {
     @Published var draft: WorkflowDraft?
@@ -10,6 +43,13 @@ final class WorkspaceViewModel: ObservableObject {
     @Published var editingPrompt = false
     @Published var showingModelSettings = false
     @Published var previewItem: MediaPreviewItem?
+    @Published var comparisonContext: ResultComparisonContext?
+    @Published var columnVisibility: NavigationSplitViewVisibility = .automatic
+    @Published var showingInspector = true
+    @Published var inspectorTab: InspectorTab = .properties
+    @Published var canvasZoomPercent = 100
+    @Published var canvasCommand: CanvasViewportCommand?
+    @Published var runBannerDismissed = false
     @Published var snapToGrid = true
     @Published var selectedNodeIds: Set<String> = []
     @Published var selectedEdgeId: String?
@@ -110,6 +150,7 @@ final class WorkspaceViewModel: ObservableObject {
             nodeRunStates[targetNodeId] = "running"
         }
         runPhase = .uploadingAssets
+        runBannerDismissed = false
         runStatusMessage = "正在准备引擎与素材…"
 
         executionTask = Task { [weak self] in
@@ -175,21 +216,28 @@ final class WorkspaceViewModel: ObservableObject {
                 )
                 results.record(version)
                 prefetchOutputMedia(for: items)
+                if selectedNodeId == nodeId {
+                    inspectorTab = .results
+                }
             }
         case .nodeFailed(let nodeId, let error, let interrupted):
             nodeRunStates[nodeId] = interrupted ? "cancelled" : "failed"
             nodeProgressMessages[nodeId] = interrupted ? "已中断" : "执行失败"
             let label = preview?.document.nodes.first(where: { $0.id == nodeId })?.label ?? nodeId
             nodeFailures[nodeId] = NodeExecutionFailure(nodeId: nodeId, nodeLabel: label, message: error, interrupted: interrupted)
+            runBannerDismissed = false
         case .runCompleted(let ok, let fail, _):
             runPhase = .completed
+            runBannerDismissed = false
             runStatusMessage = "执行完成（成功 \(ok) 步，失败 \(fail) 步）"
         case .runFailed(let error), .validationFailed(let error):
             runPhase = .failed
+            runBannerDismissed = false
             runStatusMessage = error
             errorMessage = error
         case .runCancelled(let message):
             runPhase = .cancelled
+            runBannerDismissed = false
             runStatusMessage = message
         }
     }
@@ -259,9 +307,63 @@ final class WorkspaceViewModel: ObservableObject {
         }
     }
 
+    func triggerCanvasCommand(_ action: CanvasViewportAction) {
+        canvasCommand = CanvasViewportCommand(action: action)
+    }
+
     func locateNode(_ nodeId: String) {
         selectedNodeIds = [nodeId]
         selectedEdgeId = nil
+        showingInspector = true
+        if nodeFailures[nodeId] != nil || !results.versions(for: nodeId).isEmpty {
+            inspectorTab = .results
+        }
+        triggerCanvasCommand(.focusNode(nodeId))
+    }
+
+    func openResultComparison(for nodeId: String, initialVersionId: String? = nil, itemIndex: Int = 0) {
+        let versions = results.versions(for: nodeId)
+        guard !versions.isEmpty else { return }
+        for ver in versions {
+            prefetchOutputMedia(for: ver.items)
+        }
+        let label = preview?.document.nodes.first(where: { $0.id == nodeId })?.label ?? versions[0].nodeLabel
+        comparisonContext = ResultComparisonContext(
+            nodeId: nodeId,
+            nodeLabel: label,
+            initialVersionId: initialVersionId ?? results.activeVersion(for: nodeId)?.id ?? versions[0].id,
+            initialItemIndex: itemIndex
+        )
+    }
+
+    func canvasResultPreviews() -> [String: CanvasNodeResultPreview] {
+        guard let nodes = preview?.document.nodes else { return [:] }
+        var map: [String: CanvasNodeResultPreview] = [:]
+        for node in nodes {
+            let versions = results.versions(for: node.id)
+            guard !versions.isEmpty, let active = results.activeVersion(for: node.id) else { continue }
+            var latestImg: NSImage?
+            var latestText: String?
+            var latestKind: IONodeKind?
+            if let first = active.items.first {
+                latestKind = first.kind
+                switch first {
+                case .image(_, let url):
+                    latestImg = outputThumbnails[url]
+                case .text(_, let content):
+                    latestText = content
+                case .video(_, let url), .audio(_, let url):
+                    latestText = URL(string: url)?.lastPathComponent ?? url
+                }
+            }
+            map[node.id] = CanvasNodeResultPreview(
+                versionCount: versions.count,
+                latestImage: latestImg,
+                latestText: latestText,
+                latestKind: latestKind
+            )
+        }
+        return map
     }
 
     // MARK: - M1.6 Generation Results & History
@@ -543,18 +645,26 @@ final class WorkspaceViewModel: ObservableObject {
         syncDraftAssets()
     }
 
-    func addCanvasNode(type: String, label: String? = nil, ioKind: IONodeKind? = nil, aiMode: AIPrimaryMode? = nil) {
+    func addCanvasNode(
+        type: String,
+        at position: WorkflowPosition? = nil,
+        label: String? = nil,
+        ioKind: IONodeKind? = nil,
+        aiMode: AIPrimaryMode? = nil
+    ) {
         guard !busy else { return }
         if draft == nil {
             draft = WorkflowDraft.blank(name: "未命名工作流")
             sourceFileName = "未命名工作流.json"
         }
         let existingCount = preview?.document.nodes.count ?? 0
-        let pos = WorkflowPosition(x: 80 + Double(existingCount % 4) * 340, y: 100 + Double(existingCount / 4) * 240)
+        let pos = position ?? WorkflowPosition(x: 80 + Double(existingCount % 4) * 340, y: 100 + Double(existingCount / 4) * 240)
         do {
             if let created = try draft?.addNode(type: type, position: pos, label: label, ioKind: ioKind, aiMode: aiMode, snapToGrid: snapToGrid) {
                 selectedNodeIds = [created.id]
                 selectedEdgeId = nil
+                inspectorTab = .properties
+                showingInspector = true
                 errorMessage = nil
             }
         } catch {
@@ -854,7 +964,12 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func renameSelected() {
-        guard let node = selectedNode, canEdit(node.id) else { return }
+        guard let node = selectedNode else { return }
+        renameNode(node.id)
+    }
+
+    func renameNode(_ nodeId: String) {
+        guard canEdit(nodeId), let node = preview?.document.nodes.first(where: { $0.id == nodeId }) else { return }
         let panel = NSAlert()
         panel.messageText = "重命名节点"
         let input = NSTextField(string: node.label)
@@ -873,6 +988,16 @@ final class WorkspaceViewModel: ObservableObject {
             errorMessage = nil
             draft?.rename(node.id, to: name)
         }
+    }
+
+    func openPromptEditor(for nodeId: String) {
+        guard canEdit(nodeId),
+              let node = preview?.document.nodes.first(where: { $0.id == nodeId }),
+              node.normalizedType == "ai" else { return }
+        selectedNodeIds = [nodeId]
+        selectedEdgeId = nil
+        showingInspector = true
+        editingPrompt = true
     }
 
     func confirmDiscard() -> Bool {
@@ -1145,6 +1270,7 @@ struct SueLrStudioApp: App {
                 .preferredColorScheme(model.isDarkAppearance ? .dark : .light)
                 .frame(minWidth: 1024, minHeight: 680)
         }
+        .windowToolbarStyle(.unified)
         .commands {
             CommandGroup(replacing: .appSettings) {
                 Button("模型设置…") { model.showingModelSettings = true }
@@ -1216,7 +1342,23 @@ struct SueLrStudioApp: App {
                 Button("取消运行") { model.cancelWorkflowRun() }
                     .disabled(!model.isRunning)
             }
-            CommandMenu("外观") {
+            CommandMenu("视图") {
+                Button("适配画布") { model.triggerCanvasCommand(.fitToContent) }
+                    .keyboardShortcut("0", modifiers: [.command])
+                Button("重置缩放 100%") { model.triggerCanvasCommand(.resetZoom) }
+                    .keyboardShortcut("0", modifiers: [.option, .command])
+                Button("放大画布") { model.triggerCanvasCommand(.zoomIn) }
+                    .keyboardShortcut("=", modifiers: [.command])
+                Button("缩小画布") { model.triggerCanvasCommand(.zoomOut) }
+                    .keyboardShortcut("-", modifiers: [.command])
+                Divider()
+                Button(model.showingInspector ? "隐藏右侧检查器" : "显示右侧检查器") {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        model.showingInspector.toggle()
+                    }
+                }
+                .keyboardShortcut("i", modifiers: [.option, .command])
+                Divider()
                 Button(model.isDarkAppearance ? "切换为浅色主题" : "切换为深色主题") {
                     model.isDarkAppearance.toggle()
                 }

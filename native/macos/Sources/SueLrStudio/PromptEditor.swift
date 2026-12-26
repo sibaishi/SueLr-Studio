@@ -63,7 +63,9 @@ struct PromptEditor: View {
             if let error { Text(error).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
             HStack {
                 Spacer()
-                Button("取消") { model.editingPrompt = false }.keyboardShortcut(.cancelAction)
+                Button("取消") { model.editingPrompt = false }
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityLabel("取消编辑提示词")
                 Button("应用") {
                     guard let editor else { return }
                     do {
@@ -71,7 +73,10 @@ struct PromptEditor: View {
                         model.errorMessage = nil
                         model.editingPrompt = false
                     } catch { self.error = error.localizedDescription }
-                }.keyboardShortcut(.defaultAction)
+                }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
+                .accessibilityLabel("应用提示词修改")
             }
         }.padding(22).frame(width: 540)
     }

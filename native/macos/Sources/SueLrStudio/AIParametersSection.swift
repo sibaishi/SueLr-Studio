@@ -21,6 +21,7 @@ struct AIParametersSection: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .disabled(!canEdit)
+            .accessibilityLabel("选择 AI 生成模式")
 
             if !warnings.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {

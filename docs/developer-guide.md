@@ -941,3 +941,10 @@ StudioCore 的 `WorkflowDraft` 持有一次导入的快照。AppKit 只在拖动
 - **M1.5–M1.6 执行引擎与结果历史（`StudioCore/WorkflowExecution.swift`、`WorkflowResultsStore.swift`、`SueLrStudio/ResultsInspectorSection.swift`）**：`WorkflowExecutionService` 自动上传子图素材（`/api/files/upload`）、按 Electron 契约合成独立 IO 节点 `_rawContent`、流式解析 `/api/execute/:id` SSE 事件并支持单节点/全流程运行与取消；连接中断或未收到终态时仅做只读 `GET /api/execute/runs/:runId/status` 核对，绝不自动重发计费请求。`WorkflowResultsStore` 按节点维护历史版本与参数快照，支持预览、落盘保存与非破坏性复用为 IO 输入。
 - **M1.7 项目持久化与恢复（`StudioCore/NativeProjectStore.swift`）**：在独立 `SueLr-Studio-Mac` 目录下管理项目快照（`workflow.zip`/`json` + `results.json` + `outputs/`）、最近项目清单、自动草稿及未确认任务标记 `ActiveRunMarker`，并支持缺失素材重连（`relinkMissingAsset`）与跨端 ZIP 导出。
 - **验证覆盖**：`StudioCoreChecks` 新增 `IOEditingChecks.swift`、`AIParametersChecks.swift`、`CanvasEditingChecks.swift`、`ExecutionChecks.swift` 与 `ResultsAndProjectChecks.swift`，覆盖从双图替换/换序/选模到模拟供应商真实生成、项目重开、跨端 ZIP 回传及中途取消无重发的完整 M1 验收闭环。
+
+### Mac 原生客户端视觉语言与交互统一（2026-12-26）
+
+- **设计令牌（`SueLrStudio/NativeDesignTokens.swift`）**：对齐 Electron 版 `src/ui/theme.css`、`geometry.css` 与 `nodeModality.ts`，提供 `StudioPalette(isDark:)`（AppKit `NSColor` 与 SwiftUI `Color` 双轨映射）及共享原语 `FloatingPillSurface`、`InspectorCard`、`StatusPillBadge`，保持哑光层级（无模糊滤镜）与四模态语义色。
+- **统一窗口骨架与画布悬浮层（`SueLrStudio/MainWorkspaceView.swift`、`SueLrStudioApp.swift`）**：主窗口采用 `.windowToolbarStyle(.unified)` + `NavigationSplitView` + 原生 `.inspector(isPresented:)` 分段检查器（`属性与参数` / `执行与结果`），画布叠加左侧竖向悬浮操作栏与底部缩放/引擎状态胶囊，新增视图快捷键 `⌘0`、`⌥⌘0`、`⌘+`/`⌘-` 与 `⌥⌘I`（完整保留 `⌥G`、`⌃⇧⏎`、`⌃C`/`⌃V`）。
+- **AppKit 画布交互升级（`SueLrStudio/WorkflowCanvasView.swift`）**：支持卡片哑光阴影与 34px 标题头、非纯色状态徽标、AI 参数胶囊、圆角裁切缩略图与节点内联结果预览；`NSTrackingArea` 驱动端口悬停高亮；拖线实时调用 `CanvasTopologyHelper.validateConnection` 反馈合法绿环或红色拦截原因胶囊；拖动节点显示对齐参考线；支持空格/Option/中键/触控板平移、捏合与 `⌘`+滚轮缩放、双击编辑提示词/查看结果以及 `menu(for:)` 原生右键菜单。
+- **结果对比预览器与辅助功能（`SueLrStudio/MediaPreviewSheet.swift`、`ResultsInspectorSection.swift`、`ModelSettingsView.swift`）**：新增 `ResultComparisonSheet`，提供多版本胶片条、`←`/`→` 切换、单版本/并排对比模式、参数差异对比抽屉与图片缩放；全部工具栏、画布、检查器与模型设置控件补齐中文 VoiceOver 辅助标签与键盘流。

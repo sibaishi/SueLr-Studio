@@ -34,8 +34,13 @@ struct NodeModelPicker: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .disabled(options.isEmpty || !model.canEdit(node.id))
+                .accessibilityLabel("选择当前节点的\(category)模型")
                 if let current {
-                    Text("接口：\(current.endpointLabel)").font(.caption2).foregroundStyle(.secondary)
+                    StatusPillBadge(
+                        text: current.endpointLabel,
+                        symbol: "network",
+                        tint: StudioPalette(isDark: model.isDarkAppearance).accent
+                    )
                 }
                 if current == nil && !selected.isEmpty {
                     Text("原模型尚未匹配 · \(selected)").font(.caption).foregroundStyle(.orange).textSelection(.enabled)
@@ -127,6 +132,7 @@ struct ModelSettingsView: View {
                             Spacer()
                             Button("保存连接") { save() }.keyboardShortcut("s")
                                 .buttonStyle(.borderedProminent).disabled(!dirty || !manualID.isEmpty)
+                                .accessibilityLabel("保存供应商连接与模型配置")
                         }
                     }.padding(18).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }.disabled(busy)

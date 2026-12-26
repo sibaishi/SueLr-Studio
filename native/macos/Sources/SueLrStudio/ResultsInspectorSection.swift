@@ -6,6 +6,10 @@ struct ResultsInspectorSection: View {
     @ObservedObject var model: WorkspaceViewModel
     let node: WorkflowNode
 
+    private var palette: StudioPalette {
+        StudioPalette(isDark: model.isDarkAppearance)
+    }
+
     var body: some View {
         let versions = model.results.versions(for: node.id)
         let active = model.results.activeVersion(for: node.id)
@@ -20,8 +24,11 @@ struct ResultsInspectorSection: View {
                 Button("运行至此", systemImage: "play.fill") {
                     model.runWorkflow(targetNodeId: node.id)
                 }
-                .font(.caption)
+                .controlSize(.small)
+                .buttonStyle(.borderedProminent)
+                .tint(palette.accent)
                 .disabled(!model.canRunWorkflow)
+                .accessibilityLabel("运行至此节点")
             }
 
             if let progressText, !progressText.isEmpty {
@@ -39,37 +46,37 @@ struct ResultsInspectorSection: View {
                         .font(.caption)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
-                        .padding(6)
+                        .padding(8)
                 }
-                .frame(maxHeight: 100)
+                .frame(maxHeight: 110)
                 .background(Color.secondary.opacity(0.08))
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
 
             if let failure {
                 VStack(alignment: .leading, spacing: 6) {
                     Label("节点执行失败", systemImage: "xmark.octagon.fill")
                         .font(.caption.bold())
-                        .foregroundStyle(.red)
+                        .foregroundStyle(palette.danger)
                     Text(failure.message)
                         .font(.caption)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(palette.danger)
                         .textSelection(.enabled)
-                    Button("手动重试此节点") {
+                    Button("手动重试此节点", systemImage: "arrow.clockwise") {
                         model.runWorkflow(targetNodeId: node.id)
                     }
-                    .font(.caption)
+                    .controlSize(.small)
                     .disabled(!model.canRunWorkflow)
                 }
-                .padding(8)
+                .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.red.opacity(0.10))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .background(palette.danger.opacity(0.10))
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
 
             if !versions.isEmpty {
-                HStack {
-                    Text("历史版本（\(versions.count)）").font(.subheadline.bold())
+                HStack(spacing: 6) {
+                    Text("版本（\(versions.count)）").font(.subheadline.weight(.semibold))
                     Spacer()
                     Picker("历史版本", selection: Binding(
                         get: { active?.id ?? versions[0].id },
@@ -80,7 +87,17 @@ struct ResultsInspectorSection: View {
                         }
                     }
                     .labelsHidden()
-                    .frame(maxWidth: 160)
+                    .frame(maxWidth: 145)
+                    .accessibilityLabel("选择历史生成版本")
+
+                    Button {
+                        model.openResultComparison(for: node.id, initialVersionId: active?.id)
+                    } label: {
+                        Label(versions.count >= 2 ? "对比" : "大图", systemImage: versions.count >= 2 ? "square.split.2x1" : "arrow.up.left.and.arrow.down.right")
+                    }
+                    .controlSize(.small)
+                    .help(versions.count >= 2 ? "打开多版本并排对比预览" : "打开大图预览与参数抽屉")
+                    .accessibilityLabel(versions.count >= 2 ? "打开多版本并排对比预览" : "打开大图预览")
                 }
 
                 if let active {
@@ -111,14 +128,16 @@ struct ResultsInspectorSection: View {
                     }
                 }
             } else if model.nodeRunStates[node.id] == nil {
-                Text("尚未生成结果。连接本地引擎后点击「运行」或按 ⌃⇧⏎ 执行。").font(.caption).foregroundStyle(.secondary)
+                Text("尚未生成结果。连接本地引擎后点击「运行」或按 ⌃⇧⏎ 执行。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
     }
 
     @ViewBuilder
     private func resultItemCard(version: GenerationResultVersion, index: Int, item: GeneratedOutputItem) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             switch item {
             case .text(_, let content):
                 Text(content)
@@ -128,11 +147,18 @@ struct ResultsInspectorSection: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             case .image(_, let url):
                 if let nsImage = model.outputThumbnails[url] {
-                    Image(nsImage: nsImage)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(maxHeight: 160)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                    Button {
+                        model.openResultComparison(for: node.id, initialVersionId: version.id, itemIndex: index)
+                    } label: {
+                        Image(nsImage: nsImage)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: .infinity, maxHeight: 170)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help("点击打开大图与对比预览")
+                    .accessibilityLabel("预览生成图片第 \(index + 1) 张")
                 } else {
                     Label(URL(string: url)?.lastPathComponent ?? url, systemImage: "photo")
                         .font(.caption)
@@ -148,25 +174,29 @@ struct ResultsInspectorSection: View {
 
             HStack(spacing: 8) {
                 Button("预览", systemImage: "eye") {
-                    model.previewResultItem(item, title: "\(version.nodeLabel) #\(index + 1)")
+                    model.openResultComparison(for: node.id, initialVersionId: version.id, itemIndex: index)
                 }
-                .font(.caption)
+                .controlSize(.small)
 
-                Button("保存到本地", systemImage: "square.and.arrow.down") {
+                Button("保存", systemImage: "square.and.arrow.down") {
                     model.saveResultItemToDisk(item, suggestedTitle: "\(version.nodeLabel)-\(index + 1)")
                 }
-                .font(.caption)
+                .controlSize(.small)
 
                 Button("用作输入", systemImage: "arrow.uturn.right.circle") {
                     model.reuseResultVersionAsInput(version: version, itemIndex: index)
                 }
-                .font(.caption)
+                .controlSize(.small)
                 .disabled(model.busy)
             }
         }
-        .padding(8)
-        .background(Color.secondary.opacity(0.08))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .padding(10)
+        .background(Color.secondary.opacity(0.07))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(palette.hairlineBorder, lineWidth: 1)
+        )
     }
 
     private func formatTimestamp(_ ms: Int64) -> String {
