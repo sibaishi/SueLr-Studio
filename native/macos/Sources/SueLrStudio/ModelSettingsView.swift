@@ -90,7 +90,12 @@ struct ModelSettingsView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("模型设置").font(.title2.bold())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("模型设置").font(.title2.bold())
+                    Text("本地引擎：\(model.engineStatus) · 独立目录：\(MacNativeStorageLayout.nativeAppSupportDirectoryName)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
                 Button("完成") { navigate(nil) }.keyboardShortcut(.cancelAction)
             }.padding(18).disabled(busy)

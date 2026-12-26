@@ -942,9 +942,9 @@ StudioCore 的 `WorkflowDraft` 持有一次导入的快照。AppKit 只在拖动
 - **M1.7 项目持久化与恢复（`StudioCore/NativeProjectStore.swift`）**：在独立 `SueLr-Studio-Mac` 目录下管理项目快照（`workflow.zip`/`json` + `results.json` + `outputs/`）、最近项目清单、自动草稿及未确认任务标记 `ActiveRunMarker`，并支持缺失素材重连（`relinkMissingAsset`）与跨端 ZIP 导出。
 - **验证覆盖**：`StudioCoreChecks` 新增 `IOEditingChecks.swift`、`AIParametersChecks.swift`、`CanvasEditingChecks.swift`、`ExecutionChecks.swift` 与 `ResultsAndProjectChecks.swift`，覆盖从双图替换/换序/选模到模拟供应商真实生成、项目重开、跨端 ZIP 回传及中途取消无重发的完整 M1 验收闭环。
 
-### Mac 原生客户端视觉语言与交互统一（2026-12-26）
+### Mac 原生客户端视觉语言与原版工作流交互对齐（2026-12-26）
 
 - **设计令牌（`SueLrStudio/NativeDesignTokens.swift`）**：对齐 Electron 版 `src/ui/theme.css`、`geometry.css` 与 `nodeModality.ts`，提供 `StudioPalette(isDark:)`（AppKit `NSColor` 与 SwiftUI `Color` 双轨映射）及共享原语 `FloatingPillSurface`、`InspectorCard`、`StatusPillBadge`，保持哑光层级（无模糊滤镜）与四模态语义色。
-- **统一窗口骨架与画布悬浮层（`SueLrStudio/MainWorkspaceView.swift`、`SueLrStudioApp.swift`）**：主窗口采用 `.windowToolbarStyle(.unified)` + `NavigationSplitView` + 原生 `.inspector(isPresented:)` 分段检查器（`属性与参数` / `执行与结果`），画布叠加左侧竖向悬浮操作栏与底部缩放/引擎状态胶囊，新增视图快捷键 `⌘0`、`⌥⌘0`、`⌘+`/`⌘-` 与 `⌥⌘I`（完整保留 `⌥G`、`⌃⇧⏎`、`⌃C`/`⌃V`）。
-- **AppKit 画布交互升级（`SueLrStudio/WorkflowCanvasView.swift`）**：支持卡片哑光阴影与 34px 标题头、非纯色状态徽标、AI 参数胶囊、圆角裁切缩略图与节点内联结果预览；`NSTrackingArea` 驱动端口悬停高亮；拖线实时调用 `CanvasTopologyHelper.validateConnection` 反馈合法绿环或红色拦截原因胶囊；拖动节点显示对齐参考线；支持空格/Option/中键/触控板平移、捏合与 `⌘`+滚轮缩放、双击编辑提示词/查看结果以及 `menu(for:)` 原生右键菜单。
-- **结果对比预览器与辅助功能（`SueLrStudio/MediaPreviewSheet.swift`、`ResultsInspectorSection.swift`、`ModelSettingsView.swift`）**：新增 `ResultComparisonSheet`，提供多版本胶片条、`←`/`→` 切换、单版本/并排对比模式、参数差异对比抽屉与图片缩放；全部工具栏、画布、检查器与模型设置控件补齐中文 VoiceOver 辅助标签与键盘流。
+- **全屏画布壳层与原版浮层（`SueLrStudio/MainWorkspaceView.swift`、`CanvasOverlays.swift`、`SueLrStudioApp.swift`）**：采用 `.windowStyle(.hiddenTitleBar)` 全屏铺满画布并移除常驻左右栏，按原版空间结构排布左上角悬浮标题胶囊（内联改名 `WorkflowDraft.renameWorkflow`）+ 圆形工作流库按钮（`WorkflowLibrarySheet`）、右上角悬浮运行/停止胶囊、左侧竖向工具条、底部紧凑状态栏（动态读取 `CFBundleShortVersionString`）、双击空白呼出的居中节点选择器（`NodePickerOverlay`）、节点上方锚定浮条（`SelectedNodeActionBar`）以及默认收起的右侧滑出结果抽屉（`ResultsDrawerView`）。
+- **底部居中悬浮节点参数条（`SueLrStudio/BottomNodeStylePanel.swift`）**：对齐 `AiStylePanel` / `IoStylePanel`，仅在选中节点或批量多选时出现；AI 面板内嵌 `NSTextView` 防抖提示词输入框，支持点击上游参考图缩略图在光标处直接插入 `@imageN` 与同行紧凑参数胶囊，IO 面板支持内联文本、拖拽上传与素材横向排序。
+- **AppKit 画布交互与结果对比（`SueLrStudio/WorkflowCanvasView.swift`、`MediaPreviewSheet.swift`）**：卡片主体直接以原比例/网格呈现参考图与最新生成图像，拖动时隐藏节点浮条并显示 6px 对齐参考线，端口悬停与拖线实时调用 `CanvasTopologyHelper.validateConnection`；`ResultComparisonSheet` 提供多版本胶片条、并排对比与参数差异抽屉。

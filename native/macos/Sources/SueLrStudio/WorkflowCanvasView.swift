@@ -35,6 +35,8 @@ struct WorkflowCanvasView: NSViewRepresentable {
     let onEditPrompt: (String) -> Void
     let onRenameNode: (String) -> Void
     let onOpenNodeResults: (String) -> Void
+    let onDoubleClickBlank: (WorkflowPosition) -> Void
+    let onSelectedNodeRectChange: (CGRect?) -> Void
     let onZoomChange: (Int) -> Void
 
     func makeNSView(context: Context) -> WorkflowCanvasNSView {
@@ -60,6 +62,8 @@ struct WorkflowCanvasView: NSViewRepresentable {
         nsView.onEditPrompt = onEditPrompt
         nsView.onRenameNode = onRenameNode
         nsView.onOpenNodeResults = onOpenNodeResults
+        nsView.onDoubleClickBlank = onDoubleClickBlank
+        nsView.onSelectedNodeRectChange = onSelectedNodeRectChange
         nsView.onZoomChange = onZoomChange
         nsView.update(
             draftID: draftID,
@@ -95,7 +99,11 @@ final class WorkflowCanvasNSView: NSView {
     var onEditPrompt: ((String) -> Void)?
     var onRenameNode: ((String) -> Void)?
     var onOpenNodeResults: ((String) -> Void)?
+    var onDoubleClickBlank: ((WorkflowPosition) -> Void)?
+    var onSelectedNodeRectChange: ((CGRect?) -> Void)?
     var onZoomChange: ((Int) -> Void)?
+
+    private var lastReportedAnchorRect: CGRect?
 
     private var draftID: UUID?
     private var lastCommandID: UUID?
@@ -577,10 +585,9 @@ final class WorkflowCanvasNSView: NSView {
             }
         }
 
-        // 4. Double-click empty canvas fits view
+        // 4. Double-click empty canvas opens centered node picker (matching original Electron!)
         if event.clickCount == 2 {
-            let rects = computeAbsoluteRects(nodes: preview?.document.nodes ?? [])
-            fitRects(rects)
+            onDoubleClickBlank?(WorkflowPosition(x: Double(canvasPoint.x), y: Double(canvasPoint.y)))
             return
         }
 
@@ -912,9 +919,10 @@ final class WorkflowCanvasNSView: NSView {
         drawGrid(in: ctx, palette: palette)
 
         guard let preview else {
+            reportSelectedNodeAnchor(rects: [:])
             drawEmptyPlaceholder(
                 title: "SueLr Studio 工作流画布",
-                subtitle: "按 ⌘N 新建空白流程，按 ⌘O 打开工作流 JSON / ZIP，或右键画布直接添加节点",
+                subtitle: "双击空白画布添加节点，或点击左上角工作流库打开已有项目",
                 palette: palette
             )
             return
@@ -922,11 +930,13 @@ final class WorkflowCanvasNSView: NSView {
 
         if preview.document.nodes.isEmpty {
             drawEmptyPlaceholder(
-                title: "空白画布",
-                subtitle: "点击左侧悬浮栏或右键空白处添加节点，拖拽右侧端口即可连线",
+                title: "双击画布空白处添加节点",
+                subtitle: "或点击左侧 + 按钮创建 AI / IO 节点，拖拽右侧端口连线",
                 palette: palette
             )
         }
+
+        reportSelectedNodeAnchor(rects: rects)
 
         ctx.saveGState()
         ctx.translateBy(x: panOffset.x, y: panOffset.y)
@@ -1238,83 +1248,73 @@ final class WorkflowCanvasNSView: NSView {
             cursorY += 24
         }
 
-        // IO Attachments (aspect-fill rounded clip + dark #1 pill)
+        // IO Attachments: large clean media display inside card body (matching Electron NodeMedia!)
         let attachments = node.attachments
         if !attachments.isEmpty {
-            let thumbSize: CGFloat = 52
-            let gap: CGFloat = 7
-            let maxCount = max(1, Int((contentW + gap) / (thumbSize + gap)))
-            var thumbX = contentX
-            for (index, file) in attachments.prefix(min(4, maxCount)).enumerated() {
-                let thumbRect = CGRect(x: thumbX, y: cursorY, width: thumbSize, height: thumbSize)
-                drawRoundedImage(thumbnailCache[file.url], in: thumbRect, cornerRadius: 9, palette: palette)
-                drawIndexTag("#\(index + 1)", in: thumbRect)
-                thumbX += thumbSize + gap
+            let availH = max(56, rect.maxY - cursorY - 12)
+            if attachments.count == 1 {
+                let mediaRect = CGRect(x: contentX, y: cursorY, width: contentW, height: availH)
+                drawRoundedImage(thumbnailCache[attachments[0].url], in: mediaRect, cornerRadius: 10, palette: palette, aspectFit: true)
+                drawIndexTag("#1", in: mediaRect)
+                cursorY = rect.maxY - 8
+            } else {
+                let cols = min(2, attachments.count)
+                let rows = min(2, (attachments.count + 1) / 2)
+                let gap: CGFloat = 6
+                let cellW = (contentW - gap * CGFloat(cols - 1)) / CGFloat(cols)
+                let cellH = min(availH, (availH - gap * CGFloat(rows - 1)) / CGFloat(rows))
+                for (index, file) in attachments.prefix(4).enumerated() {
+                    let col = index % cols
+                    let row = index / cols
+                    let cellRect = CGRect(
+                        x: contentX + CGFloat(col) * (cellW + gap),
+                        y: cursorY + CGFloat(row) * (cellH + gap),
+                        width: cellW,
+                        height: cellH
+                    )
+                    drawRoundedImage(thumbnailCache[file.url], in: cellRect, cornerRadius: 9, palette: palette, aspectFit: false)
+                    drawIndexTag("#\(index + 1)", in: cellRect)
+                }
+                cursorY += CGFloat(rows) * cellH + CGFloat(max(0, rows - 1)) * gap + 6
             }
-            if attachments.count > min(4, maxCount) {
-                let extra = "+\(attachments.count - min(4, maxCount))"
-                let extraAttrs: [NSAttributedString.Key: Any] = [
-                    .font: NSFont.monospacedSystemFont(ofSize: 10, weight: .semibold),
+        }
+
+        // Inline Result Preview: large crisp preview when AI/output node has generated results!
+        let hasInlineImageResult = resultPreview?.latestImage != nil && (rect.maxY - cursorY) >= 64
+        let hasInlineTextResult = resultPreview?.latestImage == nil && (resultPreview?.latestText?.isEmpty == false) && (rect.maxY - cursorY) >= 48
+
+        if hasInlineImageResult, let res = resultPreview, let img = res.latestImage {
+            let mediaRect = CGRect(x: contentX, y: cursorY, width: contentW, height: rect.maxY - cursorY - 10)
+            drawRoundedImage(img, in: mediaRect, cornerRadius: 10, palette: palette, aspectFit: true)
+            drawIndexTag("v\(res.versionCount)", in: mediaRect)
+        } else {
+            let textReserve: CGFloat = hasInlineTextResult ? min(64, (rect.maxY - cursorY) * 0.45) : 0
+            let textMaxBottom = rect.maxY - textReserve - 10
+
+            // Prompt / Text snippet
+            let snippet = node.data[node.promptField]?.stringValue ?? node.data["text"]?.stringValue ?? ""
+            if !snippet.isEmpty && textMaxBottom - cursorY >= 16 {
+                let bodyParagraph = NSMutableParagraphStyle()
+                bodyParagraph.lineBreakMode = .byTruncatingTail
+                let bodyAttrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.systemFont(ofSize: 11.5, weight: .regular),
                     .foregroundColor: palette.nodeMutedNS,
+                    .paragraphStyle: bodyParagraph,
                 ]
-                (extra as NSString).draw(at: CGPoint(x: thumbX, y: cursorY + 18), withAttributes: extraAttrs)
+                (snippet as NSString).draw(
+                    in: CGRect(x: contentX, y: cursorY, width: contentW, height: textMaxBottom - cursorY),
+                    withAttributes: bodyAttrs
+                )
             }
-            cursorY += thumbSize + 8
-        }
 
-        // Inline Result Preview (reserve bottom area when node has output!)
-        let hasInlineResult = resultPreview != nil && (rect.maxY - cursorY) >= 58
-        let resultHeight: CGFloat = hasInlineResult ? min(72, max(48, rect.maxY - cursorY - 12)) : 0
-        let textMaxBottom = hasInlineResult ? (rect.maxY - resultHeight - 16) : (rect.maxY - 10)
-
-        // Prompt / Text snippet
-        let snippet = node.data[node.promptField]?.stringValue ?? node.data["text"]?.stringValue ?? ""
-        if !snippet.isEmpty && textMaxBottom - cursorY >= 16 {
-            let bodyParagraph = NSMutableParagraphStyle()
-            bodyParagraph.lineBreakMode = .byTruncatingTail
-            let bodyAttrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 11.5, weight: .regular),
-                .foregroundColor: palette.nodeMutedNS,
-                .paragraphStyle: bodyParagraph,
-            ]
-            (snippet as NSString).draw(
-                in: CGRect(x: contentX, y: cursorY, width: contentW, height: textMaxBottom - cursorY),
-                withAttributes: bodyAttrs
-            )
-        }
-
-        // Draw Inline Generated Result Strip at bottom of card
-        if hasInlineResult, let res = resultPreview {
-            let stripRect = CGRect(x: contentX, y: rect.maxY - resultHeight - 10, width: contentW, height: resultHeight)
-            let stripPath = NSBezierPath(roundedRect: stripRect, xRadius: 10, yRadius: 10)
-            palette.nodeCardSoftNS.setFill()
-            stripPath.fill()
-            palette.nodeBorderNS.setStroke()
-            stripPath.lineWidth = 1.0
-            stripPath.stroke()
-
-            if let img = res.latestImage {
-                let imgRect = CGRect(x: stripRect.minX + 5, y: stripRect.minY + 5, width: stripRect.height - 10, height: stripRect.height - 10)
-                drawRoundedImage(img, in: imgRect, cornerRadius: 7, palette: palette)
-                let labelX = imgRect.maxX + 8
-                let labelW = max(30, stripRect.maxX - labelX - 8)
-                let resTitleAttrs: [NSAttributedString.Key: Any] = [
-                    .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
-                    .foregroundColor: palette.nodeInkNS,
-                ]
-                ("最新结果 · v\(res.versionCount)" as NSString).draw(
-                    in: CGRect(x: labelX, y: stripRect.minY + 9, width: labelW, height: 15),
-                    withAttributes: resTitleAttrs
-                )
-                let hintAttrs: [NSAttributedString.Key: Any] = [
-                    .font: NSFont.systemFont(ofSize: 10),
-                    .foregroundColor: palette.nodeFaintNS,
-                ]
-                ("双击对比查看" as NSString).draw(
-                    in: CGRect(x: labelX, y: stripRect.minY + 27, width: labelW, height: 14),
-                    withAttributes: hintAttrs
-                )
-            } else if let txt = res.latestText, !txt.isEmpty {
+            if hasInlineTextResult, let res = resultPreview, let txt = res.latestText {
+                let stripRect = CGRect(x: contentX, y: rect.maxY - textReserve - 8, width: contentW, height: textReserve)
+                let stripPath = NSBezierPath(roundedRect: stripRect, xRadius: 9, yRadius: 9)
+                palette.nodeCardSoftNS.setFill()
+                stripPath.fill()
+                palette.nodeBorderNS.setStroke()
+                stripPath.lineWidth = 1.0
+                stripPath.stroke()
                 let para = NSMutableParagraphStyle()
                 para.lineBreakMode = .byTruncatingTail
                 let txtAttrs: [NSAttributedString.Key: Any] = [
@@ -1323,7 +1323,7 @@ final class WorkflowCanvasNSView: NSView {
                     .paragraphStyle: para,
                 ]
                 ("v\(res.versionCount) · \(txt)" as NSString).draw(
-                    in: stripRect.insetBy(dx: 8, dy: 6),
+                    in: stripRect.insetBy(dx: 8, dy: 5),
                     withAttributes: txtAttrs
                 )
             }
@@ -1492,14 +1492,48 @@ final class WorkflowCanvasNSView: NSView {
         (text as NSString).draw(at: CGPoint(x: rect.minX + 8, y: rect.minY + 4), withAttributes: attrs)
     }
 
-    private func drawRoundedImage(_ image: NSImage?, in rect: CGRect, cornerRadius: CGFloat, palette: StudioPalette) {
+    private func reportSelectedNodeAnchor(rects: [String: CGRect]) {
+        let nextAnchor: CGRect?
+        if drag == nil && wireDrag == nil && marquee == nil && lastPanLocation == nil,
+           selectedNodeIds.count == 1,
+           let id = selectedNodeIds.first,
+           let canvasRect = rects[id] {
+            let screenRect = CGRect(
+                x: canvasRect.minX * zoomScale + panOffset.x,
+                y: canvasRect.minY * zoomScale + panOffset.y,
+                width: canvasRect.width * zoomScale,
+                height: canvasRect.height * zoomScale
+            )
+            nextAnchor = screenRect
+        } else {
+            nextAnchor = nil
+        }
+        let changed: Bool
+        switch (lastReportedAnchorRect, nextAnchor) {
+        case (nil, nil): changed = false
+        case (let a?, let b?):
+            changed = abs(a.minX - b.minX) > 1 || abs(a.minY - b.minY) > 1 || abs(a.width - b.width) > 1 || abs(a.height - b.height) > 1
+        default: changed = true
+        }
+        if changed {
+            lastReportedAnchorRect = nextAnchor
+            DispatchQueue.main.async { [weak self] in
+                self?.onSelectedNodeRectChange?(nextAnchor)
+            }
+        }
+    }
+
+    private func drawRoundedImage(_ image: NSImage?, in rect: CGRect, cornerRadius: CGFloat, palette: StudioPalette, aspectFit: Bool = false) {
         let clipPath = NSBezierPath(roundedRect: rect, xRadius: cornerRadius, yRadius: cornerRadius)
         if let ctx = NSGraphicsContext.current?.cgContext {
             ctx.saveGState()
             clipPath.addClip()
+            palette.nodeCardSoftNS.setFill()
+            clipPath.fill()
             if let image, image.size.width > 0, image.size.height > 0 {
-                // Aspect-fill draw
-                let scale = max(rect.width / image.size.width, rect.height / image.size.height)
+                let scale = aspectFit
+                    ? min(rect.width / image.size.width, rect.height / image.size.height)
+                    : max(rect.width / image.size.width, rect.height / image.size.height)
                 let drawW = image.size.width * scale
                 let drawH = image.size.height * scale
                 let drawRect = CGRect(
@@ -1509,9 +1543,6 @@ final class WorkflowCanvasNSView: NSView {
                     height: drawH
                 )
                 image.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1.0, respectFlipped: true, hints: nil)
-            } else {
-                palette.nodeCardSoftNS.setFill()
-                clipPath.fill()
             }
             ctx.restoreGState()
         }

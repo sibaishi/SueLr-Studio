@@ -44,13 +44,27 @@ final class WorkspaceViewModel: ObservableObject {
     @Published var showingModelSettings = false
     @Published var previewItem: MediaPreviewItem?
     @Published var comparisonContext: ResultComparisonContext?
-    @Published var columnVisibility: NavigationSplitViewVisibility = .automatic
-    @Published var showingInspector = true
-    @Published var inspectorTab: InspectorTab = .properties
+    @Published var showingWorkflowLibrary = false
+    @Published var showingResultsDrawer = false
+    @Published var nodePickerCanvasPosition: WorkflowPosition?
+    @Published var selectedNodeScreenRect: CGRect?
     @Published var canvasZoomPercent = 100
     @Published var canvasCommand: CanvasViewportCommand?
     @Published var runBannerDismissed = false
     @Published var snapToGrid = true
+
+    var appVersionLabel: String {
+        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+        if let short, !short.isEmpty {
+            return "v\(short)"
+        }
+        return "for Mac"
+    }
+
+    var workflowDisplayName: String {
+        let name = preview?.document.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? "未命名工作流" : name
+    }
     @Published var selectedNodeIds: Set<String> = []
     @Published var selectedEdgeId: String?
     @Published var nodeRunStates: [String: String] = [:]
@@ -151,6 +165,7 @@ final class WorkspaceViewModel: ObservableObject {
         }
         runPhase = .uploadingAssets
         runBannerDismissed = false
+        showingResultsDrawer = true
         runStatusMessage = "正在准备引擎与素材…"
 
         executionTask = Task { [weak self] in
@@ -216,9 +231,6 @@ final class WorkspaceViewModel: ObservableObject {
                 )
                 results.record(version)
                 prefetchOutputMedia(for: items)
-                if selectedNodeId == nodeId {
-                    inspectorTab = .results
-                }
             }
         case .nodeFailed(let nodeId, let error, let interrupted):
             nodeRunStates[nodeId] = interrupted ? "cancelled" : "failed"
@@ -226,6 +238,7 @@ final class WorkspaceViewModel: ObservableObject {
             let label = preview?.document.nodes.first(where: { $0.id == nodeId })?.label ?? nodeId
             nodeFailures[nodeId] = NodeExecutionFailure(nodeId: nodeId, nodeLabel: label, message: error, interrupted: interrupted)
             runBannerDismissed = false
+            showingResultsDrawer = true
         case .runCompleted(let ok, let fail, _):
             runPhase = .completed
             runBannerDismissed = false
@@ -314,11 +327,53 @@ final class WorkspaceViewModel: ObservableObject {
     func locateNode(_ nodeId: String) {
         selectedNodeIds = [nodeId]
         selectedEdgeId = nil
-        showingInspector = true
-        if nodeFailures[nodeId] != nil || !results.versions(for: nodeId).isEmpty {
-            inspectorTab = .results
-        }
         triggerCanvasCommand(.focusNode(nodeId))
+    }
+
+    func renameWorkflow(to newName: String) {
+        guard !busy else { return }
+        if draft == nil {
+            draft = WorkflowDraft.blank(name: newName)
+        } else {
+            draft?.renameWorkflow(to: newName)
+        }
+        sourceFileName = "\(workflowDisplayName).json"
+        scheduleAutoDraftSave()
+    }
+
+    func duplicateSelection() {
+        guard !busy, !selectedNodeIds.isEmpty, let draft else { return }
+        let payload = draft.copyNodes(selectedNodeIds)
+        guard !payload.nodes.isEmpty else { return }
+        if let pasted = self.draft?.pasteNodes(payload, snapToGrid: snapToGrid) {
+            selectedNodeIds = Set(pasted)
+            selectedEdgeId = nil
+            syncDraftAssets()
+            errorMessage = nil
+        }
+    }
+
+    func updatePromptInline(_ nodeId: String, text: String) {
+        guard canEdit(nodeId) else { return }
+        let current = preview?.document.nodes.first(where: { $0.id == nodeId })
+        let field = current?.promptField ?? "prompt"
+        if current?.data[field]?.stringValue == text { return }
+        do {
+            try draft?.updatePrompt(nodeId, text: text)
+            errorMessage = nil
+            scheduleAutoDraftSave()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func openCenteredNodePicker(at canvasPosition: WorkflowPosition? = nil) {
+        guard !busy else { return }
+        let count = preview?.document.nodes.count ?? 0
+        nodePickerCanvasPosition = canvasPosition ?? WorkflowPosition(
+            x: 160 + Double(count % 4) * 320,
+            y: 140 + Double(count / 4) * 220
+        )
     }
 
     func openResultComparison(for nodeId: String, initialVersionId: String? = nil, itemIndex: Int = 0) {
@@ -663,9 +718,9 @@ final class WorkspaceViewModel: ObservableObject {
             if let created = try draft?.addNode(type: type, position: pos, label: label, ioKind: ioKind, aiMode: aiMode, snapToGrid: snapToGrid) {
                 selectedNodeIds = [created.id]
                 selectedEdgeId = nil
-                inspectorTab = .properties
-                showingInspector = true
+                nodePickerCanvasPosition = nil
                 errorMessage = nil
+                scheduleAutoDraftSave()
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -996,7 +1051,6 @@ final class WorkspaceViewModel: ObservableObject {
               node.normalizedType == "ai" else { return }
         selectedNodeIds = [nodeId]
         selectedEdgeId = nil
-        showingInspector = true
         editingPrompt = true
     }
 
@@ -1147,6 +1201,8 @@ final class WorkspaceViewModel: ObservableObject {
         self.legacyLibrary = storageLayout.probeLegacyElectronLibrary()
         self.recentProjects = projectStore.listRecentProjects()
         self.recoverableDraft = projectStore.loadRecoverableDraft()
+        self.draft = WorkflowDraft.blank(name: "未命名工作流")
+        self.sourceFileName = "未命名工作流.json"
     }
 
     func openImportPanel() {
@@ -1266,11 +1322,12 @@ struct SueLrStudioApp: App {
                 .onAppear {
                     appDelegate.model = model
                     appDelegate.reopen = { [openWindow] in openWindow(id: "workspace") }
+                    Task { await model.connectEngine() }
                 }
                 .preferredColorScheme(model.isDarkAppearance ? .dark : .light)
                 .frame(minWidth: 1024, minHeight: 680)
         }
-        .windowToolbarStyle(.unified)
+        .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .appSettings) {
                 Button("模型设置…") { model.showingModelSettings = true }
@@ -1352,12 +1409,16 @@ struct SueLrStudioApp: App {
                 Button("缩小画布") { model.triggerCanvasCommand(.zoomOut) }
                     .keyboardShortcut("-", modifiers: [.command])
                 Divider()
-                Button(model.showingInspector ? "隐藏右侧检查器" : "显示右侧检查器") {
-                    withAnimation(.easeInOut(duration: 0.16)) {
-                        model.showingInspector.toggle()
+                Button(model.showingResultsDrawer ? "收起结果面板" : "展开结果面板") {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        model.showingResultsDrawer.toggle()
                     }
                 }
-                .keyboardShortcut("i", modifiers: [.option, .command])
+                .keyboardShortcut("p", modifiers: [.command])
+                Button("工作流库…") {
+                    model.showingWorkflowLibrary = true
+                }
+                .keyboardShortcut("k", modifiers: [.command])
                 Divider()
                 Button(model.isDarkAppearance ? "切换为浅色主题" : "切换为深色主题") {
                     model.isDarkAppearance.toggle()

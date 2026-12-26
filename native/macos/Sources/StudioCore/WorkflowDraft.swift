@@ -84,6 +84,12 @@ public struct WorkflowDraft: Sendable {
         savedState = currentState
     }
 
+    public mutating func renameWorkflow(to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != preview.document.name else { return }
+        commitGraph(name: trimmed)
+    }
+
     private mutating func applyGraph(_ state: GraphState) {
         var doc = preview.document
         doc.name = state.name
