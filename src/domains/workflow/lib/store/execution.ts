@@ -19,6 +19,12 @@ import {
   readInputOrder,
 } from '@/domains/workflow/lib/store/helpers';
 import {
+  findMatchingOutputVersion,
+  findMatchingOutputVersionIndex,
+  MAX_NODE_OUTPUT_HISTORY,
+  saveWorkflowNodeHistory,
+} from '@/domains/workflow/lib/store/nodeHistoryPersistence';
+import {
   clearActiveRunSnapshot,
   loadActiveRunSnapshot,
   saveActiveRunSnapshot,
@@ -50,6 +56,8 @@ type WorkflowStoreExecutionActions = Pick<
   | 'executeWorkflow'
   | 'executeWorkflowToNode'
   | 'selectNodeOutputVersion'
+  | 'removeNodeOutputVersion'
+  | 'clearNodeOutputHistory'
   | 'cancelWorkflowExecution'
   | 'restoreExecutionRun'
   | 'syncExecutionRunStatus'
@@ -132,7 +140,31 @@ function sortEdgesByInputOrder(nodes: Node[], edges: Edge[]) {
 
 const AI_RESULT_NODE_TYPES = new Set(['ai']);
 const RUN_TO_NODE_BLOCKED_TYPES = new Set<string>();
-const MAX_NODE_OUTPUT_HISTORY = 8;
+
+export { MAX_NODE_OUTPUT_HISTORY };
+
+function collectDownstreamNodeIds(sourceNodeId: string, edges: Edge[]): Set<string> {
+  const downstream = new Set<string>();
+  const queue = [sourceNodeId];
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (!current) continue;
+    for (const edge of edges) {
+      if (edge.source !== current || downstream.has(edge.target)) continue;
+      downstream.add(edge.target);
+      queue.push(edge.target);
+    }
+  }
+  return downstream;
+}
+
+function omitRecordKeys<T>(record: Record<string, T> | undefined, keysToOmit: Iterable<string>): Record<string, T> {
+  const next = { ...(record || {}) };
+  for (const key of keysToOmit) {
+    delete next[key];
+  }
+  return next;
+}
 const TRANSIENT_SIGNATURE_DATA_KEYS = new Set([
   '_thumbnails',
   '_modeModels',
@@ -699,9 +731,12 @@ export function createWorkflowExecutionActions(
     }
 
     const executableNodeIds = new Set(executableGraph.nodes.map((node) => node.id));
+    const aiNodeIds = new Set(
+      state.nodes.filter((node) => AI_RESULT_NODE_TYPES.has(node.type || '')).map((node) => node.id),
+    );
     const retainedNodeOutputs: Record<string, Record<string, unknown>> = { ...cachedNodeOutputs };
     for (const [nodeId, output] of Object.entries(state.nodeOutputs)) {
-      if (!executableNodeIds.has(nodeId)) {
+      if (!executableNodeIds.has(nodeId) || aiNodeIds.has(nodeId)) {
         retainedNodeOutputs[nodeId] = output;
       }
     }
@@ -942,6 +977,7 @@ export function createWorkflowExecutionActions(
 
     type RunDocumentSlice = Pick<
       WorkflowDocument,
+      | 'workflowId'
       | 'nodes'
       | 'edges'
       | 'hasUnsavedChanges'
@@ -1128,6 +1164,12 @@ export function createWorkflowExecutionActions(
               : currentSignatures;
           const currentHistory = currentDoc.nodeOutputHistory || {};
           const previousHistory = currentHistory[data.nodeId] || [];
+          const matchedCachedVersion = isCached
+            ? findMatchingOutputVersion(previousHistory, sanitizedOutputs)
+            : undefined;
+          const resolvedOutputs = matchedCachedVersion ? matchedCachedVersion.outputs : sanitizedOutputs;
+          const lastVersion = previousHistory[previousHistory.length - 1];
+          const nextVersionNumber = (lastVersion?.versionNumber ?? previousHistory.length) + 1;
           const nextNodeOutputHistory = isCached
             ? currentHistory
             : {
@@ -1137,6 +1179,7 @@ export function createWorkflowExecutionActions(
                   {
                     id: gid(),
                     timestamp: Date.now(),
+                    versionNumber: nextVersionNumber,
                     outputs: sanitizedOutputs,
                   },
                 ].slice(-MAX_NODE_OUTPUT_HISTORY),
@@ -1147,6 +1190,13 @@ export function createWorkflowExecutionActions(
           const shouldClearAiSelection = !isCached && isCompletedAiNode;
           const newlyCompleted = allKnownExecutionsCompleted && currentDoc.nodeExecStatus[data.nodeId] !== 'success';
           const progress = currentDoc.executionProgress;
+          const nextNodeOutputs = {
+            ...currentDoc.nodeOutputs,
+            [data.nodeId]: resolvedOutputs,
+          };
+          if (isCompletedAiNode && !isCached) {
+            saveWorkflowNodeHistory(currentDoc.workflowId, currentDoc.nodes, nextNodeOutputHistory, nextNodeOutputs);
+          }
           return {
             ...(newlyCompleted && progress
               ? {
@@ -1190,18 +1240,13 @@ export function createWorkflowExecutionActions(
               ...currentDoc.nodeExecutionExpectedCounts,
               [data.nodeId]: expectedCount,
             },
-            nodeOutputs: {
-              ...currentDoc.nodeOutputs,
-              [data.nodeId]: sanitizedOutputs,
-            },
+            nodeOutputs: nextNodeOutputs,
             nodeInputSignatures: nextNodeInputSignatures,
             nodeOutputHistory: nextNodeOutputHistory,
-            aiResultOutputs: AI_RESULT_NODE_TYPES.has(
-              currentDoc.nodes.find((node) => node.id === data.nodeId)?.type || '',
-            )
+            aiResultOutputs: isCompletedAiNode
               ? {
                   ...currentDoc.aiResultOutputs,
-                  [data.nodeId]: sanitizedOutputs,
+                  [data.nodeId]: resolvedOutputs,
                 }
               : currentDoc.aiResultOutputs,
           };
@@ -1375,11 +1420,26 @@ export function createWorkflowExecutionActions(
         const selected = versions.find((entry) => entry.id === versionId);
         if (!selected) return {};
         const isAiNode = AI_RESULT_NODE_TYPES.has(currentState.nodes.find((node) => node.id === nodeId)?.type || '');
+        const nextNodeOutputs = {
+          ...currentState.nodeOutputs,
+          [nodeId]: selected.outputs,
+        };
+        const downstreamIds = collectDownstreamNodeIds(nodeId, currentState.edges);
+        const nextNodeInputSignatures =
+          downstreamIds.size > 0
+            ? omitRecordKeys(currentState.nodeInputSignatures, downstreamIds)
+            : currentState.nodeInputSignatures;
+        if (isAiNode) {
+          saveWorkflowNodeHistory(
+            currentState.workflowId,
+            currentState.nodes,
+            currentState.nodeOutputHistory,
+            nextNodeOutputs,
+          );
+        }
         return {
-          nodeOutputs: {
-            ...currentState.nodeOutputs,
-            [nodeId]: selected.outputs,
-          },
+          nodeOutputs: nextNodeOutputs,
+          nodeInputSignatures: nextNodeInputSignatures,
           ...(isAiNode
             ? {
                 aiResultOutputs: {
@@ -1388,6 +1448,92 @@ export function createWorkflowExecutionActions(
                 },
               }
             : {}),
+        };
+      });
+    },
+
+    removeNodeOutputVersion: (nodeId: string, versionId: string) => {
+      set((currentState) => {
+        const versions = currentState.nodeOutputHistory[nodeId];
+        if (!versions?.length) return {};
+        const removedIndex = versions.findIndex((entry) => entry.id === versionId);
+        if (removedIndex < 0) return {};
+
+        const activeIndex = findMatchingOutputVersionIndex(versions, currentState.nodeOutputs[nodeId]);
+        const removedWasActive = activeIndex === removedIndex;
+        const remaining = versions.filter((entry) => entry.id !== versionId);
+        const isAiNode = AI_RESULT_NODE_TYPES.has(currentState.nodes.find((node) => node.id === nodeId)?.type || '');
+        const nextHistory = { ...currentState.nodeOutputHistory };
+        const nextNodeOutputs = { ...currentState.nodeOutputs };
+        const nextAiResultOutputs = { ...currentState.aiResultOutputs };
+        const downstreamIds = collectDownstreamNodeIds(nodeId, currentState.edges);
+        let nextNodeInputSignatures = currentState.nodeInputSignatures;
+
+        if (remaining.length === 0) {
+          delete nextHistory[nodeId];
+          delete nextNodeOutputs[nodeId];
+          delete nextAiResultOutputs[nodeId];
+          nextNodeInputSignatures = omitRecordKeys(currentState.nodeInputSignatures, [nodeId, ...downstreamIds]);
+        } else {
+          nextHistory[nodeId] = remaining;
+          if (removedWasActive || !(nodeId in nextNodeOutputs)) {
+            const replacement = remaining[Math.min(removedIndex, remaining.length - 1)];
+            nextNodeOutputs[nodeId] = replacement.outputs;
+            if (isAiNode) nextAiResultOutputs[nodeId] = replacement.outputs;
+            if (downstreamIds.size > 0) {
+              nextNodeInputSignatures = omitRecordKeys(currentState.nodeInputSignatures, downstreamIds);
+            }
+          }
+        }
+
+        if (isAiNode) {
+          saveWorkflowNodeHistory(currentState.workflowId, currentState.nodes, nextHistory, nextNodeOutputs);
+        }
+
+        return {
+          nodeOutputHistory: nextHistory,
+          nodeOutputs: nextNodeOutputs,
+          nodeInputSignatures: nextNodeInputSignatures,
+          ...(isAiNode ? { aiResultOutputs: nextAiResultOutputs } : {}),
+        };
+      });
+    },
+
+    clearNodeOutputHistory: (nodeId: string, options?: { keepActive?: boolean }) => {
+      set((currentState) => {
+        const versions = currentState.nodeOutputHistory[nodeId];
+        const hasOutput = nodeId in currentState.nodeOutputs;
+        if (!versions?.length && !hasOutput) return {};
+
+        const isAiNode = AI_RESULT_NODE_TYPES.has(currentState.nodes.find((node) => node.id === nodeId)?.type || '');
+        const nextHistory = { ...currentState.nodeOutputHistory };
+        const nextNodeOutputs = { ...currentState.nodeOutputs };
+        const nextAiResultOutputs = { ...currentState.aiResultOutputs };
+        const downstreamIds = collectDownstreamNodeIds(nodeId, currentState.edges);
+        let nextNodeInputSignatures = currentState.nodeInputSignatures;
+
+        if (options?.keepActive && versions?.length) {
+          const activeVersion =
+            findMatchingOutputVersion(versions, currentState.nodeOutputs[nodeId]) ?? versions[versions.length - 1];
+          nextHistory[nodeId] = [activeVersion];
+          nextNodeOutputs[nodeId] = activeVersion.outputs;
+          if (isAiNode) nextAiResultOutputs[nodeId] = activeVersion.outputs;
+        } else {
+          delete nextHistory[nodeId];
+          delete nextNodeOutputs[nodeId];
+          delete nextAiResultOutputs[nodeId];
+          nextNodeInputSignatures = omitRecordKeys(currentState.nodeInputSignatures, [nodeId, ...downstreamIds]);
+        }
+
+        if (isAiNode) {
+          saveWorkflowNodeHistory(currentState.workflowId, currentState.nodes, nextHistory, nextNodeOutputs);
+        }
+
+        return {
+          nodeOutputHistory: nextHistory,
+          nodeOutputs: nextNodeOutputs,
+          nodeInputSignatures: nextNodeInputSignatures,
+          ...(isAiNode ? { aiResultOutputs: nextAiResultOutputs } : {}),
         };
       });
     },

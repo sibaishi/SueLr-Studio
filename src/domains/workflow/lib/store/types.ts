@@ -101,6 +101,7 @@ export type NodeExecStatus = 'idle' | 'running' | 'success' | 'error';
 export interface NodeOutputVersion {
   id: string;
   timestamp: number;
+  versionNumber?: number;
   outputs: Record<string, unknown>;
 }
 
@@ -218,6 +219,8 @@ export interface WorkflowState {
   executeWorkflow: (options?: { force?: boolean }) => Promise<void>;
   executeWorkflowToNode: (nodeId: string, options?: { force?: boolean }) => Promise<void>;
   selectNodeOutputVersion: (nodeId: string, versionId: string) => void;
+  removeNodeOutputVersion: (nodeId: string, versionId: string) => void;
+  clearNodeOutputHistory: (nodeId: string, options?: { keepActive?: boolean }) => void;
   cancelWorkflowExecution: () => Promise<void>;
   saveWorkflow: () => Promise<boolean>;
   loadWorkflow: (id: string) => Promise<boolean>;

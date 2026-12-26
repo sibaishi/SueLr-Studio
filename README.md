@@ -6,7 +6,7 @@ SueLr Studio 是一个本地优先的多模态 AI 工作台：以工作流画布
 - 工作流画布是主工作区；设置、工作流库和资产库都从画布进入。
 - 一套共享 `main` 主干同时交付 `local-web`（本地 Web）与 `desktop`（Electron 桌面）两个形态。
 
-> 文档基线：2026-12-18。产品版本以 [package.json](package.json) 为准，根目录与 `backend/` 保持同一版本。
+> 文档基线：2026-12-21。产品版本以 [package.json](package.json) 为准，根目录与 `backend/` 保持同一版本。
 
 ## 目录
 
@@ -92,6 +92,7 @@ Express 后端 127.0.0.1:3001
 | --- | --- |
 | `src/app/` | 应用壳、启动引导、主题与错误边界 |
 | `src/domains/workflow/` | 画布、节点、参数面板、工作流库、执行状态、持久化、导入导出 |
+| `src/domains/image-studio/` | 图像工作室全屏画板、图层、专业调色、局部重绘与自由扩图 |
 | `src/domains/agent/` | 弧光对话、附件、Skills、画布方案 |
 | `src/features/settings/` | 连接与模型设置、首次引导、诊断 |
 | `src/ui/` | 共享主题、表单、弹窗、菜单与反馈基元 |
@@ -99,7 +100,7 @@ Express 后端 127.0.0.1:3001
 | `backend/src/modules/` | HTTP 功能模块与边界 Schema |
 | `backend/src/engine/` | 工作流执行器、节点执行与生成助手 |
 | `backend/src/platform/` | 存储、AI 服务、代理感知 HTTP、媒体、日志与系统能力 |
-| `electron/` | 主进程、preload、嵌入式后端、窗口生命周期与菜单 |
+| `electron/` | 主进程、preload、嵌入式后端、窗口生命周期、菜单与应用内更新器 |
 | `tests/` · `backend/tests/` | 前端单测 / E2E 与后端测试 |
 | `docs/` | 公开用户、开发与发布文档 |
 | `scripts/` | 启动、构建与质量守卫脚本 |
@@ -164,7 +165,7 @@ npm run electron:pack    # 解包目录，便于检查
 npm run electron:dist    # 生成安装包
 ```
 
-`electron:pack` / `electron:dist` 的前置脚本会执行 `npm run electron:install` 下载本机 Electron 二进制。打包目标：Windows portable x64、macOS dmg/zip x64+arm64、Linux AppImage/deb x64；macOS 产物应在 macOS 上构建。
+`electron:pack` / `electron:dist` 的前置脚本会执行 `npm run electron:install` 下载本机 Electron 二进制。打包目标：Windows portable x64、macOS dmg/zip x64+arm64、Linux AppImage/deb x64；macOS 产物应在 macOS 上构建，未配置正式签名证书时由 `scripts/adhoc-sign-mac.mjs` 自动补齐 ad-hoc 重签。桌面端内置应用内一键更新（设置 → 总览 / 顶部菜单「检查更新...」），正式发版由 `.github/workflows/release.yml` 自动打包并发布到 GitHub Releases。
 
 ## 首次模型配置
 
@@ -210,7 +211,7 @@ npm run electron:dist    # 生成安装包
 
 ## 质量门禁与验证
 
-`npm run check` 依次包含：`check:version`、`check:workflow-store`、`check:docs`、`check:runtime-baseline`、`check:test-surface`、`check:repo-hygiene`、`check:dead-code`、`check:encoding`、`lint`、`typecheck`、`test:unit`、`build`、`test:backend`。CI 在 Ubuntu / macOS / Windows 上运行该门禁，并在 Ubuntu 上追加前端 E2E。
+`npm run check` 依次包含：`check:version`、`check:workflow-store`、`check:docs`、`check:runtime-baseline`、`check:test-surface`、`check:repo-hygiene`、`check:dead-code`、`check:encoding`、`lint`、`typecheck`、`test:unit`、`build`、`test:backend`。CI 在 Ubuntu / macOS / Windows 上运行该门禁，并在 Ubuntu 上以 2 分片并行追加前端 E2E。改动涉及前端 UI/交互时，提交前也需本地运行受影响的 Playwright E2E 用例。
 
 提交前请先阅读 [AGENTS.md](AGENTS.md)：同一批改动只递增一次补丁版本，将版本修改与业务修改一起提交，并运行 `npm run check`；不要手动创建版本标签或发布安装包。
 

@@ -46,6 +46,10 @@ jobs:
   frontend-e2e:
     runs-on: ubuntu-latest
     needs: quality-gate
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
 
     steps:
       - name: Checkout
@@ -77,14 +81,14 @@ jobs:
       - name: Install Playwright browser
         run: npm run test:e2e:install
 
-      - name: Run frontend E2E smoke suite
-        run: npm run test:e2e
+      - name: Run frontend E2E smoke suite (shard ${{ matrix.shard }}/2)
+        run: npm run test:e2e -- --shard=${{ matrix.shard }}/2
 
       - name: Upload Playwright report on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-failure-artifacts
+          name: playwright-failure-artifacts-shard-${{ matrix.shard }}
           path: |
             playwright-report/
             test-results/

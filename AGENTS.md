@@ -1,6 +1,6 @@
 # MANDATORY RULES - CHECK BEFORE EVERY CODE CHANGE
 
-> Current repository contract reviewed: 2026-12-18.
+> Current repository contract reviewed: 2026-12-21.
 
 BEFORE writing any code, read and apply every rule below. These are hard constraints, not suggestions.
 
@@ -26,6 +26,7 @@ SueLr-Studio: Electron 42 + React 19 + TypeScript 5.9 + Vite 8 + Tailwind CSS 4.
 | --- | --- |
 | `src/app/` | Application shell, bootstrap, theme, and error boundary |
 | `src/domains/workflow/` | Workflow canvas, nodes, parameter panels, library, store, and execution |
+| `src/domains/image-studio/` | Full-screen canvas editor, layers, color grading, inpaint/outpaint, and image tools |
 | `src/domains/agent/` | Arc ("弧光") canvas assistant, attachments, skills, and IndexedDB sessions |
 | `src/features/` | Cross-domain features only. Current durable home: `src/features/settings/` |
 | `src/ui/` | Shared base UI primitives, theme/geometry tokens, and modal/dialog surfaces |
@@ -59,7 +60,12 @@ Critical ownership rules:
   - `electron/single-instance.cjs`: single-instance coordination
   - `electron/window-lifecycle.cjs`: BrowserWindow lifecycle, `will-navigate`/webview guards, session permission filtering, and IPC frame validation
   - `electron/embedded-backend.cjs`: in-process embedded Express backend boot (with bind retry & readiness await) and graceful shutdown
+  - `electron/updater.cjs`: cross-platform in-app GitHub Releases updater (proxy-aware fetch, SHA-256 verification, atomic self-replace & rollback)
   - `electron/menu.cjs`, `electron/app-icon.cjs`, `electron/relaunch.cjs`, `electron/runtime-paths.cjs`: menu, dock/window icon sync, relaunch options, and data/logs directory openers
+- Packaging & signing guardrails:
+  - Unsigned macOS CI/local builds rely on `build.afterSign` (`scripts/adhoc-sign-mac.mjs`) to apply and verify (`codesign --verify --deep --strict`) an intact ad-hoc signature before `.dmg`/`.zip` creation
+  - Linux `.deb` builds require `build.linux.maintainer` with an email address
+  - `.github/workflows/release.yml` must build and upload macOS `arm64` and `x64` separately (`--mac dmg zip --arm64` / `--mac dmg zip --x64`, arch-scoped artifact globs) and verify matching native `sharp` binaries under `app.asar.unpacked`
 
 ## First-Run Model Setup
 
@@ -127,6 +133,21 @@ npm run check
 
 - Shared UI (`src/ui/`, `src/shared/ui/`) and settings-facing copy (`src/features/settings/components/`) must remain readable Chinese UTF-8
 - Keep structure guard scripts, docs, and tests aligned with canonical paths under `src/domains/workflow/`
+
+## UI & GlassHost Surface Constraints
+
+- `<GlassHost>` and `.modal-inset-panel` render their matte fill and hairline edge via `.ui-glass-backdrop` (`position: absolute; inset: 0;`). **Never set `overflow: auto` / `overflow-y: auto` directly on a `<GlassHost>` container** — keep `overflow: hidden` on the host and place scrolling on a dedicated inner wrapper (`flex: 1 1 auto; min-height: 0; overflow: auto`).
+- Keep `backdrop-filter: none` on panels, modals, menus, and nodes.
+
+## 提交前分级验证与防 CI 红灯约束（2026-12-21 起强制执行）
+
+- 每次提交前必须执行 `npm run check`（已内置 `release-and-ui-guardrails.test.ts` 守卫打包配置与 `<GlassHost>` 滚动契约）。
+- **只要改动涉及界面交互、按钮/输入框文案、画布、节点、图像工作室、弹窗、设置、资产库或弧光**：提交前必须本地跑通受影响的 Playwright E2E 用例（例如 `npx playwright test tests/e2e/<spec>.spec.ts`；`playwright.config.ts` 已加 `--bypass-lock`，开着本地开发服也可直接运行）。大范围 UI 重构或发版前运行全量 `npm run test:e2e`。
+- 测试编写防脆性原则：
+  - 核心交互入口优先使用稳定 `data-testid` 或限定在对应 `dialog`/面板作用域内，减少对易变中文文案和边缘像素坐标的硬耦合；
+  - 读取 `<img decoding="async">` 像素前先执行 `await element.decode()`；
+  - 跨平台单测凡涉及文件路径比较，统一规范化 `\` → `/`（或用 `path.posix`），避免 `windows-latest` CI 失败。
+- **红灯止损**：若最近一次 `main` 的 CI 失败，先查明并修复红灯，不在红灯基础上继续叠加新功能。
 
 ## Documentation Synchronization
 

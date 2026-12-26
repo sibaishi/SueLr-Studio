@@ -2,7 +2,7 @@
 
 Thanks for taking a look at SueLr Studio.
 
-> Documentation baseline: 2026-11-10.
+> Documentation baseline: 2026-12-21.
 
 This project is maintained as a local-first multimodal studio. The main contribution goal is to improve product behavior without making the repository harder to understand or operate.
 
@@ -89,11 +89,14 @@ npm run lint
 npm run format:check
 ```
 
-Run end-to-end smoke coverage when your change touches user-facing flows:
+Run end-to-end smoke coverage when your change touches user-facing flows (targeted specs during iteration, full suite before broad UI refactors or releases):
 
 ```bash
+npx playwright test tests/e2e/<affected>.spec.ts
 npm run test:e2e
 ```
+
+Playwright's Vite dev server runs with `--bypass-lock`, so local E2E runs work even while `npm start` / `npm run dev` is active. Keep selectors resilient (`data-testid` or scoped dialog locators instead of volatile copy), call `await element.decode()` before reading pixels from `decoding="async"` images, and normalize `\` to `/` in cross-platform path assertions.
 
 If this is the first E2E run on the machine, install the Playwright browser first:
 
@@ -119,6 +122,7 @@ Please keep changes aligned with the existing architecture:
 - keep validation close to route contracts and reuse shared validation middleware
 - prefer narrowly scoped changes over broad refactors unless a larger refactor is necessary to finish safely
 - add or update tests when behavior, contracts, or shared workflow logic changes
+- keep `<GlassHost>` / `.modal-inset-panel` hosts non-scrolling (`overflow: hidden`) and place scrolling on an inner container so `.ui-glass-backdrop` never clips on scroll
 - when touching workflow nodes, keep each node isolated in its own folder under `src/shared/workflow/node-definitions/<group>/<node>/`
 - preserve compatibility entry files and registry surfaces unless the change explicitly includes a coordinated registry migration
 

@@ -10,6 +10,7 @@ import {
   createResetWorkflowState,
   initialDraft,
 } from '@/domains/workflow/lib/store/initialState';
+import { clearAllPersistedNodeHistory } from '@/domains/workflow/lib/store/nodeHistoryPersistence';
 import type { WorkflowState } from '@/domains/workflow/lib/store/types';
 
 export type {
@@ -64,10 +65,9 @@ export const useWorkflowStore = create<WorkflowState>((baseSet, get) => {
 
   return {
     ...createInitialWorkflowState(),
-    nodeInputSignatures: {},
-    nodeOutputHistory: {},
     resetUserWorkspace: () => {
       fileRawStore.clear();
+      clearAllPersistedNodeHistory();
       set({
         ...createResetWorkflowState(),
         nodeInputSignatures: {},

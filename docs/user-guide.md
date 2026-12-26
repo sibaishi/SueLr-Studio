@@ -316,7 +316,7 @@ Execution behavior:
 
 - `Execute` starts a backend workflow run and streams progress to the canvas.
 - **DAG 增量缓存**：重复执行或仅执行下游节点时，引擎会复用未改动上游节点的有效缓存输出（`cachedNodeOutputs`），跳过重复计费与耗时计算。
-- **AI 节点直接执行与多图／版本切换**：点击 AI 节点上的执行按钮可直接运行至该节点；单节点多次生成或多图产出时，可直接在节点卡片内浏览多图网格，并通过底部版本切换胶囊（`v1` / `v2` …）回看并切换当前生效版本。
+- **AI 节点直接执行与多图／版本管理**：点击 AI 节点上的执行按钮可直接运行至该节点；单节点多次生成或多图产出时，可直接在节点卡片内浏览多图网格，并通过右上角版本胶囊（`v1` / `v2` …，自动上限保留最近 5 个版本）回看并切换当前生效版本，支持删除当前版本或一键清除其他历史版本（仅保留当前生效版本）。AI 节点生成的媒体文件均持久化保存，在后续重复运行、撤销/重做及刷新页面后仍可稳定回看；若底层文件被手动移除，节点会显示缺失提示并支持一键移除该失效版本。
 - `Stop` is the explicit way to cancel a running workflow.
 - Closing the browser tab, refreshing the page, or losing the streaming connection does not by itself cancel the backend run. The app can recover run status by polling after reconnecting.
 - If a run finishes while the stream is disconnected, the latest terminal status is still available from the run-status endpoint for recovery.

@@ -117,14 +117,38 @@ export function createWorkflowEditorSessionActions(
       const rawNodes = normalizeNodes(snapshot.nodes);
       const normalizedEdges = normalizeEdges(snapshot.edges, new Set(rawNodes.map((node) => node.id)));
       const { nodes, edges } = migrateGroupPortConnections(rawNodes, normalizedEdges);
-      set({
-        workflowId: snapshot.workflowId,
-        workflowName: snapshot.workflowName,
-        nodes: normalizeEditorNodes(nodes, edges),
-        edges,
-        selectedNodeId: snapshot.selectedNodeId,
-        hasUnsavedChanges: markDirty,
-        ...createClearedRuntimePatch(),
+      const normalizedNodes = normalizeEditorNodes(nodes, edges);
+      set((state) => {
+        const clearedRuntime = createClearedRuntimePatch();
+        if (state.workflowId !== snapshot.workflowId) {
+          return {
+            workflowId: snapshot.workflowId,
+            workflowName: snapshot.workflowName,
+            nodes: normalizedNodes,
+            edges,
+            selectedNodeId: snapshot.selectedNodeId,
+            hasUnsavedChanges: markDirty,
+            ...clearedRuntime,
+          };
+        }
+
+        // Preserve surviving nodes' generated outputs and version history across undo/redo within the same workflow.
+        const validIds = new Set(normalizedNodes.map((node) => node.id));
+        const pickValid = <T>(record: Record<string, T> | undefined): Record<string, T> =>
+          Object.fromEntries(Object.entries(record || {}).filter(([id]) => validIds.has(id)));
+        return {
+          workflowId: snapshot.workflowId,
+          workflowName: snapshot.workflowName,
+          nodes: normalizedNodes,
+          edges,
+          selectedNodeId: snapshot.selectedNodeId,
+          hasUnsavedChanges: markDirty,
+          ...clearedRuntime,
+          nodeOutputs: pickValid(state.nodeOutputs),
+          nodeOutputHistory: pickValid(state.nodeOutputHistory),
+          aiResultOutputs: pickValid(state.aiResultOutputs),
+          nodeInputSignatures: pickValid(state.nodeInputSignatures),
+        };
       });
     },
 

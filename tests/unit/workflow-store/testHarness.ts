@@ -152,6 +152,8 @@ export function createBaseWorkflowState(overrides: Partial<WorkflowState> = {}):
     executeWorkflow: createNoopAsync(undefined),
     executeWorkflowToNode: createNoopAsync(undefined),
     selectNodeOutputVersion: () => undefined,
+    removeNodeOutputVersion: () => undefined,
+    clearNodeOutputHistory: () => undefined,
     cancelWorkflowExecution: createNoopAsync(undefined),
     saveWorkflow: createNoopAsync(false),
     loadWorkflow: createNoopAsync(false),

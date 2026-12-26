@@ -1113,9 +1113,11 @@ test('ai -> io pipeline does not double-save generated outputs to disk', async (
     );
 
     assert.ok(aiEvent);
-    assert.equal(aiEvent.data.outputs.savedFiles, undefined);
+    assert.equal(Array.isArray(aiEvent.data.outputs.result), true);
+    assert.match(aiEvent.data.outputs.result[0], /^\/api\/outputs\/images\/ai_.+\.png$/);
+    assert.equal(aiEvent.data.outputs.savedFiles.length, 1);
     assert.ok(ioEvent);
-    assert.match(ioEvent.data.outputs.result, /^\/api\/outputs\/images\/io_.+\.png$/);
+    assert.equal(ioEvent.data.outputs.result, aiEvent.data.outputs.result[0]);
     assert.equal(ioEvent.data.outputs.savedFiles.length, 1);
     assert.equal(ioEvent.data.outputs.savedPaths.length, 1);
     assert.equal(fs.existsSync(ioEvent.data.outputs.savedPaths[0]), true);

@@ -4,6 +4,7 @@ import { migrateGroupPortConnections } from '@/domains/workflow/lib/executionGra
 import type { ProjectModel } from '@/domains/workflow/lib/projectModels';
 import { normalizeEditorNodes } from '@/domains/workflow/lib/store/editorShared';
 import { gid, normalizeEdges, normalizeNodes } from '@/domains/workflow/lib/store/helpers';
+import { loadWorkflowNodeHistory } from '@/domains/workflow/lib/store/nodeHistoryPersistence';
 import { loadLocalDraft } from '@/domains/workflow/lib/store/persistence';
 import { createClearedRuntimePatch } from '@/domains/workflow/lib/store/runtimeState';
 import type { WorkflowDocument, WorkflowState } from '@/domains/workflow/lib/store/types';
@@ -45,6 +46,8 @@ type WorkflowStoreDataState = {
   nodeErrors: WorkflowState['nodeErrors'];
   nodeWarnings: WorkflowState['nodeWarnings'];
   nodeOutputs: WorkflowState['nodeOutputs'];
+  nodeInputSignatures: WorkflowState['nodeInputSignatures'];
+  nodeOutputHistory: WorkflowState['nodeOutputHistory'];
   aiResultOutputs: WorkflowState['aiResultOutputs'];
   executionLogs: WorkflowState['executionLogs'];
   workflowWarningMessage: string | null;
@@ -65,6 +68,10 @@ const initialDocumentId = gid();
 const initialWorkflowId = initialDraft?.workflowId || gid();
 const initialWorkflowName = initialDraft?.workflowName || DEFAULT_WORKFLOW_NAME;
 
+const initialRestoredHistory = initialDraft
+  ? loadWorkflowNodeHistory(initialWorkflowId, finalInitialDraftNodes)
+  : { nodeOutputHistory: {}, nodeOutputs: {}, aiResultOutputs: {} };
+
 export function createInitialWorkflowState(): WorkflowStoreDataState {
   return {
     documents: [
@@ -80,6 +87,9 @@ export function createInitialWorkflowState(): WorkflowStoreDataState {
         lastSavedAt: null,
         origin: 'new',
         ...createClearedRuntimePatch(),
+        nodeOutputs: initialRestoredHistory.nodeOutputs,
+        nodeOutputHistory: initialRestoredHistory.nodeOutputHistory,
+        aiResultOutputs: initialRestoredHistory.aiResultOutputs,
       },
     ],
     activeDocumentId: initialDocumentId,
@@ -113,8 +123,10 @@ export function createInitialWorkflowState(): WorkflowStoreDataState {
     nodeExecutionExpectedCounts: {},
     nodeErrors: {},
     nodeWarnings: {},
-    nodeOutputs: {},
-    aiResultOutputs: {},
+    nodeOutputs: initialRestoredHistory.nodeOutputs,
+    nodeInputSignatures: {},
+    nodeOutputHistory: initialRestoredHistory.nodeOutputHistory,
+    aiResultOutputs: initialRestoredHistory.aiResultOutputs,
     executionLogs: [],
     workflowWarningMessage: null,
     availableModels: { all: [], chat: [], image: [], video: [], audio: [], midjourney: [] },

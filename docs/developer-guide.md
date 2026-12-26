@@ -893,3 +893,9 @@ Updated 2026-11-22 (supersedes the earlier sectional catalogue notes): the multi
 - 更新安装器按运行形态处理无签名原地替换与失败回滚：macOS 使用 `ditto` 解压 `.zip` 并由脱离父进程的 shell 脚本替换 `.app` 及清理 quarantine 属性；Windows 便携版替换 `PORTABLE_EXECUTABLE_FILE`；Linux 替换 `APPIMAGE`；开发模式或不可写路径自动降级为外链下载。
 - IPC 通道全部经 `electron/preload.cjs` 的 `window.electronAPI.updater` 暴露，并在 `electron/main.cjs` 对每个 `ipcMain.handle` 执行 `isTrustedMainFrameEvent` 帧与来源校验；前端共享 Hook 位于 `src/shared/runtime/useAppUpdater.ts`，设置总览卡片位于 `src/features/settings/components/settings-panel/AppUpdateCard.tsx`。
 - `.github/workflows/release.yml` 监听 `v*` 标签推送与手动 `workflow_dispatch`，自动跑完 `npm run check` 后并行构建 macOS (`arm64` / `x64`)、Windows (`x64`)、Linux (`x64`) 产物，生成 `SHA256SUMS.txt` 并发布到 GitHub Releases。
+
+### 2026-12-21：质量门禁、滚动表面与发版防回归守卫
+
+- **滚动表面契约**：`<GlassHost>` / `.modal-inset-panel` 的背景与内描边由子元素 `.ui-glass-backdrop`（`position: absolute; inset: 0;`）承担；宿主容器必须保持 `overflow: hidden`，由内部独立滚动画布（如 `.settings-panel__main-inner`、`.asset-library__sidebar-scroll`、`.workflow-library-modal__body`）承担 `overflow: auto`，否则滚动时背景会在初始可视高度处截断。
+- **自动化守卫**：`tests/unit/release-and-ui-guardrails.test.ts` 已纳入 `npm run check`，持续校验上述 `<GlassHost>` 非滚动契约、`package.json` 中的 `build.afterSign`（`scripts/adhoc-sign-mac.mjs`）、`build.linux.maintainer`、`sharp`/`@img` 的 `asarUnpack` 配置，以及 `.github/workflows/release.yml` 中 macOS `arm64`/`x64` 单架构隔离与原生 `sharp` 运行时校验步骤。
+- **CI E2E 提速与分级验证**：`.github/workflows/ci.yml` 的 `frontend-e2e` 拆分为 2 分片并行执行；`playwright.config.ts` 已补充 `--bypass-lock`，本地开发期改动 UI/交互后提交前须优先运行对应模块的 Playwright E2E（详见 `AGENTS.md`）。

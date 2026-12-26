@@ -9,6 +9,7 @@ import {
   FilmSlate,
   Globe,
   Image,
+  ImageBroken,
   PaintBrush,
   Palette,
   Robot,
@@ -17,7 +18,9 @@ import {
   Square,
   SquaresFour,
   Stack,
+  Trash,
   Waveform,
+  X,
 } from '@phosphor-icons/react';
 import type { CSSProperties, DragEvent } from 'react';
 import { useState } from 'react';
@@ -33,6 +36,10 @@ import {
   selectOutputSubset,
 } from '@/domains/workflow/lib/nodeModality';
 import { type NodeOutputVersion, useWorkflowStore } from '@/domains/workflow/lib/store';
+import {
+  findMatchingOutputVersion,
+  MAX_NODE_OUTPUT_HISTORY,
+} from '@/domains/workflow/lib/store/nodeHistoryPersistence';
 import type { ParamDef } from '@/domains/workflow/lib/types';
 import { endIoImageDrag, type IoDraggedMediaKind, startIoImageDrag } from '../../io/ioImageDrag';
 import {
@@ -66,37 +73,77 @@ function AiVersionChips({
   versions,
   activeOutputs,
   onSelect,
+  onRemove,
+  onClearHistory,
 }: {
   nodeId?: string;
   versions: NodeOutputVersion[];
   activeOutputs?: Record<string, unknown>;
   onSelect: (nodeId: string, versionId: string) => void;
+  onRemove: (nodeId: string, versionId: string) => void;
+  onClearHistory: (nodeId: string) => void;
 }) {
   if (!nodeId || versions.length <= 1) return null;
-  const activeVersionId =
-    versions.find((entry) => entry.outputs === activeOutputs)?.id ?? versions[versions.length - 1]?.id ?? null;
+  const activeVersion = findMatchingOutputVersion(versions, activeOutputs) ?? versions[versions.length - 1] ?? null;
+  const activeVersionId = activeVersion?.id ?? null;
 
   return (
-    <div className="ai-version-chips nodrag nopan" role="group" aria-label="切换生成版本">
+    <div
+      className="ai-version-chips nodrag nopan"
+      role="group"
+      aria-label="切换生成版本"
+      data-testid="ai-version-chips"
+    >
       {versions.map((version, index) => {
         const isActive = version.id === activeVersionId;
+        const versionLabel = `v${version.versionNumber ?? index + 1}`;
         return (
           <button
             key={version.id}
             type="button"
             className="ai-version-chip"
+            data-testid="ai-version-chip"
             data-active={isActive || undefined}
             aria-pressed={isActive}
-            title={`切换到版本 v${index + 1}`}
+            title={`切换到版本 ${versionLabel}（最多保留最近 ${MAX_NODE_OUTPUT_HISTORY} 个版本）`}
             onClick={(event) => {
               event.stopPropagation();
               onSelect(nodeId, version.id);
             }}
           >
-            v{index + 1}
+            {versionLabel}
           </button>
         );
       })}
+      <span className="ai-version-chips__divider" aria-hidden="true" />
+      {activeVersionId && (
+        <button
+          type="button"
+          className="ai-version-action"
+          data-testid="ai-version-delete-current"
+          title="删除当前版本"
+          aria-label="删除当前版本"
+          onClick={(event) => {
+            event.stopPropagation();
+            onRemove(nodeId, activeVersionId);
+          }}
+        >
+          <X size={11} weight="bold" aria-hidden="true" />
+        </button>
+      )}
+      <button
+        type="button"
+        className="ai-version-action ai-version-action--danger"
+        data-testid="ai-version-clear-history"
+        title="清除其他历史版本（仅保留当前）"
+        aria-label="清除历史版本"
+        onClick={(event) => {
+          event.stopPropagation();
+          onClearHistory(nodeId);
+        }}
+      >
+        <Trash size={11} weight="bold" aria-hidden="true" />
+      </button>
     </div>
   );
 }
@@ -105,6 +152,8 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
   const outputs = useWorkflowStore((s) => (nodeId ? s.nodeOutputs[nodeId] : undefined));
   const versions = useWorkflowStore((s) => (nodeId ? s.nodeOutputHistory[nodeId] : undefined) ?? EMPTY_VERSIONS);
   const selectNodeOutputVersion = useWorkflowStore((s) => s.selectNodeOutputVersion);
+  const removeNodeOutputVersion = useWorkflowStore((s) => s.removeNodeOutputVersion);
+  const clearNodeOutputHistory = useWorkflowStore((s) => s.clearNodeOutputHistory);
   const updateNodeData = useWorkflowStore((s) => s.updateNodeData);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
@@ -113,6 +162,7 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
   const [fullscreenText, setFullscreenText] = useState<string | null>(null);
   const [fullscreenVideo, setFullscreenVideo] = useState<string | null>(null);
   const [draggingOutputKey, setDraggingOutputKey] = useState<string | null>(null);
+  const [brokenMediaSrc, setBrokenMediaSrc] = useState<string | null>(null);
 
   const startOutputDrag = (event: DragEvent<HTMLElement>, key: string, src: string, kind: IoDraggedMediaKind) => {
     if (!nodeId || !src) return;
@@ -133,8 +183,34 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
   };
 
   const mode = resolveAiRuntimeMode(data);
+  const activeVersion = findMatchingOutputVersion(versions, outputs) ?? versions[versions.length - 1] ?? null;
+  const handleRemoveBrokenVersion = () => {
+    if (!nodeId) return;
+    setBrokenMediaSrc(null);
+    if (activeVersion) {
+      removeNodeOutputVersion(nodeId, activeVersion.id);
+    } else {
+      clearNodeOutputHistory(nodeId);
+    }
+  };
   const versionChips = (
-    <AiVersionChips nodeId={nodeId} versions={versions} activeOutputs={outputs} onSelect={selectNodeOutputVersion} />
+    <AiVersionChips
+      nodeId={nodeId}
+      versions={versions}
+      activeOutputs={outputs}
+      onSelect={(targetId, versionId) => {
+        setBrokenMediaSrc(null);
+        selectNodeOutputVersion(targetId, versionId);
+      }}
+      onRemove={(targetId, versionId) => {
+        setBrokenMediaSrc(null);
+        removeNodeOutputVersion(targetId, versionId);
+      }}
+      onClearHistory={(targetId) => {
+        setBrokenMediaSrc(null);
+        clearNodeOutputHistory(targetId, { keepActive: true });
+      }}
+    />
   );
 
   // Untyped blank AI node state
@@ -287,11 +363,35 @@ export function AiContent({ params: _params, nodeId, data, outerStyle, onChange:
                 }
                 onDragEnd={resetOutputDrag}
               >
-                <NodeImagePreview
-                  src={outputImages[safeImageIndex]}
-                  alt={hasMultipleImages ? `生成图片 ${safeImageIndex + 1}` : '生成图片'}
-                  onPreview={() => setPreviewIndex(safeImageIndex)}
-                />
+                {brokenMediaSrc === outputImages[safeImageIndex] ? (
+                  <div className="ai-broken-media" data-testid="ai-broken-media">
+                    <ImageBroken size={28} weight="light" aria-hidden="true" />
+                    <span className="ai-broken-media__text">该历史版本文件已缺失或被删除</span>
+                    {nodeId && (
+                      <button
+                        type="button"
+                        className="ai-broken-media__btn nodrag nopan"
+                        data-testid="ai-broken-version-remove"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          handleRemoveBrokenVersion();
+                        }}
+                      >
+                        移除失效版本
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <NodeImagePreview
+                    src={outputImages[safeImageIndex]}
+                    alt={hasMultipleImages ? `生成图片 ${safeImageIndex + 1}` : '生成图片'}
+                    onPreview={() => setPreviewIndex(safeImageIndex)}
+                    onLoad={() => {
+                      if (brokenMediaSrc === outputImages[safeImageIndex]) setBrokenMediaSrc(null);
+                    }}
+                    onError={() => setBrokenMediaSrc(outputImages[safeImageIndex])}
+                  />
+                )}
                 {nodeId && hasMultipleImages && (
                   <button
                     type="button"

@@ -13,6 +13,9 @@ type WorkflowRuntimeState = Pick<
   | 'nodeErrors'
   | 'nodeWarnings'
   | 'nodeOutputs'
+  | 'nodeInputSignatures'
+  | 'nodeOutputHistory'
+  | 'aiResultOutputs'
 >;
 
 export function clearRemovedNodeRuntimeState(state: WorkflowRuntimeState, removedIds: Iterable<string>) {
@@ -27,6 +30,9 @@ export function clearRemovedNodeRuntimeState(state: WorkflowRuntimeState, remove
   const nodeErrors = { ...state.nodeErrors };
   const nodeWarnings = { ...state.nodeWarnings };
   const nodeOutputs = { ...state.nodeOutputs };
+  const nodeInputSignatures = { ...state.nodeInputSignatures };
+  const nodeOutputHistory = { ...state.nodeOutputHistory };
+  const aiResultOutputs = { ...state.aiResultOutputs };
 
   for (const id of removedIds) {
     delete nodeExecStatus[id];
@@ -40,6 +46,9 @@ export function clearRemovedNodeRuntimeState(state: WorkflowRuntimeState, remove
     delete nodeErrors[id];
     delete nodeWarnings[id];
     delete nodeOutputs[id];
+    delete nodeInputSignatures[id];
+    delete nodeOutputHistory[id];
+    delete aiResultOutputs[id];
   }
 
   return {
@@ -54,5 +63,8 @@ export function clearRemovedNodeRuntimeState(state: WorkflowRuntimeState, remove
     nodeErrors,
     nodeWarnings,
     nodeOutputs,
+    nodeInputSignatures,
+    nodeOutputHistory,
+    aiResultOutputs,
   };
 }

@@ -22,6 +22,8 @@ type GraphRemovalState = Pick<
   | 'nodeErrors'
   | 'nodeWarnings'
   | 'nodeOutputs'
+  | 'nodeInputSignatures'
+  | 'nodeOutputHistory'
   | 'aiResultOutputs'
   | 'executionLogs'
 >;

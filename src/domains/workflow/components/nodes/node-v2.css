@@ -307,7 +307,7 @@
   corner-shape: round;
   background: var(--workflow-node-badge-surface);
   border: 1px solid var(--node-card-line);
-  backdrop-filter: blur(8px);
+  backdrop-filter: none;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -343,6 +343,83 @@
 .ai-version-chip[data-active="true"] {
   color: var(--node-card-ink);
   background: color-mix(in srgb, var(--node-color, var(--color-accent)) 28%, var(--node-card-panel-strong));
+}
+
+.ai-version-chips__divider {
+  width: 1px;
+  height: 11px;
+  margin: 0 1px;
+  background: var(--node-card-line);
+  flex-shrink: 0;
+}
+
+.ai-version-action {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--ui-radius-pill);
+  corner-shape: round;
+  background: transparent;
+  color: var(--node-card-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.ai-version-action:hover {
+  color: var(--node-card-ink);
+  background: var(--node-card-panel-strong);
+}
+
+.ai-version-action--danger:hover {
+  color: var(--node-state-error, #ff453a);
+  background: color-mix(in srgb, var(--node-state-error, #ff453a) 16%, var(--node-card-panel-strong));
+}
+
+.ai-broken-media {
+  width: 100%;
+  height: 100%;
+  min-height: 120px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px;
+  box-sizing: border-box;
+  color: var(--node-card-muted);
+  text-align: center;
+}
+
+.ai-broken-media__text {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.ai-broken-media__btn {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--ui-radius-pill);
+  corner-shape: round;
+  border: 1px solid var(--node-card-line);
+  background: var(--node-card-panel-strong);
+  color: var(--node-card-ink);
+  font-size: 11px;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.ai-broken-media__btn:hover {
+  border-color: color-mix(in srgb, var(--node-state-error, #ff453a) 55%, var(--node-card-line));
+  color: var(--node-state-error, #ff453a);
 }
 
 .ai-gallery-pill {

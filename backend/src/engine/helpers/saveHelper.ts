@@ -9,6 +9,7 @@ import {
 } from '../../platform/media/output-generation.ts';
 import type { RequestScope } from '../../platform/runtime/request-scope.ts';
 import { getScopedStoragePaths, PROJECT_ROOT, STORAGE_PATHS, safeResolveWithin } from '../../platform/storage/index.ts';
+import { resolveWorkflowRuntimeUrl } from '../../platform/storage/workflow-runtime-assets.ts';
 
 const TYPE_DIRS = {
   image: 'images',
@@ -168,6 +169,7 @@ function resolveLocalApiPath(value: string, options: SaveOptions = {}): string |
       getScopedStoragePaths(options.scope).generatedDir,
       value.replace('/api/assistant/files/', ''),
     );
+  if (value.startsWith('/api/runtime/workflows/')) return resolveWorkflowRuntimeUrl(value, options.scope);
   return null;
 }
 

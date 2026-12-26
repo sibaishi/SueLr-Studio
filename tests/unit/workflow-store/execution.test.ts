@@ -1117,4 +1117,100 @@ describe('workflow store execution actions', () => {
     expect(harness.getState().aiResultOutputs.ai_node).toEqual({ result: ['/api/outputs/images/v1.png'] });
   });
 
+  it('caps nodeOutputHistory at MAX_NODE_OUTPUT_HISTORY and increments versionNumber monotonically', async () => {
+    const nodes: Node[] = [
+      { id: 'ai_node', type: 'ai', position: { x: 0, y: 0 }, data: { mode: 'image' } },
+    ];
+    let runIndex = 0;
+    vi.mocked(api.executeWorkflow).mockImplementation(async (_workflowId, _draft, callbacks) => {
+      runIndex += 1;
+      callbacks.onNodeComplete?.({
+        nodeId: 'ai_node',
+        outputs: { result: [`/api/outputs/images/gen-${runIndex}.png`] },
+        duration: 120,
+      });
+      callbacks.onWorkflowComplete?.({ totalDuration: 150, successCount: 1, failCount: 0 });
+    });
+
+    const harness = createWorkflowStoreHarness({ nodes, edges: [] });
+    const actions = createWorkflowExecutionActions(harness.set, harness.get);
+    harness.attachActions(actions);
+
+    for (let i = 0; i < 7; i += 1) {
+      await actions.executeWorkflow({ force: true });
+    }
+
+    const history = harness.getState().nodeOutputHistory.ai_node;
+    expect(history).toHaveLength(5);
+    expect(history.map((entry) => entry.versionNumber)).toEqual([3, 4, 5, 6, 7]);
+    expect(harness.getState().nodeOutputs.ai_node).toEqual({ result: ['/api/outputs/images/gen-7.png'] });
+  });
+
+  it('deletes a single version via removeNodeOutputVersion and clears old versions via clearNodeOutputHistory', () => {
+    const v1 = { id: 'ver_1', timestamp: 1000, versionNumber: 1, outputs: { result: ['/api/outputs/images/v1.png'] } };
+    const v2 = { id: 'ver_2', timestamp: 2000, versionNumber: 2, outputs: { result: ['/api/outputs/images/v2.png'] } };
+    const v3 = { id: 'ver_3', timestamp: 3000, versionNumber: 3, outputs: { result: ['/api/outputs/images/v3.png'] } };
+    const harness = createWorkflowStoreHarness({
+      nodes: [
+        { id: 'ai_node', type: 'ai', position: { x: 0, y: 0 }, data: { mode: 'image' } },
+        { id: 'downstream_ai', type: 'ai', position: { x: 240, y: 0 }, data: { mode: 'image' } },
+      ],
+      edges: [
+        { id: 'e1', source: 'ai_node', sourceHandle: 'result', target: 'downstream_ai', targetHandle: 'input' },
+      ],
+      nodeOutputs: { ai_node: v3.outputs },
+      aiResultOutputs: { ai_node: v3.outputs },
+      nodeInputSignatures: { ai_node: 'sig_ai', downstream_ai: 'sig_down' },
+      nodeOutputHistory: { ai_node: [v1, v2, v3] },
+    });
+    const actions = createWorkflowExecutionActions(harness.set, harness.get);
+    harness.attachActions(actions);
+
+    // Switching version invalidates downstream signature but keeps ai_node cached
+    actions.selectNodeOutputVersion('ai_node', 'ver_2');
+    expect(harness.getState().nodeOutputs.ai_node).toBe(v2.outputs);
+    expect(harness.getState().nodeInputSignatures.ai_node).toBe('sig_ai');
+    expect(harness.getState().nodeInputSignatures.downstream_ai).toBeUndefined();
+
+    // Deleting active version v2 switches cleanly to v3
+    actions.removeNodeOutputVersion('ai_node', 'ver_2');
+    expect(harness.getState().nodeOutputHistory.ai_node.map((entry) => entry.id)).toEqual(['ver_1', 'ver_3']);
+    expect(harness.getState().nodeOutputs.ai_node).toBe(v3.outputs);
+
+    // Clearing history with keepActive keeps only active v3
+    actions.clearNodeOutputHistory('ai_node', { keepActive: true });
+    expect(harness.getState().nodeOutputHistory.ai_node.map((entry) => entry.id)).toEqual(['ver_3']);
+    expect(harness.getState().nodeOutputs.ai_node).toBe(v3.outputs);
+
+    // Clearing all history removes node output and history completely
+    actions.clearNodeOutputHistory('ai_node');
+    expect(harness.getState().nodeOutputHistory.ai_node).toBeUndefined();
+    expect(harness.getState().nodeOutputs.ai_node).toBeUndefined();
+    expect(harness.getState().nodeInputSignatures.ai_node).toBeUndefined();
+  });
+
+  it('retains existing AI node output when a re-run fails', async () => {
+    const existingOutput = { result: ['/api/outputs/images/v1.png'] };
+    const existingVersion = { id: 'ver_1', timestamp: 1000, versionNumber: 1, outputs: existingOutput };
+    vi.mocked(api.executeWorkflow).mockImplementation(async (_workflowId, _draft, callbacks) => {
+      callbacks.onNodeStart?.({ nodeId: 'ai_node', nodeType: 'ai', index: 0, total: 1 });
+      callbacks.onNodeError?.({ nodeId: 'ai_node', error: 'rate limited' });
+      callbacks.onWorkflowError?.({ error: 'rate limited', totalDuration: 50 });
+    });
+
+    const harness = createWorkflowStoreHarness({
+      nodes: [{ id: 'ai_node', type: 'ai', position: { x: 0, y: 0 }, data: { mode: 'image' } }],
+      nodeOutputs: { ai_node: existingOutput },
+      aiResultOutputs: { ai_node: existingOutput },
+      nodeOutputHistory: { ai_node: [existingVersion] },
+    });
+    const actions = createWorkflowExecutionActions(harness.set, harness.get);
+    harness.attachActions(actions);
+
+    await actions.executeWorkflowToNode('ai_node');
+
+    expect(harness.getState().nodeOutputs.ai_node).toBe(existingOutput);
+    expect(harness.getState().nodeOutputHistory.ai_node).toEqual([existingVersion]);
+  });
+
 });

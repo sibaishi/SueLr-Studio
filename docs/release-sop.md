@@ -2,7 +2,7 @@
 
 This document defines the standard release workflow for SueLr Studio. The active delivery variants are `desktop` and `local-web`; remote server deployment is no longer part of the supported release surface.
 
-> Current release baseline: 2026-12-18.
+> Current release baseline: 2026-12-21.
 
 ## Branching
 
@@ -92,10 +92,10 @@ This document defines the standard release workflow for SueLr Studio. The active
 
 9. Create a GitHub Release based on the new tag and upload the appropriate variant artifact.
 
-   - Automated CI Release (recommended): pushing a `v<version>` tag (matching `package.json`) or triggering the `.github/workflows/release.yml` workflow manually automatically runs `npm run check`, builds macOS (`arm64` + `x64` `.dmg`/`.zip`), Windows (`x64` portable `.exe`), and Linux (`x64` `.AppImage`/`.deb`), generates `SHA256SUMS.txt`, and publishes or updates the GitHub Release.
+   - Automated CI Release (recommended): pushing a `v<version>` tag (matching `package.json`) or triggering `.github/workflows/release.yml` manually (`workflow_dispatch`, e.g. `gh workflow run release.yml --ref main`) runs `npm run check`, builds each desktop target in isolation (`mac-arm64` via `--mac dmg zip --arm64`, `mac-x64` via `--mac dmg zip --x64` with `--os=darwin --cpu=x64` backend native deps, `win-x64` portable `.exe`, and `linux-x64` `.AppImage`/`.deb` with `build.linux.maintainer`), verifies the expected `sharp-<platform>-<arch>` native runtime inside `app.asar.unpacked`, applies `scripts/adhoc-sign-mac.mjs` when unsigned, generates `SHA256SUMS.txt`, and publishes or updates the GitHub Release.
    - Windows: `release/SueLr-Studio.exe`
-   - macOS: `release/SueLr-Studio-<version>-<arch>.dmg` and `.zip` (`x64` / `arm64`)
-   - Linux: `release/SueLr-Studio-<version>-<arch>.AppImage` and `.deb` (`x64`)
+   - macOS: `release/SueLr-Studio-<version>-<arch>.dmg` and `.zip` (`x64` / `arm64`) — CI uploads arch-scoped globs (`release/*-arm64.*`, `release/*-x64.*`) so `x64` and `arm64` archives never overwrite each other
+   - Linux: `release/SueLr-Studio-<version>-<arch>.AppImage` and `.deb` (`x64`, `electron-builder` expands `${arch}` to `x86_64` / `amd64`)
    - Checksums: `SHA256SUMS.txt` (used by the desktop in-app updater to verify integrity before replacing the app bundle/binary)
 
 ## Versioning Guidance

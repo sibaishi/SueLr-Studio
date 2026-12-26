@@ -9,6 +9,11 @@ import type {
 import { getDocumentViewPatch, patchActiveWorkflowDocument } from '@/domains/workflow/lib/store/documents';
 import { normalizeEditorNodes } from '@/domains/workflow/lib/store/editorShared';
 import { buildWorkflowPayload, gid, normalizeEdges, normalizeNodes } from '@/domains/workflow/lib/store/helpers';
+import {
+  deletePersistedWorkflowNodeHistory,
+  loadWorkflowNodeHistory,
+  saveWorkflowNodeHistory,
+} from '@/domains/workflow/lib/store/nodeHistoryPersistence';
 import { clearActiveRunSnapshot, type loadLocalDraft } from '@/domains/workflow/lib/store/persistence';
 import { createClearedRuntimePatch } from '@/domains/workflow/lib/store/runtimeState';
 import type {
@@ -155,8 +160,18 @@ export function createWorkflowDocumentActions(
       }
 
       const savedWorkflow = createResult.data as Workflow;
+      const previousWorkflowId = get().workflowId;
       await get().fetchWorkflowList();
       set(bindActiveDocumentAfterSave(get(), savedWorkflow));
+      const updatedState = get();
+      if (savedWorkflow.id && savedWorkflow.id !== previousWorkflowId) {
+        saveWorkflowNodeHistory(
+          savedWorkflow.id,
+          updatedState.nodes,
+          updatedState.nodeOutputHistory,
+          updatedState.nodeOutputs,
+        );
+      }
       get().persistLocalDraft();
       return { success: true, data: { workflowId: savedWorkflow.id } };
     },
@@ -186,19 +201,25 @@ export function createWorkflowDocumentActions(
       }
 
       const workflow = result.data as Workflow;
-      const document = createDocumentFromWorkflow(workflow, {
+      const baseDocument = createDocumentFromWorkflow(workflow, {
         documentId: gid(),
         sourceWorkflowId: id,
         origin: 'saved',
         hasUnsavedChanges: false,
         lastSavedAt: typeof workflow.updatedAt === 'number' ? workflow.updatedAt : Date.now(),
       });
+      const restoredHistory = loadWorkflowNodeHistory(baseDocument.workflowId, baseDocument.nodes);
+      const document: WorkflowDocument = {
+        ...baseDocument,
+        nodeOutputs: restoredHistory.nodeOutputs,
+        nodeOutputHistory: restoredHistory.nodeOutputHistory,
+        aiResultOutputs: restoredHistory.aiResultOutputs,
+      };
 
       set({
         documents: [...patchActiveWorkflowDocument(get()), document],
         ...getDocumentViewPatch(document),
         nodeInputSignatures: {},
-        nodeOutputHistory: {},
       });
       get().persistLocalDraft();
       return { success: true, data: { workflowId: id } };
@@ -275,6 +296,7 @@ export function createWorkflowDocumentActions(
             status: getApiErrorStatus(result),
           };
         }
+        deletePersistedWorkflowNodeHistory(sourceWorkflowId);
       }
 
       await get().fetchWorkflowList();

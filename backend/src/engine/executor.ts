@@ -56,6 +56,12 @@ function hasNonEmptyOutputPayload(value: unknown): boolean {
   return true;
 }
 
+function hasInlineMediaPayload(value: unknown): boolean {
+  if (typeof value === 'string') return /^data:(?:image|video|audio)\//i.test(value);
+  if (Array.isArray(value)) return value.some((item) => hasInlineMediaPayload(item));
+  return false;
+}
+
 function extractAiRawPayload(rawResult: Record<string, unknown>): unknown {
   if (hasNonEmptyOutputPayload(rawResult.result)) return rawResult.result;
   if (hasNonEmptyOutputPayload(rawResult.images)) return rawResult.images;
@@ -228,9 +234,15 @@ export async function executeWorkflow(
       const hasEnabledDownstreamIo = executableEdges.some(
         (edge) => edge.source === nodeId && executableNodeTypeById.get(edge.target) === 'io',
       );
-      if (String(node.type || '') === 'ai' && !hasEnabledDownstreamIo) {
+      if (String(node.type || '') === 'ai') {
         const rawPayload = extractAiRawPayload(rawResult);
-        if (rawPayload !== undefined) {
+        // Inline media (image/audio/video data URLs) must always be materialized to durable /api/outputs/...
+        // even when a downstream IO node exists; otherwise publishNodeOutputs turns them into ephemeral
+        // /api/runtime/workflows/<runId>/... URLs that get deleted on the next run and corrupt AI version history.
+        // saveHelper reuses existing /api/outputs/... files in-place so downstream IO will not double-save.
+        const shouldMaterialize =
+          rawPayload !== undefined && (!hasEnabledDownstreamIo || hasInlineMediaPayload(rawPayload));
+        if (shouldMaterialize) {
           sendProgress('正在保存生成结果…', { nodeProgress: { phase: 'saving' } });
           const saved = await materializeContentForOutput(rawPayload, {
             prefix: 'ai',

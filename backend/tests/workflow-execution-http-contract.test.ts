@@ -450,3 +450,76 @@ test('cancelled workflow runtime assets remain served until the same workflow st
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('ai -> io pipeline persists durable /api/outputs URLs so previous AI versions survive subsequent workflow runs', async () => {
+  const { NODE_EXECUTORS } = await import('../src/engine/nodes/index.ts');
+  const originalAi = NODE_EXECUTORS.ai;
+  let runCount = 0;
+  NODE_EXECUTORS.ai = async () => {
+    runCount += 1;
+    const payload = Buffer.from(`89504e470d0a1a0a0000000d49484452-run-${runCount}`, 'utf8').toString('base64');
+    return {
+      result: [`data:image/png;base64,${payload}`],
+      meta: { model: 'demo-image-model', count: 1 },
+    };
+  };
+
+  const readNodeCompletedUrl = async (response) => {
+    const body = await response.text();
+    const blocks = body.split('\n\n');
+    for (const block of blocks) {
+      if (!block.includes('event: workflow_node_completed')) continue;
+      const dataLine = block.split('\n').find((line) => line.startsWith('data: '));
+      if (!dataLine) continue;
+      const payload = JSON.parse(dataLine.slice('data: '.length));
+      if (payload.nodeId === 'ai-image') {
+        return Array.isArray(payload.outputs?.result) ? payload.outputs.result[0] : payload.outputs?.result;
+      }
+    }
+    return null;
+  };
+
+  const { server, baseUrl } = await createTestServer('ai-version-durability');
+  try {
+    const requestBody = JSON.stringify({
+      source: 'draft',
+      name: 'AI Version Durability',
+      nodes: [
+        { id: 'prompt', type: 'io', position: { x: 0, y: 0 }, data: { content: 'draw a lantern' } },
+        { id: 'ai-image', type: 'ai', position: { x: 160, y: 0 }, data: { mode: 'image', model: 'demo-image-model' } },
+        { id: 'output', type: 'io', position: { x: 320, y: 0 }, data: {} },
+      ],
+      edges: [
+        { id: 'e1', source: 'prompt', sourceHandle: 'result', target: 'ai-image', targetHandle: 'input' },
+        { id: 'e2', source: 'ai-image', sourceHandle: 'result', target: 'output', targetHandle: 'input' },
+      ],
+    });
+
+    const firstResponse = await fetch(`${baseUrl}/api/execute/wf_ai_version_durability`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: requestBody,
+    });
+    assert.equal(firstResponse.status, 200);
+    const v1Url = await readNodeCompletedUrl(firstResponse);
+    assert.match(String(v1Url), /^\/api\/outputs\/images\/ai_.+\.png$/);
+    assert.equal((await fetch(`${baseUrl}${v1Url}`)).status, 200);
+
+    const secondResponse = await fetch(`${baseUrl}/api/execute/wf_ai_version_durability`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: requestBody,
+    });
+    assert.equal(secondResponse.status, 200);
+    const v2Url = await readNodeCompletedUrl(secondResponse);
+    assert.match(String(v2Url), /^\/api\/outputs\/images\/ai_.+\.png$/);
+    assert.notEqual(v2Url, v1Url);
+
+    // v1 must remain accessible after v2 runs (not evicted like /api/runtime/workflows/*).
+    assert.equal((await fetch(`${baseUrl}${v1Url}`)).status, 200);
+    assert.equal((await fetch(`${baseUrl}${v2Url}`)).status, 200);
+  } finally {
+    NODE_EXECUTORS.ai = originalAi;
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
