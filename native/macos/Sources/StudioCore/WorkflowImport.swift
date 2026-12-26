@@ -1,0 +1,50 @@
+import Foundation
+import ImageIO
+
+/// Each import owns its thumbnails, even when the document and attachment IDs are reused.
+public struct WorkflowImport: Sendable {
+    public let preview: WorkflowImportPreview
+    public let assets: [InspectedArchiveAsset]
+    public let thumbnails: [String: CGImage]
+
+    public static func read(_ url: URL, progress: @Sendable (String) -> Void = { _ in }) throws -> Self {
+        try Task.checkCancellation()
+        let isZip = url.pathExtension.lowercased() == "zip"
+        let limit = ZipArchiveReader.maxArchiveBytes + (isZip ? 1024 * 1024 : 0)
+        let info = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard info.isRegularFile == true else { throw CocoaError(.fileReadUnsupportedScheme) }
+        guard let size = info.fileSize, size <= limit else { throw ZipArchiveError.sizeLimitExceeded }
+        progress("正在读取工作流…")
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        guard data.count <= limit else { throw ZipArchiveError.sizeLimitExceeded }
+        try Task.checkCancellation()
+        progress(isZip ? "正在解压并核对素材…" : "正在检查节点与连线…")
+        let preview: WorkflowImportPreview
+        let assets: [InspectedArchiveAsset]
+        if isZip {
+            let archive = try WorkflowArchiveInspector.inspectArchiveData(data)
+            preview = archive.workflowPreview
+            assets = archive.assets
+        } else {
+            preview = try WorkflowInspector.inspectJSONData(data)
+            assets = []
+        }
+        var thumbnails: [String: CGImage] = [:]
+        let images = assets.filter { $0.mimeType.hasPrefix("image/") }
+        for (index, asset) in images.enumerated() {
+            try Task.checkCancellation()
+            progress("正在生成缩略图（\(index + 1)/\(images.count)）")
+            thumbnails[asset.url] = autoreleasepool {
+                guard let source = CGImageSourceCreateWithData(asset.data as CFData, nil) else { return nil }
+                return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceShouldCacheImmediately: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 256,
+                ] as CFDictionary)
+            }
+        }
+        try Task.checkCancellation()
+        return Self(preview: preview, assets: assets, thumbnails: thumbnails)
+    }
+}

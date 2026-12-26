@@ -99,7 +99,10 @@ public struct StudioAPIClient: Sendable {
 
     public func makeRequest(path: String, method: String = "GET", body: Data? = nil, contentType: String? = nil) throws -> URLRequest {
         let normalizedPath = path.hasPrefix("/") ? String(path.dropFirst()) : path
-        guard let url = URL(string: normalizedPath, relativeTo: baseURL)?.absoluteURL else {
+        guard baseURL.scheme == "http", ["127.0.0.1", "localhost", "[::1]"].contains(baseURL.host),
+              let url = URL(string: normalizedPath, relativeTo: baseURL)?.absoluteURL,
+              url.scheme == baseURL.scheme, url.host == baseURL.host, url.port == baseURL.port,
+              url.user == nil, url.password == nil, url.path.hasPrefix("/api/") else {
             throw StudioAPIError.invalidEndpoint(path)
         }
         var request = URLRequest(url: url)

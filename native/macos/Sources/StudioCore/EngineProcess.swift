@@ -83,8 +83,12 @@ private final class HandshakeState: @unchecked Sendable {
         }
         guard shouldResume else { return }
 
-        stdoutPipe.fileHandleForReading.readabilityHandler = nil
-        stderrPipe.fileHandleForReading.readabilityHandler = nil
+        // Keep draining logs while the child runs, otherwise its pipe can fill.
+        for pipe in [stdoutPipe, stderrPipe] {
+            pipe.fileHandleForReading.readabilityHandler = { handle in
+                if handle.availableData.isEmpty { handle.readabilityHandler = nil }
+            }
+        }
         continuation.resume(with: result)
     }
 }
@@ -144,6 +148,17 @@ public final class EngineProcess: @unchecked Sendable {
         return connection
     }
 
+    public func startBundled(storageLayout: MacNativeStorageLayout, bundle: Bundle = .main) async throws -> RunningEngineConnection {
+        guard let contents = bundle.resourceURL?.deletingLastPathComponent() else {
+            throw EngineProcessError.missingNodeExecutable("请使用原生应用包")
+        }
+        return try await startManaged(
+            nodeExecutableURL: contents.appendingPathComponent("Helpers/node"),
+            backendEntryURL: contents.appendingPathComponent("Resources/engine/backend/server.ts"),
+            storageLayout: storageLayout
+        )
+    }
+
     /// Starts a managed loopback engine subprocess on an ephemeral port with isolated storage and per-launch session token.
     public func startManaged(
         nodeExecutableURL: URL,
@@ -169,6 +184,7 @@ public final class EngineProcess: @unchecked Sendable {
 
         let stdoutPipe = Pipe()
         let stderrPipe = Pipe()
+        process.standardInput = Pipe()
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
 
@@ -183,7 +199,7 @@ public final class EngineProcess: @unchecked Sendable {
                 timeoutSeconds: timeoutSeconds
             )
 
-            guard handshake.port > 0, handshake.pid == process.processIdentifier, handshake.sessionAuthEnabled else {
+            guard handshake.host == "127.0.0.1", (1...65535).contains(handshake.port), handshake.pid == process.processIdentifier, handshake.sessionAuthEnabled else {
                 throw EngineProcessError.handshakeIdentityMismatch
             }
 
@@ -221,6 +237,7 @@ public final class EngineProcess: @unchecked Sendable {
 
         guard let process else { return }
         if process.isRunning {
+            try? (process.standardInput as? Pipe)?.fileHandleForWriting.close()
             process.terminate()
             let deadline = Date().addingTimeInterval(3.0)
             while process.isRunning && Date() < deadline {

@@ -276,10 +276,13 @@ public struct WorkflowImportPreview: Sendable, Equatable {
 
 public enum WorkflowInspectionError: Error, LocalizedError, Equatable {
     case invalidJSON(String)
+    case duplicateNodeID(String)
     case unsupportedFutureVersion(Int)
 
     public var errorDescription: String? {
         switch self {
+        case .duplicateNodeID(let id):
+            return "节点 ID 重复：\(id)。请修复工作流后重新导入。"
         case .invalidJSON(let detail):
             return "工作流 JSON 无效：\(detail)"
         case .unsupportedFutureVersion(let version):
@@ -340,7 +343,7 @@ public enum WorkflowInspector {
 
     /// Projects legacy group-port edges (`group-port:...`) into direct node-to-node connections.
     public static func projectDirectEdges(document: WorkflowDocument) -> [ProjectedDirectEdge] {
-        let nodeMap = Dictionary(uniqueKeysWithValues: document.nodes.map { ($0.id, $0) })
+        let nodeMap = Dictionary(document.nodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
         func parseGroupHandle(_ handleId: String?) -> (side: String, role: String?, portId: String)? {
             guard let handleId, handleId.hasPrefix("group-port:") else { return nil }
@@ -448,7 +451,11 @@ public enum WorkflowInspector {
         var unsupportedNodeIds: [String] = []
         var groupCount = 0
 
+        var identifiers = Set<String>()
         for node in document.nodes {
+            guard identifiers.insert(node.id).inserted else {
+                throw WorkflowInspectionError.duplicateNodeID(node.id)
+            }
             if node.normalizedType == "group" {
                 groupCount += 1
             }

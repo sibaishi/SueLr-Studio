@@ -1,7 +1,7 @@
 {
   "name": "suelr-studio",
   "private": true,
-  "version": "2.1.17",
+  "version": "2.1.18",
   "description": "Local-first multimodal AI studio",
   "author": "SueLr",
   "license": "UNLICENSED",
@@ -48,6 +48,7 @@
     "test:e2e:install": "playwright install --with-deps chromium",
     "version:bump": "node scripts/sync-version.mjs --bump",
     "check:version": "node scripts/sync-version.mjs --check",
+    "native:pack": "node scripts/build-native-macos.mjs",
     "native:build": "swift build --package-path native/macos",
     "native:test": "swift run --package-path native/macos StudioCoreChecks",
     "native:test:engine": "node scripts/test-native-engine.mjs",

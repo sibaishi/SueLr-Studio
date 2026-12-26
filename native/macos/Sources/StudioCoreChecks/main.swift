@@ -1,5 +1,6 @@
 import Compression
 import Foundation
+import ImageIO
 import StudioCore
 
 struct CheckFailure: Error, CustomStringConvertible {
@@ -160,6 +161,7 @@ private func loadSharedCompatSamples() throws -> JSONValue {
 private func findNodeExecutable() -> URL? {
     let candidates = [
         ProcessInfo.processInfo.environment["NODE_BINARY"],
+        ProcessInfo.processInfo.environment["npm_node_execpath"],
         "/opt/homebrew/bin/node",
         "/usr/local/bin/node",
         "/usr/bin/node",
@@ -196,6 +198,49 @@ struct StudioCoreChecksRunner {
             try expectEqual(preview.nodeCount, 3, "node count mismatch")
             try expectEqual(preview.edgeCount, 2, "edge count mismatch")
             try expect(preview.canExecuteSafely, "basic JSON should be safe")
+        }
+
+        await run("duplicate node IDs return an import error without trapping") {
+            let sample = try loadSharedCompatSamples()["basicJsonWorkflow"]!
+            var document = try JSONDecoder().decode(WorkflowDocument.self, from: JSONEncoder().encode(sample))
+            document.nodes.append(document.nodes[0])
+            try expectThrows(WorkflowInspectionError.duplicateNodeID(document.nodes[0].id), "duplicate node") {
+                _ = try WorkflowInspector.inspectJSONData(JSONEncoder().encode(document))
+            }
+            _ = WorkflowInspector.projectDirectEdges(document: document)
+        }
+
+        await run("reloading the same workflow refreshes thumbnails, cancellation preserves the source") {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".zip")
+            defer { try? FileManager.default.removeItem(at: url) }
+            let dual = try loadSharedCompatSamples()["dualReferenceWorkflow"]!
+            let workflow = try JSONEncoder().encode(dual["workflow"]!)
+            let manifest = try JSONEncoder().encode(dual["archiveAssets"]!)
+            for width in [4, 9] {
+                let buffer = NSMutableData()
+                let context = CGContext(data: nil, width: width, height: 4, bitsPerComponent: 8,
+                    bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                let dest = CGImageDestinationCreateWithData(buffer, "public.png" as CFString, 1, nil)!
+                CGImageDestinationAddImage(dest, context.makeImage()!, nil)
+                try expect(CGImageDestinationFinalize(dest), "PNG encoding")
+                let data = buildTestZip([
+                    TestZipEntryInput(name: "workflow.json", data: workflow),
+                    TestZipEntryInput(name: "assets.json", data: manifest),
+                    TestZipEntryInput(name: "assets/1-compat-ref-a.png", data: buffer as Data),
+                    TestZipEntryInput(name: "assets/2-compat-ref-b.png", data: buffer as Data)
+                ])
+                try data.write(to: url, options: .atomic)
+                let result = try WorkflowImport.read(url)
+                try expectEqual(result.thumbnails["/api/files/compat-ref-a.png"]?.width, width, "latest thumbnail")
+                let cancelled = Task.detached {
+                    try WorkflowImport.read(url) { _ in withUnsafeCurrentTask { $0?.cancel() } }
+                }
+                do {
+                    _ = try await cancelled.value
+                    throw CheckFailure(description: "cancelled import completed")
+                } catch is CancellationError {}
+                try expectEqual(try Data(contentsOf: url), data, "source unchanged")
+            }
         }
 
         await run("dual-reference ZIP read-only inspection (Store + Deflate) preserves attachment order and promptRefs") {
@@ -360,6 +405,9 @@ struct StudioCoreChecksRunner {
             try expectEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer \(token)", "bearer header")
             try expectEqual(request.value(forHTTPHeaderField: "X-Studio-Session-Token"), token, "session header")
 
+            try expectThrows(StudioAPIError.invalidEndpoint("https://example.org/api/files/a"), "external URL rejected") {
+                _ = try client.makeRequest(path: "https://example.org/api/files/a")
+            }
             var parser = SSEEventParser()
             let first = parser.feed("event: node_start\ndata: {\"nodeId\":\"ai_1\"}\n")
             try expect(first.isEmpty, "partial frame buffered")

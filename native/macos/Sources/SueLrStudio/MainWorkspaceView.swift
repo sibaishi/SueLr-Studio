@@ -16,7 +16,7 @@ struct MainWorkspaceView: View {
                 HSplitView {
                     WorkflowCanvasView(
                         preview: model.preview,
-                        archiveAssets: model.archiveAssets,
+                        thumbnails: model.thumbnails,
                         selectedNodeId: model.selectedNodeId,
                         isDark: model.isDarkAppearance,
                         onSelectNode: { nodeId in
@@ -26,7 +26,7 @@ struct MainWorkspaceView: View {
                     .accessibilityLabel("工作流只读预览画布")
 
                     if let node = model.selectedNode {
-                        NodeInspectorPane(node: node, archiveAssets: model.archiveAssets)
+                        NodeInspectorPane(node: node, embeddedURLs: Set(model.orderedAssets.map(\.url)))
                             .frame(minWidth: 260, idealWidth: 300, maxWidth: 380)
                     }
                 }
@@ -39,9 +39,13 @@ struct MainWorkspaceView: View {
             Button(action: model.openImportPanel) {
                 Label("只读导入预览", systemImage: "doc.badge.plus")
             }
-            .accessibilityLabel("打开 2.1.14 工作流 JSON 或 ZIP 只读预览")
+            .accessibilityLabel("打开工作流 JSON 或 ZIP 只读预览")
 
-            if let sourceFileName = model.sourceFileName {
+            if let stage = model.loading {
+                ProgressView().controlSize(.small)
+                Text(stage).lineLimit(1)
+                Button("取消", action: model.cancelImport)
+            } else if let sourceFileName = model.sourceFileName {
                 Text(sourceFileName)
                     .font(.headline)
                     .lineLimit(1)
@@ -75,6 +79,9 @@ private struct ImportSummarySidebar: View {
     var body: some View {
         List {
             Section("数据隔离状态") {
+                LabeledContent("本地引擎", value: model.engineStatus)
+                Button("检查引擎连接") { Task { await model.connectEngine() } }
+                    .disabled(model.engineStatus == "连接中…")
                 LabeledContent("独立目录", value: MacNativeStorageLayout.nativeAppSupportDirectoryName)
                 LabeledContent(
                     "原 Electron 库",
@@ -108,7 +115,7 @@ private struct ImportSummarySidebar: View {
                                 Text("#\(index + 1)")
                                     .font(.caption.monospaced())
                                     .foregroundStyle(.secondary)
-                                if asset.mimeType.hasPrefix("image/"), let img = NSImage(data: asset.data) {
+                                if let img = model.thumbnails[asset.url] {
                                     Image(nsImage: img)
                                         .resizable()
                                         .scaledToFill()
@@ -150,7 +157,7 @@ private struct ImportSummarySidebar: View {
 
 private struct NodeInspectorPane: View {
     let node: WorkflowNode
-    let archiveAssets: [String: InspectedArchiveAsset]
+    let embeddedURLs: Set<String>
 
     var body: some View {
         ScrollView {
@@ -189,9 +196,9 @@ private struct NodeInspectorPane: View {
                                     Text("#\(idx + 1) \(file.name)")
                                         .font(.callout)
                                     Spacer()
-                                    Text(archiveAssets[file.url] != nil ? "已内嵌" : "缺失")
+                                    Text(embeddedURLs.contains(file.url) ? "已内嵌" : "缺失")
                                         .font(.caption)
-                                        .foregroundStyle(archiveAssets[file.url] != nil ? .green : .orange)
+                                        .foregroundStyle(embeddedURLs.contains(file.url) ? .green : .orange)
                                 }
                             }
                         }

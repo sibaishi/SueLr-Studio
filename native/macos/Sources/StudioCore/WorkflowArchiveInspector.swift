@@ -118,6 +118,7 @@ public enum WorkflowArchiveInspector {
         inspectedAssets.reserveCapacity(manifest.count)
 
         for item in manifest {
+            try Task.checkCancellation()
             guard remainingReferences.remove(item.url) != nil else {
                 throw WorkflowArchiveInspectionError.invalidOrDuplicateAsset(item.url)
             }

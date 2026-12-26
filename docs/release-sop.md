@@ -125,3 +125,9 @@ This document defines the standard release workflow for SueLr Studio. The active
 2026-12-03 更新（2026-12-18 核对）：桌面界面仅使用 Glisse 的静态样式，运行时已关闭折射与背景模糊；原 `scripts/patches/glisse+1.0.2.patch` 折射补丁已不再参与运行时效果（仅在依赖安装阶段保持兼容，后续升级或移除 Glisse 时可一并清理）。打包验收检查画布、设置、弹窗和菜单的背景滤镜均关闭。
 
 2026-12-26 更新（`feat/macos-native`）：macOS 原生客户端工程位于 `native/macos/`（仅 macOS 构建，其他平台无需安装 Swift）。过渡期随包 Node 引擎的运行时清单包含 `backend/package.json`、`backend/server.ts`、`backend/src/`、`src/shared/workflow/` 与 `src/shared/types/generation.ts`，可通过 `npm run native:build`、`npm run native:test`、`npm run native:test:engine` 与 `npm run native:test:bundle` 在脱树临时目录中独立验收，避免开发目录掩盖缺失依赖或符号链接入口启动失败。
+
+#### Mac 原生应用本地验证（2026-12-26）
+
+安装同架构的官方 Node 22.12+（22.x，保留发行版 LICENSE），执行 `npm ci --prefix backend`。使用 Homebrew 时可通过 `SUELR_NODE_BINARY` 指定官方发行版的 node 路径。默认先检查当前解释器，再查本机 nvm 的 22.x。构建拒绝依赖开发机动态库的解释器。
+
+`npm run native:pack` 在新临时目录中构建本地 .app。脚本复制 Swift Release 程序、Node、许可证、后端生产依赖、Sharp 和共享模块，按根包生成版本，逐项临时签名，再执行深度严格校验。运行 `npm run native:test:bundle` 可在临时包内验证无符号链接、图片处理、会话鉴权、包版本以及父进程管道关闭后的退出。验证完清理临时包。开发用临时签名仅供本机验证，公开分发仍需正式签名和公证。

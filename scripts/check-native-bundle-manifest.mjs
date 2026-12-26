@@ -1,33 +1,10 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { resolve } from 'node:path';
-
-/**
- * Stages a completely standalone macOS native engine bundle into a temporary directory
- * outside the repository tree, then boots it to ensure no dev-tree relative imports are missing
- * (including `src/shared/workflow/` and `src/shared/types/generation.ts`).
- */
-
-const REPO_ROOT = resolve('.');
-const RUNTIME_MANIFEST_ITEMS = [
-  'backend/package.json',
-  'backend/server.ts',
-  'backend/src',
-  'src/shared/workflow',
-  'src/shared/types/generation.ts',
-];
-
-function copyRelativeItem(sourceRoot, targetRoot, relativeItem) {
-  const src = path.join(sourceRoot, relativeItem);
-  const dst = path.join(targetRoot, relativeItem);
-  assert.ok(fs.existsSync(src), `missing required runtime bundle item: ${relativeItem}`);
-  fs.mkdirSync(path.dirname(dst), { recursive: true });
-  fs.cpSync(src, dst, { recursive: true });
-}
+import { buildNativeApp } from './build-native-macos.mjs';
 
 async function main() {
   const tempBundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'suelr-native-bundle-stage-'));
@@ -36,29 +13,42 @@ async function main() {
 
   let child = null;
   try {
-    for (const item of RUNTIME_MANIFEST_ITEMS) {
-      copyRelativeItem(REPO_ROOT, tempBundleRoot, item);
+    const app = buildNativeApp(tempBundleRoot);
+    const contents = path.join(app, 'Contents');
+    const engine = path.join(contents, 'Resources/engine');
+    const node = path.join(contents, 'Helpers/node');
+    const cwd = path.join(engine, 'backend');
+    const env = {
+      PATH: '/usr/bin:/bin',
+      HOME: tempBundleRoot,
+      APP_HOST: '127.0.0.1',
+      APP_PORT: '0',
+      APP_CONFIG_DIR: tempStorageRoot,
+      APP_STORAGE_BOOTSTRAP_FILE: path.join(tempStorageRoot, 'config/bootstrap.json'),
+      APP_DISABLE_LEGACY_STORAGE_MIGRATION: '1',
+      APP_SESSION_TOKEN: sessionToken,
+      APP_ENGINE_READY_STDOUT: '1',
+      APP_EXIT_ON_STDIN_CLOSE: '1',
+    };
+    for (const entry of fs.readdirSync(app, { recursive: true })) {
+      assert(!fs.lstatSync(path.join(app, entry)).isSymbolicLink(), entry);
     }
-    // Reuse installed backend node_modules via symlink so no duplicate 100MB copy is needed during verification.
-    const backendNodeModulesSrc = path.join(REPO_ROOT, 'backend', 'node_modules');
-    const backendNodeModulesDst = path.join(tempBundleRoot, 'backend', 'node_modules');
-    assert.ok(fs.existsSync(backendNodeModulesSrc), 'backend/node_modules must be installed before bundle check');
-    fs.symlinkSync(backendNodeModulesSrc, backendNodeModulesDst, 'dir');
-
-    const stagedEntry = path.join(tempBundleRoot, 'backend', 'server.ts');
-    child = spawn(process.execPath, ['--experimental-strip-types', stagedEntry], {
-      cwd: path.join(tempBundleRoot, 'backend'),
-      env: {
-        ...process.env,
-        APP_HOST: '127.0.0.1',
-        APP_PORT: '0',
-        APP_CONFIG_DIR: tempStorageRoot,
-        APP_STORAGE_BOOTSTRAP_FILE: path.join(tempStorageRoot, 'config', 'bootstrap.json'),
-        APP_DISABLE_LEGACY_STORAGE_MIGRATION: '1',
-        APP_SESSION_TOKEN: sessionToken,
-        APP_ENGINE_READY_STDOUT: '1',
-      },
-      stdio: ['ignore', 'pipe', 'pipe'],
+    execFileSync(
+      node,
+      [
+        '-e',
+        `
+      const sharp = require('sharp');
+      sharp({create:{width:4,height:4,channels:3,background:'red'}}).png().toBuffer()
+        .then(buffer => require('node:assert')(buffer.length > 0));
+    `,
+      ],
+      { cwd, env },
+    );
+    child = spawn(node, ['--experimental-strip-types', path.join(cwd, 'server.ts')], {
+      cwd,
+      env,
+      stdio: ['pipe', 'pipe', 'pipe'],
     });
 
     let stdoutBuf = '';
@@ -106,9 +96,17 @@ async function main() {
     assert.equal(body.success, true);
     assert.equal(body.data.sessionAuthEnabled, true);
 
-    console.log(
-      `Standalone macOS engine bundle manifest check passed (${RUNTIME_MANIFEST_ITEMS.length} manifest roots verified, port=${ready.port}).`,
-    );
+    assert.equal(body.data.version, JSON.parse(fs.readFileSync('package.json', 'utf8')).version);
+    const stopped = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Engine remained alive after pipe closed')), 5000);
+      child.once('exit', (code) => {
+        clearTimeout(timer);
+        resolve(code);
+      });
+    });
+    child.stdin.end();
+    assert.equal(await stopped, 0);
+    console.log('Signed standalone Mac app passed: bundled Node, Sharp, authenticated engine and owner exit.');
   } finally {
     if (child && child.exitCode === null) {
       await new Promise((resolveStop) => {

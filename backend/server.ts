@@ -67,7 +67,15 @@ function resolveEntryHref(argvPath: string | undefined): string {
 const entryHref = resolveEntryHref(process.argv[1]);
 if (import.meta.url === entryHref) {
   try {
-    startServer();
+    const server = startServer();
+    if (process.env.APP_EXIT_ON_STDIN_CLOSE === '1') {
+      // The native client owns this pipe. EOF also arrives after a forced quit.
+      process.stdin.once('end', () => {
+        server.close(() => process.exit(0));
+        setTimeout(() => process.exit(0), 1500).unref();
+      });
+      process.stdin.resume();
+    }
   } catch (error) {
     const details = error instanceof Error ? { error: error.message, stack: error.stack } : { error: String(error) };
     logger.error('server start failed', details);

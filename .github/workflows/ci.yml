@@ -43,6 +43,22 @@ jobs:
       - name: Run repository quality gate
         run: npm run check
 
+  native-macos:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci --prefix backend
+      - run: npm run native:build
+      - run: npm run native:test
+      - run: npm run native:test:engine
+      - run: npm run native:test:bundle
+
   frontend-e2e:
     runs-on: ubuntu-latest
     needs: quality-gate

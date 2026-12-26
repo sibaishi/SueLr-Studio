@@ -5,7 +5,7 @@ import SwiftUI
 /// High-DPI AppKit canvas for read-only workflow preview with trackpad pan/zoom and light/dark palettes.
 struct WorkflowCanvasView: NSViewRepresentable {
     let preview: WorkflowImportPreview?
-    let archiveAssets: [String: InspectedArchiveAsset]
+    let thumbnails: [String: NSImage]
     let selectedNodeId: String?
     let isDark: Bool
     let onSelectNode: (String?) -> Void
@@ -20,7 +20,7 @@ struct WorkflowCanvasView: NSViewRepresentable {
         nsView.onSelectNode = onSelectNode
         nsView.update(
             preview: preview,
-            archiveAssets: archiveAssets,
+            thumbnails: thumbnails,
             selectedNodeId: selectedNodeId,
             isDark: isDark
         )
@@ -37,6 +37,7 @@ final class WorkflowCanvasNSView: NSView {
 
     private var panOffset = CGPoint(x: 60, y: 60)
     private var zoomScale: CGFloat = 1.0
+    private var fitOnLayout = true
     private var lastDragLocation: CGPoint?
 
     override var isFlipped: Bool { true }
@@ -54,7 +55,7 @@ final class WorkflowCanvasNSView: NSView {
 
     func update(
         preview: WorkflowImportPreview?,
-        archiveAssets: [String: InspectedArchiveAsset],
+        thumbnails: [String: NSImage],
         selectedNodeId: String?,
         isDark: Bool
     ) {
@@ -63,30 +64,37 @@ final class WorkflowCanvasNSView: NSView {
         self.selectedNodeId = selectedNodeId
         self.isDark = isDark
 
-        if documentChanged {
-            thumbnailCache.removeAll()
-            for (url, asset) in archiveAssets where asset.mimeType.hasPrefix("image/") {
-                if let image = NSImage(data: asset.data) {
-                    thumbnailCache[url] = image
-                }
-            }
-            panOffset = CGPoint(x: 60, y: 60)
-            zoomScale = 1.0
-        }
+        thumbnailCache = thumbnails
+        if documentChanged { fitOnLayout = true }
+        needsDisplay = true
+    }
+
+    private func fitDocumentIfNeeded(_ rects: [String: CGRect]) {
+        guard fitOnLayout, bounds.width > 64, bounds.height > 64, !rects.isEmpty else { return }
+        let content = rects.values.reduce(CGRect.null) { $0.union($1) }
+        guard !content.isEmpty, content.width.isFinite, content.height.isFinite else { return }
+        zoomScale = max(0.05, min(1, (bounds.width - 48) / content.width, (bounds.height - 48) / content.height))
+        panOffset = CGPoint(x: bounds.midX - content.midX * zoomScale, y: bounds.midY - content.midY * zoomScale)
+    }
+
+    private func zoom(by factor: CGFloat, at point: CGPoint) {
+        fitOnLayout = false
+        let anchor = toCanvasPoint(point)
+        zoomScale = max(0.05, min(2.5, zoomScale * factor))
+        panOffset = CGPoint(x: point.x - anchor.x * zoomScale, y: point.y - anchor.y * zoomScale)
         needsDisplay = true
     }
 
     @objc private func handleMagnify(_ gesture: NSMagnificationGestureRecognizer) {
-        let nextScale = max(0.35, min(2.5, zoomScale * (1.0 + gesture.magnification)))
+        zoom(by: 1 + gesture.magnification, at: gesture.location(in: self))
         gesture.magnification = 0
-        zoomScale = nextScale
-        needsDisplay = true
     }
 
     override func scrollWheel(with event: NSEvent) {
+        fitOnLayout = false
         if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.option) {
             let factor = 1.0 + (event.scrollingDeltaY * 0.005)
-            zoomScale = max(0.35, min(2.5, zoomScale * factor))
+            zoom(by: factor, at: convert(event.locationInWindow, from: nil))
         } else {
             panOffset.x += event.scrollingDeltaX
             panOffset.y += event.scrollingDeltaY
@@ -120,6 +128,7 @@ final class WorkflowCanvasNSView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        fitOnLayout = false
         guard let last = lastDragLocation else { return }
         let current = convert(event.locationInWindow, from: nil)
         panOffset.x += current.x - last.x
@@ -167,6 +176,8 @@ final class WorkflowCanvasNSView: NSView {
         bgColor.setFill()
         ctx.fill(bounds)
 
+        let rects = computeAbsoluteRects(nodes: preview?.document.nodes ?? [])
+        fitDocumentIfNeeded(rects)
         drawGrid(in: ctx)
 
         guard let preview else {
@@ -178,7 +189,6 @@ final class WorkflowCanvasNSView: NSView {
         ctx.translateBy(x: panOffset.x, y: panOffset.y)
         ctx.scaleBy(x: zoomScale, y: zoomScale)
 
-        let rects = computeAbsoluteRects(nodes: preview.document.nodes)
 
         // 1. Groups first
         for node in preview.document.nodes where node.normalizedType == "group" {
@@ -225,7 +235,7 @@ final class WorkflowCanvasNSView: NSView {
     }
 
     private func drawEmptyPlaceholder() {
-        let text = "按 ⌘O 选择 2.1.14 工作流 JSON 或便携 ZIP 进行只读预览"
+        let text = "按 ⌘O 选择工作流 JSON 或便携 ZIP 进行只读预览"
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 15, weight: .medium),
             .foregroundColor: isDark ? NSColor.secondaryLabelColor : NSColor.secondaryLabelColor,

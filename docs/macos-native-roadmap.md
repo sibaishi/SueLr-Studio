@@ -31,11 +31,11 @@
 | --- | --- | --- |
 | M0.1 · 保护旧工程 | 已完成本地增量备份 | 基于旧提交恢复未提交文件，并逐文件核对。仅将选定的原生文件迁入本分支 |
 | M0.2 · 固定产品基线 | 已选定 2.1.14 | 记录提交、范围及下方验证结果。持续合入 main 并复测兼容性 |
-| M0.3 · 引擎与协议 | 已接入本仓库并验证 | 已在 `native/macos/` 落地 `EngineProcess`、`StudioAPIClient`、`SSEEventParser` 及 `scripts/test-native-engine.mjs`、`scripts/check-native-bundle-manifest.mjs`（脱树临时包验证含 `src/shared/types/generation.ts` 与符号链接入口启动） |
-| M0.4 · Swift 复用 | 仓内核心骨架已通过 | 已落地 `StudioCore`（无损 `JSONValue`、2.1.14 模型、旧分组投影、安全 ZIP 解包与只读检视器）与 9 项 `StudioCoreChecks`；后续按需再合入旧原型额外交互模块 |
-| M0.5 · 安全与隔离 | 端到端链路已验证 | 后端全链路 `APP_SESSION_TOKEN` 鉴权 + Swift `MacNativeStorageLayout`（独立根目录 `SueLr-Studio-Mac` / Bundle ID `com.suelr.studio.macos`）与 `EngineProcess` 真机握手/隔离测试均已通过；待真机双开窗口实测收尾 |
-| M0.6 · 原生视觉方案 | 预览窗口已就绪 | 已落地 `SueLrStudio` SwiftUI + AppKit 只读画布（含深浅色切换、双参考图有序缩略图、连线与检查器）；待用真实双参考图样本做视觉与触控板/键盘体验拍板 |
-| M0.7 · 新版工作流 | 只读预览链路已通过 | 已打通 `tests/contracts/macos-workflow-compat.samples.json` 的前后端与 Swift 三端校验及零网络只读 ZIP/JSON 预览；待用 2.1.14 真实导出样本完成隔离副本模拟执行后进入 M1 |
+| M0.3 · 引擎与协议 | 已通过 | 独立临时签名应用自带 Node、生产依赖和 Sharp。最小 PATH 环境中校验签名、启动、会话和退出 |
+| M0.4 · Swift 复用 | 已通过 | 核心检查包含重复节点、重载同 ID 缩略图、取消、旧分组和未知字段 |
+| M0.5 · 安全与隔离 | 已通过本地验证 | Electron 应用与 SwiftUI 测试窗口同时使用独立临时库，写入相同 ID 后各自保留内容。受管引擎监听父进程管道 |
+| M0.6 · 原生视觉方案 | 预览验收 | 双图画布、缩略图、检查器与初次打开适配。真机手势细节与辅助功能继续在 M1 验证 |
+| M0.7 · 新版工作流 | 已通过隔离样本 | 实际运行基线 Electron 客户端，导出双图 JSON 与 ZIP。在原生窗口测试宿主切换两个文件，用隔离的后端和模拟 AI 执行器验证双图输入、SSE 完成及本地产物。未调用计费模型 |
 
 ### 新旧组合验证记录 · 2026-12-26
 
@@ -44,7 +44,7 @@
 1. 按旧原型的打包脚本仅复制共享工作流目录时，启动失败。新版 `backend/src/engine/nodes/ai/generation-record.ts` 还在运行时导入 `src/shared/types/generation.ts`。正式打包需按原相对路径补齐该文件，并从独立包验证，避免开发目录掩盖缺失依赖。
 2. 在临时目录中补入上述文件后，`node scripts/test-native-engine.mjs` 通过。覆盖基础工作流、保存与读取、上传、SSE、模型显式导入、文本、图片、Gemini、音视频模拟执行和子进程清理。未改 Swift 业务源码。
 3. 新版后端的 `workflow-execution-http-contract`、`workflows.service` 与 `storage-root` 三组测试共 23 项通过。这部分验证后端自身，不能替代两款客户端互通测试。
-4. 尚未将原生客户端接入本仓库、构建新版安装包或验证双开。真实供应商、旧 Midjourney 配置、双参考图 ZIP 往返、完整历史与性能仍待验收。
+4. 当时尚未将原生客户端接入本仓库、构建新版安装包或验证双开。真实供应商、旧 Midjourney 配置、双参考图 ZIP 往返、完整历史与性能仍待验收。
 
 ## 1. 第一版要让人完成什么
 
@@ -105,7 +105,7 @@
 
 - **原生交互**。保留现有必需快捷键 Alt+G、Ctrl+Shift+Enter、Ctrl+C/V。验证输入框焦点、触控板缩放、撤销、拖放、VoiceOver 中文标签、深浅色和窗口尺寸变化。系统菜单和快捷键可提供额外的 Mac 习惯入口。
 - **性能基准**。同机、同系统、同样本，分别记录 Electron、原生主进程及其引擎的总开销。冷启动测 5 次取中位数，记录 100 和 500 节点的连续平移帧耗时 P95、4K/8K 编辑峰值内存和连续开关 10 次文档后的内存趋势。先测基线再定发布目标。建议首轮以 100 节点平移 P95 不高于 16.7 毫秒为试验目标。
-- **回归**。原型脚本迁入后，使用临时存储和本地模拟供应商执行 `npm run native:test`、`native:test:interactions`、`native:test:canvas`、`native:test:appearance` 和 `native:test:engine`。打包后补 `native:test:bundle`。共享代码执行 `npm run check`，涉及 Web 交互时另跑受影响的 Playwright。原生窗口另做实际操作验收。
+- **回归**。使用临时存储和本地模拟供应商执行 `npm run native:test`、`npm run native:test:engine` 和 `npm run native:test:bundle`。共享代码执行 `npm run check`，涉及 Web 交互时另跑受影响的 Playwright。原生窗口另做实际操作验收。
 - **发布阻断项**。任一旧库被改写、密钥泄漏、重复提交模型任务、素材顺序改变或项目往返丢字段，都应暂停扩大试用，保留原始样本与失败记录，修复后复测。
 
 ### 旧原生工程单独验证记录

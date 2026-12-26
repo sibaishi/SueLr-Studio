@@ -51,7 +51,12 @@ public enum ZipArchiveReader {
             throw ZipArchiveError.invalidArchive("文件过小")
         }
 
-        let bytes = [UInt8](archiveData)
+        return try archiveData.withUnsafeBytes { buffer in
+            try readDirectory(buffer.bindMemory(to: UInt8.self), maxBytes: maxBytes)
+        }
+    }
+
+    private static func readDirectory(_ bytes: UnsafeBufferPointer<UInt8>, maxBytes: Int) throws -> [String: ZipArchiveEntry] {
         guard let eocdOffset = findEOCDOffset(in: bytes) else {
             throw ZipArchiveError.invalidArchive("未找到 Central Directory 结束标记")
         }
@@ -71,6 +76,7 @@ public enum ZipArchiveReader {
         var result: [String: ZipArchiveEntry] = [:]
 
         for _ in 0..<totalEntries {
+            try Task.checkCancellation()
             guard cursor + 46 <= centralDirOffset + centralDirSize else {
                 throw ZipArchiveError.invalidArchive("Central Directory 条目不完整")
             }
@@ -202,7 +208,7 @@ public enum ZipArchiveReader {
         return destination
     }
 
-    private static func findEOCDOffset(in bytes: [UInt8]) -> Int? {
+    private static func findEOCDOffset(in bytes: UnsafeBufferPointer<UInt8>) -> Int? {
         let minOffset = max(0, bytes.count - 65_557)
         var offset = bytes.count - 22
         while offset >= minOffset {
@@ -217,11 +223,11 @@ public enum ZipArchiveReader {
         return nil
     }
 
-    private static func readUInt16(_ bytes: [UInt8], at offset: Int) -> UInt16 {
+    private static func readUInt16(_ bytes: UnsafeBufferPointer<UInt8>, at offset: Int) -> UInt16 {
         UInt16(bytes[offset]) | (UInt16(bytes[offset + 1]) << 8)
     }
 
-    private static func readUInt32(_ bytes: [UInt8], at offset: Int) -> UInt32 {
+    private static func readUInt32(_ bytes: UnsafeBufferPointer<UInt8>, at offset: Int) -> UInt32 {
         UInt32(bytes[offset])
             | (UInt32(bytes[offset + 1]) << 8)
             | (UInt32(bytes[offset + 2]) << 16)
