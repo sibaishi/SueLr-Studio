@@ -1,5 +1,5 @@
 import { useViewport } from '@xyflow/react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useResolvedTheme } from '@/providers/ThemeContext';
 
 interface GridDotsProps {
@@ -24,6 +24,11 @@ function resolveColor(raw: string, element: HTMLElement): string {
   return raw;
 }
 
+type PatternCache = {
+  key: string;
+  pattern: CanvasPattern | null;
+};
+
 export function GridDots({
   gap,
   size,
@@ -39,6 +44,8 @@ export function GridDots({
   const theme = useResolvedTheme();
   const { x: vpX, y: vpY, zoom } = useViewport();
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const tileCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const patternCacheRef = useRef<PatternCache>({ key: '', pattern: null });
   const rafRef = useRef(0);
   const hasCanvas = Boolean(containerWidth && containerHeight);
   const resolvedColorsRef = useRef<{ dot: string; glow: string }>({ dot: color, glow: glowColor });
@@ -65,94 +72,10 @@ export function GridDots({
       dot: resolveColor(color, target),
       glow: resolveColor(glowColor, target),
     };
+    patternCacheRef.current = { key: '', pattern: null };
   }, [color, glowColor, theme, hasCanvas]);
 
-  // layer 1: static baseline grid — only recalculated when viewport changes
-  const baseDots = useMemo(() => {
-    if (!containerWidth || !containerHeight) return [];
-
-    const visibleLeft = -vpX / zoom - gap;
-    const visibleTop = -vpY / zoom - gap;
-    const visibleRight = visibleLeft + containerWidth / zoom + gap * 2;
-    const visibleBottom = visibleTop + containerHeight / zoom + gap * 2;
-
-    const startX = Math.floor(visibleLeft / gap) * gap;
-    const startY = Math.floor(visibleTop / gap) * gap;
-    const endX = Math.ceil(visibleRight / gap) * gap;
-    const endY = Math.ceil(visibleBottom / gap) * gap;
-
-    const result: Array<{ x: number; y: number }> = [];
-    for (let gx = startX; gx <= endX; gx += gap) {
-      for (let gy = startY; gy <= endY; gy += gap) {
-        result.push({ x: gx, y: gy });
-      }
-    }
-    return result;
-  }, [vpX, vpY, zoom, gap, containerWidth, containerHeight]);
-
-  // layer 2: glow overlay — dots within glow radius clamped to cursor bbox ∩ viewport
-  const glowDots = useMemo(() => {
-    if (prefersReducedMotion || !containerWidth || !containerHeight || !mouseFlowPos || fadeOut >= 1) return [];
-
-    const glowInFlow = glowRadius / zoom;
-    const visibleLeft = -vpX / zoom - gap;
-    const visibleTop = -vpY / zoom - gap;
-    const visibleRight = visibleLeft + containerWidth / zoom + gap * 2;
-    const visibleBottom = visibleTop + containerHeight / zoom + gap * 2;
-
-    const minX = Math.max(visibleLeft, mouseFlowPos.x - glowInFlow);
-    const maxX = Math.min(visibleRight, mouseFlowPos.x + glowInFlow);
-    const minY = Math.max(visibleTop, mouseFlowPos.y - glowInFlow);
-    const maxY = Math.min(visibleBottom, mouseFlowPos.y + glowInFlow);
-    if (minX > maxX || minY > maxY) return [];
-
-    const startX = Math.floor(minX / gap) * gap;
-    const startY = Math.floor(minY / gap) * gap;
-    const endX = Math.ceil(maxX / gap) * gap;
-    const endY = Math.ceil(maxY / gap) * gap;
-
-    const result: Array<{
-      x: number;
-      y: number;
-      r: number;
-      opacity: number;
-    }> = [];
-
-    for (let gx = startX; gx <= endX; gx += gap) {
-      for (let gy = startY; gy <= endY; gy += gap) {
-        const dist = Math.hypot(gx - mouseFlowPos.x, gy - mouseFlowPos.y);
-        if (dist >= glowInFlow) continue;
-
-        const t = 1 - dist / glowInFlow;
-        const intensity = t * (1 - fadeOut);
-        if (intensity <= 0.01) continue;
-
-        result.push({
-          x: gx,
-          y: gy,
-          r: size + (hoverSize - size) * intensity,
-          opacity: intensity,
-        });
-      }
-    }
-
-    return result;
-  }, [
-    prefersReducedMotion,
-    vpX,
-    vpY,
-    zoom,
-    gap,
-    size,
-    hoverSize,
-    glowRadius,
-    containerWidth,
-    containerHeight,
-    mouseFlowPos,
-    fadeOut,
-  ]);
-
-  // Draw everything on canvas — throttled via rAF so we never paint more than once per frame
+  // Draw everything on canvas — zero per-frame array allocations, single-tile pattern fill for Layer 1
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !containerWidth || !containerHeight) return;
@@ -174,42 +97,117 @@ export function GridDots({
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, containerWidth, containerHeight);
 
-      // Apply viewport transform so dots use flow coordinates
-      ctx.save();
-      ctx.translate(vpX, vpY);
-      ctx.scale(zoom, zoom);
-
-      // Layer 1: baseline dots — batched into a single path draw call
       const { dot: dotColor, glow: resolvedGlow } = resolvedColorsRef.current;
-      if (baseDots.length > 0) {
-        ctx.fillStyle = dotColor;
-        ctx.beginPath();
-        for (let i = 0; i < baseDots.length; i++) {
-          const d = baseDots[i];
-          ctx.moveTo(d.x + size, d.y);
-          ctx.arc(d.x, d.y, size, 0, Math.PI * 2);
-        }
-        ctx.fill();
+
+      // Adapt effective dot spacing when zoomed far out so sub-pixel dots never pile up.
+      let effectiveGap = gap;
+      while (effectiveGap * zoom < 8 && effectiveGap < gap * 16) {
+        effectiveGap *= 2;
       }
 
-      // Layer 2: glow dots with shadow blur for the halo
-      if (glowDots.length > 0) {
-        ctx.shadowColor = resolvedGlow;
-        ctx.shadowBlur = 4;
-        ctx.fillStyle = resolvedGlow;
-        for (let i = 0; i < glowDots.length; i++) {
-          const d = glowDots[i];
-          ctx.globalAlpha = d.opacity;
-          ctx.beginPath();
-          ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
-          ctx.fill();
+      const cellScreenPx = effectiveGap * zoom;
+      const tilePx = Math.max(4, Math.round(cellScreenPx * dpr));
+      const dotRadiusPx = Math.max(0.75, size * zoom * dpr);
+      const cacheKey = `${tilePx}:${dotRadiusPx.toFixed(2)}:${dotColor}`;
+
+      // Layer 1: single cached tile CanvasPattern -> one fillRect call instead of O(N) arc loops.
+      if (patternCacheRef.current.key !== cacheKey) {
+        const tile = tileCanvasRef.current ?? document.createElement('canvas');
+        tileCanvasRef.current = tile;
+        tile.width = tilePx;
+        tile.height = tilePx;
+        const tileCtx = tile.getContext('2d');
+        if (tileCtx) {
+          tileCtx.clearRect(0, 0, tilePx, tilePx);
+          tileCtx.fillStyle = dotColor;
+          tileCtx.beginPath();
+          const half = tilePx / 2;
+          tileCtx.arc(half, half, Math.min(dotRadiusPx, half), 0, Math.PI * 2);
+          tileCtx.fill();
         }
-        // Reset
-        ctx.globalAlpha = 1;
-        ctx.shadowBlur = 0;
+        patternCacheRef.current = {
+          key: cacheKey,
+          pattern: ctx.createPattern(tile, 'repeat'),
+        };
       }
 
-      ctx.restore();
+      const pattern = patternCacheRef.current.pattern;
+      if (pattern) {
+        const offsetX = ((vpX % cellScreenPx) + cellScreenPx) % cellScreenPx;
+        const offsetY = ((vpY % cellScreenPx) + cellScreenPx) % cellScreenPx;
+        const halfCss = tilePx / (2 * dpr);
+        const scale = cellScreenPx / tilePx;
+        if (typeof DOMMatrix !== 'undefined' && typeof pattern.setTransform === 'function') {
+          pattern.setTransform(new DOMMatrix().translate(offsetX - halfCss, offsetY - halfCss).scale(scale, scale));
+          ctx.fillStyle = pattern;
+          ctx.fillRect(0, 0, containerWidth, containerHeight);
+        } else {
+          ctx.save();
+          ctx.translate(offsetX - halfCss, offsetY - halfCss);
+          ctx.scale(scale, scale);
+          ctx.fillStyle = pattern;
+          ctx.fillRect(
+            (-offsetX + halfCss) / scale,
+            (-offsetY + halfCss) / scale,
+            containerWidth / scale + tilePx,
+            containerHeight / scale + tilePx,
+          );
+          ctx.restore();
+        }
+      }
+
+      // Layer 2: bounded cursor glow dots drawn directly without array allocations or slow shadowBlur.
+      if (!prefersReducedMotion && mouseFlowPos && fadeOut < 1) {
+        const glowInFlow = glowRadius / zoom;
+        const visibleLeft = -vpX / zoom - effectiveGap;
+        const visibleTop = -vpY / zoom - effectiveGap;
+        const visibleRight = visibleLeft + containerWidth / zoom + effectiveGap * 2;
+        const visibleBottom = visibleTop + containerHeight / zoom + effectiveGap * 2;
+
+        const minX = Math.max(visibleLeft, mouseFlowPos.x - glowInFlow);
+        const maxX = Math.min(visibleRight, mouseFlowPos.x + glowInFlow);
+        const minY = Math.max(visibleTop, mouseFlowPos.y - glowInFlow);
+        const maxY = Math.min(visibleBottom, mouseFlowPos.y + glowInFlow);
+
+        if (minX <= maxX && minY <= maxY) {
+          const startX = Math.floor(minX / effectiveGap) * effectiveGap;
+          const startY = Math.floor(minY / effectiveGap) * effectiveGap;
+          const endX = Math.ceil(maxX / effectiveGap) * effectiveGap;
+          const endY = Math.ceil(maxY / effectiveGap) * effectiveGap;
+          const fadeFactor = 1 - fadeOut;
+
+          ctx.save();
+          ctx.translate(vpX, vpY);
+          ctx.scale(zoom, zoom);
+          ctx.fillStyle = resolvedGlow;
+
+          for (let gx = startX; gx <= endX; gx += effectiveGap) {
+            const dx = gx - mouseFlowPos.x;
+            for (let gy = startY; gy <= endY; gy += effectiveGap) {
+              const dist = Math.hypot(dx, gy - mouseFlowPos.y);
+              if (dist >= glowInFlow) continue;
+
+              const intensity = (1 - dist / glowInFlow) * fadeFactor;
+              if (intensity <= 0.01) continue;
+
+              const r = size + (hoverSize - size) * intensity;
+              // Soft halo ring (much faster than ctx.shadowBlur across Chromium & WebKit).
+              ctx.globalAlpha = intensity * 0.28;
+              ctx.beginPath();
+              ctx.arc(gx, gy, r * 2.1, 0, Math.PI * 2);
+              ctx.fill();
+
+              ctx.globalAlpha = intensity;
+              ctx.beginPath();
+              ctx.arc(gx, gy, r, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+
+          ctx.globalAlpha = 1;
+          ctx.restore();
+        }
+      }
     });
 
     return () => {
@@ -218,7 +216,23 @@ export function GridDots({
         rafRef.current = 0;
       }
     };
-  }, [baseDots, glowDots, color, glowColor, size, vpX, vpY, zoom, containerWidth, containerHeight, theme]);
+  }, [
+    color,
+    glowColor,
+    gap,
+    size,
+    hoverSize,
+    glowRadius,
+    vpX,
+    vpY,
+    zoom,
+    containerWidth,
+    containerHeight,
+    mouseFlowPos,
+    fadeOut,
+    prefersReducedMotion,
+    theme,
+  ]);
 
   if (!containerWidth || !containerHeight) return null;
 

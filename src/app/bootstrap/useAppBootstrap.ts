@@ -65,6 +65,7 @@ export function mergePersistedApiConfigs(frontendConfigs: ApiConfig[], backendCo
 export function useAppBootstrap(params: UseAppBootstrapParams) {
   const { settings } = params;
   const [splashDone, setSplashDone] = useState(false);
+  const [bootstrapStageLabel, setBootstrapStageLabel] = useState('正在连接本地创作引擎…');
   const [runtimeCapabilities, setRuntimeCapabilities] = useState<RuntimeCapabilities | null>(null);
   const [bootstrapError, setBootstrapError] = useState<string | null>(null);
   const [bootstrapMode, setBootstrapMode] = useState<'pending' | 'server' | 'browser-only' | 'blocked'>('pending');
@@ -72,11 +73,12 @@ export function useAppBootstrap(params: UseAppBootstrapParams) {
   const activeRuntimeRef = useRef<RuntimeCapabilities | null>(null);
 
   const finishSplash = useCallback(() => {
+    setBootstrapStageLabel('工作室已就绪');
     setSplashDone(true);
   }, []);
 
   const applyActiveConfig = useCallback(
-    async (cfgs: ApiConfig[], activeId: string) => {
+    (cfgs: ApiConfig[], activeId: string) => {
       const config = cfgs.find((item) => item.id === activeId);
       if (!config) return;
 
@@ -85,25 +87,27 @@ export function useAppBootstrap(params: UseAppBootstrapParams) {
       params.settings.setModels(config.models);
 
       if (config.models.length === 0 && config.base && (config.apiKey || config.apiKeySet)) {
-        try {
-          const result = await testSettingsConnection(
-            'use-stored',
-            config.base,
-            config.id,
-            config.providerConfig as Record<string, unknown> | undefined,
-          );
-          if (!result.success) throw new Error(result.error || '模型获取失败');
-          const nextModels = result.models;
-          if (nextModels.length > 0) {
-            params.settings.setModels(nextModels);
-            params.settings.setApiConfigs((prev) =>
-              prev.map((item) => (item.id === config.id ? { ...item, models: nextModels } : item)),
-            );
-          }
-          params.settings.addLog('success', `启动时自动加载 ${nextModels.length} 个模型`);
-        } catch {
-          // Ignore auto-discovery failures during bootstrap.
-        }
+        // Discover remote models asynchronously so slow providers never block cold start.
+        void testSettingsConnection(
+          'use-stored',
+          config.base,
+          config.id,
+          config.providerConfig as Record<string, unknown> | undefined,
+        )
+          .then((result) => {
+            if (!result.success) return;
+            const nextModels = result.models;
+            if (nextModels.length > 0) {
+              params.settings.setModels(nextModels);
+              params.settings.setApiConfigs((prev) =>
+                prev.map((item) => (item.id === config.id ? { ...item, models: nextModels } : item)),
+              );
+            }
+            params.settings.addLog('success', `启动时自动加载 ${nextModels.length} 个模型`);
+          })
+          .catch(() => {
+            // Ignore auto-discovery failures during bootstrap.
+          });
       } else if (config.models.length > 0) {
         params.settings.addLog('success', `已加载 ${config.models.length} 个缓存模型`);
       }
@@ -112,7 +116,7 @@ export function useAppBootstrap(params: UseAppBootstrapParams) {
   );
 
   const hydrateWorkspace = useCallback(
-    async (runtime: RuntimeCapabilities | null) => {
+    (runtime: RuntimeCapabilities | null, loadedSettings: StudioSettingsPayload | null) => {
       if (!runtime) {
         params.hydratedRef.current = false;
         setBootstrapError('无法确认登录状态，请刷新重试。');
@@ -123,7 +127,6 @@ export function useAppBootstrap(params: UseAppBootstrapParams) {
 
       let cfgs = settings.apiConfigs;
       let activeId = settings.activeConfigId;
-      const loadedSettings = await loadStudioSettings().catch(() => null);
 
       if (loadedSettings) {
         if (loadedSettings.runtime?.configs?.length) {
@@ -147,7 +150,7 @@ export function useAppBootstrap(params: UseAppBootstrapParams) {
         params.settings.addLog('success', '已从本地存储恢复设置');
       }
 
-      await applyActiveConfig(cfgs, activeId);
+      applyActiveConfig(cfgs, activeId);
       params.hydratedRef.current = true;
       setBootstrapError(null);
       setBootstrapMode('server');
@@ -200,11 +203,15 @@ export function useAppBootstrap(params: UseAppBootstrapParams) {
       const serverOk = await checkSettingsServer().catch(() => false);
 
       if (serverOk) {
-        const runtime = await loadRuntimeCapabilities().catch(() => null);
+        setBootstrapStageLabel('正在恢复工作区与模型配置…');
+        const [runtime, loadedSettings] = await Promise.all([
+          loadRuntimeCapabilities().catch(() => null),
+          loadStudioSettings().catch(() => null),
+        ]);
         activeRuntimeRef.current = runtime;
         setRuntimeCapabilities(runtime);
         settings.addLog('success', '本地存储服务已连接');
-        await hydrateWorkspace(runtime);
+        hydrateWorkspace(runtime, loadedSettings);
         return;
       }
 
@@ -244,6 +251,7 @@ export function useAppBootstrap(params: UseAppBootstrapParams) {
   return {
     bootstrapError,
     bootstrapMode,
+    bootstrapStageLabel,
     refreshRuntimeCapabilities,
     runtimeCapabilities,
     splashDone,

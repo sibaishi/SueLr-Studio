@@ -73,6 +73,7 @@ import {
   type HistogramData,
   isDefaultColorGrading,
 } from './node-canvas/colorGrading';
+import type { ColorGradingWorkerRequest, ColorGradingWorkerResponse } from './node-canvas/colorGradingWorker';
 import { applyCubeLutToImageData, type CubeLutState, parseCubeLut } from './node-canvas/cubeLut';
 import { NodeCanvasInspector } from './node-canvas/NodeCanvasInspector';
 import { NodeCanvasOptionsBar } from './node-canvas/NodeCanvasOptionsBar';
@@ -202,12 +203,21 @@ export function NodeCanvasEditorModal({
   const inpaintPreparedForTabRef = useRef(false);
   const refPreviewUrlRef = useRef<string | null>(null);
   const gradingRafRef = useRef<number | null>(null);
+  const gradingFullTimerRef = useRef<number | null>(null);
+  const gradingWorkerRef = useRef<Worker | null>(null);
+  const gradingJobIdRef = useRef(0);
+  const gradingPreviewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const gradingBaseRef = useRef<{
     snapshot: CanvasSnapshot;
     isSketch: boolean;
     width: number;
     height: number;
     pixels: Uint8ClampedArray;
+    preview: {
+      width: number;
+      height: number;
+      pixels: Uint8ClampedArray;
+    } | null;
     stats: ColorTransferStats | null;
   } | null>(null);
 
@@ -506,6 +516,19 @@ export function NodeCanvasEditorModal({
   }, [compareMode, isSketch, snapshot, studioTab, transform]);
 
   useEffect(() => {
+    return () => {
+      if (gradingFullTimerRef.current !== null) {
+        window.clearTimeout(gradingFullTimerRef.current);
+        gradingFullTimerRef.current = null;
+      }
+      if (gradingWorkerRef.current) {
+        gradingWorkerRef.current.terminate();
+        gradingWorkerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     const canvas = paintCanvasRef.current;
     if (!canvas || !snapshot || transform) return;
 
@@ -514,18 +537,76 @@ export function NodeCanvasEditorModal({
     const hasGrading = !isDefaultColorGrading(colorParams);
     const hasClipping = showClipHigh || showClipLow;
 
-    if (studioTab !== 'color') {
+    const clearPendingTimers = () => {
       if (gradingRafRef.current !== null) {
         window.cancelAnimationFrame(gradingRafRef.current);
         gradingRafRef.current = null;
       }
+      if (gradingFullTimerRef.current !== null) {
+        window.clearTimeout(gradingFullTimerRef.current);
+        gradingFullTimerRef.current = null;
+      }
+    };
+
+    if (studioTab !== 'color') {
+      clearPendingTimers();
+      gradingJobIdRef.current += 1;
       renderDocument(canvas, snapshot, isSketch, transform);
       return;
     }
 
-    if (gradingRafRef.current !== null) {
-      window.cancelAnimationFrame(gradingRafRef.current);
-    }
+    clearPendingTimers();
+
+    const paintBufferToCanvas = (
+      targetCanvas: HTMLCanvasElement,
+      pixels: Uint8ClampedArray,
+      srcWidth: number,
+      srcHeight: number,
+    ) => {
+      const ctx = targetCanvas.getContext('2d');
+      if (!ctx) return;
+      const imageData = new ImageData(new Uint8ClampedArray(pixels), srcWidth, srcHeight);
+      if (srcWidth === targetCanvas.width && srcHeight === targetCanvas.height) {
+        ctx.putImageData(imageData, 0, 0);
+        return;
+      }
+      const scratch = gradingPreviewCanvasRef.current ?? document.createElement('canvas');
+      gradingPreviewCanvasRef.current = scratch;
+      if (scratch.width !== srcWidth) scratch.width = srcWidth;
+      if (scratch.height !== srcHeight) scratch.height = srcHeight;
+      const scratchCtx = scratch.getContext('2d');
+      if (!scratchCtx) return;
+      scratchCtx.putImageData(imageData, 0, 0);
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'medium';
+      ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
+      ctx.drawImage(scratch, 0, 0, targetCanvas.width, targetCanvas.height);
+      ctx.restore();
+    };
+
+    const getOrCreateWorker = (): Worker | null => {
+      if (typeof Worker === 'undefined') return null;
+      if (gradingWorkerRef.current) return gradingWorkerRef.current;
+      try {
+        const worker = new Worker(new URL('./node-canvas/colorGradingWorker.ts', import.meta.url), {
+          type: 'module',
+        });
+        worker.onmessage = (event: MessageEvent<ColorGradingWorkerResponse>) => {
+          const response = event.data;
+          if (response.jobId !== gradingJobIdRef.current) return;
+          const currentCanvas = paintCanvasRef.current;
+          if (!currentCanvas) return;
+          const gradedPixels = new Uint8ClampedArray(response.pixels);
+          paintBufferToCanvas(currentCanvas, gradedPixels, response.width, response.height);
+          setHistogram(response.histogram);
+        };
+        gradingWorkerRef.current = worker;
+        return worker;
+      } catch {
+        return null;
+      }
+    };
 
     gradingRafRef.current = window.requestAnimationFrame(() => {
       gradingRafRef.current = null;
@@ -544,48 +625,125 @@ export function NodeCanvasEditorModal({
       ) {
         renderDocument(currentCanvas, snapshot, isSketch, null);
         const imageData = context.getImageData(0, 0, currentCanvas.width, currentCanvas.height);
+        const fullPixels = new Uint8ClampedArray(imageData.data);
+        const maxEdge = Math.max(currentCanvas.width, currentCanvas.height);
+        let preview: { width: number; height: number; pixels: Uint8ClampedArray } | null = null;
+        if (maxEdge > 1280) {
+          const scale = 1280 / maxEdge;
+          const previewW = Math.max(1, Math.round(currentCanvas.width * scale));
+          const previewH = Math.max(1, Math.round(currentCanvas.height * scale));
+          const previewCanvas = gradingPreviewCanvasRef.current ?? document.createElement('canvas');
+          gradingPreviewCanvasRef.current = previewCanvas;
+          previewCanvas.width = previewW;
+          previewCanvas.height = previewH;
+          const previewCtx = previewCanvas.getContext('2d');
+          if (previewCtx) {
+            previewCtx.drawImage(currentCanvas, 0, 0, previewW, previewH);
+            const previewData = previewCtx.getImageData(0, 0, previewW, previewH);
+            preview = {
+              width: previewW,
+              height: previewH,
+              pixels: new Uint8ClampedArray(previewData.data),
+            };
+          }
+        }
         base = {
           snapshot,
           isSketch,
           width: currentCanvas.width,
           height: currentCanvas.height,
-          pixels: new Uint8ClampedArray(imageData.data),
+          pixels: fullPixels,
+          preview,
           stats: null,
         };
         gradingBaseRef.current = base;
       }
 
       if (comparingOriginal) {
+        gradingJobIdRef.current += 1;
         context.putImageData(new ImageData(new Uint8ClampedArray(base.pixels), base.width, base.height), 0, 0);
         setHistogram(computeHistogram(base.pixels));
         return;
       }
 
-      const working = new Uint8ClampedArray(base.pixels);
-      if (hasRefTransfer && referenceTransfer) {
-        if (!base.stats) {
-          base.stats = computeColorTransferStats(base.pixels);
+      if (hasRefTransfer && referenceTransfer && !base.stats) {
+        base.stats = computeColorTransferStats(base.pixels);
+      }
+
+      const refTransferPayload =
+        hasRefTransfer && referenceTransfer && base.stats
+          ? {
+              targetStats: referenceTransfer.stats,
+              sourceStats: base.stats,
+              strength: referenceTransfer.strength,
+            }
+          : null;
+      const cubeLutPayload = hasCubeLut && cubeLut ? { lut: cubeLut.lut, strength: cubeLut.strength } : null;
+
+      const worker = getOrCreateWorker();
+      const dispatchJob = (
+        sourcePixels: Uint8ClampedArray,
+        srcWidth: number,
+        srcHeight: number,
+        isPreview: boolean,
+      ) => {
+        const jobId = ++gradingJobIdRef.current;
+        if (worker) {
+          const copy = new Uint8ClampedArray(sourcePixels);
+          const request: ColorGradingWorkerRequest = {
+            jobId,
+            width: srcWidth,
+            height: srcHeight,
+            isPreview,
+            pixels: copy.buffer,
+            params: colorParams,
+            hasGrading,
+            refTransfer: refTransferPayload,
+            cubeLut: cubeLutPayload,
+            showClipHigh,
+            showClipLow,
+          };
+          worker.postMessage(request, [copy.buffer]);
+          return;
         }
-        applyReferenceColorTransfer(working, referenceTransfer.stats, base.stats, referenceTransfer.strength);
+
+        // Synchronous fallback when Web Workers are unavailable (e.g. unit test environments).
+        const working = new Uint8ClampedArray(sourcePixels);
+        if (refTransferPayload) {
+          applyReferenceColorTransfer(
+            working,
+            refTransferPayload.targetStats,
+            refTransferPayload.sourceStats,
+            refTransferPayload.strength,
+          );
+        }
+        if (cubeLutPayload) {
+          applyCubeLutToImageData(working, cubeLutPayload.lut, cubeLutPayload.strength);
+        }
+        if (hasGrading) {
+          applyColorGradingToImageData(working, colorParams, { width: srcWidth, height: srcHeight });
+        }
+        setHistogram(computeHistogram(working));
+        if (hasClipping) {
+          applyClippingOverlay(working, showClipHigh, showClipLow);
+        }
+        paintBufferToCanvas(currentCanvas, working, srcWidth, srcHeight);
+      };
+
+      if (base.preview) {
+        dispatchJob(base.preview.pixels, base.preview.width, base.preview.height, true);
+        gradingFullTimerRef.current = window.setTimeout(() => {
+          gradingFullTimerRef.current = null;
+          if (!gradingBaseRef.current || gradingBaseRef.current !== base) return;
+          dispatchJob(base.pixels, base.width, base.height, false);
+        }, 140);
+      } else {
+        dispatchJob(base.pixels, base.width, base.height, false);
       }
-      if (hasCubeLut && cubeLut) {
-        applyCubeLutToImageData(working, cubeLut.lut, cubeLut.strength);
-      }
-      if (hasGrading) {
-        applyColorGradingToImageData(working, colorParams, { width: base.width, height: base.height });
-      }
-      setHistogram(computeHistogram(working));
-      if (hasClipping) {
-        applyClippingOverlay(working, showClipHigh, showClipLow);
-      }
-      context.putImageData(new ImageData(working, base.width, base.height), 0, 0);
     });
 
     return () => {
-      if (gradingRafRef.current !== null) {
-        window.cancelAnimationFrame(gradingRafRef.current);
-        gradingRafRef.current = null;
-      }
+      clearPendingTimers();
     };
   }, [
     colorParams,

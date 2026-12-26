@@ -12,12 +12,17 @@ const proxyTarget = process.env.VITE_DEV_PROXY_TARGET || 'http://localhost:3001'
 const enableSingleFile = process.env.VITE_SINGLEFILE === '1';
 
 function manualChunks(id: string) {
-  if (!id.includes('node_modules')) return undefined;
+  const normalized = id.replace(/\\/g, '/');
+  if (!normalized.includes('/node_modules/')) return undefined;
 
-  if (id.includes('@xyflow/react')) {
+  if (normalized.includes('/node_modules/@xyflow/react/')) {
     return 'vendor-react-flow';
   }
-  if (id.includes('/react/') || id.includes('/react-dom/') || id.includes('/scheduler/')) {
+  if (
+    normalized.includes('/node_modules/react/') ||
+    normalized.includes('/node_modules/react-dom/') ||
+    normalized.includes('/node_modules/scheduler/')
+  ) {
     return 'vendor-react';
   }
 

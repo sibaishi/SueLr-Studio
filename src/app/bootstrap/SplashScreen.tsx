@@ -1,30 +1,46 @@
 import { useEffect, useRef, useState } from 'react';
 import { StudioStartup } from '@/ui/StudioStartup';
 
-export function SplashScreen({ done, onHidden }: { done: boolean; onHidden: () => void }) {
+export function SplashScreen({
+  done,
+  statusLabel,
+  onHidden,
+}: {
+  done: boolean;
+  statusLabel?: string;
+  onHidden: () => void;
+}) {
   const [fading, setFading] = useState(false);
   const [artworkReady, setArtworkReady] = useState(false);
-  const mountTimeRef = useRef(Date.now());
   const callback = useRef(onHidden);
   callback.current = onHidden;
+
   useEffect(() => {
-    if (!done || !artworkReady) return;
+    if (!done) return;
     let fadeTimer: number | undefined;
-    const delayTimer = window.setTimeout(
-      () => {
-        setFading(true);
-        fadeTimer = window.setTimeout(() => callback.current(), 320);
-      },
-      Math.max(0, 800 - (Date.now() - mountTimeRef.current)),
-    );
+    const startFade = () => {
+      setFading(true);
+      fadeTimer = window.setTimeout(() => callback.current(), 200);
+    };
+    if (artworkReady) {
+      startFade();
+      return () => {
+        if (fadeTimer !== undefined) window.clearTimeout(fadeTimer);
+      };
+    }
+    const maxArtworkWaitTimer = window.setTimeout(startFade, 120);
     return () => {
-      window.clearTimeout(delayTimer);
-      window.clearTimeout(fadeTimer);
+      window.clearTimeout(maxArtworkWaitTimer);
+      if (fadeTimer !== undefined) window.clearTimeout(fadeTimer);
     };
   }, [done, artworkReady]);
   return (
-    <div className="splash-overlay" style={{ opacity: fading ? 0 : 1, pointerEvents: fading ? 'none' : 'auto' }}>
-      <StudioStartup done={done} onArtworkReady={() => setArtworkReady(true)} />
+    <div
+      className="splash-overlay"
+      data-fading={fading ? 'true' : undefined}
+      style={{ pointerEvents: fading ? 'none' : 'auto' }}
+    >
+      <StudioStartup done={done} statusLabel={statusLabel} onArtworkReady={() => setArtworkReady(true)} />
     </div>
   );
 }

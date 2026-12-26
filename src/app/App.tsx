@@ -46,7 +46,7 @@ export default function App() {
   const projectBusy = workflowBusy;
 
   const [splashHidden, setSplashHidden] = useState(false);
-  const { bootstrapError, bootstrapMode, runtimeCapabilities, splashDone } = useAppBootstrap({
+  const { bootstrapError, bootstrapMode, bootstrapStageLabel, runtimeCapabilities, splashDone } = useAppBootstrap({
     hydratedRef,
     setThemeMode,
     settings,
@@ -111,7 +111,9 @@ export default function App() {
   return (
     <ResolvedThemeContext.Provider value={theme}>
       <ToastProvider>
-        {!splashHidden && <SplashScreen done={splashDone} onHidden={() => setSplashHidden(true)} />}
+        {!splashHidden && (
+          <SplashScreen done={splashDone} statusLabel={bootstrapStageLabel} onHidden={() => setSplashHidden(true)} />
+        )}
         {showBootstrapBlocker && (
           <BootstrapBlocker
             message={bootstrapError}

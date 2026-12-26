@@ -1,12 +1,14 @@
 import { ChatCircleText, FilmStrip, FlowArrow, ImageSquare, Waveform } from '@phosphor-icons/react';
-import studioIcon from '../../build/icon.svg?inline';
+import darkIcon from '../../build/icon.svg?inline';
+import lightIcon from '../../build/icon-light.svg?inline';
 
 /** Product introduction for onboarding and its component-library preview. */
 export function StudioWelcome({ compact = false }: { compact?: boolean }) {
   return (
     <div className={`studio-welcome ${compact ? 'studio-welcome--compact' : ''}`}>
       <div className="studio-welcome__identity">
-        <img src={studioIcon} alt="" />
+        <img className="studio-welcome__icon studio-welcome__icon--dark" src={darkIcon} alt="" />
+        <img className="studio-welcome__icon studio-welcome__icon--light" src={lightIcon} alt="" />
         <div>
           <strong>SueLr Studio</strong>
           <span>多模态创作工作室</span>

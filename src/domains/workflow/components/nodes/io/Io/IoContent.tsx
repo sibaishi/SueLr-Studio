@@ -14,7 +14,7 @@ import {
   X,
 } from '@phosphor-icons/react';
 import type { CSSProperties } from 'react';
-import { lazy, Suspense, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useRef, useState } from 'react';
 import {
   consumePendingFileProject,
   normalizeCanvasProjectKey,
@@ -92,11 +92,179 @@ function flattenNestedOutput(arr: unknown[]): string[] {
   return out;
 }
 
+type ResolvedUpstreamItem = {
+  value: string;
+  type: string;
+  slotId: string;
+  edgeId: string;
+  fileId?: number;
+};
+
+type IoUpstreamSnapshot = {
+  hasUpstream: boolean;
+  items: ResolvedUpstreamItem[] | null;
+};
+
+const EMPTY_IO_UPSTREAM: IoUpstreamSnapshot = { hasUpstream: false, items: null };
+
+function areIoUpstreamSnapshotsEqual(a: IoUpstreamSnapshot, b: IoUpstreamSnapshot): boolean {
+  if (a === b) return true;
+  if (a.hasUpstream !== b.hasUpstream) return false;
+  if (a.items === b.items) return true;
+  if (!a.items || !b.items || a.items.length !== b.items.length) return false;
+  for (let i = 0; i < a.items.length; i += 1) {
+    const left = a.items[i];
+    const right = b.items[i];
+    if (
+      left.slotId !== right.slotId ||
+      left.value !== right.value ||
+      left.type !== right.type ||
+      left.edgeId !== right.edgeId ||
+      left.fileId !== right.fileId
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function resolveIoUpstreamSnapshot(
+  nodeId: string | undefined,
+  nodes: ReturnType<typeof useWorkflowStore.getState>['nodes'],
+  canvasEdges: ReturnType<typeof useWorkflowStore.getState>['edges'],
+  nodeOutputs: ReturnType<typeof useWorkflowStore.getState>['nodeOutputs'],
+): IoUpstreamSnapshot {
+  if (!nodeId || canvasEdges.length === 0) return EMPTY_IO_UPSTREAM;
+
+  const edges = resolveWorkflowConnections(nodes, canvasEdges);
+  const upstreamEdges = edges.filter((e) => e.target === nodeId && e.targetHandle === 'input');
+  if (upstreamEdges.length === 0) return EMPTY_IO_UPSTREAM;
+
+  const expandedSlots = expandAiInputSlots(nodeId, edges, nodes);
+  const currentNode = nodes.find((n) => n.id === nodeId);
+  const inputOrder = readInputOrder(currentNode ?? null);
+  const hasPerType = Object.entries(inputOrder).some(([k, v]) => k !== '_legacy' && Array.isArray(v) && v.length > 0);
+  const upstreamSlots: AiInputSlot[] = hasPerType ? sortSlotsByInputOrder(expandedSlots, inputOrder) : expandedSlots;
+
+  const resolved = upstreamSlots.flatMap((slot) => {
+    const src = nodes.find((n) => n.id === slot.sourceNodeId);
+    const srcData = (src?.data || {}) as Record<string, unknown>;
+    const srcOutputs = nodeOutputs[slot.sourceNodeId];
+
+    const values: string[] = [];
+    const type: string = slot.type;
+    if (slot.sourceNodeType === 'io') {
+      if (slot.type === 'text') {
+        values.push(String(srcData.text || ''));
+      } else if (slot.fileId !== undefined) {
+        const content: string[] = Array.isArray(srcData.content) ? (srcData.content as string[]) : [];
+        const fileIds: number[] = Array.isArray(srcData._fileIds) ? (srcData._fileIds as number[]) : [];
+        const cIdx = fileIds.indexOf(slot.fileId);
+        values.push((cIdx >= 0 ? content[cIdx] : '') || fileRawStore.getObjectUrl(slot.fileId) || '');
+      }
+    } else {
+      const edge = edges.find((e) => e.id === slot.edgeId);
+      const handle = edge?.sourceHandle || 'output';
+      const directValue = String(srcData[handle] || '');
+      if (directValue) {
+        values.push(directValue);
+      }
+      if (values.length === 0) {
+        for (const k of ['text', 'image', 'video', 'audio', 'value', 'fileUrl']) {
+          const v = srcData[k];
+          if (typeof v === 'string' && v) {
+            values.push(v);
+            break;
+          }
+        }
+      }
+      if (values.length === 0 && srcOutputs) {
+        const collect = (value: unknown): string[] => {
+          if (typeof value === 'string') return [value];
+          if (Array.isArray(value)) return value.flatMap(collect);
+          if (value && typeof value === 'object' && typeof (value as { url?: unknown }).url === 'string') {
+            return [String((value as { url: string }).url)];
+          }
+          return [];
+        };
+        const handleValues = collect(srcOutputs[handle]);
+        const rawValues = handleValues.length > 0 ? handleValues : Object.values(srcOutputs).flatMap(collect);
+        const outputValues =
+          slot.sourceNodeType === 'ai' ? selectOutputSubset(rawValues, srcData.selectedOutputIndices) : rawValues;
+        values.push(...outputValues);
+      }
+    }
+
+    return values.filter(Boolean).map((value, valueIndex) => {
+      let itemType = type;
+      if (value) {
+        const inferred = classifyIoValue(value);
+        if (inferred !== 'text' || itemType === 'text') itemType = inferred;
+      }
+      return {
+        value,
+        type: itemType,
+        slotId: valueIndex === 0 ? slot.id : `${slot.id}/${valueIndex}`,
+        edgeId: slot.edgeId,
+        fileId: slot.fileId,
+      };
+    });
+  });
+
+  const seenSources = new Set<string>();
+  const expanded: ResolvedUpstreamItem[] = [...resolved];
+  for (const slot of upstreamSlots) {
+    if (slot.sourceNodeType !== 'io') continue;
+    if (seenSources.has(slot.sourceNodeId)) continue;
+    seenSources.add(slot.sourceNodeId);
+
+    const src = nodes.find((n) => n.id === slot.sourceNodeId);
+    const srcData = (src?.data || {}) as Record<string, unknown>;
+    const fileIds: number[] = Array.isArray(srcData._fileIds) ? (srcData._fileIds as number[]) : [];
+    const content: string[] = Array.isArray(srcData.content) ? (srcData.content as string[]) : [];
+
+    if (fileIds.length > 0 || content.length === 0) continue;
+
+    for (const url of content) {
+      if (!url || typeof url !== 'string') continue;
+      const type = classifyIoValue(url);
+      expanded.push({
+        value: url,
+        type,
+        slotId: `${slot.edgeId}/f_fallback_${expanded.length}`,
+        edgeId: slot.edgeId,
+        fileId: undefined,
+      });
+    }
+  }
+
+  return {
+    hasUpstream: true,
+    items: expanded.filter((item) => item.value),
+  };
+}
+
 export function IoContent({ params: _params, nodeId, data, outerStyle, onChange: _onChange }: IoContentProps) {
-  const nodeOutputs = useWorkflowStore((s) => s.nodeOutputs);
-  const canvasEdges = useWorkflowStore((s) => s.edges);
-  const nodes = useWorkflowStore((s) => s.nodes);
-  const edges = useMemo(() => resolveWorkflowConnections(nodes, canvasEdges), [nodes, canvasEdges]);
+  const upstreamCacheRef = useRef<IoUpstreamSnapshot>(EMPTY_IO_UPSTREAM);
+  const selectUpstream = useCallback(
+    (s: ReturnType<typeof useWorkflowStore.getState>) => {
+      const next = resolveIoUpstreamSnapshot(nodeId, s.nodes, s.edges, s.nodeOutputs);
+      if (areIoUpstreamSnapshotsEqual(upstreamCacheRef.current, next)) {
+        return upstreamCacheRef.current;
+      }
+      upstreamCacheRef.current = next;
+      return next;
+    },
+    [nodeId],
+  );
+  const { hasUpstream, items: upstreamItems } = useWorkflowStore(selectUpstream);
+  const editable = useWorkflowStore(
+    useCallback(
+      (s: ReturnType<typeof useWorkflowStore.getState>) =>
+        Boolean(nodeId && !isNodeLockedWithAncestors(nodeId, s.nodes)),
+      [nodeId],
+    ),
+  );
   const filePicker = useRef<HTMLInputElement>(null);
   const [fileError, setFileError] = useState('');
   const [isSketchOpen, setIsSketchOpen] = useState(false);
@@ -110,115 +278,6 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
   const [dropTarget, setDropTarget] = useState<number | 'append' | null>(null);
   const [textModalIdx, setTextModalIdx] = useState<number | null>(null);
   const updateNodeData = useWorkflowStore((s) => s.updateNodeData);
-
-  const upstreamSlots = useMemo((): AiInputSlot[] | null => {
-    if (!nodeId) return null;
-    const upstreamEdges = edges.filter((e) => e.target === nodeId && e.targetHandle === 'input');
-    if (upstreamEdges.length === 0) return null;
-    const expanded = expandAiInputSlots(nodeId, edges, nodes);
-    const currentNode = nodes.find((n) => n.id === nodeId);
-    const inputOrder = readInputOrder(currentNode ?? null);
-    const hasPerType = Object.entries(inputOrder).some(([k, v]) => k !== '_legacy' && Array.isArray(v) && v.length > 0);
-    return hasPerType ? sortSlotsByInputOrder(expanded, inputOrder) : expanded;
-  }, [nodeId, edges, nodes]);
-
-  const upstreamItems = useMemo(() => {
-    if (!upstreamSlots) return null;
-
-    const resolved = upstreamSlots.flatMap((slot) => {
-      const src = nodes.find((n) => n.id === slot.sourceNodeId);
-      const srcData = (src?.data || {}) as Record<string, unknown>;
-      const srcOutputs = nodeOutputs[slot.sourceNodeId];
-
-      const values: string[] = [];
-      const type: string = slot.type;
-      if (slot.sourceNodeType === 'io') {
-        if (slot.type === 'text') {
-          values.push(String(srcData.text || ''));
-        } else if (slot.fileId !== undefined) {
-          const content: string[] = Array.isArray(srcData.content) ? (srcData.content as string[]) : [];
-          const fileIds: number[] = Array.isArray(srcData._fileIds) ? (srcData._fileIds as number[]) : [];
-          const cIdx = fileIds.indexOf(slot.fileId);
-          values.push((cIdx >= 0 ? content[cIdx] : '') || fileRawStore.getObjectUrl(slot.fileId) || '');
-        }
-      } else {
-        const edge = edges.find((e) => e.id === slot.edgeId);
-        const handle = edge?.sourceHandle || 'output';
-        const directValue = String(srcData[handle] || '');
-        if (directValue) {
-          values.push(directValue);
-        }
-        if (values.length === 0) {
-          for (const k of ['text', 'image', 'video', 'audio', 'value', 'fileUrl']) {
-            const v = srcData[k];
-            if (typeof v === 'string' && v) {
-              values.push(v);
-              break;
-            }
-          }
-        }
-        if (values.length === 0 && srcOutputs) {
-          const collect = (value: unknown): string[] => {
-            if (typeof value === 'string') return [value];
-            if (Array.isArray(value)) return value.flatMap(collect);
-            if (value && typeof value === 'object' && typeof (value as { url?: unknown }).url === 'string') {
-              return [String((value as { url: string }).url)];
-            }
-            return [];
-          };
-          const handleValues = collect(srcOutputs[handle]);
-          const rawValues = handleValues.length > 0 ? handleValues : Object.values(srcOutputs).flatMap(collect);
-          const outputValues =
-            slot.sourceNodeType === 'ai' ? selectOutputSubset(rawValues, srcData.selectedOutputIndices) : rawValues;
-          values.push(...outputValues);
-        }
-      }
-
-      return values.filter(Boolean).map((value, valueIndex) => {
-        let itemType = type;
-        if (value) {
-          const inferred = classifyIoValue(value);
-          if (inferred !== 'text' || itemType === 'text') itemType = inferred;
-        }
-        return {
-          value,
-          type: itemType,
-          slotId: valueIndex === 0 ? slot.id : `${slot.id}/${valueIndex}`,
-          edgeId: slot.edgeId,
-          fileId: slot.fileId,
-        };
-      });
-    });
-
-    const seenSources = new Set<string>();
-    const expanded: typeof resolved = [...resolved];
-    for (const slot of upstreamSlots) {
-      if (slot.sourceNodeType !== 'io') continue;
-      if (seenSources.has(slot.sourceNodeId)) continue;
-      seenSources.add(slot.sourceNodeId);
-
-      const src = nodes.find((n) => n.id === slot.sourceNodeId);
-      const srcData = (src?.data || {}) as Record<string, unknown>;
-      const fileIds: number[] = Array.isArray(srcData._fileIds) ? (srcData._fileIds as number[]) : [];
-      const content: string[] = Array.isArray(srcData.content) ? (srcData.content as string[]) : [];
-
-      if (fileIds.length > 0 || content.length === 0) continue;
-
-      for (const url of content) {
-        if (!url || typeof url !== 'string') continue;
-        const type = classifyIoValue(url);
-        expanded.push({
-          value: url,
-          type,
-          slotId: `${slot.edgeId}/f_fallback_${expanded.length}`,
-          edgeId: slot.edgeId,
-          fileId: undefined,
-        });
-      }
-    }
-
-    return expanded.filter((item) => item.value);
-  }, [upstreamSlots, nodes, nodeOutputs, edges]);
 
   const sourceFiles = readIoNodeFiles(data);
   const ownItems = sourceFiles.flatMap((file) => {
@@ -255,8 +314,7 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
     upstreamItems?.map((item) => item.type),
   );
   const previewImage = images[previewIdx];
-  const editable = Boolean(nodeId && !isNodeLockedWithAncestors(nodeId, nodes));
-  const canEditSource = editable && !upstreamSlots;
+  const canEditSource = editable && !hasUpstream;
 
   const resetImageDrag = () => {
     endIoImageDrag();
@@ -1084,7 +1142,7 @@ export function IoContent({ params: _params, nodeId, data, outerStyle, onChange:
             src=""
             textContent={String(textItems[textModalIdx] || '')}
             onTextChange={
-              !upstreamSlots
+              !hasUpstream
                 ? (text) => {
                     if (nodeId) updateNodeData(nodeId, { text, ...(text.trim() ? { ioKind: 'text' } : {}) });
                   }
