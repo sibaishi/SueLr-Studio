@@ -633,6 +633,7 @@ Only these public markdown docs and approved public documentation directories be
 - `docs/release-sop.md`
 - `docs/imageGenV2-changes.md` as a clearly marked historical migration record
 - `docs/workflow-node-redesign.md` as a clearly marked historical node-redesign record
+- `docs/macos-native-roadmap.md` as the macOS native client development roadmap
 
 
 Rules for future work:

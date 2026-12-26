@@ -30,6 +30,7 @@ const allowedMarkdownDocs = new Set([
   'docs/release-sop.md',
   'docs/imageGenV2-changes.md',
   'docs/workflow-node-redesign.md',
+  'docs/macos-native-roadmap.md',
 ]);
 
 function collectMarkdownFiles(dir, bucket = []) {
