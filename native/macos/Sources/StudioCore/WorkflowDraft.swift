@@ -1547,6 +1547,114 @@ public struct WorkflowDraft: Sendable {
         commitGraph(nodes: nodes)
     }
 
+    /// Atomically moves an attachment from an editable source IO node into a brand-new standalone IO node
+    /// at `position` (and optionally wires `newIO -> targetAIId` when dropped onto an AI node).
+    @discardableResult
+    public mutating func moveAttachmentToNewIONode(
+        from sourceNodeId: String,
+        attachmentIndex: Int,
+        at position: WorkflowPosition,
+        connectToAI targetAIId: String? = nil,
+        snapToGrid: Bool = true
+    ) throws -> WorkflowNode {
+        guard canEdit(sourceNodeId), let srcIdx = nodeIndex(sourceNodeId) else { throw IOEditError.locked }
+        let doc = preview.document
+        let source = doc.nodes[srcIdx]
+        guard source.normalizedType == "io", !source.hasUpstreamInput(in: doc) else {
+            throw IOEditError.notEditableIO
+        }
+        let files = source.attachments
+        guard files.indices.contains(attachmentIndex) else { throw IOEditError.invalidAttachmentIndex }
+        let file = files[attachmentIndex]
+        let kind = file.kind.flatMap(IONodeKind.init(rawValue:)) ?? WorkflowNode.classifyURLKind(file.url)
+        let asset = assetsByURL[file.url] ?? InspectedArchiveAsset(
+            url: file.url,
+            entry: "assets/\(file.name)",
+            fileName: file.name,
+            mimeType: file.mimeType ?? (kind == .video ? "video/mp4" : (kind == .audio ? "audio/mpeg" : "image/png")),
+            data: Data()
+        )
+
+        var nextNodes = doc.nodes
+        var updatedSource = source
+        _ = try updatedSource.removeAttachment(at: attachmentIndex)
+        nextNodes[srcIdx] = updatedSource
+
+        let snapped = CanvasTopologyHelper.snap(position, enabled: snapToGrid)
+        let newId = "node_\(UUID().uuidString.prefix(8).lowercased())"
+        let baseName = URL(fileURLWithPath: file.name).deletingPathExtension().lastPathComponent
+        var newNode = WorkflowNode(
+            id: newId,
+            type: "io",
+            version: 1,
+            position: snapped,
+            data: ["label": .string(baseName.isEmpty ? "IO" : baseName), "ioKind": .string(kind.rawValue)],
+            ui: ["width": .double(280), "height": .double(260)]
+        )
+        try newNode.appendAttachment(asset: asset, kind: kind)
+        nextNodes.append(newNode)
+
+        var nextEdges = doc.edges
+        if let targetAIId, nextNodes.contains(where: { $0.id == targetAIId }) {
+            try CanvasTopologyHelper.validateConnection(
+                source: newNode.id,
+                sourceHandle: "result",
+                target: targetAIId,
+                targetHandle: "input",
+                nodes: nextNodes,
+                edges: nextEdges
+            )
+            nextEdges.append(WorkflowEdge(
+                id: "edge_\(UUID().uuidString.prefix(8).lowercased())",
+                source: newNode.id,
+                target: targetAIId,
+                sourceHandle: "result",
+                targetHandle: "input"
+            ))
+        }
+        commitGraph(nodes: nextNodes, edges: nextEdges)
+        return newNode
+    }
+
+    /// Atomically transfers (moves) an attachment from one editable source IO node to another editable IO node.
+    public mutating func transferAttachment(
+        from sourceNodeId: String,
+        attachmentIndex: Int,
+        to targetNodeId: String
+    ) throws {
+        guard sourceNodeId != targetNodeId else { return }
+        guard canEdit(sourceNodeId), canEdit(targetNodeId),
+              let srcIdx = nodeIndex(sourceNodeId),
+              let dstIdx = nodeIndex(targetNodeId) else { throw IOEditError.locked }
+        let doc = preview.document
+        let source = doc.nodes[srcIdx]
+        let target = doc.nodes[dstIdx]
+        guard source.normalizedType == "io", !source.hasUpstreamInput(in: doc),
+              target.normalizedType == "io", !target.hasUpstreamInput(in: doc) else {
+            throw IOEditError.notEditableIO
+        }
+        let files = source.attachments
+        guard files.indices.contains(attachmentIndex) else { throw IOEditError.invalidAttachmentIndex }
+        let file = files[attachmentIndex]
+        let kind = file.kind.flatMap(IONodeKind.init(rawValue:)) ?? WorkflowNode.classifyURLKind(file.url)
+        let asset = assetsByURL[file.url] ?? InspectedArchiveAsset(
+            url: file.url,
+            entry: "assets/\(file.name)",
+            fileName: file.name,
+            mimeType: file.mimeType ?? (kind == .video ? "video/mp4" : (kind == .audio ? "audio/mpeg" : "image/png")),
+            data: Data()
+        )
+
+        var nextNodes = doc.nodes
+        var updatedSource = source
+        _ = try updatedSource.removeAttachment(at: attachmentIndex)
+        var updatedTarget = target
+        try updatedTarget.appendAttachment(asset: asset, kind: kind)
+        nextNodes[srcIdx] = updatedSource
+        nextNodes[dstIdx] = updatedTarget
+        commitGraph(nodes: nextNodes)
+    }
+
     public mutating func updatePrompt(_ id: String, text: String) throws {
         guard canEdit(id), let index = nodeIndex(id) else { throw ImageEditError.locked }
         let node = preview.document.nodes[index]

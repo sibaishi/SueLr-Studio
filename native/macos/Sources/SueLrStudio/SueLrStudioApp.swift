@@ -47,12 +47,36 @@ struct CanvasNodeResultPreview {
     let activeItemCount: Int
     let latestImage: NSImage?
     let latestImages: [NSImage]
+    let imageURLs: [String]
     let latestText: String?
     let texts: [String]
     let videos: [(url: String, name: String)]
     let audios: [(url: String, name: String)]
     let latestKind: IONodeKind?
     let liveBundle: ResolvedNodeMediaBundle?
+}
+
+struct DraggedMediaItemPayload: Codable, Equatable {
+    static let pasteboardPrefix = "suelr-media-drag:"
+
+    let sourceNodeId: String
+    let isOwnAttachment: Bool
+    let attachmentIndex: Int?
+    let kind: IONodeKind
+    let urlOrText: String
+    let displayName: String
+
+    func encodeToPasteboardString() -> String {
+        guard let data = try? JSONEncoder().encode(self) else { return "" }
+        return Self.pasteboardPrefix + data.base64EncodedString()
+    }
+
+    static func decodeFromPasteboardString(_ raw: String) -> DraggedMediaItemPayload? {
+        guard raw.hasPrefix(pasteboardPrefix) else { return nil }
+        let b64 = String(raw.dropFirst(pasteboardPrefix.count))
+        guard let data = Data(base64Encoded: b64) else { return nil }
+        return try? JSONDecoder().decode(DraggedMediaItemPayload.self, from: data)
+    }
 }
 
 struct NodeQuickMediaSummary {
@@ -930,6 +954,127 @@ final class WorkspaceViewModel: ObservableObject {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// Handles dropping a dragged media item (from a node card body OR from BottomNodeStylePanel)
+    /// onto: (1) another slot in the same IO node (reorder), (2) another IO node (move/copy),
+    /// (3) an AI node (create upstream IO & wire), or (4) blank canvas (create standalone IO node).
+    func handleDroppedMediaItem(
+        _ payload: DraggedMediaItemPayload,
+        at canvasPosition: WorkflowPosition,
+        targetNodeId: String?,
+        targetReorderIndex: Int? = nil
+    ) {
+        guard !busy, draft != nil else { return }
+
+        // 1. Reorder within the exact same editable IO node
+        if targetNodeId == payload.sourceNodeId {
+            if payload.isOwnAttachment,
+               let fromIdx = payload.attachmentIndex,
+               let toIdx = targetReorderIndex,
+               fromIdx != toIdx {
+                reorderImages(payload.sourceNodeId, from: fromIdx, to: toIdx)
+            }
+            return
+        }
+
+        do {
+            // 2. Drop onto ANOTHER node
+            if let targetNodeId, let targetNode = preview?.document.nodes.first(where: { $0.id == targetNodeId }) {
+                if targetNode.normalizedType == "io", canEdit(targetNodeId),
+                   let doc = preview?.document, !targetNode.hasUpstreamInput(in: doc) {
+                    if payload.isOwnAttachment, let srcIdx = payload.attachmentIndex {
+                        try draft!.transferAttachment(from: payload.sourceNodeId, attachmentIndex: srcIdx, to: targetNodeId)
+                    } else if payload.kind == .text {
+                        let existing = targetNode.ioText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let merged = existing.isEmpty ? payload.urlOrText : "\(existing)\n\n\(payload.urlOrText)"
+                        try draft!.updateIOText(targetNodeId, text: merged)
+                        if payload.isOwnAttachment, canEdit(payload.sourceNodeId) {
+                            try? draft!.updateIOText(payload.sourceNodeId, text: "")
+                        }
+                    } else if let input = try buildImportedInput(for: payload) {
+                        _ = try draft!.addAttachments(to: targetNodeId, inputs: [input])
+                    }
+                    selectedNodeIds = [targetNodeId]
+                    selectedEdgeId = nil
+                    syncDraftAssets()
+                    errorMessage = nil
+                    return
+                }
+
+                if targetNode.normalizedType == "ai", canEdit(targetNodeId) {
+                    let aiPos = targetNode.position
+                    let upstreamPos = WorkflowPosition(x: aiPos.x - 340, y: aiPos.y)
+                    if payload.isOwnAttachment, let srcIdx = payload.attachmentIndex {
+                        let created = try draft!.moveAttachmentToNewIONode(
+                            from: payload.sourceNodeId,
+                            attachmentIndex: srcIdx,
+                            at: upstreamPos,
+                            connectToAI: targetNodeId,
+                            snapToGrid: snapToGrid
+                        )
+                        selectedNodeIds = [created.id]
+                    } else {
+                        let created = try createStandaloneIONode(for: payload, at: upstreamPos)
+                        _ = try draft!.connect(source: created.id, target: targetNodeId)
+                        if payload.isOwnAttachment && payload.kind == .text && canEdit(payload.sourceNodeId) {
+                            try? draft!.updateIOText(payload.sourceNodeId, text: "")
+                        }
+                        selectedNodeIds = [created.id]
+                    }
+                    selectedEdgeId = nil
+                    syncDraftAssets()
+                    errorMessage = nil
+                    return
+                }
+            }
+
+            // 3. Drop onto BLANK CANVAS -> create standalone IO node right at drop coordinate!
+            if payload.isOwnAttachment, let srcIdx = payload.attachmentIndex {
+                let created = try draft!.moveAttachmentToNewIONode(
+                    from: payload.sourceNodeId,
+                    attachmentIndex: srcIdx,
+                    at: canvasPosition,
+                    connectToAI: nil,
+                    snapToGrid: snapToGrid
+                )
+                selectedNodeIds = [created.id]
+            } else {
+                let created = try createStandaloneIONode(for: payload, at: canvasPosition)
+                if payload.isOwnAttachment && payload.kind == .text && canEdit(payload.sourceNodeId) {
+                    try? draft!.updateIOText(payload.sourceNodeId, text: "")
+                }
+                selectedNodeIds = [created.id]
+            }
+            selectedEdgeId = nil
+            syncDraftAssets()
+            errorMessage = nil
+        } catch {
+            errorMessage = "拖出素材失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func buildImportedInput(for payload: DraggedMediaItemPayload) throws -> ImportedMediaInput? {
+        let data = draft?.assetsByURL[payload.urlOrText]?.data ?? outputMediaByURL[payload.urlOrText]
+        guard let data, !data.isEmpty else { return nil }
+        let fileName = payload.displayName.contains(".")
+            ? payload.displayName
+            : "\(payload.displayName).\(payload.kind == .video ? "mp4" : (payload.kind == .audio ? "mp3" : "png"))"
+        let mime = WorkflowArchiveInspector.resolveMimeType(fileName: fileName, rawType: nil)
+            ?? (payload.kind == .video ? "video/mp4" : (payload.kind == .audio ? "audio/mpeg" : "image/png"))
+        return try ImportedMediaInput.fromData(data, fileName: fileName, preferredMimeType: mime)
+    }
+
+    private func createStandaloneIONode(for payload: DraggedMediaItemPayload, at position: WorkflowPosition) throws -> WorkflowNode {
+        let label = URL(fileURLWithPath: payload.displayName).deletingPathExtension().lastPathComponent
+        let nodeLabel = label.isEmpty ? payload.kind.title : label
+        let created = try draft!.addNode(type: "io", position: position, label: nodeLabel, ioKind: payload.kind, snapToGrid: snapToGrid)
+        if payload.kind == .text {
+            try draft!.updateIOText(created.id, text: payload.urlOrText)
+        } else if let input = try buildImportedInput(for: payload) {
+            _ = try draft!.addAttachments(to: created.id, inputs: [input])
+        }
+        return created
     }
 
     func deleteManagedProject(_ entry: RecentProjectEntry) {
@@ -1874,6 +2019,7 @@ final class WorkspaceViewModel: ObservableObject {
 
             var latestImg: NSImage?
             var latestImgs: [NSImage] = []
+            var imageURLs: [String] = []
             var texts: [String] = []
             var videos: [(url: String, name: String)] = []
             var audios: [(url: String, name: String)] = []
@@ -1893,6 +2039,7 @@ final class WorkspaceViewModel: ObservableObject {
                             if let img = cachedImg ?? fallbackData.flatMap({ NSImage(data: $0) }) {
                                 if latestImg == nil { latestImg = img }
                                 latestImgs.append(img)
+                                imageURLs.append(slot.value)
                             }
                         case .text:
                             if !slot.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -1911,6 +2058,7 @@ final class WorkspaceViewModel: ObservableObject {
                         activeItemCount: bundle.slots.count,
                         latestImage: latestImg,
                         latestImages: latestImgs,
+                        imageURLs: imageURLs,
                         latestText: texts.first,
                         texts: texts,
                         videos: videos,
@@ -1930,6 +2078,7 @@ final class WorkspaceViewModel: ObservableObject {
                         activeItemCount: bundle.slots.count,
                         latestImage: nil,
                         latestImages: [],
+                        imageURLs: [],
                         latestText: bundle.texts.first?.value,
                         texts: bundle.texts.map(\.value),
                         videos: bundle.videos.map { ($0.value, $0.displayName) },
@@ -1948,6 +2097,7 @@ final class WorkspaceViewModel: ObservableObject {
                     if let img = outputThumbnails[url] ?? outputMediaByURL[url].flatMap(NSImage.init(data:)) {
                         if latestImg == nil { latestImg = img }
                         latestImgs.append(img)
+                        imageURLs.append(url)
                     }
                 case .text(_, let content):
                     if !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -1967,6 +2117,7 @@ final class WorkspaceViewModel: ObservableObject {
                 activeItemCount: active.items.count,
                 latestImage: latestImg,
                 latestImages: latestImgs,
+                imageURLs: imageURLs,
                 latestText: texts.first,
                 texts: texts,
                 videos: videos,

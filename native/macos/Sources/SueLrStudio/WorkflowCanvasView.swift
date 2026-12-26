@@ -48,6 +48,7 @@ struct WorkflowCanvasView: NSViewRepresentable {
     let onDropWireOnBlank: (String, WorkflowPosition) -> Void
     let onDropReverseWireOnBlank: (String, WorkflowPosition) -> Void
     let onDropFilesOnCanvas: ([URL], WorkflowPosition, String?) -> Void
+    let onDropMediaItem: (DraggedMediaItemPayload, WorkflowPosition, String?, Int?) -> Void
     let onConnectBatch: (Set<String>, String) -> Void
     let onDropBatchWireOnBlank: (Set<String>, WorkflowPosition) -> Void
     let onAssignNodesToGroup: (Set<String>, String) -> Void
@@ -90,6 +91,7 @@ struct WorkflowCanvasView: NSViewRepresentable {
         nsView.onDropWireOnBlank = onDropWireOnBlank
         nsView.onDropReverseWireOnBlank = onDropReverseWireOnBlank
         nsView.onDropFilesOnCanvas = onDropFilesOnCanvas
+        nsView.onDropMediaItem = onDropMediaItem
         nsView.onConnectBatch = onConnectBatch
         nsView.onDropBatchWireOnBlank = onDropBatchWireOnBlank
         nsView.onAssignNodesToGroup = onAssignNodesToGroup
@@ -147,6 +149,7 @@ final class WorkflowCanvasNSView: NSView {
     var onDropWireOnBlank: ((String, WorkflowPosition) -> Void)?
     var onDropReverseWireOnBlank: ((String, WorkflowPosition) -> Void)?
     var onDropFilesOnCanvas: (([URL], WorkflowPosition, String?) -> Void)?
+    var onDropMediaItem: ((DraggedMediaItemPayload, WorkflowPosition, String?, Int?) -> Void)?
     var onConnectBatch: ((Set<String>, String) -> Void)?
     var onDropBatchWireOnBlank: ((Set<String>, WorkflowPosition) -> Void)?
     var onAssignNodesToGroup: ((Set<String>, String) -> Void)?
@@ -229,12 +232,24 @@ final class WorkflowCanvasNSView: NSView {
         let end: CGFloat
     }
 
+    private struct MediaItemDrag {
+        let payload: DraggedMediaItemPayload
+        let previewImage: NSImage?
+        let startCanvas: CGPoint
+        var currentCanvas: CGPoint
+        var isActive: Bool
+        var hoveredNodeId: String?
+        var hoveredReorderIndex: Int?
+    }
+
     private var drag: MultiDrag?
+    private var mediaItemDrag: MediaItemDrag?
     private var wireDrag: WireDrag?
     private var edgeCutTrail: [CGPoint] = []
     private var edgeCutRemovedIds: Set<String> = []
     private var fileDropCanvasPoint: CGPoint?
     private var fileDropTargetNodeId: String?
+    private var fileDropIsMediaPayload: Bool = false
     private var marquee: MarqueeDrag?
     private var lastPanLocation: CGPoint?
     private var spacePressed = false
@@ -243,6 +258,7 @@ final class WorkflowCanvasNSView: NSView {
     private var alignmentGuides: [AlignmentGuide] = []
     private var versionPillRects: [String: CGRect] = [:]
     private var subsetCheckRects: [(nodeId: String, index: Int, totalCount: Int, rect: CGRect)] = []
+    private var mediaItemHitRects: [(rect: CGRect, payload: DraggedMediaItemPayload, previewImage: NSImage?)] = []
 
     // Context menu anchor state
     private var contextMenuCanvasPoint: CGPoint = .zero
@@ -278,7 +294,7 @@ final class WorkflowCanvasNSView: NSView {
         super.init(frame: frameRect)
         let magnify = NSMagnificationGestureRecognizer(target: self, action: #selector(handleMagnify(_:)))
         addGestureRecognizer(magnify)
-        registerForDraggedTypes([.fileURL, .png, .tiff])
+        registerForDraggedTypes([.fileURL, .png, .tiff, .string])
     }
 
     required init?(coder: NSCoder) {
@@ -798,6 +814,26 @@ final class WorkflowCanvasNSView: NSView {
                     }
                 }
 
+                // Check if clicking directly on a draggable media item inside a single node's card body (below top 34px header bar!)
+                // Dragging the header bar (top 34px) or a multi-selection ALWAYS moves nodes;
+                // dragging a media tile/row inside the card body extracts/moves/transfers that item (exact Electron IoContent/AiContent behavior!).
+                if nextSelection.count == 1,
+                   let nodeRect = rects[node.id],
+                   canvasPoint.y > nodeRect.minY + 34,
+                   let hitMedia = mediaItemHitRects.last(where: { $0.payload.sourceNodeId == node.id && $0.rect.contains(canvasPoint) }) {
+                    mediaItemDrag = MediaItemDrag(
+                        payload: hitMedia.payload,
+                        previewImage: hitMedia.previewImage,
+                        startCanvas: canvasPoint,
+                        currentCanvas: canvasPoint,
+                        isActive: false,
+                        hoveredNodeId: node.id,
+                        hoveredReorderIndex: hitMedia.payload.attachmentIndex
+                    )
+                    needsDisplay = true
+                    return
+                }
+
                 // Multi-node drag
                 var originals: [String: WorkflowPosition] = [:]
                 for id in nextSelection {
@@ -854,6 +890,33 @@ final class WorkflowCanvasNSView: NSView {
         }
 
         let canvasPoint = toCanvasPoint(current)
+
+        if var mDrag = mediaItemDrag {
+            mDrag.currentCanvas = canvasPoint
+            if !mDrag.isActive && distance(mDrag.startCanvas, canvasPoint) >= 6.0 / max(0.5, zoomScale) {
+                mDrag.isActive = true
+            }
+            if mDrag.isActive, let nodes = preview?.document.nodes {
+                let rects = computeAbsoluteRects(nodes: nodes)
+                let hit = hitTestNode(at: canvasPoint, nodes: nodes, rects: rects)
+                if let hit, hit.normalizedType == "io" || hit.normalizedType == "ai" {
+                    mDrag.hoveredNodeId = hit.id
+                    if hit.id == mDrag.payload.sourceNodeId {
+                        mDrag.hoveredReorderIndex = mediaItemHitRects.last(where: {
+                            $0.payload.sourceNodeId == hit.id && $0.rect.contains(canvasPoint)
+                        })?.payload.attachmentIndex
+                    } else {
+                        mDrag.hoveredReorderIndex = nil
+                    }
+                } else {
+                    mDrag.hoveredNodeId = nil
+                    mDrag.hoveredReorderIndex = nil
+                }
+            }
+            mediaItemDrag = mDrag
+            needsDisplay = true
+            return
+        }
 
         if !edgeCutTrail.isEmpty {
             let prev = edgeCutTrail.last ?? canvasPoint
@@ -984,6 +1047,16 @@ final class WorkflowCanvasNSView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if let mDrag = mediaItemDrag {
+            mediaItemDrag = nil
+            if mDrag.isActive {
+                let dropPos = WorkflowPosition(x: Double(mDrag.currentCanvas.x - 140), y: Double(mDrag.currentCanvas.y - 100))
+                onDropMediaItem?(mDrag.payload, dropPos, mDrag.hoveredNodeId, mDrag.hoveredReorderIndex)
+            }
+            needsDisplay = true
+            return
+        }
+
         if !edgeCutTrail.isEmpty {
             edgeCutTrail = []
             edgeCutRemovedIds = []
@@ -1362,6 +1435,7 @@ final class WorkflowCanvasNSView: NSView {
 
         versionPillRects.removeAll(keepingCapacity: true)
         subsetCheckRects.removeAll(keepingCapacity: true)
+        mediaItemHitRects.removeAll(keepingCapacity: true)
         reportSelectedNodeAnchor(rects: rects)
 
         ctx.saveGState()
@@ -1469,19 +1543,84 @@ final class WorkflowCanvasNSView: NSView {
             trail.stroke()
         }
 
-        // 5aa. Finder file-drop target highlight
+        // 5aa. Finder file-drop OR Bottom-Panel media-drag target highlight
         if let dropPt = fileDropCanvasPoint {
             if let targetId = fileDropTargetNodeId, let r = rects[targetId] {
+                let targetNode = preview.document.nodes.first(where: { $0.id == targetId })
                 let p = NSBezierPath(roundedRect: r.insetBy(dx: -4, dy: -4), xRadius: 18, yRadius: 18)
                 palette.accentNS.withAlphaComponent(0.14).setFill()
                 p.fill()
                 palette.accentNS.setStroke()
                 p.lineWidth = 2.4
                 p.stroke()
-                drawFloatingPill(text: "松手导入到此节点", at: CGPoint(x: r.minX + 10, y: r.minY - 26), bgColor: palette.accentNS, textColor: .white)
+                let hint: String = if fileDropIsMediaPayload {
+                    targetNode?.normalizedType == "ai" ? "松手新建上游 IO 并连入此 AI 节点" : "松手移入此 IO 节点"
+                } else {
+                    "松手导入到此节点"
+                }
+                drawFloatingPill(text: hint, at: CGPoint(x: r.minX + 10, y: r.minY - 26), bgColor: palette.accentNS, textColor: .white)
             } else {
-                drawFloatingPill(text: "松手在此处新建 IO 素材节点", at: CGPoint(x: dropPt.x + 12, y: dropPt.y - 16), bgColor: palette.accentNS, textColor: .white)
+                drawFloatingPill(
+                    text: fileDropIsMediaPayload ? "松手在此处新建独立 IO 节点" : "松手在此处新建 IO 素材节点",
+                    at: CGPoint(x: dropPt.x + 12, y: dropPt.y - 16),
+                    bgColor: palette.accentNS,
+                    textColor: .white
+                )
             }
+        }
+
+        // 5ab. Live Node-Body Media Item Drag Ghost & Target Highlight
+        if let mDrag = mediaItemDrag, mDrag.isActive {
+            if let targetId = mDrag.hoveredNodeId, let r = rects[targetId] {
+                let targetNode = preview.document.nodes.first(where: { $0.id == targetId })
+                let p = NSBezierPath(roundedRect: r.insetBy(dx: -4, dy: -4), xRadius: 18, yRadius: 18)
+                palette.accentNS.withAlphaComponent(0.14).setFill()
+                p.fill()
+                palette.accentNS.setStroke()
+                p.lineWidth = 2.2
+                p.stroke()
+                let actionHint: String = {
+                    if targetId == mDrag.payload.sourceNodeId {
+                        if let toIdx = mDrag.hoveredReorderIndex, let fromIdx = mDrag.payload.attachmentIndex, toIdx != fromIdx {
+                            return "松手调换到 #\(toIdx + 1)"
+                        }
+                        return "拖出卡片空白处新建 IO，或拖入其他节点"
+                    }
+                    if targetNode?.normalizedType == "ai" {
+                        return "松手新建上游 IO 并连入「\(targetNode?.label ?? "AI")」"
+                    }
+                    return mDrag.payload.isOwnAttachment ? "松手移入「\(targetNode?.label ?? "IO")」" : "松手复制到「\(targetNode?.label ?? "IO")」"
+                }()
+                drawFloatingPill(text: actionHint, at: CGPoint(x: r.minX + 8, y: r.minY - 26), bgColor: palette.accentNS, textColor: .white)
+            } else {
+                drawFloatingPill(
+                    text: mDrag.payload.isOwnAttachment ? "松手移出并新建 IO 节点" : "松手复制并新建 IO 节点",
+                    at: CGPoint(x: mDrag.currentCanvas.x + 14, y: mDrag.currentCanvas.y - 26),
+                    bgColor: palette.accentNS,
+                    textColor: .white
+                )
+            }
+
+            // Floating ghost thumbnail card under cursor
+            let ghostRect = CGRect(x: mDrag.currentCanvas.x - 42, y: mDrag.currentCanvas.y - 30, width: 84, height: 60)
+            let ghostPath = NSBezierPath(roundedRect: ghostRect, xRadius: 10, yRadius: 10)
+            palette.nodeCardBgNS.withAlphaComponent(0.94).setFill()
+            ghostPath.fill()
+            if let img = mDrag.previewImage {
+                drawRoundedImage(img, in: ghostRect.insetBy(dx: 3, dy: 3), cornerRadius: 8, palette: palette, aspectFit: false)
+            } else {
+                let para = NSMutableParagraphStyle()
+                para.alignment = .center
+                para.lineBreakMode = .byTruncatingTail
+                let iconPrefix = mDrag.payload.kind == .video ? "🎬 " : (mDrag.payload.kind == .audio ? "🎵 " : "📝 ")
+                ((iconPrefix + mDrag.payload.displayName) as NSString).draw(
+                    in: ghostRect.insetBy(dx: 6, dy: 20),
+                    withAttributes: [.font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: palette.nodeInkNS, .paragraphStyle: para]
+                )
+            }
+            palette.accentNS.setStroke()
+            ghostPath.lineWidth = 1.8
+            ghostPath.stroke()
         }
 
         // 5b. Multi-selection bounding box & batch output handle
@@ -1954,6 +2093,8 @@ final class WorkflowCanvasNSView: NSView {
             // Mixed multi-type card (e.g. downstream IO or mixed IO receiving images + texts + videos + audios simultaneously!)
             drawMixedModalityBody(
                 images: combinedImages,
+                imageURLs: !imageAttachments.isEmpty ? imageAttachments.map(\.url) : (liveBundle?.images.map(\.value) ?? []),
+                isOwnImageAttachments: !imageAttachments.isEmpty && !hasUpstream,
                 texts: combinedTexts,
                 videos: combinedVideos,
                 audios: combinedAudios,
@@ -1963,15 +2104,38 @@ final class WorkflowCanvasNSView: NSView {
                 modalityColor: modalityColor
             )
         } else if !combinedImages.isEmpty {
+            let isOwnEditable = !imageAttachments.isEmpty && !hasUpstream
+            let imgMetaList: [(url: String, name: String, attIdx: Int?)] = !imageAttachments.isEmpty
+                ? imageAttachments.enumerated().map { ($0.element.url, $0.element.name, $0.offset) }
+                : (liveBundle != nil && !(liveBundle?.images.isEmpty ?? true)
+                    ? liveBundle!.images.map { ($0.value, $0.displayName, nil) }
+                    : (resultPreview?.imageURLs ?? []).enumerated().map { ($0.element, "\(node.label) #\($0.offset + 1)", nil) })
+
             if combinedImages.count == 1 {
                 drawRoundedImage(combinedImages[0], in: bodyRect, cornerRadius: 11, palette: palette, aspectFit: true)
                 if !imageAttachments.isEmpty {
                     drawIndexTag("#1", in: bodyRect)
                 }
+                if let meta = imgMetaList.first {
+                    mediaItemHitRects.append((
+                        rect: bodyRect,
+                        payload: DraggedMediaItemPayload(
+                            sourceNodeId: node.id,
+                            isOwnAttachment: isOwnEditable,
+                            attachmentIndex: meta.attIdx,
+                            kind: .image,
+                            urlOrText: meta.url,
+                            displayName: meta.name
+                        ),
+                        previewImage: combinedImages[0]
+                    ))
+                }
             } else {
                 let isSubsetSelectable = node.normalizedType == "ai" && imageAttachments.isEmpty && (resultPreview?.activeItemCount ?? 0) > 1
                 drawImageGrid(
                     images: Array(combinedImages.prefix(4)),
+                    imageMeta: Array(imgMetaList.prefix(4)),
+                    isOwnEditable: isOwnEditable,
                     in: bodyRect,
                     palette: palette,
                     node: node,
@@ -1989,6 +2153,8 @@ final class WorkflowCanvasNSView: NSView {
             }
         } else if !combinedVideos.isEmpty {
             drawMediaListCard(
+                nodeId: node.id,
+                isOwnEditable: !videoAttachments.isEmpty && !hasUpstream,
                 kind: .video,
                 items: combinedVideos,
                 in: bodyRect,
@@ -2000,6 +2166,8 @@ final class WorkflowCanvasNSView: NSView {
             }
         } else if !combinedAudios.isEmpty {
             drawMediaListCard(
+                nodeId: node.id,
+                isOwnEditable: !audioAttachments.isEmpty && !hasUpstream,
                 kind: .audio,
                 items: combinedAudios,
                 in: bodyRect,
@@ -2010,7 +2178,7 @@ final class WorkflowCanvasNSView: NSView {
                 versionPillRects[node.id] = vRect
             }
         } else if node.normalizedType == "io" && combinedTexts.count > 1 {
-            drawMultiTextBody(texts: combinedTexts, in: bodyRect, palette: palette)
+            drawMultiTextBody(nodeId: node.id, texts: combinedTexts, in: bodyRect, palette: palette)
         } else {
             let hasInlineTextResult = (resultPreview?.latestText?.isEmpty == false) && bodyRect.height >= 48
             let textReserve: CGFloat = hasInlineTextResult ? min(96, bodyRect.height * 0.56) : 0
@@ -2408,6 +2576,8 @@ final class WorkflowCanvasNSView: NSView {
 
     private func drawImageGrid(
         images: [NSImage?],
+        imageMeta: [(url: String, name: String, attIdx: Int?)],
+        isOwnEditable: Bool,
         in rect: CGRect,
         palette: StudioPalette,
         node: WorkflowNode,
@@ -2432,6 +2602,21 @@ final class WorkflowCanvasNSView: NSView {
                 height: cellH
             )
             drawRoundedImage(img, in: cellRect, cornerRadius: 9, palette: palette, aspectFit: false)
+            if index < imageMeta.count {
+                let meta = imageMeta[index]
+                mediaItemHitRects.append((
+                    rect: cellRect,
+                    payload: DraggedMediaItemPayload(
+                        sourceNodeId: node.id,
+                        isOwnAttachment: isOwnEditable,
+                        attachmentIndex: meta.attIdx,
+                        kind: .image,
+                        urlOrText: meta.url,
+                        displayName: meta.name
+                    ),
+                    previewImage: img
+                ))
+            }
             if isOutputSubsetSelectable {
                 let included = subset == nil || subset?.contains(index) == true
                 if !included {
@@ -2494,6 +2679,8 @@ final class WorkflowCanvasNSView: NSView {
     // MARK: - Multi-Modality Card Body Renderers (Video / Audio / Multi-Text / Mixed Downstream IO)
 
     private func drawMediaListCard(
+        nodeId: String,
+        isOwnEditable: Bool,
         kind: IONodeKind,
         items: [(url: String, name: String)],
         in rect: CGRect,
@@ -2516,6 +2703,18 @@ final class WorkflowCanvasNSView: NSView {
         var y = rect.minY + 8
         for (idx, item) in items.prefix(3).enumerated() {
             let rowRect = CGRect(x: rect.minX + 8, y: y, width: rect.width - 16, height: rowH)
+            mediaItemHitRects.append((
+                rect: rowRect,
+                payload: DraggedMediaItemPayload(
+                    sourceNodeId: nodeId,
+                    isOwnAttachment: isOwnEditable,
+                    attachmentIndex: isOwnEditable ? idx : nil,
+                    kind: kind,
+                    urlOrText: item.url,
+                    displayName: item.name
+                ),
+                previewImage: nil
+            ))
             let rowPath = NSBezierPath(roundedRect: rowRect, xRadius: 8, yRadius: 8)
             palette.nodeCardBgNS.withAlphaComponent(0.85).setFill()
             rowPath.fill()
@@ -2546,13 +2745,25 @@ final class WorkflowCanvasNSView: NSView {
         }
     }
 
-    private func drawMultiTextBody(texts: [String], in rect: CGRect, palette: StudioPalette) {
+    private func drawMultiTextBody(nodeId: String, texts: [String], in rect: CGRect, palette: StudioPalette) {
         let visible = min(texts.count, 3)
         let gap: CGFloat = 5
         let itemH = max(32, (rect.height - gap * CGFloat(visible - 1)) / CGFloat(visible))
         var y = rect.minY
         for (idx, txt) in texts.prefix(3).enumerated() {
             let box = CGRect(x: rect.minX, y: y, width: rect.width, height: itemH)
+            mediaItemHitRects.append((
+                rect: box,
+                payload: DraggedMediaItemPayload(
+                    sourceNodeId: nodeId,
+                    isOwnAttachment: false,
+                    attachmentIndex: nil,
+                    kind: .text,
+                    urlOrText: txt,
+                    displayName: "文本 #\(idx + 1)"
+                ),
+                previewImage: nil
+            ))
             let p = NSBezierPath(roundedRect: box, xRadius: 9, yRadius: 9)
             palette.nodeCardSoftNS.setFill()
             p.fill()
@@ -2574,6 +2785,8 @@ final class WorkflowCanvasNSView: NSView {
 
     private func drawMixedModalityBody(
         images: [NSImage?],
+        imageURLs: [String],
+        isOwnImageAttachments: Bool,
         texts: [String],
         videos: [(url: String, name: String)],
         audios: [(url: String, name: String)],
@@ -2596,6 +2809,20 @@ final class WorkflowCanvasNSView: NSView {
                 let cell = CGRect(x: imgArea.minX + CGFloat(idx) * (cellW + gap), y: imgArea.minY, width: cellW, height: imgArea.height)
                 drawRoundedImage(images[idx], in: cell, cornerRadius: 8, palette: palette, aspectFit: false)
                 drawIndexTag("图\(idx + 1)", in: cell)
+                if idx < imageURLs.count {
+                    mediaItemHitRects.append((
+                        rect: cell,
+                        payload: DraggedMediaItemPayload(
+                            sourceNodeId: node.id,
+                            isOwnAttachment: isOwnImageAttachments,
+                            attachmentIndex: isOwnImageAttachments ? idx : nil,
+                            kind: .image,
+                            urlOrText: imageURLs[idx],
+                            displayName: "图\(idx + 1)"
+                        ),
+                        previewImage: images[idx]
+                    ))
+                }
             }
             cursorY += imgH + 6
         }
@@ -2605,6 +2832,18 @@ final class WorkflowCanvasNSView: NSView {
             let mediaReserve: CGFloat = (!videos.isEmpty || !audios.isEmpty) ? 32 : 0
             let txtH = max(28, min(68, remainingBottom - cursorY - mediaReserve))
             let txtRect = CGRect(x: rect.minX, y: cursorY, width: rect.width, height: txtH)
+            mediaItemHitRects.append((
+                rect: txtRect,
+                payload: DraggedMediaItemPayload(
+                    sourceNodeId: node.id,
+                    isOwnAttachment: false,
+                    attachmentIndex: nil,
+                    kind: .text,
+                    urlOrText: texts.joined(separator: "\n\n"),
+                    displayName: texts.count > 1 ? "文本 (\(texts.count))" : "文本"
+                ),
+                previewImage: nil
+            ))
             let p = NSBezierPath(roundedRect: txtRect, xRadius: 8, yRadius: 8)
             NSColor(srgbRed: 0.231, green: 0.510, blue: 0.965, alpha: isDark ? 0.15 : 0.10).setFill()
             p.fill()
@@ -2629,6 +2868,18 @@ final class WorkflowCanvasNSView: NSView {
             if !videos.isEmpty {
                 let w = audios.isEmpty ? rect.width : (rect.width - 5) / 2
                 let vRect = CGRect(x: x, y: cursorY, width: w, height: rowH)
+                mediaItemHitRects.append((
+                    rect: vRect,
+                    payload: DraggedMediaItemPayload(
+                        sourceNodeId: node.id,
+                        isOwnAttachment: false,
+                        attachmentIndex: nil,
+                        kind: .video,
+                        urlOrText: videos[0].url,
+                        displayName: videos[0].name
+                    ),
+                    previewImage: nil
+                ))
                 let vp = NSBezierPath(roundedRect: vRect, xRadius: 7, yRadius: 7)
                 NSColor(srgbRed: 0.961, green: 0.620, blue: 0.043, alpha: 0.18).setFill()
                 vp.fill()
@@ -2644,6 +2895,18 @@ final class WorkflowCanvasNSView: NSView {
             if !audios.isEmpty {
                 let w = rect.maxX - x
                 let aRect = CGRect(x: x, y: cursorY, width: max(40, w), height: rowH)
+                mediaItemHitRects.append((
+                    rect: aRect,
+                    payload: DraggedMediaItemPayload(
+                        sourceNodeId: node.id,
+                        isOwnAttachment: false,
+                        attachmentIndex: nil,
+                        kind: .audio,
+                        urlOrText: audios[0].url,
+                        displayName: audios[0].name
+                    ),
+                    previewImage: nil
+                ))
                 let ap = NSBezierPath(roundedRect: aRect, xRadius: 7, yRadius: 7)
                 NSColor(srgbRed: 0.063, green: 0.725, blue: 0.506, alpha: 0.18).setFill()
                 ap.fill()
@@ -2717,6 +2980,7 @@ final class WorkflowCanvasNSView: NSView {
     override func draggingExited(_ sender: NSDraggingInfo?) {
         fileDropCanvasPoint = nil
         fileDropTargetNodeId = nil
+        fileDropIsMediaPayload = false
         needsDisplay = true
     }
 
@@ -2726,9 +2990,20 @@ final class WorkflowCanvasNSView: NSView {
         let targetNodeId = fileDropTargetNodeId
         fileDropCanvasPoint = nil
         fileDropTargetNodeId = nil
+        fileDropIsMediaPayload = false
         needsDisplay = true
 
         let pb = sender.draggingPasteboard
+
+        // 1. Check for SueLr internal dragged media item (dragged out of BottomNodeStylePanel onto canvas!)
+        if let str = pb.string(forType: .string),
+           let mediaPayload = DraggedMediaItemPayload.decodeFromPasteboardString(str) {
+            let dropPos = WorkflowPosition(x: Double(canvasPoint.x - 140), y: Double(canvasPoint.y - 100))
+            onDropMediaItem?(mediaPayload, dropPos, targetNodeId, nil)
+            return true
+        }
+
+        // 2. Otherwise handle Finder file URLs or pasted image bytes
         var urls: [URL] = []
         if let objs = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] {
             urls = objs
@@ -2750,6 +3025,12 @@ final class WorkflowCanvasNSView: NSView {
         let local = convert(sender.draggingLocation, from: nil)
         let canvasPoint = toCanvasPoint(local)
         fileDropCanvasPoint = canvasPoint
+        if let str = sender.draggingPasteboard.string(forType: .string),
+           str.hasPrefix(DraggedMediaItemPayload.pasteboardPrefix) {
+            fileDropIsMediaPayload = true
+        } else {
+            fileDropIsMediaPayload = false
+        }
         if let nodes = preview?.document.nodes {
             let rects = computeAbsoluteRects(nodes: nodes)
             let hit = hitTestNode(at: canvasPoint, nodes: nodes, rects: rects)

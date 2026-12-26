@@ -778,6 +778,21 @@ struct StudioCoreChecksRunner {
             let rev = try draft.addNodeAndConnectToTarget(target: mixedAI.id, type: "io", position: WorkflowPosition(x: 0, y: 0), label: "反向接入IO")
             try expectEqual(rev.edge.source, rev.node.id, "reverse wire connects new node as source")
             try expectEqual(rev.edge.target, mixedAI.id, "reverse wire connects target node as destination")
+
+            // 6. Drag media item out of IO card -> blank canvas (new IO node), AI node (upstream IO + wire), or other IO (transfer)
+            let movedOut = try draft.moveAttachmentToNewIONode(from: imgIO.id, attachmentIndex: 1, at: WorkflowPosition(x: 800, y: 200))
+            let imgIOAfterMove = draft.preview.document.nodes.first(where: { $0.id == imgIO.id })!
+            try expectEqual(imgIOAfterMove.attachments.count, 1, "dragging image #2 out to blank canvas leaves 1 image in source IO")
+            try expectEqual(movedOut.attachments.count, 1, "newly created IO node receives dragged image")
+            draft.undo()
+            try expectEqual(draft.preview.document.nodes.first(where: { $0.id == imgIO.id })?.attachments.count, 2, "undo restores moved-out image atomically")
+
+            let otherImgIO = try draft.addNode(type: "io", position: WorkflowPosition(x: 820, y: 420), label: "目标IO", ioKind: .image)
+            try draft.transferAttachment(from: imgIO.id, attachmentIndex: 0, to: otherImgIO.id)
+            try expectEqual(draft.preview.document.nodes.first(where: { $0.id == imgIO.id })?.attachments.count, 1, "transfer removes from source IO")
+            try expectEqual(draft.preview.document.nodes.first(where: { $0.id == otherImgIO.id })?.attachments.count, 1, "transfer appends to target IO")
+            draft.undo()
+            try expectEqual(draft.preview.document.nodes.first(where: { $0.id == imgIO.id })?.attachments.count, 2, "undo restores transferred attachment atomically")
         }
 
         print("\nStudioCoreChecks summary: \(passed) passed, \(failed) failed.")

@@ -12,12 +12,39 @@ struct MediaPreviewItem: Identifiable {
     let text: String?
 }
 
+/// Safe AppKit AVPlayerView bridge — avoids macOS 26 SwiftPM `_AVKit_SwiftUI` `VideoPlayer` metadata SIGABRT crash.
+struct NativeAVPlayerView: NSViewRepresentable {
+    let player: AVPlayer?
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.controlsStyle = .inline
+        view.showsFullScreenToggleButton = true
+        view.player = player
+        return view
+    }
+
+    func updateNSView(_ nsView: AVPlayerView, context: Context) {
+        if nsView.player !== player {
+            nsView.player = player
+        }
+    }
+
+    static func dismantleNSView(_ nsView: AVPlayerView, coordinator: ()) {
+        nsView.player?.pause()
+        nsView.player = nil
+    }
+}
+
 /// Single-asset preview modal with image zoom controls and dark/light surface alignment.
 struct MediaPreviewSheet: View {
     let item: MediaPreviewItem
     let onDismiss: () -> Void
     @State private var player: AVPlayer?
     @State private var tempURL: URL?
+    @State private var loadingMedia = false
+    @State private var mediaError: String?
+    @State private var loadTask: Task<Void, Never>?
     @State private var zoomScale: CGFloat = 1.0
     @State private var fitToWindow = true
 
@@ -38,6 +65,11 @@ struct MediaPreviewSheet: View {
                 Spacer()
                 if item.kind == .image {
                     imageZoomToolbar
+                } else if (item.kind == .video || item.kind == .audio), let tempURL {
+                    Button("用系统播放器打开", systemImage: "arrow.up.right.square") {
+                        NSWorkspace.shared.open(tempURL)
+                    }
+                    .controlSize(.small)
                 }
                 Button("关闭", action: onDismiss)
                     .keyboardShortcut(.cancelAction)
@@ -133,31 +165,66 @@ struct MediaPreviewSheet: View {
             }
         case .video, .audio:
             if let player {
-                VideoPlayer(player: player)
+                NativeAVPlayerView(player: player)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            } else if loadingMedia {
+                VStack(spacing: 10) {
+                    ProgressView()
+                    Text("正在准备\(item.kind.title)播放…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ContentUnavailableView("无法加载媒体文件", systemImage: item.kind == .video ? "film" : "waveform")
+                ContentUnavailableView(
+                    mediaError ?? "无法加载媒体文件",
+                    systemImage: item.kind == .video ? "film" : "waveform"
+                )
             }
         }
     }
 
     private func preparePlayerIfNeeded() {
-        guard item.kind == .video || item.kind == .audio, let data = item.data else { return }
-        let ext = URL(fileURLWithPath: item.title).pathExtension
-        let suffix = ext.isEmpty ? (item.kind == .video ? "mp4" : "mp3") : ext
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("suelr-preview-\(UUID().uuidString).\(suffix)")
-        do {
-            try data.write(to: url, options: .atomic)
-            tempURL = url
-            player = AVPlayer(url: url)
-        } catch {
-            player = nil
+        guard item.kind == .video || item.kind == .audio else { return }
+        guard let data = item.data, !data.isEmpty else {
+            mediaError = "媒体文件数据为空"
+            return
+        }
+        loadingMedia = true
+        mediaError = nil
+        let title = item.title
+        let kind = item.kind
+        loadTask?.cancel()
+        loadTask = Task {
+            do {
+                let writtenURL = try await Task.detached(priority: .userInitiated) { () -> URL in
+                    let ext = URL(fileURLWithPath: title).pathExtension
+                    let suffix = ext.isEmpty ? (kind == .video ? "mp4" : "mp3") : ext
+                    let url = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("suelr-preview-\(UUID().uuidString).\(suffix)")
+                    try data.write(to: url, options: .atomic)
+                    return url
+                }.value
+                guard !Task.isCancelled else {
+                    try? FileManager.default.removeItem(at: writtenURL)
+                    return
+                }
+                tempURL = writtenURL
+                let avPlayer = AVPlayer(url: writtenURL)
+                player = avPlayer
+                loadingMedia = false
+            } catch {
+                guard !Task.isCancelled else { return }
+                mediaError = "准备播放失败：\(error.localizedDescription)"
+                loadingMedia = false
+            }
         }
     }
 
     private func cleanupPlayer() {
+        loadTask?.cancel()
+        loadTask = nil
         player?.pause()
         player = nil
         if let tempURL {

@@ -1385,7 +1385,15 @@ private struct IoBottomStylePanel: View {
                     )
                     .onDrag {
                         draggingAttachmentIndex = index
-                        return NSItemProvider(object: "io-att-\(index)" as NSString)
+                        let payload = DraggedMediaItemPayload(
+                            sourceNodeId: node.id,
+                            isOwnAttachment: true,
+                            attachmentIndex: index,
+                            kind: kind,
+                            urlOrText: file.url,
+                            displayName: file.name
+                        )
+                        return NSItemProvider(object: payload.encodeToPasteboardString() as NSString)
                     }
                     .onDrop(of: [.plainText], delegate: AttachmentReorderDropDelegate(
                         targetIndex: index,
@@ -1506,7 +1514,15 @@ private struct IoBottomStylePanel: View {
                             .help("点击预览「\(slot.displayName)」，同类型卡片可拖动排序")
                             .onDrag {
                                 draggingDownstreamSlotId = slot.id
-                                return NSItemProvider(object: slot.id as NSString)
+                                let payload = DraggedMediaItemPayload(
+                                    sourceNodeId: node.id,
+                                    isOwnAttachment: false,
+                                    attachmentIndex: nil,
+                                    kind: slot.kind,
+                                    urlOrText: slot.value,
+                                    displayName: slot.displayName
+                                )
+                                return NSItemProvider(object: payload.encodeToPasteboardString() as NSString)
                             }
                             .onDrop(of: [.plainText], delegate: UpstreamSlotDropDelegate(
                                 targetSlot: slot,
