@@ -34,6 +34,7 @@ const allowedRootDirectories = new Set([
   'dist',
   'docs',
   'electron',
+  'native',
   'node_modules',
   'playwright-report',
   'public',

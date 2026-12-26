@@ -123,3 +123,5 @@ This document defines the standard release workflow for SueLr Studio. The active
 2026-11-22：后端执行器与前端共用 `src/shared/types/generation.ts` 中的生成记录契约和参数白名单。Electron 打包 files 清单须包含该文件，避免安装包内后端运行时缺少导入模块。生成元信息通过运行时存储解析器持久化，不写入安装目录。
 
 2026-12-03 更新（2026-12-18 核对）：桌面界面仅使用 Glisse 的静态样式，运行时已关闭折射与背景模糊；原 `scripts/patches/glisse+1.0.2.patch` 折射补丁已不再参与运行时效果（仅在依赖安装阶段保持兼容，后续升级或移除 Glisse 时可一并清理）。打包验收检查画布、设置、弹窗和菜单的背景滤镜均关闭。
+
+2026-12-26 更新（`feat/macos-native`）：macOS 原生客户端工程位于 `native/macos/`（仅 macOS 构建，其他平台无需安装 Swift）。过渡期随包 Node 引擎的运行时清单包含 `backend/package.json`、`backend/server.ts`、`backend/src/`、`src/shared/workflow/` 与 `src/shared/types/generation.ts`，可通过 `npm run native:build`、`npm run native:test`、`npm run native:test:engine` 与 `npm run native:test:bundle` 在脱树临时目录中独立验收，避免开发目录掩盖缺失依赖或符号链接入口启动失败。

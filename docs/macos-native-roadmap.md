@@ -31,11 +31,11 @@
 | --- | --- | --- |
 | M0.1 · 保护旧工程 | 已完成本地增量备份 | 基于旧提交恢复未提交文件，并逐文件核对。仅将选定的原生文件迁入本分支 |
 | M0.2 · 固定产品基线 | 已选定 2.1.14 | 记录提交、范围及下方验证结果。持续合入 main 并复测兼容性 |
-| M0.3 · 引擎与协议 | 临时副本已联调 | 接入本仓库后端，迁入原生启动器并补齐打包清单，复核本地适配并跑包内测试 |
-| M0.4 · Swift 复用 | 核心链路已验证 | 使用新版样本检验画布编辑、文档无损往返、模式切换、取消、错误展示和恢复 |
-| M0.5 · 安全与隔离 | 后端契约已就绪 | 后端已补齐 `APP_SESSION_TOKEN` 全链路鉴权、URL 凭据拦截、日志脱敏、`APP_PORT=0` 握手及双实例隔离回归测试；待原生 `EngineProcess` 接入后完成端到端双开验收 |
-| M0.6 · 原生视觉方案 | 待设计 | 用同一个双参考图任务验证浅色与深色画布、工具栏、节点、参数检查器和结果预览，包含键盘与触控板操作 |
-| M0.7 · 新版工作流 | 样本契约已建立 | 已建立 `tests/contracts/macos-workflow-compat.samples.json` 与零网络只读包解析 `inspectWorkflowArchiveBytes` 双向测试；待接入 `StudioCore` 完成原生只读预览及隔离副本模拟执行后进入 M1 |
+| M0.3 · 引擎与协议 | 已接入本仓库并验证 | 已在 `native/macos/` 落地 `EngineProcess`、`StudioAPIClient`、`SSEEventParser` 及 `scripts/test-native-engine.mjs`、`scripts/check-native-bundle-manifest.mjs`（脱树临时包验证含 `src/shared/types/generation.ts` 与符号链接入口启动） |
+| M0.4 · Swift 复用 | 仓内核心骨架已通过 | 已落地 `StudioCore`（无损 `JSONValue`、2.1.14 模型、旧分组投影、安全 ZIP 解包与只读检视器）与 9 项 `StudioCoreChecks`；后续按需再合入旧原型额外交互模块 |
+| M0.5 · 安全与隔离 | 端到端链路已验证 | 后端全链路 `APP_SESSION_TOKEN` 鉴权 + Swift `MacNativeStorageLayout`（独立根目录 `SueLr-Studio-Mac` / Bundle ID `com.suelr.studio.macos`）与 `EngineProcess` 真机握手/隔离测试均已通过；待真机双开窗口实测收尾 |
+| M0.6 · 原生视觉方案 | 预览窗口已就绪 | 已落地 `SueLrStudio` SwiftUI + AppKit 只读画布（含深浅色切换、双参考图有序缩略图、连线与检查器）；待用真实双参考图样本做视觉与触控板/键盘体验拍板 |
+| M0.7 · 新版工作流 | 只读预览链路已通过 | 已打通 `tests/contracts/macos-workflow-compat.samples.json` 的前后端与 Swift 三端校验及零网络只读 ZIP/JSON 预览；待用 2.1.14 真实导出样本完成隔离副本模拟执行后进入 M1 |
 
 ### 新旧组合验证记录 · 2026-12-26
 

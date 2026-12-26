@@ -1,0 +1,419 @@
+import Compression
+import Foundation
+import StudioCore
+
+struct CheckFailure: Error, CustomStringConvertible {
+    let description: String
+}
+
+func expect(_ condition: Bool, _ message: String) throws {
+    guard condition else {
+        throw CheckFailure(description: message)
+    }
+}
+
+func expectEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: String) throws {
+    guard actual == expected else {
+        throw CheckFailure(description: "\(message)\n  expected: \(expected)\n  actual:   \(actual)")
+    }
+}
+
+func expectThrows<E: Error & Equatable>(_ expectedError: E, _ message: String, _ block: () throws -> Void) throws {
+    do {
+        try block()
+    } catch let error as E {
+        guard error == expectedError else {
+            throw CheckFailure(description: "\(message)\n  expected error: \(expectedError)\n  actual error:   \(error)")
+        }
+        return
+    } catch {
+        throw CheckFailure(description: "\(message)\n  expected error: \(expectedError)\n  actual error:   \(error)")
+    }
+    throw CheckFailure(description: "\(message) (did not throw)")
+}
+
+private struct TestZipEntryInput {
+    let name: String
+    let data: Data
+    var useDeflate: Bool = false
+    var isUnixSymlink: Bool = false
+}
+
+private func buildTestZip(_ entries: [TestZipEntryInput]) -> Data {
+    var localData = Data()
+    var centralDir = Data()
+
+    func appendUInt16(_ value: UInt16, to target: inout Data) {
+        var le = value.littleEndian
+        withUnsafeBytes(of: &le) { target.append(contentsOf: $0) }
+    }
+
+    func appendUInt32(_ value: UInt32, to target: inout Data) {
+        var le = value.littleEndian
+        withUnsafeBytes(of: &le) { target.append(contentsOf: $0) }
+    }
+
+    func rawDeflate(_ source: Data) -> Data {
+        if source.isEmpty { return Data() }
+        let capacity = max(source.count * 2, 64)
+        var out = Data(count: capacity)
+        let encodedCount: Int = source.withUnsafeBytes { srcPtr in
+            out.withUnsafeMutableBytes { dstPtr in
+                guard let srcBase = srcPtr.bindMemory(to: UInt8.self).baseAddress,
+                      let dstBase = dstPtr.bindMemory(to: UInt8.self).baseAddress else {
+                    return 0
+                }
+                return compression_encode_buffer(
+                    dstBase,
+                    capacity,
+                    srcBase,
+                    source.count,
+                    nil,
+                    COMPRESSION_ZLIB
+                )
+            }
+        }
+        return out.prefix(encodedCount)
+    }
+
+    for entry in entries {
+        let nameBytes = Data(entry.name.utf8)
+        let payload = entry.useDeflate ? rawDeflate(entry.data) : entry.data
+        let method: UInt16 = entry.useDeflate ? 8 : 0
+        let localOffset = UInt32(localData.count)
+
+        appendUInt32(0x04034b50, to: &localData)
+        appendUInt16(20, to: &localData)
+        appendUInt16(0, to: &localData)
+        appendUInt16(method, to: &localData)
+        appendUInt16(0, to: &localData)
+        appendUInt16(0, to: &localData)
+        appendUInt32(0, to: &localData)
+        appendUInt32(UInt32(payload.count), to: &localData)
+        appendUInt32(UInt32(entry.data.count), to: &localData)
+        appendUInt16(UInt16(nameBytes.count), to: &localData)
+        appendUInt16(0, to: &localData)
+        localData.append(nameBytes)
+        localData.append(payload)
+
+        appendUInt32(0x02014b50, to: &centralDir)
+        appendUInt16(entry.isUnixSymlink ? ((3 << 8) | 20) : 20, to: &centralDir)
+        appendUInt16(20, to: &centralDir)
+        appendUInt16(0, to: &centralDir)
+        appendUInt16(method, to: &centralDir)
+        appendUInt16(0, to: &centralDir)
+        appendUInt16(0, to: &centralDir)
+        appendUInt32(0, to: &centralDir)
+        appendUInt32(UInt32(payload.count), to: &centralDir)
+        appendUInt32(UInt32(entry.data.count), to: &centralDir)
+        appendUInt16(UInt16(nameBytes.count), to: &centralDir)
+        appendUInt16(0, to: &centralDir)
+        appendUInt16(0, to: &centralDir)
+        appendUInt16(0, to: &centralDir)
+        appendUInt16(0, to: &centralDir)
+        let extAttr: UInt32 = entry.isUnixSymlink ? (0o120777 << 16) : 0
+        appendUInt32(extAttr, to: &centralDir)
+        appendUInt32(localOffset, to: &centralDir)
+        centralDir.append(nameBytes)
+    }
+
+    let centralOffset = UInt32(localData.count)
+    let centralSize = UInt32(centralDir.count)
+    var archive = localData
+    archive.append(centralDir)
+
+    appendUInt32(0x06054b50, to: &archive)
+    appendUInt16(0, to: &archive)
+    appendUInt16(0, to: &archive)
+    appendUInt16(UInt16(entries.count), to: &archive)
+    appendUInt16(UInt16(entries.count), to: &archive)
+    appendUInt32(centralSize, to: &archive)
+    appendUInt32(centralOffset, to: &archive)
+    appendUInt16(0, to: &archive)
+
+    return archive
+}
+
+private let samplePNGBytes = Data([
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137,
+    0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 96, 0, 0, 0, 2, 0, 1, 226, 33, 188, 51, 0, 0, 0, 0, 73, 69, 78, 68, 174,
+    66, 96, 130,
+])
+
+private func repoRootURL() -> URL {
+    let thisFile = URL(fileURLWithPath: #filePath)
+    // native/macos/Sources/StudioCoreChecks/main.swift -> repo root is 5 levels up
+    return thisFile
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+}
+
+private func loadSharedCompatSamples() throws -> JSONValue {
+    let sampleURL = repoRootURL().appendingPathComponent("tests/contracts/macos-workflow-compat.samples.json")
+    let data = try Data(contentsOf: sampleURL)
+    return try JSONDecoder().decode(JSONValue.self, from: data)
+}
+
+private func findNodeExecutable() -> URL? {
+    let candidates = [
+        ProcessInfo.processInfo.environment["NODE_BINARY"],
+        "/opt/homebrew/bin/node",
+        "/usr/local/bin/node",
+        "/usr/bin/node",
+    ].compactMap { $0 }
+    for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
+        return URL(fileURLWithPath: path)
+    }
+    return nil
+}
+
+@main
+struct StudioCoreChecksRunner {
+    static func main() async {
+        var passed = 0
+        var failed = 0
+
+        func run(_ name: String, _ body: () async throws -> Void) async {
+            do {
+                try await body()
+                passed += 1
+                print("✔ \(name)")
+            } catch {
+                failed += 1
+                fputs("✖ \(name): \(error)\n", stderr)
+            }
+        }
+
+        await run("basic JSON workflow inspection & Chinese UTF-8 preservation") {
+            let samples = try loadSharedCompatSamples()
+            let basicData = try JSONEncoder().encode(samples["basicJsonWorkflow"]!)
+            let preview = try WorkflowInspector.inspectJSONData(basicData)
+            try expectEqual(preview.document.id, "wf_compat_basic_json", "id mismatch")
+            try expectEqual(preview.document.name, "基础对话流程样本", "Chinese name mismatch")
+            try expectEqual(preview.nodeCount, 3, "node count mismatch")
+            try expectEqual(preview.edgeCount, 2, "edge count mismatch")
+            try expect(preview.canExecuteSafely, "basic JSON should be safe")
+        }
+
+        await run("dual-reference ZIP read-only inspection (Store + Deflate) preserves attachment order and promptRefs") {
+            let samples = try loadSharedCompatSamples()
+            let dual = samples["dualReferenceWorkflow"]!
+            let workflowData = try JSONEncoder().encode(dual["workflow"]!)
+            let manifestData = try JSONEncoder().encode(dual["archiveAssets"]!)
+
+            for useDeflate in [false, true] {
+                let zipData = buildTestZip([
+                    TestZipEntryInput(name: "workflow.json", data: workflowData, useDeflate: useDeflate),
+                    TestZipEntryInput(name: "assets.json", data: manifestData, useDeflate: useDeflate),
+                    TestZipEntryInput(name: "assets/1-compat-ref-a.png", data: samplePNGBytes, useDeflate: useDeflate),
+                    TestZipEntryInput(name: "assets/2-compat-ref-b.png", data: samplePNGBytes, useDeflate: useDeflate),
+                ])
+                let archive = try WorkflowArchiveInspector.inspectArchiveData(zipData)
+                try expectEqual(archive.workflowPreview.document.id, "wf_compat_dual_ref", "workflow id")
+                try expect(archive.workflowPreview.canExecuteSafely, "dual-ref ZIP should be executable")
+                try expectEqual(archive.assets.map(\.fileName), ["compat-ref-a.png", "compat-ref-b.png"], "asset order")
+                try expectEqual(archive.assets.map(\.url), ["/api/files/compat-ref-a.png", "/api/files/compat-ref-b.png"], "asset urls")
+                try expect(archive.assets.allSatisfy { $0.data == samplePNGBytes }, "png bytes match")
+                let aiNode = archive.workflowPreview.document.nodes.first { $0.id == "ai_img_merge" }
+                try expectEqual(
+                    aiNode?.promptReferences.map(\.slotId),
+                    ["edge_refs_to_ai/ffile_ref_a", "edge_refs_to_ai/ffile_ref_b"],
+                    "promptRefs slot order"
+                )
+            }
+        }
+
+        await run("legacy group-port edges project to direct node-to-node connections") {
+            let samples = try loadSharedCompatSamples()
+            let legacy = samples["legacyGroupPortsWorkflow"]!
+            let workflowData = try JSONEncoder().encode(legacy["workflow"]!)
+            let preview = try WorkflowInspector.inspectJSONData(workflowData)
+            try expectEqual(preview.groupCount, 1, "group count")
+            try expectEqual(preview.projectedDirectEdges, [
+                ProjectedDirectEdge(source: "io_outside_in", sourceHandle: "out", target: "ai_inside", targetHandle: "in"),
+                ProjectedDirectEdge(source: "ai_inside", sourceHandle: "out", target: "io_outside_out", targetHandle: "in"),
+            ], "projected direct edges")
+        }
+
+        await run("unknown workflow/settings/metadata/node.data fields survive lossless round-trip") {
+            let samples = try loadSharedCompatSamples()
+            let rawData = try JSONEncoder().encode(samples["unknownFieldsWorkflow"]!)
+            let decoded = try JSONDecoder().decode(WorkflowDocument.self, from: rawData)
+            let reencoded = try JSONEncoder().encode(decoded)
+            let roundTripped = try JSONDecoder().decode(WorkflowDocument.self, from: reencoded)
+            try expectEqual(roundTripped.nodes.first?.data["xFutureNodeBadge"]?.stringValue, "beta-tag", "node unknown badge")
+            try expectEqual(roundTripped.nodes.first?.data["xNestedExt"]?["priority"]?.intValue, 2, "node nested unknown")
+            try expectEqual(roundTripped.settings["xCustomGridDensity"]?.intValue, 16, "settings unknown")
+            try expectEqual(roundTripped.metadata?["originClient"]?.stringValue, "electron-2.1.14", "metadata origin")
+            try expectEqual(roundTripped.metadata?["xCustomRevision"]?.intValue, 42, "metadata revision")
+        }
+
+        await run("JSON-only workflow flags unresolved local asset references") {
+            let samples = try loadSharedCompatSamples()
+            let missing = samples["missingAssetsWorkflow"]!
+            let workflowData = try JSONEncoder().encode(missing["workflow"]!)
+            let preview = try WorkflowInspector.inspectJSONData(workflowData)
+            try expectEqual(preview.unresolvedAssetReferences, [
+                "/api/files/nonexistent-upload.png",
+                "/api/outputs/images/nonexistent-output.png",
+            ], "unresolved asset references")
+            try expect(!preview.canExecuteSafely, "missing assets must block unsafe execution")
+        }
+
+        await run("corrupt ZIP archives reject missing manifest, traversal, symlinks, duplicates, and disallowed extensions") {
+            let samples = try loadSharedCompatSamples()
+            let dual = samples["dualReferenceWorkflow"]!
+            let workflowData = try JSONEncoder().encode(dual["workflow"]!)
+            let manifestData = try JSONEncoder().encode(dual["archiveAssets"]!)
+
+            let missingManifest = buildTestZip([TestZipEntryInput(name: "workflow.json", data: workflowData)])
+            try expectThrows(WorkflowArchiveInspectionError.missingManifest, "missing manifest") {
+                _ = try WorkflowArchiveInspector.inspectArchiveData(missingManifest)
+            }
+
+            let traversal = buildTestZip([
+                TestZipEntryInput(name: "workflow.json", data: workflowData),
+                TestZipEntryInput(name: "assets.json", data: manifestData),
+                TestZipEntryInput(name: "assets/../evil.png", data: samplePNGBytes),
+            ])
+            try expectThrows(ZipArchiveError.illegalPath("assets/../evil.png"), "path traversal") {
+                _ = try WorkflowArchiveInspector.inspectArchiveData(traversal)
+            }
+
+            let symlink = buildTestZip([
+                TestZipEntryInput(name: "workflow.json", data: workflowData),
+                TestZipEntryInput(name: "assets.json", data: manifestData),
+                TestZipEntryInput(name: "assets/1-compat-ref-a.png", data: Data("/etc/passwd".utf8), isUnixSymlink: true),
+            ])
+            try expectThrows(ZipArchiveError.symlinkNotAllowed("assets/1-compat-ref-a.png"), "symlink entry") {
+                _ = try WorkflowArchiveInspector.inspectArchiveData(symlink)
+            }
+
+            let duplicate = buildTestZip([
+                TestZipEntryInput(name: "workflow.json", data: workflowData),
+                TestZipEntryInput(name: "assets.json", data: manifestData),
+                TestZipEntryInput(name: "assets/1-compat-ref-a.png", data: samplePNGBytes),
+                TestZipEntryInput(name: "assets/1-compat-ref-a.png", data: samplePNGBytes),
+            ])
+            try expectThrows(ZipArchiveError.duplicateEntry("assets/1-compat-ref-a.png"), "duplicate entry") {
+                _ = try WorkflowArchiveInspector.inspectArchiveData(duplicate)
+            }
+
+            let badManifest = Data("""
+            [
+              {"url":"/api/files/compat-ref-a.png","entry":"assets/1-script.sh","fileName":"script.sh","type":"text/plain"},
+              {"url":"/api/files/compat-ref-b.png","entry":"assets/2-compat-ref-b.png","fileName":"compat-ref-b.png","type":"image/png"}
+            ]
+            """.utf8)
+            let badExt = buildTestZip([
+                TestZipEntryInput(name: "workflow.json", data: workflowData),
+                TestZipEntryInput(name: "assets.json", data: badManifest),
+                TestZipEntryInput(name: "assets/1-script.sh", data: Data("#!/bin/sh".utf8)),
+                TestZipEntryInput(name: "assets/2-compat-ref-b.png", data: samplePNGBytes),
+            ])
+            try expectThrows(WorkflowArchiveInspectionError.invalidOrDuplicateAsset("script.sh"), "disallowed extension") {
+                _ = try WorkflowArchiveInspector.inspectArchiveData(badExt)
+            }
+        }
+
+        await run("storage isolation layout separates roots, disables legacy migration, and keeps legacy files read-only") {
+            let tempRoot = FileManager.default.temporaryDirectory
+                .appendingPathComponent("suelr-mac-isolation-\(UUID().uuidString)", isDirectory: true)
+            let macRoot = tempRoot.appendingPathComponent("SueLr-Studio-Mac", isDirectory: true)
+            let legacyRoot = tempRoot.appendingPathComponent("SueLr-Studio", isDirectory: true)
+            let legacyWorkflows = legacyRoot.appendingPathComponent("workflows", isDirectory: true)
+
+            try FileManager.default.createDirectory(at: legacyWorkflows, withIntermediateDirectories: true)
+            let sampleFile = legacyWorkflows.appendingPathComponent("wf_legacy.json")
+            let expectedBytes = Data("{\"id\":\"wf_legacy\"}".utf8)
+            try expectedBytes.write(to: sampleFile)
+            defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+            let layout = MacNativeStorageLayout(rootDirectory: macRoot, legacyElectronRoot: legacyRoot)
+            let env = layout.engineEnvironment(sessionToken: "secret-token-xyz", baseEnvironment: [:])
+
+            try expectEqual(env["APP_HOST"], "127.0.0.1", "loopback host")
+            try expectEqual(env["APP_PORT"], "0", "ephemeral port")
+            try expectEqual(env["APP_CONFIG_DIR"], macRoot.standardizedFileURL.path, "isolated config dir")
+            try expectEqual(env["APP_STORAGE_BOOTSTRAP_FILE"], layout.bootstrapFile.path, "isolated bootstrap file")
+            try expectEqual(env["APP_DISABLE_LEGACY_STORAGE_MIGRATION"], "1", "disable legacy migration")
+            try expectEqual(env["APP_SESSION_TOKEN"], "secret-token-xyz", "session token env")
+            try expectEqual(env["APP_ENGINE_READY_STDOUT"], "1", "ready handshake env")
+            try expect(layout.rootDirectory != layout.legacyElectronRoot, "roots must differ")
+
+            let probe = layout.probeLegacyElectronLibrary()
+            try expect(probe.exists, "legacy library exists")
+            try expectEqual(probe.workflowFileCount, 1, "legacy workflow count")
+            try expectEqual(try Data(contentsOf: sampleFile), expectedBytes, "legacy file unchanged")
+        }
+
+        await run("StudioAPIClient sends token via headers only and SSEEventParser decodes incremental frames") {
+            let token = "session-secret-9999"
+            let client = StudioAPIClient(baseURL: URL(string: "http://127.0.0.1:41234")!, sessionToken: token)
+            let request = try client.makeRequest(path: "/api/files/compat-ref-a.png", method: "GET")
+
+            try expectEqual(request.url?.absoluteString, "http://127.0.0.1:41234/api/files/compat-ref-a.png", "clean url")
+            try expect(request.url?.query == nil, "no query params")
+            try expectEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer \(token)", "bearer header")
+            try expectEqual(request.value(forHTTPHeaderField: "X-Studio-Session-Token"), token, "session header")
+
+            var parser = SSEEventParser()
+            let first = parser.feed("event: node_start\ndata: {\"nodeId\":\"ai_1\"}\n")
+            try expect(first.isEmpty, "partial frame buffered")
+            let second = parser.feed("\nevent: done\ndata: {\"ok\":true}\n\n")
+            try expectEqual(second, [
+                SSEEventFrame(event: "node_start", data: "{\"nodeId\":\"ai_1\"}"),
+                SSEEventFrame(event: "done", data: "{\"ok\":true}"),
+            ], "decoded SSE frames")
+        }
+
+        await run("Swift EngineProcess boots isolated Node backend, verifies handshake + session auth, and cleans up") {
+            guard let nodeURL = findNodeExecutable() else {
+                throw CheckFailure(description: "Node executable not found")
+            }
+            let backendEntry = repoRootURL().appendingPathComponent("backend/server.ts")
+            let tempRoot = FileManager.default.temporaryDirectory
+                .appendingPathComponent("suelr-swift-engine-\(UUID().uuidString)", isDirectory: true)
+            let layout = MacNativeStorageLayout(rootDirectory: tempRoot)
+            defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+            let engine = EngineProcess()
+            defer { engine.stop() }
+
+            let conn = try await engine.startManaged(
+                nodeExecutableURL: nodeURL,
+                backendEntryURL: backendEntry,
+                storageLayout: layout
+            )
+
+            try expect(conn.port > 0, "ephemeral port > 0")
+            try expect(conn.pid != nil, "managed pid present")
+            try expect(!conn.isExternalDebugEngine, "managed engine flag")
+
+            // Verify unauthenticated request is rejected with 401
+            let unauthClient = StudioAPIClient(baseURL: conn.baseURL, sessionToken: nil)
+            let unauthReq = try unauthClient.makeRequest(path: "/api/status")
+            let (_, unauthResp) = try await URLSession.shared.data(for: unauthReq)
+            let httpResp = unauthResp as? HTTPURLResponse
+            try expectEqual(httpResp?.statusCode, 401, "unauthenticated request must return 401")
+
+            // Verify authenticated status matches handshake processInstanceId
+            let authClient = StudioAPIClient(baseURL: conn.baseURL, sessionToken: conn.sessionToken)
+            let status = try await authClient.fetchStatus()
+            try expectEqual(status.processInstanceId, conn.processInstanceId, "processInstanceId handshake match")
+            try expectEqual(status.sessionAuthEnabled, true, "sessionAuthEnabled true")
+            try expectEqual(status.storageRootSource, "env", "isolated storageRootSource == env")
+
+            engine.stop()
+            try expect(engine.currentConnection == nil, "connection cleared on stop")
+        }
+
+        print("\nStudioCoreChecks summary: \(passed) passed, \(failed) failed.")
+        if failed > 0 {
+            exit(1)
+        }
+    }
+}

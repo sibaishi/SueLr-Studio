@@ -2,6 +2,7 @@
 // Flow Studio - Express server entry
 // ============================================================
 
+import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { createApp } from './src/app/create-app.ts';
 import { isSessionAuthEnabled } from './src/app/middleware/session-auth.ts';
@@ -54,7 +55,16 @@ export function startServer(port = PORT, host = HOST) {
   return server;
 }
 
-const entryHref = process.argv[1] ? pathToFileURL(process.argv[1]).href : '';
+function resolveEntryHref(argvPath: string | undefined): string {
+  if (!argvPath) return '';
+  try {
+    return pathToFileURL(fs.realpathSync(argvPath)).href;
+  } catch {
+    return pathToFileURL(argvPath).href;
+  }
+}
+
+const entryHref = resolveEntryHref(process.argv[1]);
 if (import.meta.url === entryHref) {
   try {
     startServer();

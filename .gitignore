@@ -24,6 +24,8 @@ tmp/
 temp/
 .private-docs/
 .tmp-*.png
+native/macos/.build/
+native/macos/.swiftpm/
 
 *.log
 

@@ -1,0 +1,204 @@
+import AppKit
+import StudioCore
+import SwiftUI
+
+struct MainWorkspaceView: View {
+    @ObservedObject var model: WorkspaceViewModel
+
+    var body: some View {
+        NavigationSplitView {
+            ImportSummarySidebar(model: model)
+                .navigationSplitViewColumnWidth(min: 280, ideal: 310, max: 380)
+        } detail: {
+            VStack(spacing: 0) {
+                topToolbar
+                Divider()
+                HSplitView {
+                    WorkflowCanvasView(
+                        preview: model.preview,
+                        archiveAssets: model.archiveAssets,
+                        selectedNodeId: model.selectedNodeId,
+                        isDark: model.isDarkAppearance,
+                        onSelectNode: { nodeId in
+                            model.selectedNodeId = nodeId
+                        }
+                    )
+                    .accessibilityLabel("工作流只读预览画布")
+
+                    if let node = model.selectedNode {
+                        NodeInspectorPane(node: node, archiveAssets: model.archiveAssets)
+                            .frame(minWidth: 260, idealWidth: 300, maxWidth: 380)
+                    }
+                }
+            }
+        }
+    }
+
+    private var topToolbar: some View {
+        HStack(spacing: 12) {
+            Button(action: model.openImportPanel) {
+                Label("只读导入预览", systemImage: "doc.badge.plus")
+            }
+            .accessibilityLabel("打开 2.1.14 工作流 JSON 或 ZIP 只读预览")
+
+            if let sourceFileName = model.sourceFileName {
+                Text(sourceFileName)
+                    .font(.headline)
+                    .lineLimit(1)
+            } else {
+                Text("未加载样本")
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            Text("隔离存储：\(MacNativeStorageLayout.nativeAppSupportDirectoryName)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            Button {
+                model.isDarkAppearance.toggle()
+            } label: {
+                Image(systemName: model.isDarkAppearance ? "sun.max" : "moon")
+            }
+            .help("切换浅色 / 深色主题")
+            .accessibilityLabel("切换浅色或深色主题")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+}
+
+private struct ImportSummarySidebar: View {
+    @ObservedObject var model: WorkspaceViewModel
+
+    var body: some View {
+        List {
+            Section("数据隔离状态") {
+                LabeledContent("独立目录", value: MacNativeStorageLayout.nativeAppSupportDirectoryName)
+                LabeledContent(
+                    "原 Electron 库",
+                    value: model.legacyLibrary.exists
+                        ? "只读探测到 \(model.legacyLibrary.workflowFileCount) 个工作流"
+                        : "未检测到"
+                )
+            }
+
+            if let errorMessage = model.errorMessage {
+                Section("导入校验失败") {
+                    Text(errorMessage)
+                        .foregroundStyle(.red)
+                        .font(.callout)
+                }
+            }
+
+            if let preview = model.preview {
+                Section("工作流摘要（只读）") {
+                    LabeledContent("名称", value: preview.document.name)
+                    LabeledContent("节点数", value: "\(preview.nodeCount)")
+                    LabeledContent("分组数", value: "\(preview.groupCount)")
+                    LabeledContent("连线数", value: "\(preview.edgeCount)（投影 \(preview.projectedDirectEdges.count)）")
+                    LabeledContent("可执行检查", value: preview.canExecuteSafely ? "通过" : "已拦截")
+                }
+
+                if !model.orderedAssets.isEmpty {
+                    Section("随包素材顺序（\(model.orderedAssets.count)）") {
+                        ForEach(Array(model.orderedAssets.enumerated()), id: \.element.id) { index, asset in
+                            HStack(spacing: 8) {
+                                Text("#\(index + 1)")
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(.secondary)
+                                if asset.mimeType.hasPrefix("image/"), let img = NSImage(data: asset.data) {
+                                    Image(nsImage: img)
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(width: 28, height: 28)
+                                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                                }
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(asset.fileName)
+                                        .font(.callout)
+                                        .lineLimit(1)
+                                    Text(asset.mimeType)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if !preview.issues.isEmpty {
+                    Section("缺失项与不支持项（\(preview.issues.count)）") {
+                        ForEach(preview.issues) { issue in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(issue.location)
+                                    .font(.caption.bold())
+                                    .foregroundStyle(issue.severity == .error ? .red : .orange)
+                                Text(issue.message)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .listStyle(.sidebar)
+    }
+}
+
+private struct NodeInspectorPane: View {
+    let node: WorkflowNode
+    let archiveAssets: [String: InspectedArchiveAsset]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(node.label)
+                    .font(.title3.bold())
+                Text("ID：\(node.id) · 类型：\(node.normalizedType)")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+
+                if let prompt = node.data["prompt"]?.stringValue, !prompt.isEmpty {
+                    GroupBox("提示词") {
+                        Text(prompt)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                    }
+                }
+
+                if !node.promptReferences.isEmpty {
+                    GroupBox("提示词引用（\(node.promptReferences.count)）") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(Array(node.promptReferences.enumerated()), id: \.offset) { idx, ref in
+                                Text("#\(idx + 1) offset=\(ref.start) len=\(ref.length) slot=\(ref.slotId)")
+                                    .font(.caption.monospaced())
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+
+                if !node.attachments.isEmpty {
+                    GroupBox("附件顺序（\(node.attachments.count)）") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(Array(node.attachments.enumerated()), id: \.element.id) { idx, file in
+                                HStack {
+                                    Text("#\(idx + 1) \(file.name)")
+                                        .font(.callout)
+                                    Spacer()
+                                    Text(archiveAssets[file.url] != nil ? "已内嵌" : "缺失")
+                                        .font(.caption)
+                                        .foregroundStyle(archiveAssets[file.url] != nil ? .green : .orange)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(14)
+        }
+    }
+}
