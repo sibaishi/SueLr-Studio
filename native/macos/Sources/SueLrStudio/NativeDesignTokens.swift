@@ -138,6 +138,8 @@ struct StudioPalette {
     var success: Color { Color(nsColor: successNS) }
     var warning: Color { Color(nsColor: warningNS) }
     var danger: Color { Color(nsColor: dangerNS) }
+    var foreground: Color { Color(nsColor: nodeInkNS) }
+    var mutedForeground: Color { Color(nsColor: nodeMutedNS) }
 
     // MARK: - Modality Colors (nodeModality.ts)
 

@@ -47,6 +47,18 @@ public enum NodeAlignAction: String, CaseIterable, Sendable {
     }
 }
 
+public enum WorkflowLibraryInput: Sendable {
+    case text(String)
+    case media(ImportedMediaInput)
+
+    var kind: IONodeKind {
+        switch self {
+        case .text: .text
+        case .media(let input): input.kind
+        }
+    }
+}
+
 /// Full graph draft supporting atomic node/edge/IO/AI edits, undo/redo, and lossless round-trip serialization.
 public struct WorkflowDraft: Sendable {
     public let id = UUID()
@@ -57,8 +69,10 @@ public struct WorkflowDraft: Sendable {
         let name: String
         let nodes: [WorkflowNode]
         let edges: [WorkflowEdge]
+        let metadata: [String: JSONValue]?
     }
 
+    private var hasRecoveredChanges = false
     private var savedState: GraphState
     private var undoStack: [GraphState] = []
     private var redoStack: [GraphState] = []
@@ -71,7 +85,8 @@ public struct WorkflowDraft: Sendable {
         self.savedState = GraphState(
             name: source.preview.document.name,
             nodes: source.preview.document.nodes,
-            edges: source.preview.document.edges
+            edges: source.preview.document.edges,
+            metadata: source.preview.document.metadata
         )
         self.assetsByURL = Dictionary(source.assets.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
         self.thumbnails = source.thumbnails
@@ -85,13 +100,14 @@ public struct WorkflowDraft: Sendable {
         GraphState(
             name: preview.document.name,
             nodes: preview.document.nodes,
-            edges: preview.document.edges
+            edges: preview.document.edges,
+            metadata: preview.document.metadata
         )
     }
 
     public var isArchive: Bool { source.archiveEntries != nil }
     public var prefersArchiveExport: Bool { isArchive || !liveAssets().isEmpty }
-    public var isModified: Bool { currentState != savedState }
+    public var isModified: Bool { hasRecoveredChanges || currentState != savedState }
     public var canUndo: Bool { !undoStack.isEmpty }
     public var canRedo: Bool { !redoStack.isEmpty }
 
@@ -126,7 +142,82 @@ public struct WorkflowDraft: Sendable {
         preview = WorkflowInspector.buildPreview(document: preview.document, resolvedAssetURLs: Set(assetsByURL.keys))
     }
 
+    /// Drops a selection as one undoable graph change. A direct append must keep the target IO's modality.
+    public mutating func insertLibraryInputs(_ inputs: [WorkflowLibraryInput], at position: WorkflowPosition,
+                                            targetID: String?, appendOnly: Bool = false,
+                                            snapToGrid: Bool = true) throws -> Set<String> {
+        let kinds = inputs.map(\.kind).reduce(into: [IONodeKind]()) { result, kind in
+            if !result.contains(kind) { result.append(kind) }
+        }
+        guard !kinds.isEmpty else { return [] }
+        let document = preview.document
+        let target = targetID.flatMap { id in document.nodes.first { $0.id == id } }
+        if let targetID, !canEdit(targetID) { throw IOEditError.locked }
+        let io = target.flatMap { node in
+            node.normalizedType == "io" && !node.hasUpstreamInput(in: document) ? node : nil
+        }
+        let ai = target?.normalizedType == "ai" ? target : nil
+        let occupiedKind = io.flatMap { node in
+            node.ioText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && node.attachments.isEmpty
+                ? nil as IONodeKind? : node.ioKind
+        }
+        let reusableKind = occupiedKind ?? kinds.first
+        if appendOnly {
+            guard io != nil, kinds.count == 1 else { throw IOEditError.notEditableIO }
+            if let occupiedKind, occupiedKind != kinds[0] {
+                throw IOEditError.kindMismatch(expected: occupiedKind, actual: kinds[0])
+            }
+        }
+
+        var next = position
+        if let anchor = ai ?? io {
+            next = CanvasTopologyHelper.absolutePosition(of: anchor.id, in: document.nodes)
+            if ai != nil { next.x -= 340 } else { next.y += 320 }
+        }
+        let occupied = document.nodes.map { CanvasTopologyHelper.absolutePosition(of: $0.id, in: document.nodes) }
+        var staged = self
+        var selected = Set<String>()
+        for kind in kinds {
+            let id: String
+            if let io, kind == reusableKind {
+                id = io.id
+            } else {
+                while occupied.contains(where: { abs($0.x - next.x) < 24 && abs($0.y - next.y) < 24 }) {
+                    next.y += 320
+                }
+                id = try staged.addNode(type: "io", position: next, label: "素材库 · \(kind.title)",
+                                        ioKind: kind, snapToGrid: snapToGrid).id
+                next.y += 320
+                if let ai { _ = try staged.connect(source: id, target: ai.id) }
+            }
+            if kind == .text {
+                let current = staged.preview.document.nodes.first { $0.id == id }?.ioText ?? ""
+                let added = inputs.compactMap { input -> String? in
+                    if case .text(let text) = input { return text }
+                    return nil
+                }
+                try staged.updateIOText(id, text: ([current] + added).filter { !$0.isEmpty }.joined(separator: "\n\n"))
+            } else {
+                let added = inputs.compactMap { input -> ImportedMediaInput? in
+                    if case .media(let media) = input, media.kind == kind { return media }
+                    return nil
+                }
+                _ = try staged.addAttachments(to: id, inputs: added)
+            }
+            selected.insert(id)
+        }
+        if staged.currentState != currentState {
+            staged.undoStack = undoStack + [currentState]
+            staged.redoStack = []
+            self = staged
+        }
+        return selected
+    }
+
+    public mutating func markRecoveredChanges() { hasRecoveredChanges = true }
+
     public mutating func markSaved() {
+        hasRecoveredChanges = false
         savedState = currentState
     }
 
@@ -141,15 +232,18 @@ public struct WorkflowDraft: Sendable {
         doc.name = state.name
         doc.nodes = state.nodes
         doc.edges = state.edges
+        doc.metadata = state.metadata
         preview = WorkflowInspector.buildPreview(document: doc, resolvedAssetURLs: Set(assetsByURL.keys))
     }
 
-    mutating func commitGraph(name: String? = nil, nodes: [WorkflowNode]? = nil, edges: [WorkflowEdge]? = nil) {
+    mutating func commitGraph(name: String? = nil, nodes: [WorkflowNode]? = nil, edges: [WorkflowEdge]? = nil,
+                              metadata: [String: JSONValue]? = nil) {
         let before = currentState
         let after = GraphState(
             name: name ?? before.name,
             nodes: nodes ?? before.nodes,
-            edges: edges ?? before.edges
+            edges: edges ?? before.edges,
+            metadata: metadata ?? before.metadata
         )
         guard before != after else { return }
         undoStack.append(before)
@@ -199,9 +293,7 @@ public struct WorkflowDraft: Sendable {
     }
 
     public mutating func move(_ id: String, to position: WorkflowPosition, snapToGrid: Bool = false) {
-        guard position.x.isFinite, position.y.isFinite else { return }
-        let target = CanvasTopologyHelper.snap(position, enabled: snapToGrid)
-        editNode(id) { $0.position = target }
+        moveNodes([id: position], snapToGrid: snapToGrid)
     }
 
     public mutating func moveNodes(_ updates: [String: WorkflowPosition], snapToGrid: Bool = false) {
@@ -211,9 +303,12 @@ public struct WorkflowDraft: Sendable {
         for (id, rawPos) in updates {
             guard rawPos.x.isFinite, rawPos.y.isFinite, canEdit(id),
                   let idx = nodes.firstIndex(where: { $0.id == id }) else { continue }
-            let snapped = CanvasTopologyHelper.snap(rawPos, enabled: snapToGrid)
-            if nodes[idx].position != snapped {
-                nodes[idx].position = snapped
+            let parent = nodes[idx].parentId.flatMap { id in nodes.first { $0.id == id } }
+            let position = CanvasTopologyHelper.constrainToParent(
+                CanvasTopologyHelper.snap(rawPos, enabled: snapToGrid), node: nodes[idx], parent: parent
+            )
+            if nodes[idx].position != position {
+                nodes[idx].position = position
                 changed = true
             }
         }
@@ -304,6 +399,7 @@ public struct WorkflowDraft: Sendable {
 
     public enum StudioImageDestination: Sendable {
         case currentIO(nodeId: String, attachment: WorkflowFileAttachment?)
+        case appendToIO(nodeId: String)
         case newIO(position: WorkflowPosition, snapToGrid: Bool)
     }
 
@@ -339,6 +435,10 @@ public struct WorkflowDraft: Sendable {
             } else {
                 try addAttachments(to: id, inputs: [input])
             }
+            return preview.document.nodes[index]
+        case let .appendToIO(id):
+            guard let index = nodeIndex(id) else { throw IOEditError.notEditableIO }
+            try addAttachments(to: id, inputs: [input])
             return preview.document.nodes[index]
         case let .newIO(position, snapToGrid):
             var node = try makeNode(type: "io", position: position, label: label, ioKind: .image,
@@ -1350,6 +1450,48 @@ public struct WorkflowDraft: Sendable {
         commitGraph(nodes: nodes)
     }
 
+    public mutating func updateStoryBible(cards: [WorkflowStoryCard], selected: Set<String>, for nodeId: String) throws {
+        guard canEdit(nodeId), let index = nodeIndex(nodeId),
+              preview.document.nodes[index].normalizedType == "ai", cards.allSatisfy(\.valid) else {
+            throw ModelSettingsError.message("请检查节点权限及设定卡的名称和特征。")
+        }
+        let previous = preview.document.storyCards
+        let previousById = Dictionary(previous.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let previousIds = Set(previousById.keys)
+        let currentIds = Set(cards.map(\.id))
+        let removed = previousIds.subtracting(currentIds)
+        let updated = Set(cards.filter { previousById[$0.id] != nil && previousById[$0.id] != $0 }.map(\.id))
+        let changedIds = removed.union(updated)
+        var nodes = preview.document.nodes
+        if nodes.contains(where: { !$0.storyCardIds.isDisjoint(with: changedIds) && !canEdit($0.id) }) {
+            throw ModelSettingsError.message("有锁定节点引用了即将更改的设定，请先解除相应节点的锁定。")
+        }
+        for i in nodes.indices where nodes[i].normalizedType == "ai" {
+            let originalIds = nodes[i].storyCardIds
+            let explicitlyBound = i == index
+            guard explicitlyBound || !originalIds.isDisjoint(with: changedIds) else { continue }
+            let newIds = explicitlyBound ? selected.intersection(currentIds) : originalIds.subtracting(removed)
+            let externalIds = originalIds.subtracting(previousIds).subtracting(currentIds)
+            let survivingCards = cards.filter { newIds.contains($0.id) }
+            var contextLines = survivingCards.map(\.contextLine)
+            if !externalIds.isEmpty || (originalIds.isEmpty && selected.isEmpty) {
+                let localLines = Set(previous.filter { originalIds.contains($0.id) }.map(\.contextLine))
+                let existing = (nodes[i].data["storyBibleContext"]?.stringValue ?? "").components(separatedBy: "\n")
+                contextLines += existing.filter { !$0.isEmpty && !localLines.contains($0) }
+            }
+            let orderedIds = survivingCards.map(\.id) + externalIds.sorted()
+            nodes[i].data["storyBibleIds"] = orderedIds.isEmpty ? nil : .array(orderedIds.map(JSONValue.string))
+            nodes[i].data["storyBibleContext"] = contextLines.isEmpty ? nil : .string(contextLines.joined(separator: "\n"))
+        }
+        var metadata = preview.document.metadata ?? [:]
+        metadata["storyBibleCards"] = cards.isEmpty ? nil : try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(cards))
+        if !metadata.isEmpty || preview.document.metadata != nil {
+            commitGraph(nodes: nodes, metadata: metadata)
+        } else {
+            commitGraph(nodes: nodes)
+        }
+    }
+
     public mutating func resetIncompatibleAIParameters(_ id: String) throws {
         guard canEdit(id), let index = nodeIndex(id) else { throw ModelSettingsError.message("节点已锁定，无法重置参数。") }
         let node = preview.document.nodes[index]
@@ -1844,7 +1986,8 @@ public struct WorkflowDraft: Sendable {
         let origDoc = source.preview.document
         let currDoc = preview.document
         let result: Data
-        if origDoc.name == currDoc.name && origDoc.nodes == currDoc.nodes && origDoc.edges == currDoc.edges {
+        if origDoc.name == currDoc.name && origDoc.nodes == currDoc.nodes && origDoc.edges == currDoc.edges &&
+            origDoc.metadata == currDoc.metadata {
             result = source.sourceJSON
         } else {
             guard var root = try JSONSerialization.jsonObject(with: source.sourceJSON) as? [String: Any] else {
@@ -1861,6 +2004,9 @@ public struct WorkflowDraft: Sendable {
             }
             let origNodeById = Dictionary(origDoc.nodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let encoder = JSONEncoder()
+            if currDoc.metadata != origDoc.metadata, let metadata = currDoc.metadata {
+                root["metadata"] = try JSONSerialization.jsonObject(with: encoder.encode(metadata))
+            }
 
             var nextRawNodes: [[String: Any]] = []
             nextRawNodes.reserveCapacity(currDoc.nodes.count)

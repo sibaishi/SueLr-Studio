@@ -395,7 +395,18 @@ test('GPT Image edit & generation endpoints retry cleanly when upstream rejects 
 
 test('executeImageMode handles inpaint, erase, outpaint, upscale, remove-bg, and relight modes', async (t) => {
   const srcDataUrl = await makeDataUrl(8, 8, { r: 100, g: 100, b: 100, alpha: 1 });
-  const maskDataUrl = await makeDataUrl(8, 8, { r: 255, g: 255, b: 255, alpha: 1 });
+  const maskDataUrl = async (preserveAlpha) => {
+    const pixels = Buffer.alloc(8 * 8 * 4);
+    for (let offset = 0; offset < pixels.length; offset += 4) {
+      const editing = (offset / 4) % 8 >= 4;
+      pixels.fill(editing ? 255 : 0, offset, offset + 3);
+      pixels[offset + 3] = preserveAlpha ? (editing ? 96 : 160) : 255;
+    }
+    const buffer = await sharp(pixels, { raw: { width: 8, height: 8, channels: 4 } })
+      .png()
+      .toBuffer();
+    return `data:image/png;base64,${buffer.toString('base64')}`;
+  };
   const outPng = (await makeSolidPng(8, 8, { r: 10, g: 20, b: 30, alpha: 1 })).toString('base64');
   const calls = [];
 
@@ -405,13 +416,20 @@ test('executeImageMode handles inpaint, erase, outpaint, upscale, remove-bg, and
     const raw = Buffer.concat(chunks);
     const contentType = req.headers['content-type'] || '';
     const form = await new Response(raw, { headers: { 'Content-Type': contentType } }).formData();
+    const mask = form.get('mask');
+    const pixels = mask
+      ? await sharp(Buffer.from(await mask.arrayBuffer()))
+          .ensureAlpha()
+          .raw()
+          .toBuffer()
+      : null;
     calls.push({
       path: req.url,
       prompt: form.get('prompt'),
       resolution: form.get('resolution'),
       background: form.get('background'),
       output_format: form.get('output_format'),
-      hasMask: Boolean(form.get('mask')),
+      maskAlpha: pixels ? [pixels[3], pixels[7 * 4 + 3]] : null,
     });
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ data: [{ b64_json: outPng }] }));
@@ -439,7 +457,7 @@ test('executeImageMode handles inpaint, erase, outpaint, upscale, remove-bg, and
   const inpaintOut = await executeImageMode(
     '换成红色帽子',
     [srcDataUrl],
-    { model: 'default::gpt-image-2', imageTaskMode: 'inpaint', mask: maskDataUrl },
+    { model: 'default::gpt-image-2', imageTaskMode: 'inpaint', mask: await maskDataUrl(false) },
     makeRuntime(),
     {},
     () => {},
@@ -447,26 +465,26 @@ test('executeImageMode handles inpaint, erase, outpaint, upscale, remove-bg, and
   assert.equal(inpaintOut.meta.imageTaskMode, 'inpaint');
   assert.match(calls[0].prompt, /局部重绘|Inpainting/);
   assert.match(calls[0].prompt, /换成红色帽子/);
-  assert.equal(calls[0].hasMask, true);
+  assert.deepEqual(calls[0].maskAlpha, [255, 0]);
 
   // erase
   const eraseOut = await executeImageMode(
     '',
     [srcDataUrl],
-    { model: 'default::gpt-image-2', imageTaskMode: 'erase', mask: maskDataUrl },
+    { model: 'default::gpt-image-2', imageTaskMode: 'erase', mask: await maskDataUrl(true) },
     makeRuntime(),
     {},
     () => {},
   );
   assert.equal(eraseOut.meta.imageTaskMode, 'erase');
   assert.match(calls[1].prompt, /智能消除|Erase/);
-  assert.equal(calls[1].hasMask, true);
+  assert.deepEqual(calls[1].maskAlpha, [160, 96]);
 
   // outpaint
   const outpaintOut = await executeImageMode(
     '延伸蓝天白云',
     [srcDataUrl],
-    { model: 'default::gpt-image-2', imageTaskMode: 'outpaint', mask: maskDataUrl },
+    { model: 'default::gpt-image-2', imageTaskMode: 'outpaint', mask: await maskDataUrl(false) },
     makeRuntime(),
     {},
     () => {},

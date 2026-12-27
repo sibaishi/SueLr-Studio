@@ -12,6 +12,8 @@ public struct MacNativeStorageLayout: Sendable, Equatable {
     public static let bundleIdentifier = "com.suelr.studio.macos"
     public static let nativeAppSupportDirectoryName = "SueLr-Studio-Mac"
     public static let legacyElectronDirectoryName = "SueLr-Studio"
+    static let nativeLibraryMarker = ".suelr-native-library"
+    private static let activeRootPreference = "suelr.native.activeStorageRoot"
 
     public let rootDirectory: URL
     public let configDirectory: URL
@@ -19,10 +21,12 @@ public struct MacNativeStorageLayout: Sendable, Equatable {
     public let logsDirectory: URL
     public let draftsDirectory: URL
     public let legacyElectronRoot: URL
+    public let requiresExistingLibrary: Bool
 
-    public init(rootDirectory: URL, legacyElectronRoot: URL? = nil) {
+    public init(rootDirectory: URL, legacyElectronRoot: URL? = nil, requiresExistingLibrary: Bool = false) {
         let normalizedRoot = rootDirectory.standardizedFileURL
         self.rootDirectory = normalizedRoot
+        self.requiresExistingLibrary = requiresExistingLibrary
         self.configDirectory = normalizedRoot.appendingPathComponent("config", isDirectory: true)
         self.bootstrapFile = self.configDirectory.appendingPathComponent("bootstrap.json", isDirectory: false)
         self.logsDirectory = normalizedRoot.appendingPathComponent("logs", isDirectory: true)
@@ -44,6 +48,32 @@ public struct MacNativeStorageLayout: Sendable, Equatable {
         let nativeRoot = appSupport.appendingPathComponent(nativeAppSupportDirectoryName, isDirectory: true)
         let legacyRoot = appSupport.appendingPathComponent(legacyElectronDirectoryName, isDirectory: true)
         return MacNativeStorageLayout(rootDirectory: nativeRoot, legacyElectronRoot: legacyRoot)
+    }
+
+    public static func activeLayout(defaults: UserDefaults = .standard) -> MacNativeStorageLayout {
+        let fallback = defaultLayout()
+        guard let path = defaults.string(forKey: activeRootPreference), path.hasPrefix("/") else { return fallback }
+        return MacNativeStorageLayout(rootDirectory: URL(fileURLWithPath: path, isDirectory: true),
+                                      legacyElectronRoot: fallback.legacyElectronRoot, requiresExistingLibrary: true)
+    }
+
+    public func rememberAsActive(defaults: UserDefaults = .standard) {
+        if requiresExistingLibrary {
+            defaults.set(rootDirectory.path, forKey: Self.activeRootPreference)
+        } else {
+            defaults.removeObject(forKey: Self.activeRootPreference)
+        }
+    }
+
+    public var isAvailable: Bool {
+        guard requiresExistingLibrary else { return true }
+        let marker = rootDirectory.appendingPathComponent(Self.nativeLibraryMarker)
+        return (try? marker.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]))
+            .map { $0.isRegularFile == true && $0.isSymbolicLink != true } ?? false
+    }
+
+    public func requireAvailable() throws {
+        guard isAvailable else { throw NativeLibraryTransfer.TransferError.sourceUnavailable }
     }
 
     /// Environment variables passed to the managed local Node engine to guarantee strict storage and session isolation.
@@ -69,14 +99,25 @@ public struct MacNativeStorageLayout: Sendable, Equatable {
 
     /// Read-only inspection of the Electron library directory. Never creates, writes, or modifies any file.
     public func probeLegacyElectronLibrary(fileManager: FileManager = .default) -> LegacyElectronLibrarySummary {
+        struct LegacyBootstrap: Decodable { let storageRootOverride: String? }
+        let bootstrap = legacyElectronRoot.appendingPathComponent("config/bootstrap.json")
+        let configured = (try? Data(contentsOf: bootstrap))
+            .flatMap { try? JSONDecoder().decode(LegacyBootstrap.self, from: $0) }?
+            .storageRootOverride?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let electronRoot = configured.flatMap { path in
+            path.hasPrefix("/") ? URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL : nil
+        } ?? legacyElectronRoot
         var isDir: ObjCBool = false
-        let exists = fileManager.fileExists(atPath: legacyElectronRoot.path, isDirectory: &isDir) && isDir.boolValue
+        let exists = fileManager.fileExists(atPath: electronRoot.path, isDirectory: &isDir) && isDir.boolValue
         guard exists else {
-            return LegacyElectronLibrarySummary(directoryURL: legacyElectronRoot, exists: false, workflowFileCount: 0)
+            return LegacyElectronLibrarySummary(directoryURL: electronRoot, exists: false, workflowFileCount: 0)
         }
-        let workflowsDir = legacyElectronRoot.appendingPathComponent("workflows", isDirectory: true)
-        let entries = (try? fileManager.contentsOfDirectory(atPath: workflowsDir.path)) ?? []
-        let count = entries.filter { $0.hasSuffix(".json") }.count
-        return LegacyElectronLibrarySummary(directoryURL: legacyElectronRoot, exists: true, workflowFileCount: count)
+        let workflowsDir = electronRoot.appendingPathComponent("workflows", isDirectory: true)
+        let entries = (try? fileManager.contentsOfDirectory(at: workflowsDir, includingPropertiesForKeys: [.isRegularFileKey],
+                                                            options: [.skipsHiddenFiles])) ?? []
+        let count = entries.filter {
+            $0.pathExtension.lowercased() == "json" && (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+        }.count
+        return LegacyElectronLibrarySummary(directoryURL: electronRoot, exists: true, workflowFileCount: count)
     }
 }

@@ -140,6 +140,16 @@ struct WorkspaceTabItem: Identifiable {
     var outputThumbnails: [String: NSImage]
     var selectedNodeIds: Set<String>
     var nodeRunStates: [String: String]
+    var nodeDurationsMs: [String: Int] = [:]
+    var nodeFailures: [String: NodeExecutionFailure] = [:]
+    var runPhase: WorkflowRunPhase = .idle
+    var activeRunId: String?
+    var needsRunVerification = false
+    var runStatusMessage: String?
+    var executionLogs: [ExecutionLogEntry] = []
+    var runHistory: [ExecutionRunRecord] = []
+    var cachedOutputs: [String: (fingerprint: String, outputs: [String: JSONValue])] = [:]
+    var hasUnsavedResults = false
 }
 
 @MainActor
@@ -152,13 +162,16 @@ final class WorkspaceViewModel: ObservableObject {
     @Published var comparisonContext: ResultComparisonContext?
     @Published var imageWorkspaceContext: NodeImageWorkspaceContext?
     @Published var imageStudioContext: ImageStudioLaunchContext?
+    var imageStudioHasUnsavedChanges = false
     @Published var textWorkspaceContext: TextWorkspaceContext?
     @Published var showingWorkflowLibrary = false
+    @Published var showingAssetLibrary = false
     @Published var showingExportModal = false
     @Published var importReportContext: WorkflowImportReportContext?
     @Published var showingOnboarding = false
     @Published var showingCommandPalette = false
     @Published var showingResultsDrawer = false
+    var resultsDrawerVisible: Bool { showingResultsDrawer && !showingAssetLibrary }
     @Published var showingArrangePopover = false
     @Published var showingShortcutHelp = false
     @Published var nodePickerCanvasPosition: WorkflowPosition?
@@ -175,6 +188,12 @@ final class WorkspaceViewModel: ObservableObject {
     @Published var snapToGrid = true
     @Published var activePanelMediaDrag: ActivePanelMediaDrag?
     let canvasDropBridge = CanvasDropBridge()
+
+    func toggleResultsDrawer() {
+        let visible = resultsDrawerVisible
+        showingAssetLibrary = false
+        showingResultsDrawer = !visible
+    }
 
     var appVersionLabel: String {
         let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
@@ -207,35 +226,54 @@ final class WorkspaceViewModel: ObservableObject {
     @Published var nodeFailures: [String: NodeExecutionFailure] = [:]
     @Published var executionLogs: [ExecutionLogEntry] = []
     @Published var runHistory: [ExecutionRunRecord] = []
+    @Published private(set) var recoveringVideoId: String?
+    @Published private(set) var videoRecoveryMessage: String?
     @Published var showMiniMap: Bool = true
     private var cachedOutputsByNode: [String: (fingerprint: String, outputs: [String: JSONValue])] = [:]
     private var currentRunStartedAt: Int64?
     private var currentRunTotalSteps: Int = 0
     private var currentRunDoneSteps: Int = 0
     @Published var results = WorkflowResultsStore()
+    private var hasUnsavedResults = false
     @Published var outputMediaByURL: [String: Data] = [:]
     @Published var outputThumbnails: [String: NSImage] = [:]
     @Published var currentProjectId: String?
     @Published var recentProjects: [RecentProjectEntry] = []
-    @Published var recoverableDraft: RecoveredDraftSnapshot?
+    @Published var recoverableDrafts: [RecoveredDraftSnapshot] = []
+    var recoverableDraft: RecoveredDraftSnapshot? { recoverableDrafts.first }
     private var clipboard: WorkflowClipboardPayload?
     @Published private(set) var catalog = ModelCatalog()
     @Published private(set) var checkingEngine = false
     @Published private(set) var catalogError: String?
     private(set) var settingsService: ModelSettingsService?
-    private var apiClient: StudioAPIClient?
+    private(set) var apiClient: StudioAPIClient?
     private var executionService: WorkflowExecutionService?
     var hasExecutionService: Bool { executionService != nil }
     private var executionTask: Task<Void, Never>?
-    private var autoSaveTask: Task<Void, Never>?
-    let projectStore: NativeProjectStore
+    private var autoSaveTasks: [UUID: Task<Void, Never>] = [:]
+    private let autoSaveQueue = DispatchQueue(label: "studio.workflow-autosave", qos: .utility)
+    private var statusVerificationTask: Task<Void, Never>?
+    var projectStore: NativeProjectStore { NativeProjectStore(layout: storageLayout) }
+    @Published private(set) var storageOperation: String?
+    @Published private(set) var storageNotice: String?
+    @Published private(set) var storageError: String?
+    func dismissStorageNotice() { storageNotice = nil }
     var preview: WorkflowImportPreview? { draft?.preview }
     var isRunning: Bool { runPhase == .uploadingAssets || runPhase == .running || runPhase == .cancelling }
-    var busy: Bool { loading != nil || saving || editingPrompt || showingModelSettings || isRunning }
+    var busy: Bool {
+        loading != nil || saving || editingPrompt || showingModelSettings || isRunning
+            || recoveringVideoId != nil || storageOperation != nil
+    }
     var canUndo: Bool { !busy && draft?.canUndo == true }
     var canRedo: Bool { !busy && draft?.canRedo == true }
     var canSave: Bool { !busy && draft != nil }
-    var canRunWorkflow: Bool { !busy && draft != nil && preview?.canExecuteSafely == true && !(preview?.document.nodes.isEmpty ?? true) }
+    var canRunWorkflow: Bool { canRun(targetNodeId: nil) }
+
+    func canRun(targetNodeId: String?) -> Bool {
+        guard !busy, !needsRunVerification, storageLayout.isAvailable, let draft else { return false }
+        let execution = ExecutionPayloadBuilder.executionPreview(draft: draft, targetNodeId: targetNodeId)
+        return execution.canExecuteSafely && !execution.document.nodes.isEmpty
+    }
 
     var selectedNodeId: String? {
         get { selectedNodeIds.count == 1 ? selectedNodeIds.first : nil }
@@ -255,37 +293,64 @@ final class WorkspaceViewModel: ObservableObject {
         scheduleAutoDraftSave()
     }
 
-    private func scheduleAutoDraftSave() {
+    private func scheduleAutoDraftSave(immediate: Bool = false) {
         syncActiveTabMetadata()
-        autoSaveTask?.cancel()
-        guard let draft else { return }
-        let projectId = currentProjectId
-        let fileName = sourceFileName ?? "\(draft.preview.document.name).json"
-        let currentResults = results
-        let media = outputMediaByURL
-        let marker: ActiveRunMarker? = activeRunId.map {
-            ActiveRunMarker(
-                runId: $0,
-                workflowId: draft.preview.document.id,
-                phase: runPhase,
-                confirmedTerminal: runPhase == .completed || runPhase == .failed || runPhase == .cancelled
-            )
+        guard storageOperation == nil, storageLayout.isAvailable else { return }
+        let tabId = activeTabId
+        autoSaveTasks[tabId]?.cancel()
+        guard let tab = openTabs.first(where: { $0.id == tabId }) else { return }
+        if immediate {
+            autoSaveTasks[tabId] = nil
+            enqueueAutoDraft(tab)
+            return
         }
+        autoSaveTasks[tabId] = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(450))
+            guard let self, !Task.isCancelled else { return }
+            self.autoSaveTasks[tabId] = nil
+            self.enqueueAutoDraft(tab)
+        }
+    }
+
+    private func enqueueAutoDraft(_ tab: WorkspaceTabItem, completion: (@Sendable (Error?) -> Void)? = nil) {
         let store = projectStore
-        autoSaveTask = Task {
-            try? await Task.sleep(nanoseconds: 450_000_000)
-            guard !Task.isCancelled else { return }
-            try? await Task.detached(priority: .utility) {
-                try store.saveAutoDraft(
-                    projectId: projectId,
-                    sourceFileName: fileName,
-                    draft: draft,
-                    results: currentResults,
-                    outputMediaByURL: media,
-                    activeRun: marker
-                )
-            }.value
+        let hasPendingRun = tab.needsRunVerification || [.uploadingAssets, .running, .cancelling].contains(tab.runPhase)
+        let marker = hasPendingRun ? ActiveRunMarker(
+            runId: tab.activeRunId ?? "", workflowId: tab.draft.preview.document.id, phase: tab.runPhase
+        ) : nil
+        let tabId = tab.id
+        let draft = tab.draft
+        let project = tab.currentProjectId
+        let fileName = tab.sourceFileName ?? "\(tab.name).json"
+        let results = tab.results
+        let media = tab.outputMediaByURL
+        let unsavedResults = tab.hasUnsavedResults
+        autoSaveQueue.async {
+            guard store.layout.isAvailable else {
+                completion?(NativeLibraryTransfer.TransferError.sourceUnavailable)
+                return
+            }
+            if !draft.isModified && !hasPendingRun && !unsavedResults {
+                store.clearAutoDraft(tabId: tabId)
+                completion?(nil)
+                return
+            }
+            do {
+                try store.saveAutoDraft(projectId: project, sourceFileName: fileName, draft: draft,
+                                        results: results, outputMediaByURL: media, activeRun: marker, tabId: tabId,
+                                        hasUnsavedResults: unsavedResults)
+                completion?(nil)
+            } catch {
+                NSLog("工作流草稿保存失败：%@", error.localizedDescription)
+                completion?(error)
+            }
         }
+    }
+
+    private func clearTabDraft(_ id: UUID?) {
+        let store = projectStore
+        if let id { autoSaveTasks.removeValue(forKey: id)?.cancel() }
+        autoSaveQueue.async { if store.layout.isAvailable { store.clearAutoDraft(tabId: id) } }
     }
 
     // MARK: - M1.5 Workflow Execution (with Preflight + DAG Incremental Cache + Logs/History)
@@ -305,13 +370,24 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func runWorkflow(targetNodeId: String? = nil, ignoreCache: Bool = false) {
-        guard canRunWorkflow, let currentDraft = draft else { return }
-
-        // Preflight check before launching billed execution
+        guard canRun(targetNodeId: targetNodeId), let currentDraft = draft else { return }
+        if executionService == nil {
+            guard !checkingEngine else { return }
+            Task { [weak self] in
+                guard let self else { return }
+                let tabId = self.activeTabId
+                await self.connectEngine()
+                guard self.activeTabId == tabId else { return }
+                if self.executionService != nil {
+                    self.runWorkflow(targetNodeId: targetNodeId, ignoreCache: ignoreCache)
+                } else {
+                    self.errorMessage = self.catalogError ?? "未连接到本地引擎，无法执行。"
+                }
+            }
+            return
+        }
         let preflight = ExecutionPayloadBuilder.preflightValidate(
-            document: currentDraft.preview.document,
-            targetNodeId: targetNodeId,
-            catalog: catalog
+            document: currentDraft.preview.document, targetNodeId: targetNodeId, catalog: catalog
         )
         nodeWarnings = Dictionary(preflight.map { ($0.nodeId, $0) }, uniquingKeysWith: { first, _ in first })
         if !preflight.isEmpty {
@@ -335,7 +411,7 @@ final class WorkspaceViewModel: ObservableObject {
         }
 
         errorMessage = nil
-        needsRunVerification = false
+        activeRunId = nil
         nodeFailures = [:]
         nodeProgressMessages = [:]
         nodeStreamingText = [:]
@@ -385,7 +461,8 @@ final class WorkspaceViewModel: ObservableObject {
             self.activeRunId = outcome.runId ?? self.activeRunId
             self.runStatusMessage = outcome.message
             self.needsRunVerification = outcome.needsStatusVerification
-            self.scheduleAutoDraftSave()
+            self.scheduleAutoDraftSave(immediate: true)
+            if self.needsRunVerification { self.verifyUncertainRunStatus() }
         }
     }
 
@@ -394,7 +471,8 @@ final class WorkspaceViewModel: ObservableObject {
         case .runIdentified(let runId):
             activeRunId = runId
             appendLog(.info, message: "引擎分配任务标识：\(runId)")
-            scheduleAutoDraftSave()
+            scheduleAutoDraftSave(immediate: true)
+            if runPhase == .cancelling { requestRunCancellation(runId) }
         case .runStarted(let totalSteps):
             currentRunTotalSteps = totalSteps
             currentRunDoneSteps = 0
@@ -424,7 +502,9 @@ final class WorkspaceViewModel: ObservableObject {
             nodeProgressMessages[nodeId] = durText.map { "已完成（\($0)）" } ?? "已完成"
             let node = preview?.document.nodes.first(where: { $0.id == nodeId })
             let label = node?.label ?? nodeId
-            if let fp = fingerprints[nodeId] {
+            if let fp = fingerprints[nodeId], let document = draft?.preview.document,
+               cachedOutputsByNode[nodeId]?.outputs != outputs {
+                invalidateDownstreamCache(from: nodeId, in: document)
                 cachedOutputsByNode[nodeId] = (fp, outputs)
             }
             let items = ExecutionPayloadBuilder.extractOutputItems(from: outputs)
@@ -441,6 +521,7 @@ final class WorkspaceViewModel: ObservableObject {
                     rawOutputs: outputs
                 )
                 results.record(version)
+                hasUnsavedResults = true
                 prefetchOutputMedia(for: items)
             }
         case .nodeFailed(let nodeId, let error, let interrupted):
@@ -505,67 +586,135 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func cancelWorkflowRun() {
-        guard isRunning else { return }
+        guard isRunning, runPhase != .cancelling else { return }
         runPhase = .cancelling
-        runStatusMessage = "正在发送取消请求…"
-        guard let runId = activeRunId, let service = executionService else {
-            executionTask?.cancel()
-            runPhase = .uncertain
-            needsRunVerification = true
-            runStatusMessage = "尚未获得任务标识，已中止本地等待。请核对后再重试。"
-            return
+        if let runId = activeRunId {
+            requestRunCancellation(runId)
+        } else {
+            runStatusMessage = "正在等待引擎分配任务标识，以便取消。"
         }
+    }
+
+    private func requestRunCancellation(_ runId: String) {
+        guard let service = executionService else { return }
+        runStatusMessage = "正在发送取消请求…"
         Task { [weak self] in
             do {
                 let message = try await service.cancel(runId: runId)
-                self?.runStatusMessage = message
+                guard let self, self.activeRunId == runId, self.runPhase == .cancelling else { return }
+                self.runStatusMessage = message
             } catch {
-                self?.runPhase = .uncertain
-                self?.needsRunVerification = true
-                self?.runStatusMessage = "取消请求未获确认（任务 \(runId)）：\(error.localizedDescription)。请核对任务状态。"
+                guard let self, self.activeRunId == runId, self.runPhase == .cancelling else { return }
+                self.runStatusMessage = "取消请求未获确认，请等待当前执行结果：\(error.localizedDescription)"
             }
         }
     }
 
+    func acknowledgeUnverifiedRun() {
+        guard needsRunVerification, !isRunning, statusVerificationTask == nil else { return }
+        let panel = NSAlert()
+        panel.messageText = "确认可以解除运行锁定？"
+        panel.informativeText = "请先在供应商侧确认旧任务已结束，并核对计费。解除后可手动提交新的执行。"
+        panel.addButton(withTitle: "继续核对")
+        panel.addButton(withTitle: "已核对，解除锁定")
+        guard panel.runModal() == .alertSecondButtonReturn else { return }
+        needsRunVerification = false
+        runStatusMessage = "已手动解除任务锁定。"
+        scheduleAutoDraftSave(immediate: true)
+    }
+
     func verifyUncertainRunStatus() {
-        guard let runId = activeRunId else { return }
-        Task { [weak self] in
+        guard needsRunVerification, let runId = activeRunId, statusVerificationTask == nil else { return }
+        let tabId = activeTabId
+        statusVerificationTask = Task { [weak self] in
             guard let self else { return }
-            if self.executionService == nil {
-                await self.connectEngine()
-            }
-            guard let service = self.executionService else {
-                self.runStatusMessage = "无法连接本地引擎核对任务（\(runId)）状态。"
-                return
-            }
-            do {
-                let snapshot = try await service.fetchRunStatus(runId: runId)
-                switch snapshot.status {
-                case "running":
-                    self.runPhase = .running
-                    self.needsRunVerification = true
-                    self.runStatusMessage = "任务（\(runId)）仍在引擎端运行中，请勿重复提交。"
-                case "completed":
-                    self.runPhase = .completed
-                    self.needsRunVerification = false
-                    self.runStatusMessage = "已核对：任务（\(runId)）已完成。"
-                case "cancelled":
-                    self.runPhase = .cancelled
-                    self.needsRunVerification = false
-                    self.runStatusMessage = "已核对：任务（\(runId)）已取消。"
-                case "failed":
-                    self.runPhase = .failed
-                    self.needsRunVerification = false
-                    self.runStatusMessage = "已核对：任务（\(runId)）执行失败：\(snapshot.error ?? "")"
-                default:
-                    self.runPhase = .uncertain
-                    self.needsRunVerification = true
-                    self.runStatusMessage = "引擎未记录进行中的任务（\(runId)），若确认供应商未计费可手动重试。"
+            defer {
+                if self.activeTabId == tabId && self.activeRunId == runId {
+                    self.statusVerificationTask = nil
+                    if self.needsRunVerification { self.runPhase = .uncertain }
                 }
-                self.scheduleAutoDraftSave()
+            }
+            if self.executionService == nil { await self.connectEngine() }
+            guard let service = self.executionService, self.activeTabId == tabId else { return }
+            do {
+                while !Task.isCancelled {
+                    let snapshot = try await service.fetchRunStatus(runId: runId)
+                    guard !Task.isCancelled, self.activeTabId == tabId, self.activeRunId == runId else { return }
+                    if snapshot.status == "running" {
+                        self.runPhase = .running
+                        self.runStatusMessage = "引擎仍在执行任务，正在同步状态…"
+                        if let total = snapshot.totalSteps, total > 0 {
+                            self.runStepProgress = "\(snapshot.successCount ?? 0) / \(total)"
+                        }
+                        try await Task.sleep(for: .seconds(2))
+                        continue
+                    }
+                    if snapshot.status != "idle" {
+                        for result in snapshot.nodeResults {
+                            guard self.results.versions(for: result.nodeId).allSatisfy({ $0.runId != runId }) else { continue }
+                            self.handleExecutionEvent(.nodeCompleted(nodeId: result.nodeId, outputs: result.outputs, durationMs: result.duration),
+                                                      fingerprints: [:])
+                        }
+                        for failure in snapshot.failures where self.nodeFailures[failure.nodeId] == nil {
+                            self.handleExecutionEvent(.nodeFailed(nodeId: failure.nodeId, error: failure.error, interrupted: false),
+                                                      fingerprints: [:])
+                        }
+                        self.currentRunDoneSteps = snapshot.successCount ?? self.currentRunDoneSteps
+                        if let total = snapshot.totalSteps, total > 0 {
+                            self.runStepProgress = "\(self.currentRunDoneSteps + (snapshot.failCount ?? 0)) / \(total)"
+                        }
+                    }
+                    if let terminal = snapshot.terminalEvent {
+                        self.handleExecutionEvent(terminal, fingerprints: [:])
+                        self.needsRunVerification = false
+                    } else {
+                        self.runStatusMessage = "引擎未能确认任务终态。请在供应商侧核对任务与计费，再决定是否解除锁定。"
+                    }
+                    self.scheduleAutoDraftSave(immediate: true)
+                    return
+                }
             } catch {
+                guard !Task.isCancelled, self.activeTabId == tabId, self.activeRunId == runId else { return }
                 self.runStatusMessage = "核对任务（\(runId)）状态失败：\(error.localizedDescription)"
             }
+        }
+    }
+
+    private func refreshRunHistory() {
+        guard let id = draft?.preview.document.id, let service = executionService else { return }
+        let tabId = activeTabId
+        Task { [weak self] in
+            guard let loaded = try? await service.fetchRunHistory(workflowId: id),
+                  let self, self.activeTabId == tabId, self.draft?.preview.document.id == id else { return }
+            let known = Set(loaded.map(\.runId))
+            let combined = loaded + self.runHistory.filter { !known.contains($0.runId) }
+            self.runHistory = Array(combined.sorted { $0.startedAt > $1.startedAt }.prefix(30))
+        }
+    }
+
+    func recoverVideo(_ recovery: ExecutionVideoRecovery, from record: ExecutionRunRecord) async {
+        guard !busy, let client = apiClient,
+              let node = preview?.document.nodes.first(where: { $0.id == recovery.nodeId }) else { return }
+        recoveringVideoId = recovery.id
+        videoRecoveryMessage = nil
+        defer { recoveringVideoId = nil }
+        do {
+            let output = try await client.recoverExecutionVideo(runId: record.runId, recoveryId: recovery.id)
+            let result = GeneratedOutputItem.video(id: recovery.id, url: output)
+            let version = GenerationResultVersion(
+                runId: record.runId, nodeId: node.id, nodeLabel: node.label, items: [result], parameters: [:],
+                rawOutputs: ["result": .string(output)]
+            )
+            results.record(version)
+            hasUnsavedResults = true
+            if let document = draft?.preview.document { invalidateDownstreamCache(from: node.id, in: document) }
+            cachedOutputsByNode.removeValue(forKey: node.id)
+            prefetchOutputMedia(for: [result])
+            scheduleAutoDraftSave(immediate: true)
+            videoRecoveryMessage = "已取回视频，可在「\(node.label)」的结果版本中查看。"
+            refreshRunHistory()
+        } catch {
+            videoRecoveryMessage = error.localizedDescription
         }
     }
 
@@ -725,7 +874,8 @@ final class WorkspaceViewModel: ObservableObject {
     func syncActiveTabMetadata() {
         guard let draft, let idx = openTabs.firstIndex(where: { $0.id == activeTabId }) else { return }
         openTabs[idx].name = workflowDisplayName
-        openTabs[idx].isModified = draft.isModified
+        openTabs[idx].isModified = draft.isModified || hasUnsavedResults
+        openTabs[idx].hasUnsavedResults = hasUnsavedResults
         openTabs[idx].draft = draft
         openTabs[idx].currentProjectId = currentProjectId
         openTabs[idx].sourceFileName = sourceFileName
@@ -734,13 +884,28 @@ final class WorkspaceViewModel: ObservableObject {
         openTabs[idx].outputThumbnails = outputThumbnails
         openTabs[idx].selectedNodeIds = selectedNodeIds
         openTabs[idx].nodeRunStates = nodeRunStates
+        openTabs[idx].nodeDurationsMs = nodeDurationsMs
+        openTabs[idx].nodeFailures = nodeFailures
+        openTabs[idx].runPhase = runPhase
+        openTabs[idx].activeRunId = activeRunId
+        openTabs[idx].needsRunVerification = needsRunVerification
+        openTabs[idx].runStatusMessage = runStatusMessage
+        openTabs[idx].executionLogs = executionLogs
+        openTabs[idx].runHistory = runHistory
+        openTabs[idx].cachedOutputs = cachedOutputsByNode
     }
 
     func openNewBlankTab() {
         guard !busy else { return }
         syncActiveTabMetadata()
+        let item = makeBlankTab()
+        openTabs.append(item)
+        activateTabItem(item)
+    }
+
+    private func makeBlankTab() -> WorkspaceTabItem {
         let fresh = WorkflowDraft.blank(name: "未命名工作流")
-        let item = WorkspaceTabItem(
+        return WorkspaceTabItem(
             id: UUID(),
             name: fresh.preview.document.name,
             isModified: false,
@@ -753,8 +918,6 @@ final class WorkspaceViewModel: ObservableObject {
             selectedNodeIds: [],
             nodeRunStates: [:]
         )
-        openTabs.append(item)
-        activateTabItem(item)
     }
 
     func openStarterTemplate(_ template: StarterWorkflowTemplate) {
@@ -791,11 +954,15 @@ final class WorkspaceViewModel: ObservableObject {
 
     func closeTab(_ tabId: UUID) {
         guard !busy, let idx = openTabs.firstIndex(where: { $0.id == tabId }) else { return }
-        if tabId == activeTabId {
-            syncActiveTabMetadata()
-            if openTabs[idx].isModified && !confirmDiscard() { return }
+        syncActiveTabMetadata()
+        let tab = openTabs[idx]
+        if tab.needsRunVerification {
+            errorMessage = "请先在「\(tab.name)」中核对任务状态，再关闭该标签。"
+            return
         }
+        guard confirmDiscardChanges(tab.isModified ? [tab.name] : []) else { return }
         openTabs.remove(at: idx)
+        clearTabDraft(tabId)
         if openTabs.isEmpty {
             openNewBlankTab()
             return
@@ -807,22 +974,58 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     private func activateTabItem(_ item: WorkspaceTabItem) {
+        videoRecoveryMessage = nil
         activeTabId = item.id
         draft = item.draft
         currentProjectId = item.currentProjectId
         sourceFileName = item.sourceFileName
         results = item.results
+        hasUnsavedResults = item.hasUnsavedResults
         outputMediaByURL = item.outputMediaByURL
         outputThumbnails = item.outputThumbnails
         selectedNodeIds = item.selectedNodeIds
         selectedEdgeId = nil
+        resetRunPresentation()
         nodeRunStates = item.nodeRunStates
-        nodeFailures = [:]
-        runPhase = .idle
-        activeRunId = nil
-        runStatusMessage = nil
+        nodeDurationsMs = item.nodeDurationsMs
+        nodeFailures = item.nodeFailures
+        runPhase = item.runPhase
+        activeRunId = item.activeRunId
+        needsRunVerification = item.needsRunVerification
+        runStatusMessage = item.runStatusMessage
+        executionLogs = item.executionLogs
+        runHistory = item.runHistory
+        cachedOutputsByNode = item.cachedOutputs
+        if needsRunVerification { showingResultsDrawer = true }
         errorMessage = nil
         syncDraftAssets()
+        refreshRunHistory()
+    }
+
+    private func resetRunPresentation() {
+        statusVerificationTask?.cancel()
+        statusVerificationTask = nil
+        nodeRunStates = [:]
+        nodeDurationsMs = [:]
+        nodeWarnings = [:]
+        nodeFailures = [:]
+        nodeProgressMessages = [:]
+        nodeStreamingText = [:]
+        executionLogs = []
+        runHistory = []
+        cachedOutputsByNode = [:]
+        activeRunId = nil
+        needsRunVerification = false
+        runPhase = .idle
+        runStatusMessage = nil
+        lastRunDurationMs = nil
+        runStepProgress = nil
+        currentRunStartedAt = nil
+    }
+
+    private func invalidateRunCache() {
+        cachedOutputsByNode = [:]
+        for index in openTabs.indices { openTabs[index].cachedOutputs = [:] }
     }
 
     func resizeNode(_ id: String, width: Double, height: Double) {
@@ -868,12 +1071,19 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func deleteResultVersion(_ versionId: String, for nodeId: String) {
+        let wasActive = results.activeVersion(for: nodeId)?.id == versionId
         results.deleteVersion(versionId, for: nodeId)
+        hasUnsavedResults = true
+        if wasActive, let document = draft?.preview.document {
+            invalidateDownstreamCache(from: nodeId, in: document)
+            cachedOutputsByNode.removeValue(forKey: nodeId)
+        }
         scheduleAutoDraftSave()
     }
 
     func clearOtherResultVersions(keeping versionId: String, for nodeId: String) {
         results.clearOtherVersions(keeping: versionId, for: nodeId)
+        hasUnsavedResults = true
         scheduleAutoDraftSave()
     }
 
@@ -1141,7 +1351,88 @@ final class WorkspaceViewModel: ObservableObject {
         deleteManagedProjectConfirmed(entry)
     }
 
+    var assetLibraryTarget: WorkflowNode? {
+        guard let node = selectedNode, node.normalizedType == "io", canEdit(node.id),
+              let document = preview?.document, !node.hasUpstreamInput(in: document) else { return nil }
+        return node
+    }
+
+    func importLibraryAssets(_ urls: [URL]) async throws {
+        guard let service = executionService else { throw ModelSettingsError.message("请先连接本地引擎。") }
+        for url in urls {
+            let input = try ImportedMediaInput.fromFileURL(url)
+            let asset = InspectedArchiveAsset(url: url.absoluteString, entry: input.fileName,
+                                              fileName: input.fileName, mimeType: input.mimeType, data: input.data)
+            _ = try await service.uploadAsset(asset)
+        }
+    }
+
+    private var libraryDrag: (id: UUID, draftID: UUID, assets: [NativeLibraryAsset])?
+
+    func beginLibraryDrag(_ assets: [NativeLibraryAsset]) -> NSItemProvider {
+        guard canSave, let id = draft?.id, !assets.isEmpty, assets.allSatisfy({ $0.ioKind != nil }) else {
+            return NSItemProvider()
+        }
+        let token = UUID()
+        libraryDrag = (token, id, assets)
+        return NSItemProvider(object: (NativeLibraryAsset.dragPrefix + token.uuidString) as NSString)
+    }
+
+    func canDropLibraryAssets(_ token: UUID, targetID: String?) -> Bool {
+        guard showingAssetLibrary, canSave, let libraryDrag,
+              libraryDrag.id == token, draft?.id == libraryDrag.draftID else { return false }
+        return targetID.map(canEdit) ?? true
+    }
+
+    func dropLibraryAssets(_ token: UUID, at position: WorkflowPosition, targetID: String?) -> Bool {
+        guard canDropLibraryAssets(token, targetID: targetID), let drag = libraryDrag else { return false }
+        libraryDrag = nil
+        Task {
+            do { try await insertLibraryAssets(drag.assets, into: targetID, at: position) }
+            catch { errorMessage = error.localizedDescription }
+        }
+        return true
+    }
+
+    func clearLibraryDrag() { libraryDrag = nil }
+
+    func insertLibraryAssets(_ assets: [NativeLibraryAsset], into targetId: String?,
+                             at position: WorkflowPosition? = nil) async throws {
+        guard canSave, let client = apiClient, let draftId = draft?.id,
+              !assets.isEmpty else { throw ModelSettingsError.message("当前工作流暂时无法添加素材。") }
+        var inputs: [WorkflowLibraryInput] = []
+        for asset in assets {
+            guard let kind = asset.ioKind else {
+                throw ModelSettingsError.message("该类型暂不支持直接回填：\(asset.name)")
+            }
+            let bytes = try await client.fetchMediaData(relativeAPIPath: asset.url)
+            if kind == .text {
+                guard let content = String(data: bytes, encoding: .utf8) else {
+                    throw ModelSettingsError.message("无法读取文本素材：\(asset.name)")
+                }
+                inputs.append(.text(content))
+            } else {
+                let input = try ImportedMediaInput.fromData(bytes, fileName: asset.originalName,
+                                                            preferredMimeType: asset.mimeType)
+                inputs.append(.media(input))
+            }
+        }
+
+        guard canSave, var draft, draft.id == draftId, apiClient?.baseURL == client.baseURL else {
+            throw ModelSettingsError.message("工作流或素材库已切换，请重新选择回填位置。")
+        }
+        let origin = position ?? WorkflowPosition(x: visibleCanvasRect.midX - 140, y: visibleCanvasRect.midY - 90)
+        let selected = try draft.insertLibraryInputs(inputs, at: origin, targetID: targetId,
+                                                     appendOnly: position == nil && targetId != nil,
+                                                     snapToGrid: snapToGrid)
+        self.draft = draft
+        selectedNodeIds = selected
+        selectedEdgeId = nil
+        syncDraftAssets()
+    }
+
     func deleteManagedProjectConfirmed(_ entry: RecentProjectEntry) {
+        guard storageOperation == nil else { return }
         do {
             if entry.isManagedProject {
                 try projectStore.deleteManagedProject(id: entry.id)
@@ -1156,7 +1447,7 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func renameManagedProject(_ entry: RecentProjectEntry, to rawName: String) {
-        guard entry.isManagedProject else { return }
+        guard storageOperation == nil, entry.isManagedProject else { return }
         let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
         do {
@@ -1216,6 +1507,7 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func restartLocalEngine() async {
+        guard storageOperation == nil, !checkingEngine, !isRunning, recoveringVideoId == nil else { return }
         engine.stop()
         apiClient = nil
         executionService = nil
@@ -1225,17 +1517,189 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func openNativeDataFolder() {
-        try? FileManager.default.createDirectory(at: storageLayout.rootDirectory, withIntermediateDirectories: true)
-        NSWorkspace.shared.open(storageLayout.rootDirectory)
+        openStorageFolder(storageLayout.rootDirectory)
     }
 
     func openNativeLogsFolder() {
-        try? FileManager.default.createDirectory(at: storageLayout.logsDirectory, withIntermediateDirectories: true)
-        NSWorkspace.shared.open(storageLayout.logsDirectory)
+        openStorageFolder(storageLayout.logsDirectory)
+    }
+
+    private func openStorageFolder(_ url: URL) {
+        do {
+            try storageLayout.requireAvailable()
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(url)
+        } catch {
+            storageError = error.localizedDescription
+        }
+    }
+
+    var canChangeStorage: Bool {
+        storageOperation == nil && !checkingEngine && !saving && !editingPrompt && loading == nil
+            && !isRunning && !needsRunVerification && recoveringVideoId == nil && imageStudioContext == nil
+            && !openTabs.contains { $0.id != activeTabId && $0.needsRunVerification }
+    }
+
+    func relocateNativeLibrary() {
+        guard canChangeStorage, let destination = chooseNewLibraryFolder(name: "SueLr-Studio-Mac") else { return }
+        changeStorage(to: destination, operation: .relocate)
+    }
+
+    func selectExistingNativeLibrary() {
+        guard canChangeStorage, let url = chooseLibraryFolder(title: "打开已有原生库") else { return }
+        changeStorage(to: url, operation: .open)
+    }
+
+    func useDefaultNativeLibrary() {
+        guard canChangeStorage else { return }
+        changeStorage(to: MacNativeStorageLayout.defaultLayout().rootDirectory, operation: .open)
+    }
+
+    func migrateElectronLibrary() {
+        guard canChangeStorage else { return }
+        let detected = storageLayout.probeLegacyElectronLibrary()
+        guard let source = chooseLibraryFolder(title: "选择 Electron 存储根目录",
+                                               startingAt: detected.exists ? detected.directoryURL : nil),
+              let destination = chooseNewLibraryFolder(name: "SueLr-Studio-Mac-迁入") else { return }
+        changeStorage(to: destination, operation: .electron(source))
+    }
+
+    private func chooseLibraryFolder(title: String, startingAt: URL? = nil) -> URL? {
+        let panel = NSOpenPanel()
+        panel.title = title
+        panel.prompt = "选择"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = startingAt
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    private func chooseNewLibraryFolder(name: String) -> URL? {
+        let panel = NSSavePanel()
+        panel.title = "选择新库的位置和目录名称"
+        panel.message = "请填写一个新目录名称。复制完成后会切换到新库，原目录会保留。"
+        panel.prompt = "迁移到此处"
+        panel.canCreateDirectories = true
+        panel.nameFieldStringValue = name
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    private enum StorageChange {
+        case relocate
+        case open
+        case electron(URL)
+    }
+
+    private func changeStorage(to destination: URL, operation: StorageChange) {
+        guard canChangeStorage else { return }
+        syncActiveTabMetadata()
+        storageOperation = "正在切换存储库…"
+        storageError = nil
+        storageNotice = nil
+        let origin = storageLayout
+        Task {
+            defer { storageOperation = nil }
+            var stopped = false
+            var publishedRoot: URL?
+            do {
+                try await flushStorageDrafts()
+                let proposed: URL
+                let report: NativeLibraryTransfer.Report?
+                let keepTabs: Bool
+                switch operation {
+                case .open:
+                    proposed = destination
+                    report = nil
+                    keepTabs = false
+                case .relocate:
+                    storageOperation = "正在复制原生库…"
+                    engine.stop()
+                    stopped = true
+                    report = try await Task.detached(priority: .utility) {
+                        try NativeLibraryTransfer.copyNative(origin, to: destination)
+                    }.value
+                    publishedRoot = destination
+                    proposed = destination
+                    keepTabs = true
+                case .electron(let source):
+                    storageOperation = "正在复制 Electron 工作流和素材…"
+                    report = try await Task.detached(priority: .utility) {
+                        try NativeLibraryTransfer.importElectron(at: source, to: destination, active: origin)
+                    }.value
+                    publishedRoot = destination
+                    proposed = destination
+                    keepTabs = false
+                }
+                let next = try NativeLibraryTransfer.existingLayout(at: proposed, active: origin)
+                guard next != origin else { return }
+                storageOperation = "正在连接新库的本地引擎…"
+                if !stopped { engine.stop(); stopped = true }
+                invalidateRunCache()
+                showingAssetLibrary = false
+                storageLayout = next
+                await connectActiveStorageEngine()
+                if let catalogError { throw ModelSettingsError.message(catalogError) }
+                if keepTabs, let settingsService {
+                    catalog = try await settingsService.isolateRelocatedKeys(in: catalog)
+                }
+                next.rememberAsActive()
+                if !keepTabs {
+                    let blank = makeBlankTab()
+                    openTabs = [blank]
+                    activateTabItem(blank)
+                }
+                recentProjects = projectStore.listRecentProjects()
+                let liveTabIDs = Set(openTabs.map(\.id))
+                recoverableDrafts = projectStore.loadRecoverableDrafts().filter { snapshot in
+                    snapshot.tabId.map { !liveTabIDs.contains($0) } ?? true
+                }
+                switch operation {
+                case .electron:
+                    let converted = report?.importedProjects ?? 0
+                    let issues = report?.issues.count ?? 0
+                    storageNotice = "已切换到迁入库，导入 \(converted) 个工作流，复制 \(report?.copiedFiles ?? 0) 个文件。"
+                    if issues > 0 { storageNotice? += " 有 \(issues) 项需核对，详见新目录中的 electron-import-report.json。" }
+                case .relocate:
+                    storageNotice = "已切换到新目录并保留当前标签页。原目录仍可打开。"
+                case .open:
+                    storageNotice = "已打开原生库。原库里的未保存修改可在切回后恢复。"
+                }
+            } catch {
+                if stopped {
+                    engine.stop()
+                    storageLayout = origin
+                    await connectActiveStorageEngine()
+                }
+                var message = error.localizedDescription
+                if let publishedRoot { message += " 已完成的副本保留在 \(publishedRoot.path)。" }
+                storageError = message
+                if !showingModelSettings { errorMessage = message }
+            }
+        }
+    }
+
+    private func flushStorageDrafts() async throws {
+        for task in autoSaveTasks.values { task.cancel() }
+        autoSaveTasks.removeAll()
+        if !storageLayout.isAvailable {
+            guard !openTabs.contains(where: { $0.draft.isModified || $0.hasUnsavedResults }) else {
+                throw NativeLibraryTransfer.TransferError.sourceUnavailable
+            }
+            return
+        }
+        for tab in openTabs {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                enqueueAutoDraft(tab) { error in
+                    if let error { continuation.resume(throwing: error) }
+                    else { continuation.resume() }
+                }
+            }
+        }
     }
 
     func duplicateManagedProject(_ entry: RecentProjectEntry) {
-        guard entry.isManagedProject else { return }
+        guard storageOperation == nil, entry.isManagedProject else { return }
         do {
             _ = try projectStore.duplicateManagedProject(id: entry.id)
             recentProjects = projectStore.listRecentProjects()
@@ -1245,7 +1709,7 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func renameManagedProject(_ entry: RecentProjectEntry) {
-        guard entry.isManagedProject else { return }
+        guard storageOperation == nil, entry.isManagedProject else { return }
         let panel = NSAlert()
         panel.messageText = "重命名项目"
         let input = NSTextField(string: entry.name)
@@ -1255,18 +1719,7 @@ final class WorkspaceViewModel: ObservableObject {
         panel.addButton(withTitle: "确定")
         panel.addButton(withTitle: "取消")
         guard panel.runModal() == .alertFirstButtonReturn else { return }
-        let name = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
-        do {
-            try projectStore.renameManagedProject(id: entry.id, to: name)
-            if currentProjectId == entry.id {
-                draft?.renameWorkflow(to: name)
-                sourceFileName = name
-            }
-            recentProjects = projectStore.listRecentProjects()
-        } catch {
-            errorMessage = "重命名项目失败：\(error.localizedDescription)"
-        }
+        renameManagedProject(entry, to: input.stringValue)
     }
 
     func modelCountsByMode() -> [AIPrimaryMode: Int] {
@@ -1682,16 +2135,37 @@ final class WorkspaceViewModel: ObservableObject {
         )
     }
 
+    func openSingleNodeImageLayers(_ nodeId: String) {
+        guard !busy, let node = preview?.document.nodes.first(where: { $0.id == nodeId }) else { return }
+        let gallery = buildImageWorkspaceGallery(for: nodeId)
+        let layers = gallery.compactMap { item in item.data.map { (name: item.title, data: $0) } }
+        guard layers.count > 1, layers.count == gallery.count else {
+            errorMessage = "请等待所有缩略图加载完成后再融合图层。"
+            return
+        }
+        imageWorkspaceContext = nil
+        imageStudioContext = ImageStudioLaunchContext(
+            sourceNodeId: node.id, nodeLabel: node.label, isSketch: false, images: gallery,
+            initialImageIndex: 0, initialLayers: layers, initialTab: .draw, initialInpaintTaskMode: .inpaint
+        )
+    }
+
     func commitImageStudioExport(
         pngData: Data,
         context: ImageStudioLaunchContext,
-        destination: WorkflowDraft.StudioImageDestination
+        destination: WorkflowDraft.StudioImageDestination,
+        editableDocument: ImageStudioDocument? = nil
     ) throws {
         guard canSave, var draft, imageStudioContext?.id == context.id else {
             throw ModelSettingsError.message("当前工作流暂时无法写入，请稍后重试。")
         }
         let label = context.isSketch ? "手绘草图" : "\(context.nodeLabel) · 编辑"
+        let originalAssets = draft.assetsByURL
         let saved = try draft.saveStudioImage(png: pngData, label: label, to: destination)
+        if let editableDocument, let attachment = saved.attachments.first(where: { originalAssets[$0.url] == nil }) {
+            let projectURL = projectStore.imageStudioProjectURL(for: attachment.url)
+            try ImageStudioProjectCodec.saveProject(editableDocument, to: projectURL)
+        }
         self.draft = draft
         selectedNodeIds = [saved.id]
         selectedEdgeId = nil
@@ -1705,8 +2179,8 @@ final class WorkspaceViewModel: ObservableObject {
         context: ImageStudioLaunchContext, task: WorkflowDraft.StudioEditTask, modelID: String,
         basePNG: Data, maskPNG: Data, prompt: String, ratio: String?
     ) throws {
-        guard canSave, var draft, imageStudioContext?.id == context.id else {
-            throw ModelSettingsError.message("当前工作流暂时无法执行，请稍后重试。")
+        guard canSave, !needsRunVerification, var draft, imageStudioContext?.id == context.id else {
+            throw ModelSettingsError.message("当前工作流暂时无法执行，请先完成任务状态核对。")
         }
         let target = try draft.addStudioEdit(
             task: task, basePNG: basePNG, maskPNG: maskPNG, prompt: prompt, ratio: ratio,
@@ -1776,12 +2250,18 @@ final class WorkspaceViewModel: ObservableObject {
         }
 
         if node.normalizedType == "io" {
-            let ownText = node.ioText.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !ownText.isEmpty && !texts.contains(ownText) { texts.append(ownText) }
-            for file in node.attachments {
-                let kind = file.kind.flatMap(IONodeKind.init(rawValue:)) ?? WorkflowNode.classifyURLKind(file.url)
-                if kind == .audio || kind == .video {
-                    audioOrVideo.append((file.url, draft?.assetsByURL[file.url]?.data, file.name))
+            for slot in ioContentBundle(for: node).slots {
+                switch slot.kind {
+                case .text:
+                    let text = slot.value.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !text.isEmpty && !texts.contains(text) { texts.append(text) }
+                case .audio, .video:
+                    if !audioOrVideo.contains(where: { $0.url == slot.value }) {
+                        audioOrVideo.append((slot.value,
+                                             draft?.assetsByURL[slot.value]?.data ?? outputMediaByURL[slot.value],
+                                             slot.displayName))
+                    }
+                case .image: break
                 }
             }
         }
@@ -2120,26 +2600,54 @@ final class WorkspaceViewModel: ObservableObject {
 
     private func prefetchOutputMedia(for items: [GeneratedOutputItem]) {
         guard let client = apiClient else { return }
+        let tabId = activeTabId
+        let workflowId = draft?.id
         for item in items {
             guard let url = item.mediaURL, WorkflowInspector.isLocalAssetURL(url), outputMediaByURL[url] == nil else { continue }
             Task { [weak self] in
-                guard let data = try? await client.fetchMediaData(relativeAPIPath: url) else { return }
+                guard let data = try? await client.fetchMediaData(relativeAPIPath: url), let self else { return }
                 let mime = WorkflowArchiveInspector.resolveMimeType(fileName: URL(string: url)?.lastPathComponent ?? "out.png", rawType: nil) ?? "application/octet-stream"
                 let cgThumb = ThumbnailGenerator.makeThumbnail(for: data, mimeType: mime, maxPixelSize: 512)
-                self?.outputMediaByURL[url] = data
-                if let cgThumb {
-                    self?.outputThumbnails[url] = NSImage(cgImage: cgThumb, size: .zero)
+                let thumbnail = cgThumb.map { NSImage(cgImage: $0, size: .zero) }
+                if self.activeTabId == tabId, self.draft?.id == workflowId {
+                    self.outputMediaByURL[url] = data
+                    self.outputThumbnails[url] = thumbnail
+                    self.scheduleAutoDraftSave()
+                } else if let index = self.openTabs.firstIndex(where: { $0.id == tabId && $0.draft.id == workflowId }) {
+                    self.openTabs[index].outputMediaByURL[url] = data
+                    self.openTabs[index].outputThumbnails[url] = thumbnail
+                    self.autoSaveTasks.removeValue(forKey: tabId)?.cancel()
+                    self.enqueueAutoDraft(self.openTabs[index])
                 }
-                self?.scheduleAutoDraftSave()
             }
         }
     }
 
+    private func invalidateDownstreamCache(from nodeId: String, in document: WorkflowDocument) {
+        let edges = ExecutionPayloadBuilder.selectSubgraph(document: document, targetNodeId: nil).edges
+        let outgoing = Dictionary(grouping: edges, by: \.source)
+        var queue = (outgoing[nodeId] ?? []).map(\.target)
+        var visited: Set<String> = [nodeId]
+        while let id = queue.popLast() {
+            guard visited.insert(id).inserted else { continue }
+            cachedOutputsByNode.removeValue(forKey: id)
+            queue.append(contentsOf: (outgoing[id] ?? []).map(\.target))
+        }
+    }
+
     func selectResultVersion(_ versionId: String, for nodeId: String) {
+        let previous = results.activeVersion(for: nodeId)?.id
         results.selectVersion(versionId, for: nodeId)
         if let active = results.activeVersion(for: nodeId) {
+            if previous != active.id, let document = draft?.preview.document,
+               let fingerprint = ExecutionPayloadBuilder.computeNodeFingerprints(document: document)[nodeId] {
+                hasUnsavedResults = true
+                invalidateDownstreamCache(from: nodeId, in: document)
+                cachedOutputsByNode[nodeId] = (fingerprint, active.rawOutputs)
+            }
             prefetchOutputMedia(for: active.items)
         }
+        scheduleAutoDraftSave()
     }
 
     func cycleResultVersion(for nodeId: String) {
@@ -2252,6 +2760,7 @@ final class WorkspaceViewModel: ObservableObject {
                 }.value
                 self.currentProjectId = entry.id
                 self.draft?.markSaved()
+                self.hasUnsavedResults = false
                 self.sourceFileName = entry.name
                 self.recentProjects = store.listRecentProjects()
                 self.scheduleAutoDraftSave()
@@ -2274,17 +2783,15 @@ final class WorkspaceViewModel: ObservableObject {
             currentProjectId = loaded.projectId
             sourceFileName = loaded.sourceFileName
             results = loaded.results
+            hasUnsavedResults = false
             outputMediaByURL = loaded.outputMediaByURL
             outputThumbnails = buildOutputThumbnails(from: loaded.outputMediaByURL)
             selectedNodeIds = loaded.draft.preview.document.nodes.first.map { [$0.id] } ?? []
             selectedEdgeId = nil
-            nodeRunStates = [:]
-            nodeFailures = [:]
-            runPhase = .idle
-            activeRunId = nil
-            runStatusMessage = nil
+            resetRunPresentation()
             recentProjects = projectStore.listRecentProjects()
             syncDraftAssets()
+            refreshRunHistory()
         } catch {
             errorMessage = "打开项目失败：\(error.localizedDescription)"
         }
@@ -2324,6 +2831,7 @@ final class WorkspaceViewModel: ObservableObject {
         do {
             let input = try ImportedMediaInput.fromFileURL(url)
             try draft?.relinkMissingAsset(for: missingURL, with: input)
+            invalidateRunCache()
             syncDraftAssets()
             errorMessage = nil
         } catch {
@@ -2332,28 +2840,39 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func restoreRecoveredDraft() {
-        guard let recovered = recoverableDraft else { return }
-        draft = recovered.draft
-        currentProjectId = recovered.metadata.projectId
-        sourceFileName = recovered.metadata.sourceFileName
-        results = recovered.results
-        outputMediaByURL = recovered.outputMediaByURL
-        outputThumbnails = buildOutputThumbnails(from: recovered.outputMediaByURL)
-        selectedNodeIds = recovered.draft.preview.document.nodes.first.map { [$0.id] } ?? []
-        selectedEdgeId = nil
-        if let activeRun = recovered.metadata.activeRun, !activeRun.confirmedTerminal {
-            activeRunId = activeRun.runId
-            runPhase = .uncertain
-            needsRunVerification = true
-            runStatusMessage = "恢复到上次中断草稿。检测到未确认终态的任务（\(activeRun.runId)），请先点击「核对任务状态」避免重复付费。"
+        guard !busy, let recovered = recoverableDraft else { return }
+        var restored = recovered.draft
+        if recovered.metadata.isDirty { restored.markRecoveredChanges() }
+        let tab = WorkspaceTabItem(
+            id: recovered.tabId ?? UUID(), name: recovered.metadata.name,
+            isModified: restored.isModified, draft: restored, currentProjectId: recovered.metadata.projectId,
+            sourceFileName: recovered.metadata.sourceFileName, results: recovered.results,
+            outputMediaByURL: recovered.outputMediaByURL,
+            outputThumbnails: buildOutputThumbnails(from: recovered.outputMediaByURL),
+            selectedNodeIds: restored.preview.document.nodes.first.map { [$0.id] } ?? [],
+            nodeRunStates: [:], runPhase: recovered.metadata.activeRun?.confirmedTerminal == false ? .uncertain : .idle,
+            activeRunId: recovered.metadata.activeRun.flatMap { $0.runId.isEmpty ? nil : $0.runId },
+            needsRunVerification: recovered.metadata.activeRun?.confirmedTerminal == false,
+            runStatusMessage: recovered.metadata.activeRun?.confirmedTerminal == false
+                ? "已恢复草稿。请核对未确认的运行状态后再执行。" : nil,
+            hasUnsavedResults: recovered.metadata.hasUnsavedResults == true
+        )
+        recoverableDrafts.removeFirst()
+        syncActiveTabMetadata()
+        openTabs.append(tab)
+        activateTabItem(tab)
+        if recovered.tabId == nil {
+            scheduleAutoDraftSave(immediate: true)
+            clearTabDraft(nil)
         }
-        recoverableDraft = nil
-        syncDraftAssets()
     }
 
     func discardRecoveredDraft() {
-        projectStore.clearAutoDraft()
-        recoverableDraft = nil
+        guard storageOperation == nil, let recovered = recoverableDraft,
+              confirmDiscardChanges([recovered.metadata.name]),
+              storageOperation == nil, let current = recoverableDraft, current.tabId == recovered.tabId else { return }
+        clearTabDraft(recovered.tabId)
+        recoverableDrafts.removeFirst()
     }
 
     private func buildOutputThumbnails(from media: [String: Data]) -> [String: NSImage] {
@@ -2397,9 +2916,14 @@ final class WorkspaceViewModel: ObservableObject {
         cancelImport()
         draft = WorkflowDraft.blank(name: "未命名工作流")
         sourceFileName = "未命名工作流.json"
+        currentProjectId = nil
+        results = WorkflowResultsStore()
+        hasUnsavedResults = false
+        outputMediaByURL = [:]
+        outputThumbnails = [:]
         selectedNodeIds = []
         selectedEdgeId = nil
-        nodeRunStates = [:]
+        resetRunPresentation()
         errorMessage = nil
         syncDraftAssets()
     }
@@ -2792,18 +3316,47 @@ final class WorkspaceViewModel: ObservableObject {
         editingPrompt = true
     }
 
-    func confirmDiscard() -> Bool {
-        if saving || editingPrompt || showingModelSettings {
-            NSSound.beep()
-            return false
-        }
-        guard draft?.isModified == true else { return true }
+    func confirmDiscardImageStudio() -> Bool {
         let panel = NSAlert()
-        panel.messageText = "放弃尚未保存的修改？"
-        panel.informativeText = "选择“继续编辑”后，可按 ⇧⌘S 另存副本。"
+        panel.messageText = "放弃图像工作室的未保存修改？"
+        panel.informativeText = "选择“继续编辑”可返回工作室保存工程。"
         panel.addButton(withTitle: "继续编辑")
         panel.addButton(withTitle: "放弃修改").hasDestructiveAction = true
         return panel.runModal() == .alertSecondButtonReturn
+    }
+
+    private func confirmDiscardChanges(_ names: [String]) -> Bool {
+        guard !names.isEmpty else { return true }
+        let panel = NSAlert()
+        panel.messageText = "放弃尚未保存的修改？"
+        panel.informativeText = names.joined(separator: "、")
+        panel.addButton(withTitle: "继续编辑")
+        panel.addButton(withTitle: "放弃修改").hasDestructiveAction = true
+        return panel.runModal() == .alertSecondButtonReturn
+    }
+
+    func confirmDiscard() -> Bool {
+        guard !busy, !needsRunVerification else {
+            if needsRunVerification {
+                showingResultsDrawer = true
+                errorMessage = "当前工作流还有待核对的运行，请先核对或另开标签。"
+            }
+            NSSound.beep()
+            return false
+        }
+        return confirmDiscardChanges(draft?.isModified == true || hasUnsavedResults ? [workflowDisplayName] : [])
+    }
+
+    func confirmQuit() -> Bool {
+        guard storageOperation == nil else { return false }
+        if recoveringVideoId != nil {
+            errorMessage = "视频正在取回，请等待完成后再退出。"
+            return false
+        }
+        guard !saving, !editingPrompt, !showingModelSettings else { return false }
+        if imageStudioHasUnsavedChanges && !confirmDiscardImageStudio() { return false }
+        syncActiveTabMetadata()
+        return confirmDiscardChanges(openTabs.filter { $0.draft.isModified }.map(\.name))
     }
 
     func saveCopy() {
@@ -2840,12 +3393,18 @@ final class WorkspaceViewModel: ObservableObject {
     private let providerKeys: any ProviderKeyStore
 
     func connectEngine() async {
+        guard storageOperation == nil else { return }
+        await connectActiveStorageEngine()
+    }
+
+    private func connectActiveStorageEngine() async {
         guard !checkingEngine else { return }
         checkingEngine = true
         catalogError = nil
         defer { checkingEngine = false }
         engineStatus = "连接中…"
         do {
+            try storageLayout.requireAvailable()
             let connection: RunningEngineConnection
             if let current = engine.currentConnection, !current.isExternalDebugEngine {
                 connection = current
@@ -2860,15 +3419,17 @@ final class WorkspaceViewModel: ObservableObject {
             }
             let service = ModelSettingsService(client: client, keys: providerKeys)
             let loaded = try await service.load()
+            if apiClient?.baseURL != client.baseURL { invalidateRunCache() }
             apiClient = client
             executionService = WorkflowExecutionService(client: client)
             settingsService = service
             catalog = loaded
+            refreshRunHistory()
             engineStatus = "已连接 · 端口 " + String(connection.port)
             let hasAnyEnabledModel = loaded.runtime.configs.contains { cfg in
                 cfg.enabled && cfg.projectModels.contains(where: \.enabled)
             }
-            if !hasAnyEnabledModel && !UserDefaults.standard.bool(forKey: "suelr.native.onboardingDismissed") {
+            if storageOperation == nil, !hasAnyEnabledModel && !UserDefaults.standard.bool(forKey: "suelr.native.onboardingDismissed") {
                 showingOnboarding = true
             }
         } catch {
@@ -2883,6 +3444,7 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func applyCatalog(_ value: ModelCatalog) {
+        invalidateRunCache()
         catalog = value
         catalogError = nil
     }
@@ -2911,6 +3473,12 @@ final class WorkspaceViewModel: ObservableObject {
         } catch { errorMessage = error.localizedDescription }
     }
 
+    func applyStoryBible(cards: [WorkflowStoryCard], selected: Set<String>, nodeId: String) throws {
+        guard canEdit(nodeId) else { throw ModelSettingsError.message("当前节点无法修改设定。") }
+        try draft?.updateStoryBible(cards: cards, selected: selected, for: nodeId)
+        scheduleAutoDraftSave()
+    }
+
     func resetIncompatibleAIParameters(_ nodeId: String) {
         guard canEdit(nodeId) else { return }
         do {
@@ -2920,38 +3488,29 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func shutdown() {
-        cancelImport()
-        executionTask?.cancel()
-        autoSaveTask?.cancel()
-        if !needsRunVerification && !isRunning {
-            projectStore.clearAutoDraft()
-        }
-        engine.stop()
+        finishAutosave(preserveModifiedTabs: false)
     }
 
     func shutdownForDevReload() {
+        finishAutosave(preserveModifiedTabs: true)
+    }
+
+    private func finishAutosave(preserveModifiedTabs: Bool) {
         cancelImport()
         executionTask?.cancel()
-        autoSaveTask?.cancel()
-        if let draft, draft.isModified || needsRunVerification || isRunning {
-            let fileName = sourceFileName ?? "\(draft.preview.document.name).json"
-            let marker: ActiveRunMarker? = activeRunId.map {
-                ActiveRunMarker(
-                    runId: $0,
-                    workflowId: draft.preview.document.id,
-                    phase: runPhase,
-                    confirmedTerminal: runPhase == .completed || runPhase == .failed || runPhase == .cancelled
-                )
+        statusVerificationTask?.cancel()
+        autoSaveTasks.values.forEach { $0.cancel() }
+        autoSaveTasks.removeAll()
+        syncActiveTabMetadata()
+        for tab in openTabs {
+            if preserveModifiedTabs || (tab.hasUnsavedResults && !tab.draft.isModified) || tab.needsRunVerification ||
+                [.running, .uploadingAssets, .cancelling].contains(tab.runPhase) {
+                enqueueAutoDraft(tab)
+            } else {
+                clearTabDraft(tab.id)
             }
-            try? projectStore.saveAutoDraft(
-                projectId: currentProjectId,
-                sourceFileName: fileName,
-                draft: draft,
-                results: results,
-                outputMediaByURL: outputMediaByURL,
-                activeRun: marker
-            )
         }
+        autoSaveQueue.sync {}
         engine.stop()
     }
     @Published var orderedAssets: [InspectedArchiveAsset] = []
@@ -3013,17 +3572,17 @@ final class WorkspaceViewModel: ObservableObject {
         }
     }
 
-    let storageLayout: MacNativeStorageLayout
+    @Published private(set) var storageLayout: MacNativeStorageLayout
 
-    init(storageLayout: MacNativeStorageLayout = .defaultLayout(), engine: EngineProcess = EngineProcess(),
+    init(storageLayout: MacNativeStorageLayout = .activeLayout(), engine: EngineProcess = EngineProcess(),
          providerKeys: any ProviderKeyStore = KeychainProviderKeys()) {
         self.engine = engine
         self.providerKeys = providerKeys
         self.storageLayout = storageLayout
-        self.projectStore = NativeProjectStore(layout: storageLayout)
         self.legacyLibrary = storageLayout.probeLegacyElectronLibrary()
-        self.recentProjects = projectStore.listRecentProjects()
-        self.recoverableDraft = projectStore.loadRecoverableDraft()
+        let store = NativeProjectStore(layout: storageLayout)
+        self.recentProjects = store.listRecentProjects()
+        self.recoverableDrafts = store.loadRecoverableDrafts()
         syncResolvedAppearance()
         let initialDraft = WorkflowDraft.blank(name: "未命名工作流")
         let tabId = UUID()
@@ -3047,10 +3606,20 @@ final class WorkspaceViewModel: ObservableObject {
         ]
     }
 
+    func importLegacyWorkflow() {
+        let workflows = legacyLibrary.directoryURL.appendingPathComponent("workflows", isDirectory: true)
+        openImportPanel(initialDirectory: workflows)
+    }
+
     func openImportPanel() {
+        openImportPanel(initialDirectory: nil)
+    }
+
+    private func openImportPanel(initialDirectory: URL?) {
         guard !busy else { return }
         let panel = NSOpenPanel()
         panel.title = "打开工作流副本（JSON / ZIP）"
+        panel.directoryURL = initialDirectory
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
@@ -3091,13 +3660,10 @@ final class WorkspaceViewModel: ObservableObject {
                 self.draft = WorkflowDraft(result)
                 self.currentProjectId = nil
                 self.results = WorkflowResultsStore()
+                self.hasUnsavedResults = false
                 self.outputMediaByURL = [:]
                 self.outputThumbnails = [:]
-                self.nodeRunStates = [:]
-                self.nodeFailures = [:]
-                self.runPhase = .idle
-                self.activeRunId = nil
-                self.runStatusMessage = nil
+                self.resetRunPresentation()
                 self.orderedAssets = result.assets
                 self.thumbnails = result.thumbnails.mapValues { NSImage(cgImage: $0, size: .zero) }
                 self.sourceFileName = fileURL.lastPathComponent
@@ -3109,6 +3675,7 @@ final class WorkspaceViewModel: ObservableObject {
                 )
                 self.recentProjects = self.projectStore.listRecentProjects()
                 self.scheduleAutoDraftSave()
+                self.refreshRunHistory()
                 self.importReportContext = WorkflowImportReportContext(
                     fileName: fileURL.lastPathComponent,
                     workflowName: result.preview.document.name,
@@ -3149,7 +3716,7 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate {
         if bypassDiscardPromptOnTerminate {
             return .terminateNow
         }
-        if model?.confirmDiscard() == false {
+        if model?.confirmQuit() == false {
             reopen?()
             return .terminateCancel
         }
@@ -3286,7 +3853,7 @@ struct SueLrStudioApp: App {
                 Button("运行至所选节点") {
                     if let node = model.selectedNode { model.runWorkflow(targetNodeId: node.id) }
                 }
-                .disabled(model.imageStudioContext != nil || !model.canRunWorkflow || model.selectedNode == nil)
+                .disabled(model.imageStudioContext != nil || model.selectedNodeId.map { !model.canRun(targetNodeId: $0) } != false)
                 Button("取消运行") { model.cancelWorkflowRun() }
                     .disabled(!model.isRunning)
             }
@@ -3301,9 +3868,9 @@ struct SueLrStudioApp: App {
                     Button("缩小画布") { model.triggerCanvasCommand(.zoomOut) }
                         .keyboardShortcut("-", modifiers: [.command])
                     Divider()
-                    Button(model.showingResultsDrawer ? "收起结果面板" : "展开结果面板") {
+                    Button(model.resultsDrawerVisible ? "收起结果面板" : "展开结果面板") {
                         withAnimation(.easeInOut(duration: 0.18)) {
-                            model.showingResultsDrawer.toggle()
+                            model.toggleResultsDrawer()
                         }
                     }
                     .keyboardShortcut("p", modifiers: [.command])

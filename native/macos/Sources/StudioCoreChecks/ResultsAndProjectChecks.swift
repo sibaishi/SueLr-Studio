@@ -153,6 +153,21 @@ func checkProjectPersistenceRecoveryRelinkAndCrossClientExport() throws {
     try expectEqual(recovered?.draft.preview.document.nodes[1].data["prompt"]?.stringValue, "草稿更新 @image1 与 @image2", "recovered unsaved prompt edit")
     try expectEqual(recovered?.outputMediaByURL["/api/outputs/images/saved-out.png"], pngOut, "recovered output bytes")
 
+    let tabA = UUID()
+    let tabB = UUID()
+    try store.saveAutoDraft(projectId: savedEntry.id, sourceFileName: "A.zip", draft: draft,
+                            results: results, outputMediaByURL: outputMedia, activeRun: activeRun, tabId: tabA)
+    try store.saveAutoDraft(projectId: savedEntry.id, sourceFileName: "B.zip", draft: reopened.draft,
+                            results: results, outputMediaByURL: outputMedia, activeRun: nil, tabId: tabB,
+                            hasUnsavedResults: true)
+    draft.renameDocument(to: "更新标签 A")
+    try store.saveAutoDraft(projectId: savedEntry.id, sourceFileName: "A.zip", draft: draft,
+                            results: results, outputMediaByURL: outputMedia, activeRun: activeRun, tabId: tabA)
+    let tabs = store.loadRecoverableDrafts()
+    try expectEqual(tabs.first { $0.tabId == tabA }?.metadata.name, "更新标签 A", "replacement autosave is scoped to A")
+    try expectEqual(tabs.first { $0.tabId == tabB }?.results.activeVersion(for: "ai_1")?.id,
+                    "ver_out_1", "results-only recovery survives separately in B")
+
     // 5. Cross-client ZIP export preserves assets, edges, promptRefs, and unknown fields!
     let exportZip = tempRoot.appendingPathComponent("for-electron.zip")
     try draft.writeCopy(to: exportZip)

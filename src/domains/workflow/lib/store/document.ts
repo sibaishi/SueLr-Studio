@@ -57,6 +57,15 @@ function getApiErrorStatus(result: { status?: number } | undefined) {
   return typeof result?.status === 'number' ? result.status : undefined;
 }
 
+function workspaceUnchanged(initial: WorkflowState, current: WorkflowState) {
+  return (
+    current.activeDocumentId === initial.activeDocumentId &&
+    current.nodes === initial.nodes &&
+    current.edges === initial.edges &&
+    current.workflowName === initial.workflowName
+  );
+}
+
 function normalizeWorkflowGraph(input: Workflow) {
   const workflow = omitRetiredWorkflowNodes(input);
   const rawNodes = normalizeNodes(workflow.nodes);
@@ -181,11 +190,11 @@ export function createWorkflowDocumentActions(
       return result.success;
     },
 
-    loadWorkflowDetailed: async (id) => {
-      clearActiveRunSnapshot();
-
-      const alreadyOpen = get().documents.find((document) => document.sourceWorkflowId === id);
+    loadWorkflowDetailed: async (id, options) => {
+      const initial = get();
+      const alreadyOpen = initial.documents.find((document) => document.sourceWorkflowId === id);
       if (alreadyOpen) {
+        clearActiveRunSnapshot();
         get().setActiveWorkflowDocument(alreadyOpen.documentId);
         return { success: true, data: { workflowId: id } };
       }
@@ -199,6 +208,11 @@ export function createWorkflowDocumentActions(
           status: getApiErrorStatus(result),
         };
       }
+
+      if (options?.restoreOnStartup && !workspaceUnchanged(initial, get())) {
+        return { success: true, data: { workflowId: id } };
+      }
+      clearActiveRunSnapshot();
 
       const workflow = result.data as Workflow;
       const baseDocument = createDocumentFromWorkflow(workflow, {
@@ -238,15 +252,17 @@ export function createWorkflowDocumentActions(
     },
 
     initializeWorkflowPersistence: async () => {
+      const initial = get();
       set({ isHydratingWorkflow: true });
-      await get().fetchWorkflowList();
-
-      const workflowList = get().workflowList;
-      if (!deps.initialDraft && workflowList.length > 0) {
-        await get().loadWorkflow(workflowList[0].id);
+      try {
+        await get().fetchWorkflowList();
+        const current = get();
+        if (!deps.initialDraft && current.workflowList.length > 0 && workspaceUnchanged(initial, current)) {
+          await current.loadWorkflowDetailed(current.workflowList[0].id, { restoreOnStartup: true });
+        }
+      } finally {
+        set({ isHydratingWorkflow: false });
       }
-
-      set({ isHydratingWorkflow: false });
     },
 
     duplicateCurrentWorkflowDetailed: async () => {

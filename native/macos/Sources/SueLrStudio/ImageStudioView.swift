@@ -54,10 +54,12 @@ struct ImageStudioView: View {
     @State private var shapeFilled: Bool = false
     @State private var shapeFillColor: ImageStudioColor = ImageStudioColor(hex: "#ffffff")
     @State private var shapeSides: Int = 5
+    @State private var shapeDraft: ImageStudioShapeDraft?
     @State private var selectionShape: ImageStudioSelectionShape = .rectangle
     @State private var selectionOp: ImageStudioSelectionOp = .replace
     @State private var selectionFeather: Double = 0
     @State private var magicWandTolerance: Int = 28
+    @State private var magicWandContiguous = true
     @State private var fillTolerance: Int = 28
 
     // Crop / Resize / Transform / Text
@@ -68,6 +70,8 @@ struct ImageStudioView: View {
     @State private var resizeWText: String = "768"
     @State private var resizeHText: String = "768"
     @State private var resizeLockAspect: Bool = true
+    @State private var resizeAnchor: ImageStudioAnchor = .center
+    @State private var showingOriginal = false
     @State private var pendingTextPoint: CGPoint?
     @State private var textInputDraft: String = ""
     @State private var textFontSize: CGFloat = 36
@@ -75,7 +79,9 @@ struct ImageStudioView: View {
 
     // Color Grading state
     @State private var colorGrading: ImageStudioColorGradingParams = .default
-    @State private var showClippingWarning: Bool = false
+    @State private var showingTransformFields = false
+    @State private var showHighlightWarning = false
+    @State private var showShadowWarning = false
     @State private var wbPickerActive: Bool = false
     @State private var cubeLut: CubeLutState?
     @State private var refTransfer: ReferenceColorTransfer?
@@ -98,6 +104,29 @@ struct ImageStudioView: View {
     @State private var renderedBefore: CGImage?
     @State private var renderedMaskOverlay: CGImage?
     @State private var compactHeader = false
+    @State private var standaloneProject = false
+    @State private var savedState: EditState?
+
+    private struct EditState: Equatable {
+        let revision: UUID
+        let selection: ImageStudioSelectionMask?
+        let grading: ImageStudioColorGradingParams
+        let lut: CubeLutState?
+        let reference: ReferenceColorTransfer?
+        let outpaint: ImageStudioOutpaintExpand
+    }
+
+    private var editState: EditState {
+        EditState(revision: document.revision, selection: document.selection, grading: colorGrading,
+                  lut: cubeLut, reference: refTransfer, outpaint: outpaintExpand)
+    }
+
+    private var hasUnsavedChanges: Bool {
+        if shapeDraft != nil { return true }
+        if let transformFrame, document.activeTransform != nil, transformFrame != initialTransformFrame { return true }
+        return (savedState.map { $0 != editState } ?? false) || !textInputDraft.isEmpty
+    }
+    @State private var initialTransformFrame: ImageStudioTransformFrame?
     @State private var zoomPercent: Int = 100
     @State private var viewportCommandToken: Int = 0
     @State private var requestedZoomAction: ImageStudioCanvasView.StageZoomAction?
@@ -131,7 +160,7 @@ struct ImageStudioView: View {
                 guard context.images.indices.contains(safeIdx), let data = context.images[safeIdx].data else {
                     throw ImageStudioError.invalidImageData
                 }
-                doc = try ImageStudioDocument.fromImageData(data, layerName: context.images[safeIdx].title)
+                doc = try Self.loadGalleryDocument(context.images[safeIdx], model: model, fallbackData: data)
             }
         } catch {
             doc = ImageStudioDocument.blankSketch()
@@ -140,6 +169,10 @@ struct ImageStudioView: View {
         }
 
         _document = State(initialValue: doc)
+        _colorGrading = State(initialValue: doc.colorGrading)
+        _cubeLut = State(initialValue: doc.cubeLut)
+        _refTransfer = State(initialValue: doc.refTransfer)
+        _outpaintExpand = State(initialValue: doc.outpaintExpand)
         _activeTab = State(initialValue: context.initialTab)
         _selectedImageIndex = State(initialValue: min(max(0, context.initialImageIndex), max(0, context.images.count - 1)))
         _paintColor = State(initialValue: ImageStudioColor(hex: context.isSketch ? "#18181b" : "#ff375f"))
@@ -149,6 +182,16 @@ struct ImageStudioView: View {
         _renderedBefore = State(initialValue: initialImg)
         _resizeWText = State(initialValue: String(doc.width))
         _resizeHText = State(initialValue: String(doc.height))
+    }
+
+    private static func loadGalleryDocument(_ item: ImageWorkspaceGalleryItem, model: WorkspaceViewModel,
+                                            fallbackData: Data) throws -> ImageStudioDocument {
+        let project = model.projectStore.imageStudioProjectURL(for: item.url)
+        if FileManager.default.fileExists(atPath: project.path),
+           let restored = try? ImageStudioProjectCodec.loadProject(from: project) {
+            return restored
+        }
+        return try ImageStudioDocument.fromImageData(fallbackData, layerName: item.title)
     }
 
     var body: some View {
@@ -166,7 +209,7 @@ struct ImageStudioView: View {
                 }
                 ZStack {
                     ImageStudioCanvasView(
-                        displayImage: renderedDisplay,
+                        displayImage: showingOriginal ? (renderedBefore ?? renderedDisplay) : renderedDisplay,
                         beforeImage: renderedBefore,
                         maskOverlayImage: renderedMaskOverlay,
                         selectionMask: document.selection,
@@ -174,7 +217,7 @@ struct ImageStudioView: View {
                         canvasHeight: document.height,
                         studioTab: activeTab,
                         activeTool: activeTool,
-                        compareMode: isEditingMask ? .single : compareMode,
+                        compareMode: isEditingMask || showingOriginal ? .single : compareMode,
                         isDark: model.isDarkAppearance,
                         isSketch: document.snapshot.isSketch,
                         brushSize: brushSize,
@@ -187,6 +230,7 @@ struct ImageStudioView: View {
                         shapeFilled: shapeFilled,
                         shapeFillColor: shapeFillColor,
                         shapeSides: shapeSides,
+                        shapeDraft: shapeDraft,
                         selectionShape: selectionShape,
                         wbPickerActive: wbPickerActive,
                         cropRect: cropRect,
@@ -195,7 +239,7 @@ struct ImageStudioView: View {
                         viewportCommandToken: viewportCommandToken,
                         requestedZoomAction: requestedZoomAction,
                         onCommitStroke: handleCommitStroke,
-                        onCommitShape: handleCommitShape,
+                        onCommitShape: { kind, start, end in shapeDraft = .init(kind: kind, start: start, end: end) },
                         onCommitRecognizedFreehand: handleRecognizedFreehand,
                         onCommitSelection: handleCommitSelection,
                         onMagicWandClick: handleMagicWandClick,
@@ -214,7 +258,7 @@ struct ImageStudioView: View {
                         },
                         onUpdateOutpaintExpand: { exp in
                             outpaintExpand = exp
-                            document.outpaintExpand = exp
+                            updateFinishing()
                             outpaintRatio = "自由"
                         },
                         onZoomPercentChanged: { pct in zoomPercent = pct }
@@ -261,7 +305,7 @@ struct ImageStudioView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onGeometryChange(for: Bool.self) { $0.size.width < 1140 } action: { compactHeader = $0 }
+        .onGeometryChange(for: Bool.self) { $0.size.width < 1200 } action: { compactHeader = $0 }
         .onAppear {
             NSApp.keyWindow?.makeFirstResponder(nil)
             customPresets = ColorPresetStore.loadCustomPresets(layout: model.storageLayout)
@@ -270,9 +314,17 @@ struct ImageStudioView: View {
                 _ = document.ensureMaskLayer()
                 activeTool = .brush
             }
+            savedState = editState
             refreshStagePreview(recomputeHistogram: true)
         }
+        .onChange(of: hasUnsavedChanges) { _, dirty in model.imageStudioHasUnsavedChanges = dirty }
+        .onDisappear { model.imageStudioHasUnsavedChanges = false }
+        .onChange(of: outpaintExpand) { _, _ in updateFinishing() }
+        .onChange(of: shapeKind) { _, kind in
+            if let draft = shapeDraft { shapeDraft = .init(kind: kind, start: draft.start, end: draft.end) }
+        }
         .onChange(of: activeTab) { oldTab, nextTab in
+            showingOriginal = false
             if oldTab == .inpaint {
                 if let layer = document.snapshot.layers.first(where: { $0.id == previousLayerID && !$0.isMaskLayer })
                     ?? document.snapshot.layers.first(where: { !$0.isMaskLayer }) {
@@ -301,119 +353,169 @@ struct ImageStudioView: View {
     // MARK: - Top Header Bar
 
     private var topHeaderBar: some View {
-        HStack(spacing: 10) {
-            Button(action: onDismiss) {
-                HStack(spacing: 5) {
-                    Image(systemName: "chevron.left")
-                    Text("返回画布")
+        VStack(spacing: 7) {
+            HStack(spacing: 10) {
+                Button {
+                    if confirmDiscardEdits() { onDismiss() }
+                } label: {
+                    Label("返回画布", systemImage: "chevron.left")
+                        .font(.callout.weight(.medium))
                 }
-                .font(.callout.weight(.medium))
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .keyboardShortcut(.cancelAction)
+                .fixedSize()
+
+                studioTitle
+                Spacer(minLength: 6)
+
+                if !compactHeader {
+                    studioTabs
+                    Spacer(minLength: 6)
+                    headerActions
+                } else {
+                    workflowSaveButtons
+                        .fixedSize()
+                        .controlSize(.small)
+                        .disabled(!sourceLoaded || !model.canSave)
+                }
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .keyboardShortcut(.cancelAction)
-            .fixedSize()
+            if compactHeader {
+                HStack(spacing: 12) {
+                    studioTabs
+                    Spacer(minLength: 6)
+                    headerActions
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(StudioVisualEffectBackdrop(material: .headerView, blendingMode: .withinWindow, isDark: model.isDarkAppearance))
+    }
+
+    private var studioTitle: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(context.nodeLabel.isEmpty ? "图像工作室" : "\(context.nodeLabel) · 图像工作室")
+                .font(.callout.weight(.semibold))
+                .lineLimit(1)
+            Text("\(document.width) × \(document.height)")
+                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .fixedSize()
+        }
+        .help("\(context.nodeLabel) · \(document.snapshot.colorProfileName)")
+    }
+
+    private var studioTabs: some View {
+        StudioSegmentedControl(
+            options: ImageStudioTab.allCases.map { .init(value: $0, label: $0.title) },
+            selection: $activeTab,
+            isDark: model.isDarkAppearance
+        )
+        .frame(idealWidth: 344, maxWidth: 344)
+    }
+
+    private var headerActions: some View {
+        HStack(spacing: 5) {
+            Menu {
+                ForEach(ImageStudioCompareMode.allCases) { mode in
+                    Button {
+                        compareMode = mode
+                    } label: {
+                        Label(mode.title, systemImage: compareMode == mode ? "checkmark" : "rectangle.split.2x1")
+                    }
+                }
+            } label: {
+                Label(isEditingMask ? ImageStudioCompareMode.single.title : compareMode.title, systemImage: "rectangle.split.2x1")
+                    .font(.caption)
+            }
+            .menuStyle(.borderlessButton)
+            .frame(width: 82)
+            .help("原图/效果对比视图")
+            .disabled(isEditingMask)
+            if activeTab == .color {
+                Image(systemName: "eye")
+                    .frame(width: 24, height: 25)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0)
+                        .onChanged { _ in showingOriginal = true }
+                        .onEnded { _ in showingOriginal = false })
+                    .help("按住查看调色前的图像")
+                    .accessibilityLabel("按住查看调色前的图像")
+            }
+
+            Divider().frame(height: 16)
+
+            StudioIconButton(symbol: "minus.magnifyingglass", help: "缩小", isDark: model.isDarkAppearance, size: 26) {
+                triggerZoom(.zoomOut)
+            }
+            Button("\(zoomPercent)%") { triggerZoom(.fit) }
+                .buttonStyle(.plain)
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .frame(minWidth: 42)
+                .help("点击适配画布")
+            StudioIconButton(symbol: "plus.magnifyingglass", help: "放大", isDark: model.isDarkAppearance, size: 26) {
+                triggerZoom(.zoomIn)
+            }
+
+            Divider().frame(height: 16)
+
+            StudioIconButton(symbol: "arrow.uturn.backward", help: "撤销 (⌘Z)", isDark: model.isDarkAppearance, size: 26, disabled: !document.canUndo) {
+                if document.undo() { restoreFinishingAfterHistory() }
+            }
+            .keyboardShortcut("z", modifiers: [.command])
+
+            StudioIconButton(symbol: "arrow.uturn.forward", help: "重做 (⇧⌘Z)", isDark: model.isDarkAppearance, size: 26, disabled: !document.canRedo) {
+                if document.redo() { restoreFinishingAfterHistory() }
+            }
+            .keyboardShortcut("z", modifiers: [.shift, .command])
+
+            Divider().frame(height: 16)
+
+            Menu {
+                if activeTab == .draw {
+                    Section("整张画布") {
+                        Button("水平翻转") { document.transformCanvas(exifOrientation: 2); restoreFinishingAfterHistory() }
+                        Button("垂直翻转") { document.transformCanvas(exifOrientation: 4); restoreFinishingAfterHistory() }
+                        Button("顺时针旋转 90°") { document.transformCanvas(exifOrientation: 6); restoreFinishingAfterHistory() }
+                        Button("逆时针旋转 90°") { document.transformCanvas(exifOrientation: 8); restoreFinishingAfterHistory() }
+                    }
+                }
+                Button("保存工程副本（.sstudio）…") { saveStudioProjectPanel() }
+                Button("打开工程（.sstudio）…") { openStudioProjectPanel() }
+                Divider()
+                if case let .currentIO(nodeId, _) = currentIODestination {
+                    Menu("将当前图层追加到当前 IO") {
+                        Button("保留画布大小") { commitActiveLayerToWorkflow(to: .appendToIO(nodeId: nodeId), trimmed: false) }
+                        Button("裁紧透明边") { commitActiveLayerToWorkflow(to: .appendToIO(nodeId: nodeId), trimmed: true) }
+                    }
+                    .disabled(!canExportLayer)
+                }
+                Button("将当前图层保存为新 IO") { commitActiveLayerToWorkflow(to: newIODestination) }
+                    .disabled(!canExportLayer)
+                Button("仅导出当前图层 PNG…") { exportActiveLayerToDisk() }
+                Button("导出合并成图 PNG 到磁盘…") { exportFlattenedToDisk() }
+            } label: {
+                Image(systemName: "folder.badge.gearshape")
+                    .font(.system(size: 13))
+                    .frame(width: 26, height: 26)
+            }
+            .menuStyle(.borderlessButton)
+            .frame(width: 38)
+            .help("工程与磁盘导出")
 
             if !compactHeader {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(context.nodeLabel.isEmpty ? "图像工作室" : "\(context.nodeLabel) · 图像工作室")
-                        .font(.callout.weight(.semibold))
-                        .lineLimit(1)
-                    Text("\(document.width) × \(document.height)")
-                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .fixedSize()
-                }
-                .help("\(context.nodeLabel) · \(document.snapshot.colorProfileName)")
-            }
-
-            Spacer(minLength: 8)
-
-            // 4-Tab Segmented Switcher
-            StudioSegmentedControl(
-                options: ImageStudioTab.allCases.map { .init(value: $0, label: $0.title) },
-                selection: $activeTab,
-                isDark: model.isDarkAppearance
-            )
-            .frame(width: 344)
-
-            Spacer(minLength: 8)
-
-            // Compare Mode + Zoom + Undo/Redo + Project + Export
-            HStack(spacing: 5) {
-                Menu {
-                    ForEach(ImageStudioCompareMode.allCases) { mode in
-                        Button {
-                            compareMode = mode
-                        } label: {
-                            Label(mode.title, systemImage: compareMode == mode ? "checkmark" : "rectangle.split.2x1")
-                        }
-                    }
-                } label: {
-                    Label(isEditingMask ? ImageStudioCompareMode.single.title : compareMode.title, systemImage: "rectangle.split.2x1")
-                        .font(.caption)
-                }
-                .menuStyle(.borderlessButton)
-                .frame(width: 82)
-                .help("原图/效果对比视图")
-                .disabled(isEditingMask)
-
-                Divider().frame(height: 16)
-
-                StudioIconButton(symbol: "minus.magnifyingglass", help: "缩小", isDark: model.isDarkAppearance, size: 26) {
-                    triggerZoom(.zoomOut)
-                }
-                Button("\(zoomPercent)%") { triggerZoom(.fit) }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .frame(minWidth: 42)
-                    .help("点击适配画布")
-                StudioIconButton(symbol: "plus.magnifyingglass", help: "放大", isDark: model.isDarkAppearance, size: 26) {
-                    triggerZoom(.zoomIn)
-                }
-
-                Divider().frame(height: 16)
-
-                StudioIconButton(symbol: "arrow.uturn.backward", help: "撤销 (⌘Z)", isDark: model.isDarkAppearance, size: 26, disabled: !document.canUndo) {
-                    if document.undo() { refreshStagePreview(recomputeHistogram: true) }
-                }
-                .keyboardShortcut("z", modifiers: [.command])
-
-                StudioIconButton(symbol: "arrow.uturn.forward", help: "重做 (⇧⌘Z)", isDark: model.isDarkAppearance, size: 26, disabled: !document.canRedo) {
-                    if document.redo() { refreshStagePreview(recomputeHistogram: true) }
-                }
-                .keyboardShortcut("z", modifiers: [.shift, .command])
-
-                Divider().frame(height: 16)
-
-                Menu {
-                    Button("保存工程副本（.sstudio）…") { saveStudioProjectPanel() }
-                    Button("打开工程（.sstudio）…") { openStudioProjectPanel() }
-                    Divider()
-                    Button("仅导出当前图层 PNG…") { exportActiveLayerToDisk() }
-                    Button("导出合并成图 PNG 到磁盘…") { exportFlattenedToDisk() }
-                } label: {
-                    Image(systemName: "folder.badge.gearshape")
-                        .font(.system(size: 13))
-                        .frame(width: 26, height: 26)
-                }
-                .menuStyle(.borderlessButton)
-                .frame(width: 38)
-                .help("工程与磁盘导出")
-
                 workflowSaveButtons
                     .fixedSize()
                     .controlSize(.small)
                     .disabled(!sourceLoaded || !model.canSave)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .background(StudioVisualEffectBackdrop(material: .headerView, blendingMode: .withinWindow, isDark: model.isDarkAppearance))
+        .fixedSize()
     }
 
     private var currentIODestination: WorkflowDraft.StudioImageDestination? {
-        guard let id = context.sourceNodeId else { return nil }
+        guard !standaloneProject, context.initialLayers == nil, let id = context.sourceNodeId else { return nil }
         let attachment = context.images.indices.contains(selectedImageIndex)
             ? context.images[selectedImageIndex].attachment : nil
         guard context.isSketch || attachment != nil,
@@ -436,10 +538,16 @@ struct ImageStudioView: View {
         }
     }
 
-    private func saveToNewIO() {
+    private var newIODestination: WorkflowDraft.StudioImageDestination {
         let origin = model.preview?.document.nodes.first { $0.id == context.sourceNodeId }?.position
             ?? WorkflowPosition(x: 240, y: 180)
-        commitToWorkflow(.newIO(position: .init(x: origin.x + 340, y: origin.y + 30), snapToGrid: model.snapToGrid))
+        return .newIO(position: .init(x: origin.x + 340, y: origin.y + 30), snapToGrid: model.snapToGrid)
+    }
+
+    private func saveToNewIO() { commitToWorkflow(newIODestination) }
+
+    private var canExportLayer: Bool {
+        sourceLoaded && model.canSave && document.snapshot.activeLayer?.isMaskLayer == false
     }
 
     // MARK: - Context-Sensitive Tool Options Bar
@@ -471,6 +579,21 @@ struct ImageStudioView: View {
                     }
                 } else if transformFrame != nil {
                     Text("自由变换（⌘T）").font(.caption.weight(.semibold)).foregroundStyle(palette.accent)
+                    Button("数值…") { showingTransformFields.toggle() }
+                        .controlSize(.small)
+                        .popover(isPresented: $showingTransformFields) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                transformField("位置 X", \.x)
+                                transformField("位置 Y", \.y)
+                                transformField("宽度", \.width, minimum: 1)
+                                transformField("高度", \.height, minimum: 1)
+                                transformField("角度（°）", \.rotationRadians, unit: .pi / 180)
+                                Text("按住 Shift 等比缩放，旋转每 15° 吸附。")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            .padding(12)
+                            .frame(width: 245)
+                        }
                     StudioActionButton(title: "水平翻转", symbol: "arrow.left.and.right.righttriangle.left.righttriangle.right", isDark: isDark, variant: .ghost, height: 24) {
                         if var tf = transformFrame {
                             tf.flipHorizontal.toggle()
@@ -577,6 +700,7 @@ struct ImageStudioView: View {
                             ForEach(ImageStudioSelectionOp.allCases) { op in Text(op.title).tag(op) }
                         }
                         .frame(width: 88).controlSize(.small)
+                        Toggle("连续区域", isOn: $magicWandContiguous).toggleStyle(.checkbox).controlSize(.small)
                         selectionActionButtons
                     case .fill:
                         HStack(spacing: 4) {
@@ -637,6 +761,15 @@ struct ImageStudioView: View {
                         Text("拖动画布平移，双指捏合或 ⌘+滚轮缩放").font(.caption2).foregroundStyle(.secondary)
                     }
 
+                    if activeTab == .draw, shapeDraft != nil {
+                        Button("应用图形") {
+                            do { try commitPendingShape() } catch { errorBanner = error.localizedDescription }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        Button("取消图形") { shapeDraft = nil }.controlSize(.small)
+                    }
+
                     Spacer(minLength: 10)
                     Divider().frame(height: 16)
 
@@ -644,6 +777,7 @@ struct ImageStudioView: View {
                         do {
                             try document.beginFreeTransform()
                             transformFrame = document.activeTransform?.frame
+                            initialTransformFrame = transformFrame
                             refreshStagePreview()
                         } catch {
                             errorBanner = error.localizedDescription
@@ -670,6 +804,27 @@ struct ImageStudioView: View {
     }
 
     private var isDark: Bool { model.isDarkAppearance }
+
+    private func transformField(_ title: String, _ key: WritableKeyPath<ImageStudioTransformFrame, CGFloat>,
+                                minimum: CGFloat = -32768, unit: CGFloat = 1) -> some View {
+        let binding = Binding<Double>(
+            get: { Double((transformFrame?[keyPath: key] ?? 0) / unit) },
+            set: { value in
+                guard var frame = transformFrame, value.isFinite else { return }
+                frame[keyPath: key] = max(minimum, min(32768, CGFloat(value))) * unit
+                transformFrame = frame
+                document.updateFreeTransform(frame)
+                refreshStagePreview()
+            }
+        )
+        return HStack {
+            Text(title)
+            Spacer()
+            TextField(title, value: binding, format: .number.precision(.fractionLength(0...2)))
+                .labelsHidden()
+                .frame(width: 88)
+        }
+    }
 
     private var brushSizeControls: some View {
         HStack(spacing: 5) {
@@ -782,7 +937,8 @@ struct ImageStudioView: View {
         case .color:
             ImageStudioColorPanel(
                 params: $colorGrading,
-                showClippingWarning: $showClippingWarning,
+                showHighlightWarning: $showHighlightWarning,
+                showShadowWarning: $showShadowWarning,
                 wbPickerActive: $wbPickerActive,
                 cubeLut: $cubeLut,
                 refTransfer: $refTransfer,
@@ -792,16 +948,16 @@ struct ImageStudioView: View {
                 onAutoTone: {
                     let base = document.renderComposite(includeMaskOverlay: false, excludeMaskLayer: true, applyGrading: false)
                     colorGrading = ImageStudioColorEngine.computeAutoTone(from: base)
-                    document.colorGrading = colorGrading
                     refreshStagePreview(recomputeHistogram: true)
                     showTemporaryStatus("已应用自动校色")
                 },
+                onApplyGrading: applyGrading,
                 onResetAll: {
                     colorGrading = .default
                     cubeLut = nil
                     refTransfer = nil
-                    showClippingWarning = false
-                    document.colorGrading = .default
+                    showHighlightWarning = false
+                    showShadowWarning = false
                     refreshStagePreview(recomputeHistogram: true)
                 },
                 onSaveCustomPreset: { name in
@@ -838,7 +994,6 @@ struct ImageStudioView: View {
                     }
                 },
                 onParamsChanged: {
-                    document.colorGrading = colorGrading
                     refreshStagePreview(recomputeHistogram: true)
                 }
             )
@@ -930,7 +1085,7 @@ struct ImageStudioView: View {
                         Slider(value: Binding(
                             get: { active.opacity },
                             set: {
-                                document.setLayerOpacity(active.id, opacity: $0, commit: false)
+                                document.setLayerOpacity(active.id, opacity: $0)
                                 refreshStagePreview()
                             }
                         ), in: 0...1)
@@ -1014,6 +1169,8 @@ struct ImageStudioView: View {
                 .background(Color.secondary.opacity(0.14))
                 .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(palette.hairlineBorder, lineWidth: 0.6))
+                .draggable("studio-layer:\(layer.id)")
+                .help("拖动缩略图调整图层顺序")
 
             VStack(alignment: .leading, spacing: 2) {
                 if renamingLayerId == layer.id {
@@ -1081,6 +1238,14 @@ struct ImageStudioView: View {
                 .stroke(isSelected ? palette.accent.opacity(0.55) : Color.clear, lineWidth: 1)
         )
         .contentShape(Rectangle())
+        .dropDestination(for: String.self) { items, _ in
+            guard let item = items.first, item.hasPrefix("studio-layer:") else { return false }
+            let id = String(item.dropFirst("studio-layer:".count))
+            guard id != layer.id, document.snapshot.layers.contains(where: { $0.id == id }) else { return false }
+            document.moveLayer(id, toPositionOf: layer.id)
+            refreshStagePreview()
+            return true
+        }
         .onTapGesture {
             document.selectLayer(layer.id)
             renderRevision += 1
@@ -1104,7 +1269,7 @@ struct ImageStudioView: View {
         let options = model.catalog.studioEditOptions
         let route = options.first(where: { $0.id == editModelID })?.id ?? options.first?.id ?? ""
         let dims = outpaintExpand.outputDimensions(forWidth: document.width, height: document.height)
-        let overLimit = max(dims.width, dims.height) > ImageStudioCodec.maxImageSide
+        let overLimit = !ImageStudioCodec.supportsCanvas(width: dims.width, height: dims.height)
         let ready = activeTab == .inpaint ? hasMask : (outpaintExpand.totalExpand > 0 && !overLimit)
         return VStack(alignment: .leading, spacing: 12) {
             ScrollView {
@@ -1134,7 +1299,7 @@ struct ImageStudioView: View {
                 .font(.caption)
             }
             if activeTab == .outpaint && !ready {
-                Text(overLimit ? "扩图后单边不能超过 \(ImageStudioCodec.maxImageSide) 像素。" : "请拖动边缘、填写边距或选择目标比例。")
+                Text(overLimit ? "扩图后的单边或总像素超出上限，请缩小边距。" : "请拖动边缘、填写边距或选择目标比例。")
                     .font(.caption).foregroundStyle(overLimit ? Color.red : Color.secondary)
             }
             Button { submitEdit(modelID: route) } label: {
@@ -1142,7 +1307,7 @@ struct ImageStudioView: View {
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
-            .disabled(!ready || !sourceLoaded || !model.canSave || !model.hasExecutionService ||
+            .disabled(!ready || !sourceLoaded || !model.canSave || model.needsRunVerification || !model.hasExecutionService ||
                       model.checkingEngine || route.isEmpty)
         }
         .padding(14)
@@ -1187,7 +1352,7 @@ struct ImageStudioView: View {
 
     private var outpaintInspector: some View {
         let dims = outpaintExpand.outputDimensions(forWidth: document.width, height: document.height)
-        let overLimit = dims.width > ImageStudioCodec.maxImageSide || dims.height > ImageStudioCodec.maxImageSide
+        let overLimit = !ImageStudioCodec.supportsCanvas(width: dims.width, height: dims.height)
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -1210,8 +1375,7 @@ struct ImageStudioView: View {
                             outpaintRatio = ratio
                             if ratio != "自由" {
                                 outpaintExpand = ImageStudioOutpaintExpand.forRatio(ratio, width: document.width, height: document.height)
-                                document.outpaintExpand = outpaintExpand
-                                triggerZoom(.fit)
+                                                triggerZoom(.fit)
                             }
                         } label: {
                             Text(ratio)
@@ -1233,7 +1397,7 @@ struct ImageStudioView: View {
                     Spacer()
                     Button("重置") {
                         outpaintExpand = .zero
-                        document.outpaintExpand = .zero
+                        updateFinishing()
                         outpaintRatio = "自由"
                         triggerZoom(.fit)
                     }
@@ -1266,7 +1430,7 @@ struct ImageStudioView: View {
     private func outpaintEdgeField(_ label: String, edge: WritableKeyPath<ImageStudioOutpaintExpand, Int>) -> some View {
         let value = Binding(get: { outpaintExpand[keyPath: edge] }, set: { pixels in
             outpaintExpand[keyPath: edge] = min(ImageStudioCodec.maxImageSide, max(0, pixels))
-            document.outpaintExpand = outpaintExpand
+            updateFinishing()
             outpaintRatio = "自由"
             triggerZoom(.fit)
         })
@@ -1291,7 +1455,7 @@ struct ImageStudioView: View {
                     .onSubmit { commitPendingText(at: point) }
                 HStack {
                     Spacer()
-                    Button("取消") { pendingTextPoint = nil }.controlSize(.small)
+                    Button("取消") { pendingTextPoint = nil; textInputDraft = "" }.controlSize(.small)
                     Button("放置文字") { commitPendingText(at: point) }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
@@ -1325,6 +1489,14 @@ struct ImageStudioView: View {
             }
 
             Toggle("保持原比例", isOn: $resizeLockAspect).font(.caption)
+            if resizeMode == "canvas" {
+                Picker("画布锚点", selection: $resizeAnchor) {
+                    ForEach(ImageStudioAnchor.allCases, id: \.self) { anchor in
+                        Text(anchor.title).tag(anchor)
+                    }
+                }
+                .controlSize(.small)
+            }
 
             HStack {
                 Spacer()
@@ -1344,7 +1516,35 @@ struct ImageStudioView: View {
         viewportCommandToken += 1
     }
 
+    private func updateFinishing() {
+        document.updateFinishing(.init(grading: colorGrading, lut: cubeLut, reference: refTransfer, outpaint: outpaintExpand))
+    }
+
+    private func restoreFinishingAfterHistory() {
+        colorGrading = document.colorGrading
+        cubeLut = document.cubeLut
+        refTransfer = document.refTransfer
+        outpaintExpand = document.outpaintExpand
+        outpaintRatio = "自由"
+        transformFrame = nil
+        cropRect = nil
+        if activeTab == .inpaint { _ = document.ensureMaskLayer() }
+        refreshStagePreview(recomputeHistogram: true)
+        triggerZoom(.fit)
+    }
+
+    private func applyGrading(merged: Bool) {
+        do {
+            updateFinishing()
+            try document.applyGrading(toMergedCanvas: merged)
+            restoreFinishingAfterHistory()
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
     private func refreshStagePreview(recomputeHistogram: Bool = false) {
+        updateFinishing()
         hasMask = activeTab == .inpaint && document.hasMaskPaintPixels()
         let base = document.renderComposite(includeMaskOverlay: false, excludeMaskLayer: true, applyGrading: false)
         renderedBefore = base
@@ -1352,17 +1552,16 @@ struct ImageStudioView: View {
             to: base,
             params: colorGrading,
             cubeLut: cubeLut,
-            refTransfer: refTransfer,
-            showClippingWarning: activeTab == .color && showClippingWarning
+            refTransfer: refTransfer
         )
-        renderedDisplay = graded
+        renderedDisplay = ImageStudioColorEngine.applyGrading(
+            to: graded,
+            params: .default,
+            showHighlightWarning: activeTab == .color && showHighlightWarning,
+            showShadowWarning: activeTab == .color && showShadowWarning
+        )
 
-        if activeTab == .inpaint,
-           let maskLayer = document.snapshot.layers.first(where: { $0.isMaskLayer || $0.name == ImageStudioDocument.maskLayerName }) {
-            renderedMaskOverlay = maskLayer.pixels
-        } else {
-            renderedMaskOverlay = nil
-        }
+        renderedMaskOverlay = activeTab == .inpaint ? document.maskOverlay() : nil
 
         if recomputeHistogram {
             histogram = ImageStudioColorEngine.computeHistogram(from: graded)
@@ -1385,22 +1584,16 @@ struct ImageStudioView: View {
         }
     }
 
-    private func handleCommitShape(_ kind: ImageStudioShapeKind, start: CGPoint, end: CGPoint) {
-        do {
-            try document.applyShape(
-                kind: kind,
-                start: start,
-                end: end,
-                strokeColor: paintColor,
-                strokeWidth: shapeStrokeWidth,
-                filled: shapeFilled,
-                fillColor: shapeFillColor,
-                sides: shapeSides
-            )
-            refreshStagePreview()
-        } catch {
-            errorBanner = error.localizedDescription
+    private func commitPendingShape() throws {
+        guard let shapeDraft else { return }
+        guard activeTab != .inpaint, document.snapshot.activeLayer?.isMaskLayer != true else {
+            throw ModelSettingsError.message("请回到「绘制与合成」，应用或取消待提交的图形。")
         }
+        try document.applyShape(kind: shapeDraft.kind, start: shapeDraft.start, end: shapeDraft.end,
+                                strokeColor: paintColor, strokeWidth: shapeStrokeWidth,
+                                filled: shapeFilled, fillColor: shapeFillColor, sides: shapeSides)
+        self.shapeDraft = nil
+        refreshStagePreview()
     }
 
     private func handleRecognizedFreehand(_ points: [CGPoint]) {
@@ -1433,7 +1626,7 @@ struct ImageStudioView: View {
     }
 
     private func handleMagicWandClick(_ point: CGPoint) {
-        document.applyMagicWand(at: point, tolerance: magicWandTolerance, contiguous: true, op: selectionOp, featherRadius: selectionFeather)
+        document.applyMagicWand(at: point, tolerance: magicWandTolerance, contiguous: magicWandContiguous, op: selectionOp, featherRadius: selectionFeather)
         renderRevision += 1
     }
 
@@ -1461,7 +1654,6 @@ struct ImageStudioView: View {
             let wb = ImageStudioColorEngine.computeWhiteBalance(r: sampled.r * 255, g: sampled.g * 255, b: sampled.b * 255)
             colorGrading.temperature = wb.temperature
             colorGrading.tint = wb.tint
-            document.colorGrading = colorGrading
             wbPickerActive = false
             refreshStagePreview(recomputeHistogram: true)
             showTemporaryStatus("已校正直白平衡（色温 \(Int(wb.temperature)) / 色调 \(Int(wb.tint))）")
@@ -1473,6 +1665,7 @@ struct ImageStudioView: View {
 
     private func commitPendingText(at point: CGPoint) {
         let text = textInputDraft
+        textInputDraft = ""
         pendingTextPoint = nil
         do {
             try document.applyText(text, at: point, fontSize: textFontSize, color: paintColor, bold: textBold)
@@ -1526,7 +1719,7 @@ struct ImageStudioView: View {
             switch resizeMode {
             case "image": try document.resizeImage(width: w, height: h)
             case "layer": try document.resizeActiveLayer(width: w, height: h)
-            default: try document.resizeCanvas(width: w, height: h)
+            default: try document.resizeCanvas(width: w, height: h, anchor: resizeAnchor)
             }
             showingResizePopover = false
             refreshStagePreview(recomputeHistogram: true)
@@ -1536,26 +1729,47 @@ struct ImageStudioView: View {
         }
     }
 
+    private func confirmDiscardEdits() -> Bool {
+        guard hasUnsavedChanges else { return true }
+        return model.confirmDiscardImageStudio()
+    }
+
     private func switchActiveImage(to idx: Int) {
-        guard idx >= 0 && idx < context.images.count, let data = context.images[idx].data else { return }
+        guard context.images.indices.contains(idx), let data = context.images[idx].data,
+              (idx != selectedImageIndex || standaloneProject), confirmDiscardEdits() else { return }
         do {
-            document = try ImageStudioDocument.fromImageData(data, layerName: context.images[idx].title)
+            let loaded = try Self.loadGalleryDocument(context.images[idx], model: model, fallbackData: data)
             selectedImageIndex = idx
-            sourceLoaded = true
-            errorBanner = nil
-            colorGrading = .default
-            outpaintExpand = .zero
-            outpaintRatio = "自由"
-            editPrompts = [:]
-            cubeLut = nil
-            refTransfer = nil
-            cropRect = nil
-            transformFrame = nil
-            refreshStagePreview(recomputeHistogram: true)
-            triggerZoom(.fit)
+            installDocument(loaded, standalone: false)
         } catch {
             errorBanner = error.localizedDescription
         }
+    }
+
+    private func installDocument(_ loaded: ImageStudioDocument, standalone: Bool) {
+        document = loaded
+        standaloneProject = standalone
+        sourceLoaded = true
+        errorBanner = nil
+        colorGrading = loaded.colorGrading
+        outpaintExpand = loaded.outpaintExpand
+        outpaintRatio = "自由"
+        editPrompts = [:]
+        cubeLut = loaded.cubeLut
+        refTransfer = loaded.refTransfer
+        cropRect = nil
+        shapeDraft = nil
+        transformFrame = nil
+        pendingTextPoint = nil
+        textInputDraft = ""
+        previousLayerID = nil
+        if activeTab == .inpaint {
+            previousLayerID = loaded.snapshot.activeLayerId
+            _ = loaded.ensureMaskLayer()
+        }
+        savedState = editState
+        refreshStagePreview(recomputeHistogram: true)
+        triggerZoom(.fit)
     }
 
     // MARK: - Project Persistence, Disk Export & Workflow Commit
@@ -1582,9 +1796,11 @@ struct ImageStudioView: View {
         panel.allowedContentTypes = [UTType(filenameExtension: "sstudio") ?? .zip]
         if panel.runModal() == .OK, let url = panel.url {
             do {
-                document.colorGrading = colorGrading
-                document.outpaintExpand = outpaintExpand
+                commitPendingTransform()
+                try commitPendingShape()
+                updateFinishing()
                 try ImageStudioProjectCodec.saveProject(document, to: url)
+                savedState = editState
                 showTemporaryStatus("已保存非破坏性工程：\(url.lastPathComponent)")
             } catch {
                 errorBanner = error.localizedDescription
@@ -1596,18 +1812,10 @@ struct ImageStudioView: View {
         let panel = NSOpenPanel()
         panel.title = "打开图像工作室工程（.sstudio）"
         panel.allowedContentTypes = [UTType(filenameExtension: "sstudio") ?? .zip, .zip]
-        if panel.runModal() == .OK, let url = panel.url {
+        if panel.runModal() == .OK, let url = panel.url, confirmDiscardEdits() {
             do {
                 let loaded = try ImageStudioProjectCodec.loadProject(from: url)
-                document = loaded
-                sourceLoaded = true
-                errorBanner = nil
-                colorGrading = loaded.colorGrading
-                outpaintExpand = loaded.outpaintExpand
-                outpaintRatio = "自由"
-                editPrompts = [:]
-                refreshStagePreview(recomputeHistogram: true)
-                triggerZoom(.fit)
+                installDocument(loaded, standalone: true)
                 showTemporaryStatus("已打开工程：\(url.lastPathComponent)")
             } catch {
                 errorBanner = error.localizedDescription
@@ -1622,6 +1830,7 @@ struct ImageStudioView: View {
         panel.allowedContentTypes = [.png]
         if panel.runModal() == .OK, let url = panel.url {
             do {
+                try commitPendingShape()
                 let png = try document.exportFlattenedPNG(cubeLut: cubeLut, refTransfer: refTransfer)
                 try png.write(to: url, options: .atomic)
                 showTemporaryStatus("已无损导出：\(url.lastPathComponent)")
@@ -1648,12 +1857,34 @@ struct ImageStudioView: View {
         }
     }
 
+    private func commitPendingTransform() {
+        if transformFrame != nil {
+            document.commitFreeTransform()
+            transformFrame = nil
+            refreshStagePreview()
+        }
+    }
+
     private func commitToWorkflow(_ destination: WorkflowDraft.StudioImageDestination) {
         do {
-            document.colorGrading = colorGrading
+            commitPendingTransform()
+            try commitPendingShape()
+            updateFinishing()
             let png = try document.exportFlattenedPNG(cubeLut: cubeLut, refTransfer: refTransfer)
-            try model.commitImageStudioExport(pngData: png, context: context, destination: destination)
+            try model.commitImageStudioExport(pngData: png, context: context, destination: destination, editableDocument: document)
             onDismiss()
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    private func commitActiveLayerToWorkflow(to destination: WorkflowDraft.StudioImageDestination, trimmed: Bool? = nil) {
+        do {
+            commitPendingTransform()
+            try commitPendingShape()
+            let png = try trimmed.map { try document.exportPlacedLayerPNG(trimmed: $0) } ?? document.exportActiveLayerPNG()
+            try model.commitImageStudioExport(pngData: png, context: context, destination: destination)
+            showTemporaryStatus("已将当前图层保存到 IO")
         } catch {
             errorBanner = error.localizedDescription
         }
@@ -1661,6 +1892,9 @@ struct ImageStudioView: View {
 
     private func submitEdit(modelID: String) {
         do {
+            if shapeDraft != nil {
+                throw ModelSettingsError.message("请先在「绘制与合成」应用或取消待提交图形。")
+            }
             let base: Data
             let mask: Data
             if editTask == .outpaint {

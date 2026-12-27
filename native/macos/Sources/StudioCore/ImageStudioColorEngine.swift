@@ -373,7 +373,7 @@ public enum CubeLutError: Error, LocalizedError {
     }
 }
 
-public struct CubeLutData: Sendable, Equatable {
+public struct CubeLutData: Codable, Sendable, Equatable {
     public let name: String
     public let size: Int
     public let domainMin: [Float] // 3 elements
@@ -404,7 +404,7 @@ public struct CubeLutData: Sendable, Equatable {
     }
 }
 
-public struct CubeLutState: Sendable, Equatable {
+public struct CubeLutState: Codable, Sendable, Equatable {
     public let lut: CubeLutData
     public var strength: Double // 0...1
 
@@ -515,7 +515,7 @@ public struct ColorTransferStats: Codable, Equatable, Sendable {
     public let pixelCount: Int
 }
 
-public struct ReferenceColorTransfer: Equatable, Sendable {
+public struct ReferenceColorTransfer: Codable, Equatable, Sendable {
     public let name: String
     public let stats: ColorTransferStats
     public var strength: Double // 0...1
@@ -566,6 +566,7 @@ public enum ColorPresetStore {
     }
 
     public static func saveCustomPresets(_ presets: [ImageStudioColorPreset], layout: MacNativeStorageLayout = .defaultLayout()) throws {
+        try layout.requireAvailable()
         let url = fileURL(layout: layout)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = JSONEncoder()
@@ -841,8 +842,10 @@ public enum ImageStudioColorEngine {
         params: ImageStudioColorGradingParams,
         cubeLut: CubeLutState? = nil,
         refTransfer: ReferenceColorTransfer? = nil,
-        showClippingWarning: Bool = false
+        showHighlightWarning: Bool = false,
+        showShadowWarning: Bool = false
     ) -> CGImage {
+        let showClippingWarning = showHighlightWarning || showShadowWarning
         let needsWork = !params.isIdentity || cubeLut != nil || refTransfer != nil || showClippingWarning
         guard needsWork else { return image }
 
@@ -1176,12 +1179,10 @@ public enum ImageStudioColorEngine {
             var outB = UInt8(max(0, min(255, Int((b * 255.0).rounded()))))
 
             // Clipping Warning Overlay (Red = blown highlights >= 253, Blue = crushed shadows <= 2)
-            if showClippingWarning {
-                if outR >= 253 || outG >= 253 || outB >= 253 {
-                    outR = 255; outG = 40; outB = 40
-                } else if outR <= 2 && outG <= 2 && outB <= 2 {
-                    outR = 45; outG = 115; outB = 255
-                }
+            if showHighlightWarning && (outR >= 253 || outG >= 253 || outB >= 253) {
+                outR = 255; outG = 40; outB = 40
+            } else if showShadowWarning && outR <= 2 && outG <= 2 && outB <= 2 {
+                outR = 45; outG = 115; outB = 255
             }
 
             bytes[i] = outR

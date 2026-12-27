@@ -366,6 +366,30 @@ struct FirstRunOnboardingSheet: View {
                 )
             }
             .padding(18)
+            if model.legacyLibrary.exists {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("发现 Electron 工作流库（\(model.legacyLibrary.workflowFileCount) 个 JSON）")
+                            .font(.caption.weight(.semibold))
+                        Text(model.legacyLibrary.directoryURL.path)
+                            .font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    }
+                    Spacer()
+                    Button("导入旧工作流…") {
+                        dismissForever()
+                        DispatchQueue.main.async { model.importLegacyWorkflow() }
+                    }
+                    .controlSize(.small)
+                    Button("迁移整库…") {
+                        dismissForever()
+                        DispatchQueue.main.async { model.migrateElectronLibrary() }
+                    }
+                    .controlSize(.small)
+                    .disabled(!model.canChangeStorage)
+                }
+                .padding(.horizontal, 18)
+                .padding(.bottom, 12)
+            }
             Divider()
             HStack {
                 StudioActionButton(title: "稍后再配置（先逛画布）", symbol: nil, isDark: model.isDarkAppearance, variant: .ghost, action: dismissForever)

@@ -17,6 +17,7 @@ struct WorkflowCanvasView: NSViewRepresentable {
     let nodeDurationsMs: [String: Int]
     let nodeWarnings: [String: String]
     let showMiniMap: Bool
+    let trailingOverlayWidth: CGFloat
     let snapToGrid: Bool
     let edgeStyle: StudioEdgeStyle
     let panMode: StudioPanMode
@@ -49,6 +50,8 @@ struct WorkflowCanvasView: NSViewRepresentable {
     let onDropWireOnBlank: (String, WorkflowPosition) -> Void
     let onDropReverseWireOnBlank: (String, WorkflowPosition) -> Void
     let onDropFilesOnCanvas: ([URL], WorkflowPosition, String?) -> Void
+    let canDropLibraryAssets: (UUID, String?) -> Bool
+    let onDropLibraryAssets: (UUID, WorkflowPosition, String?) -> Bool
     let onDropMediaItem: (DraggedMediaItemPayload, WorkflowPosition, String?, Int?, String?) -> Void
     let onConnectBatch: (Set<String>, String) -> Void
     let onDropBatchWireOnBlank: (Set<String>, WorkflowPosition) -> Void
@@ -95,6 +98,8 @@ struct WorkflowCanvasView: NSViewRepresentable {
         nsView.onDropWireOnBlank = onDropWireOnBlank
         nsView.onDropReverseWireOnBlank = onDropReverseWireOnBlank
         nsView.onDropFilesOnCanvas = onDropFilesOnCanvas
+        nsView.canDropLibraryAssets = canDropLibraryAssets
+        nsView.onDropLibraryAssets = onDropLibraryAssets
         nsView.onDropMediaItem = onDropMediaItem
         nsView.onConnectBatch = onConnectBatch
         nsView.onDropBatchWireOnBlank = onDropBatchWireOnBlank
@@ -106,6 +111,7 @@ struct WorkflowCanvasView: NSViewRepresentable {
         nsView.onSelectedNodeRectChange = onSelectedNodeRectChange
         nsView.onViewportRectChange = onViewportRectChange
         nsView.onZoomChange = onZoomChange
+        nsView.trailingOverlayWidth = trailingOverlayWidth
         nsView.update(
             draftID: draftID,
             preview: preview,
@@ -127,6 +133,7 @@ struct WorkflowCanvasView: NSViewRepresentable {
 }
 
 final class WorkflowCanvasNSView: NSView {
+    var trailingOverlayWidth: CGFloat = 0
     var canMove: ((String) -> Bool)?
     var onMoveNodes: (([String: WorkflowPosition]) -> Void)?
     var onSelectNodes: ((Set<String>) -> Void)?
@@ -153,6 +160,8 @@ final class WorkflowCanvasNSView: NSView {
     var onDropWireOnBlank: ((String, WorkflowPosition) -> Void)?
     var onDropReverseWireOnBlank: ((String, WorkflowPosition) -> Void)?
     var onDropFilesOnCanvas: (([URL], WorkflowPosition, String?) -> Void)?
+    var canDropLibraryAssets: ((UUID, String?) -> Bool)?
+    var onDropLibraryAssets: ((UUID, WorkflowPosition, String?) -> Bool)?
     var onDropMediaItem: ((DraggedMediaItemPayload, WorkflowPosition, String?, Int?, String?) -> Void)?
     var onConnectBatch: ((Set<String>, String) -> Void)?
     var onDropBatchWireOnBlank: ((Set<String>, WorkflowPosition) -> Void)?
@@ -692,14 +701,13 @@ final class WorkflowCanvasNSView: NSView {
         let shift = event.modifierFlags.contains(.shift)
         let option = event.modifierFlags.contains(.option)
 
-        if option || spacePressed {
+        if spacePressed {
             lastPanLocation = local
             NSCursor.closedHand.set()
             return
         }
 
-        // 00. Option (⌥) + Left-Click / Drag = Edge Knife Slicer (exact Electron useFlowEdgeCutting.ts!)
-        if event.modifierFlags.contains(.option), let nodes = preview?.document.nodes {
+        if option, let nodes = preview?.document.nodes {
             let rects = computeAbsoluteRects(nodes: nodes)
             edgeCutTrail = [canvasPoint]
             edgeCutRemovedIds = []
@@ -1039,10 +1047,15 @@ final class WorkflowCanvasNSView: NSView {
         if let activeDrag = drag {
             let dx = canvasPoint.x - activeDrag.startCanvas.x
             let dy = canvasPoint.y - activeDrag.startCanvas.y
+            let nodes = preview?.document.nodes ?? []
             var nextPositions: [String: WorkflowPosition] = [:]
             for (id, orig) in activeDrag.originals {
+                guard let node = nodes.first(where: { $0.id == id }) else { continue }
                 let raw = WorkflowPosition(x: orig.x + dx, y: orig.y + dy)
-                nextPositions[id] = CanvasTopologyHelper.snap(raw, enabled: snapToGrid)
+                let parent = node.parentId.flatMap { id in nodes.first { $0.id == id } }
+                nextPositions[id] = CanvasTopologyHelper.constrainToParent(
+                    CanvasTopologyHelper.snap(raw, enabled: snapToGrid), node: node, parent: parent
+                )
             }
             drag?.current = nextPositions
             updateAlignmentGuides(draggedIds: Set(activeDrag.originals.keys))
@@ -1054,20 +1067,7 @@ final class WorkflowCanvasNSView: NSView {
         if var box = marquee {
             box.currentCanvas = canvasPoint
             marquee = box
-            // 00. Option (⌥) + Left-Click / Drag = Edge Knife Slicer (exact Electron useFlowEdgeCutting.ts!)
-        if event.modifierFlags.contains(.option), let nodes = preview?.document.nodes {
-            let rects = computeAbsoluteRects(nodes: nodes)
-            edgeCutTrail = [canvasPoint]
-            edgeCutRemovedIds = []
-            if let edge = hitTestEdge(at: canvasPoint, rects: rects) {
-                edgeCutRemovedIds.insert(edge.id)
-                onDisconnectEdge?(edge.id)
-            }
-            needsDisplay = true
-            return
-        }
-
-        if let nodes = preview?.document.nodes {
+            if let nodes = preview?.document.nodes {
                 let rects = computeAbsoluteRects(nodes: nodes)
                 let boxRect = box.rect
                 let hits = Set(nodes.filter { node in
@@ -1871,8 +1871,9 @@ final class WorkflowCanvasNSView: NSView {
         let tSize = (title as NSString).size(withAttributes: titleAttrs)
         let sSize = (subtitle as NSString).size(withAttributes: subAttrs)
         let cy = bounds.midY - (tSize.height + sSize.height + 8) / 2
-        (title as NSString).draw(at: CGPoint(x: bounds.midX - tSize.width / 2, y: cy), withAttributes: titleAttrs)
-        (subtitle as NSString).draw(at: CGPoint(x: bounds.midX - sSize.width / 2, y: cy + tSize.height + 8), withAttributes: subAttrs)
+        let centerX = bounds.midX - trailingOverlayWidth / 2
+        (title as NSString).draw(at: CGPoint(x: centerX - tSize.width / 2, y: cy), withAttributes: titleAttrs)
+        (subtitle as NSString).draw(at: CGPoint(x: centerX - sSize.width / 2, y: cy + tSize.height + 8), withAttributes: subAttrs)
     }
 
     private func drawGroup(node: WorkflowNode, rect: CGRect, childCount: Int, isSelected: Bool, palette: StudioPalette) {
@@ -3049,12 +3050,16 @@ final class WorkflowCanvasNSView: NSView {
     // MARK: - Native Finder Drag-and-Drop onto Canvas (NSDraggingDestination)
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        updateFileDropHighlight(sender)
-        return .copy
+        draggingUpdated(sender)
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
         updateFileDropHighlight(sender)
+        if let token = libraryDragToken(from: sender.draggingPasteboard),
+           canDropLibraryAssets?(token, fileDropTargetNodeId) != true {
+            draggingExited(sender)
+            return []
+        }
         return .copy
     }
 
@@ -3068,6 +3073,7 @@ final class WorkflowCanvasNSView: NSView {
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         let local = convert(sender.draggingLocation, from: nil)
         let canvasPoint = toCanvasPoint(local)
+        updateFileDropHighlight(sender)
         let targetNodeId = fileDropTargetNodeId
         fileDropCanvasPoint = nil
         fileDropTargetNodeId = nil
@@ -3075,6 +3081,10 @@ final class WorkflowCanvasNSView: NSView {
         needsDisplay = true
 
         let pb = sender.draggingPasteboard
+        if let token = libraryDragToken(from: pb) {
+            let position = WorkflowPosition(x: canvasPoint.x - 140, y: canvasPoint.y - 100)
+            return onDropLibraryAssets?(token, position, targetNodeId) == true
+        }
 
         // 1. Check for SueLr internal dragged media item (dragged out of BottomNodeStylePanel onto canvas!)
         if let str = pb.string(forType: .string),
@@ -3102,12 +3112,17 @@ final class WorkflowCanvasNSView: NSView {
         return true
     }
 
+    private func libraryDragToken(from pasteboard: NSPasteboard) -> UUID? {
+        guard let text = pasteboard.string(forType: .string), text.hasPrefix(NativeLibraryAsset.dragPrefix) else { return nil }
+        return UUID(uuidString: String(text.dropFirst(NativeLibraryAsset.dragPrefix.count)))
+    }
+
     private func updateFileDropHighlight(_ sender: NSDraggingInfo) {
         let local = convert(sender.draggingLocation, from: nil)
         let canvasPoint = toCanvasPoint(local)
         fileDropCanvasPoint = canvasPoint
         if let str = sender.draggingPasteboard.string(forType: .string),
-           str.hasPrefix(DraggedMediaItemPayload.pasteboardPrefix) {
+           str.hasPrefix(DraggedMediaItemPayload.pasteboardPrefix) || str.hasPrefix(NativeLibraryAsset.dragPrefix) {
             fileDropIsMediaPayload = true
         } else {
             fileDropIsMediaPayload = false

@@ -47,6 +47,9 @@ export default defineConfig({
     },
   },
   server: {
+    watch: {
+      ignored: ['**/native/macos/.build/**', '**/native/macos/.swiftpm/**'],
+    },
     proxy: {
       '/api': {
         target: proxyTarget,

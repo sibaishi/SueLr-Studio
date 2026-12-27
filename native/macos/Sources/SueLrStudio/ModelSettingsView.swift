@@ -194,7 +194,7 @@ struct ModelSettingsView: View {
             }
             .disabled(busy)
         }
-        .frame(width: 940, height: 640)
+        .frame(minWidth: 760, idealWidth: 940, minHeight: 500, idealHeight: 620)
         .task {
             if model.settingsService == nil { await model.connectEngine() }
             initialize()
@@ -681,6 +681,29 @@ struct ModelSettingsView: View {
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
+                    if let operation = model.storageOperation {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text(operation).font(.callout)
+                        }
+                    }
+                    if let notice = model.storageNotice { Text(notice).font(.callout).textSelection(.enabled) }
+                    if let error = model.storageError ?? model.catalogError {
+                        Text(error).font(.callout).foregroundStyle(.red).textSelection(.enabled)
+                    }
+                    HStack(spacing: 8) {
+                        Button("更改存储目录…", action: model.relocateNativeLibrary)
+                            .disabled(!model.storageLayout.isAvailable)
+                        Button("打开已有原生库…", action: model.selectExistingNativeLibrary)
+                        if model.storageLayout.requiresExistingLibrary {
+                            Button("切回默认目录", action: model.useDefaultNativeLibrary)
+                        }
+                    }
+                    .disabled(!model.canChangeStorage)
+                    Button("迁移 Electron 整库…", action: model.migrateElectronLibrary)
+                        .disabled(!model.canChangeStorage)
+                    Text("迁移会生成独立副本并切换到新库。迁移 Electron 前，请等原版的运行和上传完成，再退出原版。")
+                        .font(.caption).foregroundStyle(.secondary)
                     HStack(spacing: 8) {
                         StudioActionButton(title: "在 Finder 打开数据目录", symbol: "folder", isDark: model.isDarkAppearance, variant: .tinted) {
                             model.openNativeDataFolder()
@@ -692,6 +715,7 @@ struct ModelSettingsView: View {
                             Task { await model.restartLocalEngine() }
                         }
                     }
+                    .disabled(model.storageOperation != nil)
                 }
             }
             .padding(18)
@@ -821,7 +845,8 @@ struct ModelSettingsView: View {
                 ProgressView().controlSize(.small)
                 Text(operation).font(.caption)
             } else if let error {
-                Text(error).foregroundStyle(palette.danger).font(.caption)
+                Text(error).foregroundStyle(palette.danger).font(.caption).lineLimit(3)
+                    .help(error)
             } else if !manualID.isEmpty {
                 Text("请先点击「添加并启用」或清空输入框。").font(.caption).foregroundStyle(.secondary)
             } else if let message {
@@ -990,6 +1015,11 @@ private struct ProjectModelRow: View {
                 TextField("接口路径", text: $item.customEndpoint, prompt: Text("/v1/chat/completions"))
                     .textFieldStyle(.roundedBorder)
                     .controlSize(.small)
+            }
+            if item.kind == .chat {
+                Toggle("使用模型原生联网", isOn: Binding(get: { item.nativeWebSearch == true }, set: { item.nativeWebSearch = $0 }))
+                    .toggleStyle(.checkbox)
+                    .help("在支持 Responses API 搜索的渠道启用。执行时还需开启对话节点的「联网」。")
             }
         }
     }

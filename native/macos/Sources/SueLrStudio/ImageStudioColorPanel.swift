@@ -7,7 +7,8 @@ import UniformTypeIdentifiers
 
 struct ImageStudioColorPanel: View {
     @Binding var params: ImageStudioColorGradingParams
-    @Binding var showClippingWarning: Bool
+    @Binding var showHighlightWarning: Bool
+    @Binding var showShadowWarning: Bool
     @Binding var wbPickerActive: Bool
     @Binding var cubeLut: CubeLutState?
     @Binding var refTransfer: ReferenceColorTransfer?
@@ -16,6 +17,7 @@ struct ImageStudioColorPanel: View {
     let isDark: Bool
 
     let onAutoTone: () -> Void
+    let onApplyGrading: (Bool) -> Void
     let onResetAll: () -> Void
     let onSaveCustomPreset: (String) -> Void
     let onDeleteCustomPreset: (String) -> Void
@@ -86,6 +88,14 @@ struct ImageStudioColorPanel: View {
                 }
                 .padding(12)
             }
+            Divider()
+            HStack {
+                Button("应用到当前层") { onApplyGrading(false) }
+                Button("应用到合并画布") { onApplyGrading(true) }.buttonStyle(.borderedProminent)
+            }
+            .controlSize(.small)
+            .disabled(params.isIdentity && cubeLut == nil && refTransfer == nil)
+            .padding(10)
         }
         .frame(width: 312)
         .background(
@@ -112,17 +122,15 @@ struct ImageStudioColorPanel: View {
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
                         .foregroundStyle(.red)
                 }
-                Button {
-                    showClippingWarning.toggle()
-                    onParamsChanged()
-                } label: {
-                    Image(systemName: showClippingWarning ? "exclamationmark.triangle.fill" : "exclamationmark.triangle")
-                        .font(.system(size: 11))
-                        .foregroundStyle(showClippingWarning ? .orange : .secondary)
-                }
-                .buttonStyle(.plain)
-                .help("开启/关闭高光过曝(红)与暗部死黑(蓝)溢色警告")
             }
+            HStack(spacing: 12) {
+                Toggle("高光警告", isOn: $showHighlightWarning)
+                Toggle("暗部警告", isOn: $showShadowWarning)
+            }
+            .toggleStyle(.checkbox)
+            .controlSize(.small)
+            .onChange(of: showHighlightWarning) { _, _ in onParamsChanged() }
+            .onChange(of: showShadowWarning) { _, _ in onParamsChanged() }
 
             Canvas { ctx, size in
                 let bins = max(1, histogram.bins)

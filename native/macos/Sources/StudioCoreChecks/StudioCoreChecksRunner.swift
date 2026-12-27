@@ -392,6 +392,12 @@ struct StudioCoreChecksRunner {
                 ProjectedDirectEdge(source: "io_outside_in", sourceHandle: "out", target: "ai_inside", targetHandle: "in"),
                 ProjectedDirectEdge(source: "ai_inside", sourceHandle: "out", target: "io_outside_out", targetHandle: "in"),
             ], "projected direct edges")
+            let runGraph = ExecutionPayloadBuilder.selectSubgraph(document: preview.document, targetNodeId: "io_outside_out")
+            try expectEqual(Set(runGraph.nodes.map(\.id)), ["io_outside_in", "ai_inside", "io_outside_out"], "legacy run-to includes group children")
+            try expectEqual(runGraph.edges.map { "\($0.source)->\($0.target)" },
+                            ["io_outside_in->ai_inside", "ai_inside->io_outside_out"], "legacy group edges reach execution")
+            try expect(runGraph.edges.allSatisfy { $0.sourceHandle == "result" && $0.targetHandle == "input" },
+                       "legacy handles match the unified connectors used by the engine")
         }
 
         await run("unknown workflow/settings/metadata/node.data fields survive lossless round-trip") {
@@ -506,6 +512,12 @@ struct StudioCoreChecksRunner {
             try expectEqual(try Data(contentsOf: sampleFile), expectedBytes, "legacy file unchanged")
         }
 
+        await run("native storage relocation, full Electron library import, and failed transfer isolation") {
+            try await checkNativeLibraryTransfer()
+        }
+        await run("library drops preserve asset order, target IO and AI, and undo in one step") {
+            try checkLibraryCanvasInsertion()
+        }
         await run("StudioAPIClient sends token via headers only and SSEEventParser decodes incremental frames") {
             let token = "session-secret-9999"
             let client = StudioAPIClient(baseURL: URL(string: "http://127.0.0.1:41234")!, sessionToken: token)

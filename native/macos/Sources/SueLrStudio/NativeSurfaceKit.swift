@@ -416,6 +416,7 @@ struct StudioSegmentedControl<Value: Hashable>: View {
     @Namespace private var pillNamespace
 
     var body: some View {
+        let palette = StudioPalette(isDark: isDark)
         HStack(spacing: 2) {
             ForEach(options) { opt in
                 let selected = opt.value == selection
@@ -426,7 +427,7 @@ struct StudioSegmentedControl<Value: Hashable>: View {
                 } label: {
                     Text(opt.label)
                         .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(selected ? Color.primary : Color.secondary)
+                        .foregroundStyle(selected ? palette.foreground : palette.mutedForeground)
                         .padding(.horizontal, 10)
                         .frame(maxWidth: .infinity)
                         .frame(height: 24)

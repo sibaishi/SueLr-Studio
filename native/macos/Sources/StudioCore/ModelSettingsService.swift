@@ -177,6 +177,51 @@ public actor ModelSettingsService {
         return try await restore(settings)
     }
 
+    /// Give a relocated profile its own keychain entries so replacing or deleting a key in
+    /// the new library cannot invalidate the saved connection in the original library.
+    public func isolateRelocatedKeys(in catalog: ModelCatalog) async throws -> ModelCatalog {
+        var runtime = catalog.runtime
+        var newReferences: [String] = []
+        var missingKey = false
+        var changed = false
+        do {
+            for index in runtime.configs.indices where runtime.configs[index].nativeKeyId != nil {
+                var config = runtime.configs[index]
+                try config.normalize()
+                let source = try? credential(config)
+                config.nativeKeyId = nil
+                changed = true
+                if let source {
+                    let reference = UUID().uuidString
+                    let copy = Credential(id: source.id, base: source.base, nativeKeyId: reference, apiKey: source.apiKey)
+                    try keys.add(encoder.encode(copy), reference: reference)
+                    newReferences.append(reference)
+                    config.nativeKeyId = reference
+                } else {
+                    missingKey = true
+                }
+                runtime.configs[index] = config
+            }
+        } catch {
+            for reference in newReferences { try? keys.remove(reference) }
+            throw error
+        }
+        guard changed else { return catalog }
+        let saved: StudioResponse
+        do {
+            saved = try await client.settingsRequest("studio", method: "PUT", body: encoder.encode(StudioResponse(runtime: runtime)))
+        } catch {
+            if let current: StudioResponse = try? await client.settingsRequest("studio") {
+                let retained = Set(current.runtime.configs.compactMap(\.nativeKeyId))
+                for reference in newReferences where !retained.contains(reference) { try? keys.remove(reference) }
+            }
+            throw error
+        }
+        var loaded = try await restore(saved)
+        if missingKey { loaded.warning = "部分连接需要重新输入密钥。原库中的密钥仍保留。" }
+        return loaded
+    }
+
     public func save(_ connection: ProviderConnection, key: String, in catalog: ModelCatalog,
                      makeActive: Bool, removeKey: Bool = false) async throws -> ModelCatalog {
         var config = connection

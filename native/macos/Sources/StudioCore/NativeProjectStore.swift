@@ -1,3 +1,5 @@
+import CryptoKit
+import Darwin
 import Foundation
 
 public struct RecentProjectEntry: Codable, Sendable, Equatable, Identifiable {
@@ -61,6 +63,7 @@ public struct AutoDraftMetadata: Codable, Sendable, Equatable {
     public let archiveFileName: String
     public let isDirty: Bool
     public let activeRun: ActiveRunMarker?
+    public let hasUnsavedResults: Bool?
 }
 
 public struct LoadedNativeProject: Sendable {
@@ -73,6 +76,7 @@ public struct LoadedNativeProject: Sendable {
 }
 
 public struct RecoveredDraftSnapshot: Sendable {
+    public let tabId: UUID?
     public let metadata: AutoDraftMetadata
     public let draft: WorkflowDraft
     public let results: WorkflowResultsStore
@@ -82,6 +86,13 @@ public struct RecoveredDraftSnapshot: Sendable {
 private struct StoredOutputFileEntry: Codable, Sendable {
     let url: String
     let fileName: String
+}
+
+private struct StoredInputFileEntry: Codable, Sendable {
+    let url: String
+    let fileName: String
+    let originalName: String
+    let mimeType: String
 }
 
 /// Manages isolated native projects, recent project list, auto-drafts, durable generated outputs, and abnormal-exit recovery.
@@ -104,6 +115,12 @@ public struct NativeProjectStore: Sendable {
         layout.draftsDirectory.appendingPathComponent("autosave", isDirectory: true)
     }
 
+    public func imageStudioProjectURL(for assetURL: String) -> URL {
+        let digest = SHA256.hash(data: Data(assetURL.utf8)).map { String(format: "%02x", $0) }.joined()
+        return layout.rootDirectory.appendingPathComponent("image-studio", isDirectory: true)
+            .appendingPathComponent(digest).appendingPathExtension("sstudio")
+    }
+
     private func projectDirectory(for id: String) -> URL {
         let safeId = WorkflowArchiveInspector.safeArchiveName(id)
         return projectsDirectory.appendingPathComponent(safeId, isDirectory: true)
@@ -115,17 +132,13 @@ public struct NativeProjectStore: Sendable {
         results: WorkflowResultsStore,
         outputMediaByURL: [String: Data]
     ) throws -> String {
+        try layout.requireAvailable()
         let fm = FileManager.default
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
 
-        let archiveFileName = draft.prefersArchiveExport ? "workflow.zip" : "workflow.json"
-        let staleOther = draft.prefersArchiveExport ? "workflow.json" : "workflow.zip"
-        try? fm.removeItem(at: directory.appendingPathComponent(staleOther))
-        let workflowFile = directory.appendingPathComponent(archiveFileName)
-        try draft.writeCopy(to: workflowFile, allowOverwrite: true)
-
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes]
+        let archiveFileName = try writeWorkflowSnapshot(draft, in: directory, encoder: encoder)
         let resultsData = try encoder.encode(results)
         try resultsData.write(to: directory.appendingPathComponent("results.json"), options: .atomic)
 
@@ -145,9 +158,37 @@ public struct NativeProjectStore: Sendable {
         return archiveFileName
     }
 
+    private func writeWorkflowSnapshot(_ draft: WorkflowDraft, in directory: URL, encoder: JSONEncoder) throws -> String {
+        if draft.prefersArchiveExport && draft.preview.unresolvedAssetReferences.isEmpty {
+            do {
+                try draft.writeCopy(to: directory.appendingPathComponent("workflow.zip"), allowOverwrite: true)
+                return "workflow.zip"
+            } catch ZipArchiveError.sizeLimitExceeded {
+                // Managed snapshots can keep large inputs as separate files; portable ZIP limits still apply.
+            }
+        }
+        let json = try draft.editedJSON().data
+        guard json.count <= ZipArchiveReader.maxArchiveBytes else { throw ZipArchiveError.sizeLimitExceeded }
+        try json.write(to: directory.appendingPathComponent("workflow.json"), options: .atomic)
+        let assets = draft.liveAssets()
+        if !assets.isEmpty {
+            let inputs = directory.appendingPathComponent("inputs", isDirectory: true)
+            try FileManager.default.createDirectory(at: inputs, withIntermediateDirectories: false)
+            var manifest: [StoredInputFileEntry] = []
+            for asset in assets {
+                let fileName = UUID().uuidString
+                try asset.data.write(to: inputs.appendingPathComponent(fileName), options: .atomic)
+                manifest.append(.init(url: asset.url, fileName: fileName, originalName: asset.fileName, mimeType: asset.mimeType))
+            }
+            try encoder.encode(manifest).write(to: directory.appendingPathComponent("inputs-manifest.json"), options: .atomic)
+        }
+        return "workflow.json"
+    }
+
     private func readSnapshotDirectory(at directory: URL, preferredArchiveName: String? = nil) throws -> (WorkflowDraft, WorkflowResultsStore, [String: Data], String) {
         let fm = FileManager.default
-        let candidates = [preferredArchiveName, "workflow.zip", "workflow.json"].compactMap { $0 }
+        let names = ["workflow.zip", "workflow.json"]
+        let candidates = (preferredArchiveName.flatMap { names.contains($0) ? [$0] : nil } ?? []) + names
         var workflowURL: URL?
         var resolvedName = "workflow.json"
         for name in candidates {
@@ -162,7 +203,23 @@ public struct NativeProjectStore: Sendable {
             throw CocoaError(.fileReadNoSuchFile)
         }
         let imported = try WorkflowImport.read(workflowURL)
-        let draft = WorkflowDraft(imported)
+        var draft = WorkflowDraft(imported)
+        let inputManifest = directory.appendingPathComponent("inputs-manifest.json")
+        if let data = try? Data(contentsOf: inputManifest),
+           let manifest = try? JSONDecoder().decode([StoredInputFileEntry].self, from: data) {
+            let unresolved = Set(imported.preview.unresolvedAssetReferences)
+            let inputs = directory.appendingPathComponent("inputs", isDirectory: true)
+            for item in manifest where unresolved.contains(item.url) && UUID(uuidString: item.fileName) != nil {
+                let stored = inputs.appendingPathComponent(item.fileName)
+                let info = try? stored.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+                guard info?.isRegularFile == true, info?.isSymbolicLink != true,
+                      let size = info?.fileSize, size <= ZipArchiveReader.maxArchiveBytes,
+                      let bytes = try? Data(contentsOf: stored, options: .mappedIfSafe),
+                      let media = try? ImportedMediaInput.fromData(bytes, fileName: item.originalName,
+                                                                   preferredMimeType: item.mimeType) else { continue }
+                try draft.relinkMissingAsset(for: item.url, with: media)
+            }
+        }
 
         let results: WorkflowResultsStore
         let resultsURL = directory.appendingPathComponent("results.json")
@@ -178,7 +235,8 @@ public struct NativeProjectStore: Sendable {
         let outputsDir = directory.appendingPathComponent("outputs", isDirectory: true)
         if let data = try? Data(contentsOf: manifestURL),
            let manifest = try? JSONDecoder().decode([StoredOutputFileEntry].self, from: data) {
-            for item in manifest {
+            for item in manifest where !["", ".", ".."].contains(item.fileName)
+                && !item.fileName.contains("/") && !item.fileName.contains("\\") && !item.fileName.contains("\0") {
                 let fileURL = outputsDir.appendingPathComponent(item.fileName)
                 if let bytes = try? Data(contentsOf: fileURL), !bytes.isEmpty {
                     mediaByURL[item.url] = bytes
@@ -199,7 +257,10 @@ public struct NativeProjectStore: Sendable {
     ) throws -> RecentProjectEntry {
         let projectId = id ?? draft.preview.document.id
         let dir = projectDirectory(for: projectId)
-        _ = try writeSnapshotDirectory(at: dir, draft: draft, results: results, outputMediaByURL: outputMediaByURL)
+        let staging = dir.deletingLastPathComponent().appendingPathComponent(".project-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: staging) }
+        _ = try writeSnapshotDirectory(at: staging, draft: draft, results: results, outputMediaByURL: outputMediaByURL)
+        try publishSnapshot(from: staging, to: dir)
         let entry = RecentProjectEntry(
             id: projectId,
             name: draft.preview.document.name,
@@ -239,7 +300,14 @@ public struct NativeProjectStore: Sendable {
               let entries = try? JSONDecoder().decode([RecentProjectEntry].self, from: data) else {
             return []
         }
-        return entries.filter { FileManager.default.fileExists(atPath: $0.filePath) }
+        return entries.compactMap { entry in
+            let path = entry.isManagedProject ? projectDirectory(for: entry.id).path : entry.filePath
+            guard FileManager.default.fileExists(atPath: path) else { return nil }
+            if path == entry.filePath { return entry }
+            return RecentProjectEntry(id: entry.id, name: entry.name, filePath: path,
+                                      isManagedProject: true, updatedAt: entry.updatedAt,
+                                      nodeCount: entry.nodeCount, outputCount: entry.outputCount)
+        }
     }
 
     public func recordRecentExternalFile(url: URL, name: String, nodeCount: Int) {
@@ -255,26 +323,57 @@ public struct NativeProjectStore: Sendable {
     }
 
     private func upsertRecent(_ entry: RecentProjectEntry) throws {
+        try layout.requireAvailable()
         try FileManager.default.createDirectory(at: layout.rootDirectory, withIntermediateDirectories: true)
         var list = listRecentProjects()
         list.removeAll { $0.id == entry.id || $0.filePath == entry.filePath }
         list.insert(entry, at: 0)
-        if list.count > 20 { list = Array(list.prefix(20)) }
+        let externalIDs = Set(list.lazy.filter { !$0.isManagedProject }.prefix(20).map(\.id))
+        list.removeAll { !$0.isManagedProject && !externalIDs.contains($0.id) }
+        try writeRecentProjects(list)
+    }
+
+    private func writeRecentProjects(_ list: [RecentProjectEntry]) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes]
         try encoder.encode(list).write(to: recentProjectsFile, options: .atomic)
     }
 
     public func removeRecentEntry(id: String) throws {
+        try layout.requireAvailable()
         var list = listRecentProjects()
         list.removeAll { $0.id == id }
         try FileManager.default.createDirectory(at: layout.rootDirectory, withIntermediateDirectories: true)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.withoutEscapingSlashes]
-        try encoder.encode(list).write(to: recentProjectsFile, options: .atomic)
+        try writeRecentProjects(list)
+    }
+
+    /// The old recent-list limit could hide saved managed projects. Recover their rows during relocation.
+    func restoreUnindexedProjects() throws {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: projectsDirectory.path) else { return }
+        var list = listRecentProjects()
+        let indexed = Set(list.filter(\.isManagedProject).map(\.filePath))
+        let folders = try fm.contentsOfDirectory(at: projectsDirectory, includingPropertiesForKeys: [.contentModificationDateKey],
+                                                options: [.skipsHiddenFiles])
+        for folder in folders where !indexed.contains(folder.path) {
+            try Task.checkCancellation()
+            let candidates = ["workflow.zip", "workflow.json"].map { folder.appendingPathComponent($0) }
+            guard let file = candidates.first(where: { fm.fileExists(atPath: $0.path) }),
+                  let preview = try? WorkflowImport.read(file).preview else { continue }
+            let resultsFile = folder.appendingPathComponent("results.json")
+            let results = (try? Data(contentsOf: resultsFile))
+                .flatMap { try? JSONDecoder().decode(WorkflowResultsStore.self, from: $0) }
+            let modified = try? folder.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            list.append(RecentProjectEntry(id: folder.lastPathComponent, name: preview.document.name,
+                                         filePath: folder.path, isManagedProject: true,
+                                         updatedAt: Int64((modified ?? .distantPast).timeIntervalSince1970 * 1000),
+                                         nodeCount: preview.nodeCount, outputCount: results?.totalOutputCount ?? 0))
+        }
+        try writeRecentProjects(list.sorted { $0.updatedAt > $1.updatedAt })
     }
 
     public func deleteManagedProject(id: String) throws {
+        try layout.requireAvailable()
         let dir = projectDirectory(for: id)
         if FileManager.default.fileExists(atPath: dir.path) {
             try FileManager.default.removeItem(at: dir)
@@ -303,16 +402,29 @@ public struct NativeProjectStore: Sendable {
 
     // MARK: - Auto-Draft & Abnormal Exit Recovery
 
+    private func autoDraftDirectory(tabId: UUID?) -> URL {
+        guard let tabId else { return autosaveDirectory }
+        return layout.draftsDirectory.appendingPathComponent(tabId.uuidString, isDirectory: true)
+    }
+
     public func saveAutoDraft(
         projectId: String?,
         sourceFileName: String,
         draft: WorkflowDraft,
         results: WorkflowResultsStore,
         outputMediaByURL: [String: Data],
-        activeRun: ActiveRunMarker?
+        activeRun: ActiveRunMarker?,
+        tabId: UUID? = nil,
+        hasUnsavedResults: Bool = false
     ) throws {
+        let destination = autoDraftDirectory(tabId: tabId)
+        let staging = destination
+            .deletingLastPathComponent()
+            .appendingPathComponent(".draft-\(UUID().uuidString)", isDirectory: true)
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: staging) }
         let archiveFileName = try writeSnapshotDirectory(
-            at: autosaveDirectory,
+            at: staging,
             draft: draft,
             results: results,
             outputMediaByURL: outputMediaByURL
@@ -324,11 +436,20 @@ public struct NativeProjectStore: Sendable {
             savedAt: Int64(Date().timeIntervalSince1970 * 1000),
             archiveFileName: archiveFileName,
             isDirty: draft.isModified,
-            activeRun: activeRun
+            activeRun: activeRun,
+            hasUnsavedResults: hasUnsavedResults
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes]
-        try encoder.encode(metadata).write(to: autosaveDirectory.appendingPathComponent("meta.json"), options: .atomic)
+        try encoder.encode(metadata).write(to: staging.appendingPathComponent("meta.json"), options: .atomic)
+        try publishSnapshot(from: staging, to: destination)
+    }
+
+    private func publishSnapshot(from staging: URL, to destination: URL) throws {
+        let result = FileManager.default.fileExists(atPath: destination.path)
+            ? renamex_np(staging.path, destination.path, UInt32(RENAME_SWAP))
+            : renamex_np(staging.path, destination.path, UInt32(RENAME_EXCL))
+        guard result == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     }
 
     public func updateActiveRunMarker(_ marker: ActiveRunMarker?) throws {
@@ -344,26 +465,42 @@ public struct NativeProjectStore: Sendable {
             savedAt: Int64(Date().timeIntervalSince1970 * 1000),
             archiveFileName: existing.archiveFileName,
             isDirty: existing.isDirty,
-            activeRun: marker
+            activeRun: marker,
+            hasUnsavedResults: existing.hasUnsavedResults
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes]
         try encoder.encode(updated).write(to: metaURL, options: .atomic)
     }
 
-    public func clearAutoDraft() {
-        try? FileManager.default.removeItem(at: autosaveDirectory)
+    public func clearAutoDraft(tabId: UUID? = nil) {
+        guard layout.isAvailable else { return }
+        try? FileManager.default.removeItem(at: autoDraftDirectory(tabId: tabId))
     }
 
-    public func loadRecoverableDraft() -> RecoveredDraftSnapshot? {
-        let metaURL = autosaveDirectory.appendingPathComponent("meta.json")
+    public func loadRecoverableDrafts() -> [RecoveredDraftSnapshot] {
+        let folders = (try? FileManager.default.contentsOfDirectory(
+            at: layout.draftsDirectory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
+        )) ?? []
+        return folders.compactMap { folder in
+            if folder.lastPathComponent == "autosave" { return loadRecoverableDraft() }
+            guard let tabId = UUID(uuidString: folder.lastPathComponent) else { return nil }
+            return loadRecoverableDraft(tabId: tabId)
+        }.filter {
+            $0.metadata.isDirty || $0.metadata.hasUnsavedResults == true || $0.metadata.activeRun?.confirmedTerminal == false
+        }.sorted { $0.metadata.savedAt > $1.metadata.savedAt }
+    }
+
+    public func loadRecoverableDraft(tabId: UUID? = nil) -> RecoveredDraftSnapshot? {
+        let directory = autoDraftDirectory(tabId: tabId)
+        let metaURL = directory.appendingPathComponent("meta.json")
         guard let data = try? Data(contentsOf: metaURL),
               let meta = try? JSONDecoder().decode(AutoDraftMetadata.self, from: data) else {
             return nil
         }
-        guard let (draft, results, media, _) = try? readSnapshotDirectory(at: autosaveDirectory, preferredArchiveName: meta.archiveFileName) else {
+        guard let (draft, results, media, _) = try? readSnapshotDirectory(at: directory, preferredArchiveName: meta.archiveFileName) else {
             return nil
         }
-        return RecoveredDraftSnapshot(metadata: meta, draft: draft, results: results, outputMediaByURL: media)
+        return RecoveredDraftSnapshot(tabId: tabId, metadata: meta, draft: draft, results: results, outputMediaByURL: media)
     }
 }

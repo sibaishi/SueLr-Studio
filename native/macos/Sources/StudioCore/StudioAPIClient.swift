@@ -150,9 +150,10 @@ public struct StudioAPIClient: Sendable {
 
     // MARK: - Image & Capability Extension Endpoints
 
-    private func postJSON(path: String, payload: [String: JSONValue], timeout: TimeInterval = 120) async throws -> JSONValue {
-        let body = try JSONEncoder().encode(JSONValue.object(payload))
-        var request = try makeRequest(path: path, method: "POST", body: body, contentType: "application/json")
+    private func postJSON(path: String, payload: [String: JSONValue]?, timeout: TimeInterval = 120,
+                          method: String = "POST") async throws -> JSONValue {
+        let body = try payload.map { try JSONEncoder().encode(JSONValue.object($0)) }
+        var request = try makeRequest(path: path, method: method, body: body, contentType: body == nil ? nil : "application/json")
         request.timeoutInterval = timeout
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
@@ -167,6 +168,58 @@ public struct StudioAPIClient: Sendable {
             throw StudioAPIError.httpStatus(http.statusCode, msg)
         }
         return resultData
+    }
+
+    public func listLibraryAssets(search: String, type: String, category: String, favorites: Bool,
+                                  page: Int, source: String = "all", sort: String = "newest",
+                                  group: String = "none") async throws -> JSONValue {
+        var url = URLComponents()
+        url.path = "/api/assets"
+        url.queryItems = [
+            .init(name: "search", value: String(search.prefix(200))),
+            .init(name: "type", value: type),
+            .init(name: "category", value: category),
+            .init(name: "favorite", value: favorites ? "true" : "all"),
+            .init(name: "page", value: String(page)),
+            .init(name: "source", value: source),
+            .init(name: "sort", value: sort),
+            .init(name: "group", value: group),
+        ]
+        return try await postJSON(path: url.string ?? "/api/assets", payload: nil, method: "GET")
+    }
+
+    public func favoriteLibraryAsset(id: String, favorite: Bool) async throws {
+        _ = try await postJSON(path: "/api/assets/\(id)", payload: ["favorite": .bool(favorite)], method: "PATCH")
+    }
+
+    public func renameLibraryAsset(id: String, name: String) async throws {
+        _ = try await postJSON(path: "/api/assets/\(id)", payload: ["name": .string(name)], method: "PATCH")
+    }
+
+    public func removeLibraryAssets(ids: [String]) async throws {
+        _ = try await postJSON(path: "/api/assets/batch", payload: [
+            "action": .string("remove"), "ids": .array(ids.map(JSONValue.string)),
+        ])
+    }
+
+    public func organizeLibraryAssets(ids: [String], patch: [String: JSONValue]) async throws {
+        _ = try await postJSON(path: "/api/assets/batch", payload: [
+            "action": .string("edit"), "ids": .array(ids.map(JSONValue.string)), "patch": .object(patch),
+        ])
+    }
+
+    public func recoverExecutionVideo(runId: String, recoveryId: String) async throws -> String {
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
+        guard let run = runId.addingPercentEncoding(withAllowedCharacters: allowed),
+              let recovery = recoveryId.addingPercentEncoding(withAllowedCharacters: allowed),
+              !run.isEmpty, !recovery.isEmpty, ![".", ".."].contains(run), ![".", ".."].contains(recovery) else {
+            throw StudioAPIError.httpStatus(400, "视频任务标识无效。")
+        }
+        let data = try await postJSON(path: "/api/execute/runs/\(run)/videos/\(recovery)/recover", payload: nil, timeout: 125)
+        guard let output = data["output"]?.stringValue, output.hasPrefix("/api/outputs/") else {
+            throw StudioAPIError.httpStatus(502, "本地引擎未返回有效的视频产物。")
+        }
+        return output
     }
 
     public func splitImageGrid(imageURL: String, rows: Int, cols: Int) async throws -> [String] {

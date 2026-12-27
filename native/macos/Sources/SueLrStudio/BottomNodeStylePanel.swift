@@ -10,8 +10,24 @@ import UniformTypeIdentifiers
 /// - Top drag handle adjusts panel height cleanly
 struct BottomNodeStylePanel: View {
     @ObservedObject var model: WorkspaceViewModel
+    let floatingBounds: CGRect
     @State private var isFloating = false
     @State private var floatOffset: CGSize = .zero
+    @State private var dockedFrame: CGRect = .zero
+
+    private var visibleOffset: CGSize {
+        guard isFloating, model.selectedNode?.explicitAIMode != nil, !dockedFrame.isEmpty else { return .zero }
+        let minX = floatingBounds.minX - dockedFrame.minX
+        let maxX = floatingBounds.maxX - dockedFrame.maxX
+        let minY = floatingBounds.minY - dockedFrame.minY
+        let maxY = floatingBounds.maxY - dockedFrame.maxY
+        return CGSize(width: max(minX, min(maxX, floatOffset.width)),
+                      height: max(minY, min(maxY, floatOffset.height)))
+    }
+
+    private var constrainedOffset: Binding<CGSize> {
+        Binding(get: { visibleOffset }, set: { floatOffset = $0 })
+    }
 
     var body: some View {
         Group {
@@ -21,7 +37,7 @@ struct BottomNodeStylePanel: View {
                         model: model,
                         node: node,
                         isFloating: $isFloating,
-                        floatOffset: $floatOffset
+                        floatOffset: constrainedOffset
                     )
                 } else if node.normalizedType == "io" {
                     IoBottomStylePanel(model: model, node: node)
@@ -33,7 +49,8 @@ struct BottomNodeStylePanel: View {
             }
         }
         .modifier(PanelMediaDragModifier(model: model))
-        .offset(isFloating ? floatOffset : .zero)
+        .offset(visibleOffset)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("workspaceRoot")) } action: { dockedFrame = $0 }
     }
 }
 
@@ -452,6 +469,7 @@ private struct AiBottomStylePanel: View {
                             HStack(spacing: 6) {
                                 inlineCapabilityPills
                                 promptSnippetsPill
+                                storyBiblePill
                             }
                         }
 
@@ -468,11 +486,11 @@ private struct AiBottomStylePanel: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)
-                            .background(model.canRunWorkflow ? modalityColor : Color.secondary.opacity(0.45))
+                            .background(model.canRun(targetNodeId: node.id) ? modalityColor : Color.secondary.opacity(0.45))
                             .clipShape(Capsule())
                         }
                         .buttonStyle(.plain)
-                        .disabled(!model.canRunWorkflow)
+                        .disabled(!model.canRun(targetNodeId: node.id))
                         .help("运行至此节点")
                     }
                 }
@@ -925,6 +943,26 @@ private struct AiBottomStylePanel: View {
 
         default:
             EmptyView()
+        }
+    }
+
+    @State private var showingStoryBible = false
+
+    private var storyBiblePill: some View {
+        Button {
+            showingStoryBible = true
+        } label: {
+            let count = node.storyCardIds.count
+            Label(count == 0 ? "故事圣经" : "故事圣经（\(count)）", systemImage: "book.closed")
+                .font(.caption.weight(.medium))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(Color.secondary.opacity(0.11), in: Capsule())
+        }
+        .buttonStyle(StudioPressScaleStyle())
+        .disabled(!canEdit)
+        .popover(isPresented: $showingStoryBible, arrowEdge: .top) {
+            WorkflowStoryBibleView(model: model, node: node) { showingStoryBible = false }
         }
     }
 

@@ -62,6 +62,18 @@ func checkM2Lossless4K8KOrientationAlphaAndColorProfile() throws {
     let topRight = pixelAt(decodedOrient.cgImage, x: 25, y: 5)
     try expect(topRight.r > 200 && topRight.g < 60, "EXIF 90° CW moved top-left red block to top-right")
 
+    let redCorners = [(5, 5), (55, 5), (55, 25), (5, 25), (5, 5), (25, 5), (25, 55), (5, 55)]
+    for orientation in 1...8 {
+        let png = try encodeWithEXIFOrientation(rawOriented, orientation: orientation)
+        let decoded = try ImageStudioCodec.decodeImage(from: png)
+        let corner = redCorners[orientation - 1]
+        let red = pixelAt(decoded.cgImage, x: corner.0, y: corner.1)
+        try expect(red.r > 200 && red.g < 60, "EXIF \(orientation) keeps the red block in the correct corner")
+        let bytes = ImageStudioCodec.extractRGBABytes(from: decoded.cgImage)
+        try expect(stride(from: 3, to: bytes.count, by: 4).allSatisfy { bytes[$0] == 255 },
+                   "EXIF \(orientation) preserves every opaque pixel")
+    }
+
     // 2. 4K (3840x2160) Display P3 + Alpha Transparency lossless preservation + original immutability
     let p3Space = CGColorSpace(name: CGColorSpace.displayP3)!
     var bytes4K = [UInt8](repeating: 0, count: 3840 * 2160 * 4)
@@ -159,6 +171,8 @@ func checkM2LayersToolsSelectionsShapesAndTransform() throws {
     }
     let circleRec = ImageStudioShapeRecognizer.recognize(points: circlePts)
     try expectEqual(circleRec?.kind, .ellipse, "shape recognizer detects circle/ellipse")
+    let resizedShape = ImageStudioShapeKind.rectangle.path(from: .init(x: 20, y: 10), to: .init(x: 75, y: 50))
+    try expectEqual(resizedShape.boundingBoxOfPath, CGRect(x: 20, y: 10, width: 55, height: 40), "shape follows its adjusted control points")
 
     // All 15 blend modes + Free Transform + Merge Down + Multi-image Layer Merge
     for mode in ImageStudioBlendMode.allCases {
@@ -263,6 +277,7 @@ func checkM2InpaintOutpaintMasksAndProjectRoundTrip() throws {
     let greenPNG = try ImageStudioCodec.encodePNG(greenBase)
     let doc = try ImageStudioDocument.fromImageData(greenPNG, layerName: "原图")
 
+    doc.updateSelection(shape: .rectangle, rect: CGRect(x: 160, y: 70, width: 25, height: 20))
     _ = doc.ensureMaskLayer()
     try doc.applyBrushStroke(
         points: [ImageStudioStrokePoint(x: 50, y: 50, radius: 12)],
@@ -307,19 +322,37 @@ func checkM2InpaintOutpaintMasksAndProjectRoundTrip() throws {
     doc.colorGrading.exposure = 18
     doc.colorGrading.temperature = -12
     doc.outpaintExpand = exp
+    doc.cubeLut = try CubeLutState(lut: CubeLutParser.parse("""
+        LUT_3D_SIZE 2
+        0 0 0
+        1 0 0
+        0 1 0
+        1 1 0
+        0 0 1
+        1 0 1
+        0 1 1
+        1 1 1
+        """), strength: 0.42)
+    doc.refTransfer = ReferenceColorTransfer(name: "参考色",
+        stats: ImageStudioColorEngine.computeColorTransferStats(from: greenBase), strength: 0.62)
     let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("suelr-sstudio-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: tmpDir) }
     let projectURL = tmpDir.appendingPathComponent("demo.sstudio")
+    try ImageStudioProjectCodec.saveProject(doc, to: projectURL)
+    doc.colorGrading.exposure = 21
     try ImageStudioProjectCodec.saveProject(doc, to: projectURL)
 
     let reloaded = try ImageStudioProjectCodec.loadProject(from: projectURL)
     try expectEqual(reloaded.width, 200, "reloaded project preserves width")
     try expectEqual(reloaded.height, 100, "reloaded project preserves height")
     try expectEqual(reloaded.snapshot.layers.count, doc.snapshot.layers.count, "reloaded project preserves all layers")
-    try expectEqual(reloaded.colorGrading.exposure, 18, "reloaded project preserves color grading exposure")
+    try expectEqual(reloaded.colorGrading.exposure, 21, "reloaded project contains the replacement snapshot")
     try expectEqual(reloaded.colorGrading.temperature, -12, "reloaded project preserves color grading temperature")
     try expectEqual(reloaded.outpaintExpand, exp, "reloaded project preserves outpaint expand")
+    try expectEqual(reloaded.cubeLut, doc.cubeLut, "reloaded project preserves LUT data and strength")
+    try expectEqual(reloaded.refTransfer, doc.refTransfer, "reloaded project preserves reference color settings")
+    try expectEqual(reloaded.selection, doc.selection, "reloaded project preserves selection bytes")
 
     // Incompatible legacy archive detection
     let invalidURL = tmpDir.appendingPathComponent("legacy-bad.sstudio")
@@ -386,6 +419,20 @@ func checkStudioIOAndPanelReorder() throws {
     try expectEqual(draft.preview.document.nodes[0].attachments, files, "copy preserves source")
     draft.undo()
     try expectEqual(draft.preview.document, before, "undo copy leaves no empty IO")
+    let placed = try ImageStudioCodec.decodeImage(from: doc.exportPlacedLayerPNG(trimmed: false))
+    try expectEqual(placed.width, doc.width, "full-canvas layer export preserves canvas width")
+    let layerDoc = ImageStudioDocument.blankSketch(width: 64, height: 48)
+    try layerDoc.applyShape(kind: .rectangle, start: .init(x: 22, y: 15), end: .init(x: 32, y: 25),
+                            strokeColor: .init(r: 1, g: 0, b: 0), strokeWidth: 2,
+                            filled: true, fillColor: .init(r: 1, g: 0, b: 0))
+    let layerPNG = try layerDoc.exportPlacedLayerPNG(trimmed: true)
+    let trimmed = try ImageStudioCodec.decodeImage(from: layerPNG)
+    try expect(trimmed.width < 64 && trimmed.height < 48, "trimmed layer omits transparent margins")
+    let appended = try draft.saveStudioImage(png: layerPNG, label: "单独图层", to: .appendToIO(nodeId: io.id))
+    try expectEqual(Array(appended.attachments.prefix(files.count)), files, "appending a layer preserves existing IO slots")
+    try expectEqual(appended.attachments.count, files.count + 1, "one layer appended")
+    draft.undo()
+    try expectEqual(draft.preview.document, before, "append is undoable")
     draft.setLocked([io.id], locked: true)
     try expect(!draft.canSaveStudioImage(to: io.id, replacing: files[1]), "locked IO is read-only")
 }

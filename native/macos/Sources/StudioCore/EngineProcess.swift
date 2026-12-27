@@ -175,7 +175,8 @@ public final class EngineProcess: @unchecked Sendable {
             }
         }
 
-        if let devNode = environment["SUELR_NATIVE_DEV_NODE"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+        if bundle.bundleURL.pathExtension.lowercased() != "app",
+           let devNode = environment["SUELR_NATIVE_DEV_NODE"]?.trimmingCharacters(in: .whitespacesAndNewlines),
            !devNode.isEmpty,
            let devBackend = environment["SUELR_NATIVE_DEV_BACKEND"]?.trimmingCharacters(in: .whitespacesAndNewlines),
            !devBackend.isEmpty {
@@ -216,6 +217,7 @@ public final class EngineProcess: @unchecked Sendable {
         storageLayout: MacNativeStorageLayout,
         timeoutSeconds: TimeInterval = 12
     ) async throws -> RunningEngineConnection {
+        try storageLayout.requireAvailable()
         stop()
 
         guard FileManager.default.isExecutableFile(atPath: nodeExecutableURL.path) else {

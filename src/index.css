@@ -1,4 +1,4 @@
-@import "tailwindcss";
+@import "tailwindcss" source("./");
 @import "./ui/geometry.css";
 @import "./ui/theme.css";
 @import "./ui/foundations.css";

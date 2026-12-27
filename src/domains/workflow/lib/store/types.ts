@@ -234,7 +234,10 @@ export interface WorkflowState {
   duplicateCurrentWorkflowDetailed: () => Promise<WorkflowOperationResult<{ workflowId: string }>>;
   deleteCurrentWorkflow: () => Promise<boolean>;
   deleteCurrentWorkflowDetailed: () => Promise<WorkflowOperationResult<{ workflowId?: string }>>;
-  loadWorkflowDetailed: (id: string) => Promise<WorkflowOperationResult<{ workflowId: string }>>;
+  loadWorkflowDetailed: (
+    id: string,
+    options?: { restoreOnStartup?: boolean },
+  ) => Promise<WorkflowOperationResult<{ workflowId: string }>>;
   exportCurrentWorkflow: () => PersistedWorkflow;
   importWorkflowData: (payload: unknown, fallbackName?: string) => Promise<WorkflowImportResult>;
   importWorkflowDataWithMode: (

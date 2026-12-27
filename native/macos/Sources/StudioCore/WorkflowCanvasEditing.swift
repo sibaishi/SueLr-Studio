@@ -59,6 +59,16 @@ public enum CanvasTopologyHelper {
         )
     }
 
+    public static func constrainToParent(_ position: WorkflowPosition, node: WorkflowNode, parent: WorkflowNode?) -> WorkflowPosition {
+        guard let parent, parent.normalizedType == "group" else { return position }
+        let left = 20.0
+        let top = 44.0
+        return WorkflowPosition(
+            x: min(max(left, position.x), max(left, parent.width - node.width - left)),
+            y: min(max(top, position.y), max(top, parent.height - node.height - left))
+        )
+    }
+
     public static func absolutePosition(of nodeId: String, in nodes: [WorkflowNode]) -> WorkflowPosition {
         let byId = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var x = 0.0

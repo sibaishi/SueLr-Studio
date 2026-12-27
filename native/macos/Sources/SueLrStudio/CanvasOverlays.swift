@@ -262,8 +262,7 @@ struct NodeQuickActionBar: View {
 
         if shouldShow {
             VStack(spacing: 6) {
-                FloatingPillSurface(isDark: model.isDarkAppearance, cornerRadius: 999) {
-                    HStack(spacing: 6) {
+                let actions = HStack(spacing: 6) {
                         // Multi-image contextual actions
                         if isMulti && multiImageCount >= 2 {
                             Text("已选 \(multiImageCount) 图")
@@ -308,6 +307,9 @@ struct NodeQuickActionBar: View {
                             }
                             quickBtn(title: "局部重绘", symbol: "wand.and.rays", disabled: model.isRunning || busyMessage != nil) {
                                 model.openImageStudio(for: node.id, initialTab: .inpaint)
+                            }
+                            quickBtn(title: "智能消除", symbol: "eraser", disabled: model.isRunning || busyMessage != nil) {
+                                model.openImageStudio(for: node.id, initialTab: .inpaint, inpaintMode: .erase)
                             }
                             quickBtn(title: "自由扩图", symbol: "arrow.up.left.and.arrow.down.right", disabled: model.isRunning || busyMessage != nil) {
                                 model.openImageStudio(for: node.id, initialTab: .outpaint)
@@ -362,6 +364,13 @@ struct NodeQuickActionBar: View {
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
+
+                FloatingPillSurface(isDark: model.isDarkAppearance, cornerRadius: 999) {
+                    ViewThatFits(in: .horizontal) {
+                        actions.fixedSize(horizontal: true, vertical: false)
+                        ScrollView(.horizontal) { actions }
+                            .defaultScrollAnchor(.leading)
+                    }
                 }
 
                 if let msg = busyMessage ?? toastMessage {
@@ -518,11 +527,11 @@ struct SelectedNodeActionBar: View {
                             .font(.system(size: 11, weight: .bold))
                             .foregroundStyle(.white)
                             .frame(width: 24, height: 24)
-                            .background(model.canRunWorkflow ? accent : Color.secondary.opacity(0.45))
+                            .background(model.canRun(targetNodeId: node.id) ? accent : Color.secondary.opacity(0.45))
                             .clipShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(!model.canRunWorkflow)
+                    .disabled(!model.canRun(targetNodeId: node.id))
                     .help("运行至此节点")
                     .accessibilityLabel("运行至此节点")
                 }
@@ -568,8 +577,8 @@ struct ResultsDrawerView: View {
         if model.needsRunVerification { return ("待核对", palette.warning) }
         if model.runPhase == .failed || !model.nodeFailures.isEmpty { return ("有失败", palette.danger) }
         if model.runPhase == .completed { return ("已完成", palette.success) }
-        if model.runPhase == .cancelled { return ("已取消", .secondary) }
-        return ("空闲", .secondary)
+        if model.runPhase == .cancelled { return ("已取消", palette.mutedForeground) }
+        return ("空闲", palette.mutedForeground)
     }
 
     private var durationOrStepText: String {
@@ -611,7 +620,7 @@ struct ResultsDrawerView: View {
                 // Top 2 Summary Cards (Status + Step/Duration)
                 HStack(spacing: 8) {
                     summaryCard(label: "运行状态", value: statusDisplay.text, tint: statusDisplay.tint)
-                    summaryCard(label: model.isRunning ? "执行进度" : "上次耗时", value: durationOrStepText, tint: .primary)
+                    summaryCard(label: model.isRunning ? "执行进度" : "上次耗时", value: durationOrStepText, tint: palette.foreground)
                 }
                 .padding(.horizontal, 14)
                 .padding(.bottom, 8)
@@ -632,6 +641,9 @@ struct ResultsDrawerView: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
+                        if model.needsRunVerification && activeTab != 0 {
+                            runSummaryCard
+                        }
                         if activeTab == 0 {
                             resultsTabContent
                         } else if activeTab == 1 {
@@ -644,7 +656,6 @@ struct ResultsDrawerView: View {
                 }
             }
         }
-        .frame(width: 344)
     }
 
     private func summaryCard(label: String, value: String, tint: Color) -> some View {
@@ -803,6 +814,9 @@ struct ResultsDrawerView: View {
 
     @ViewBuilder
     private var historyTabContent: some View {
+        if let message = model.videoRecoveryMessage {
+            Text(message).font(.caption).textSelection(.enabled)
+        }
         if model.runHistory.isEmpty {
             Text("暂无运行历史记录。")
                 .font(.caption)
@@ -830,6 +844,16 @@ struct ResultsDrawerView: View {
                     Text("任务：\(rec.runId)")
                         .font(.caption2.monospaced())
                         .foregroundStyle(.secondary)
+                    ForEach(rec.recoverableVideos) { recovery in
+                        let node = model.preview?.document.nodes.first { $0.id == recovery.nodeId }
+                        Button {
+                            Task { await model.recoverVideo(recovery, from: rec) }
+                        } label: {
+                            Label(model.recoveringVideoId == recovery.id ? "正在取回…" : "取回视频 · \(node?.label ?? recovery.nodeId)",
+                                  systemImage: "arrow.down.circle")
+                        }
+                        .disabled(model.busy || node == nil || !model.hasExecutionService)
+                    }
                 }
             }
         }
@@ -863,7 +887,7 @@ struct ResultsDrawerView: View {
                     .font(.caption2.monospaced())
                     .foregroundStyle(.secondary)
             }
-            HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 if let firstFailure = model.nodeFailures.values.first {
                     Button("定位出错：\(firstFailure.nodeLabel)") {
                         model.locateNode(firstFailure.nodeId)
@@ -873,6 +897,9 @@ struct ResultsDrawerView: View {
                 if model.needsRunVerification && model.activeRunId != nil {
                     Button("核对状态", action: model.verifyUncertainRunStatus)
                         .controlSize(.small)
+                }
+                if model.needsRunVerification && !model.isRunning {
+                    Button("已核对，解除锁定", action: model.acknowledgeUnverifiedRun).controlSize(.small)
                 }
                 if !model.isRunning && (model.runPhase == .failed || model.runPhase == .uncertain || model.runPhase == .cancelled) {
                     Button("重试") { model.runWorkflow() }
@@ -939,6 +966,28 @@ struct WorkflowLibrarySheet: View {
                     onDismiss()
                     DispatchQueue.main.async { model.openImportPanel() }
                 }
+            }
+
+            if model.legacyLibrary.exists {
+                HStack {
+                    Text("Electron 工作流库 · \(model.legacyLibrary.workflowFileCount) 个 JSON")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .help(model.legacyLibrary.directoryURL.path)
+                    Spacer()
+                    Button("导入旧工作流…") {
+                        onDismiss()
+                        DispatchQueue.main.async { model.importLegacyWorkflow() }
+                    }
+                    .controlSize(.small)
+                    Button("迁移整库…") {
+                        onDismiss()
+                        DispatchQueue.main.async { model.migrateElectronLibrary() }
+                    }
+                    .controlSize(.small)
+                    .disabled(!model.canChangeStorage)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 8)
             }
 
             HStack(spacing: 12) {
@@ -1044,7 +1093,7 @@ struct WorkflowLibrarySheet: View {
             .padding(.horizontal, 18)
             .padding(.vertical, 12)
         }
-        .frame(width: 860, height: 600)
+        .frame(minWidth: 790, idealWidth: 860, minHeight: 480, idealHeight: 600)
         .confirmationDialog(
             pendingDeleteEntry?.isManagedProject == true
                 ? "删除本地项目「\(pendingDeleteEntry?.name ?? "")」？"
@@ -1279,8 +1328,8 @@ struct CommandPaletteSheet: View {
             CommandEntry(id: "settings", title: "打开工作室设置中心", category: "设置", symbol: "gearshape", shortcut: "⌘,") {
                 model.showingModelSettings = true
             },
-            CommandEntry(id: "results", title: model.showingResultsDrawer ? "收起结果抽屉" : "展开结果抽屉", category: "视图", symbol: "sidebar.right", shortcut: "⌘P") {
-                model.showingResultsDrawer.toggle()
+            CommandEntry(id: "results", title: model.resultsDrawerVisible ? "收起结果抽屉" : "展开结果抽屉", category: "视图", symbol: "sidebar.right", shortcut: "⌘P") {
+                model.toggleResultsDrawer()
             },
             CommandEntry(id: "theme", title: "切换外观（当前：\(model.themeMode.title)）", category: "外观", symbol: model.themeMode.symbol, shortcut: "⇧⌘T") {
                 model.themeMode = model.themeMode.next

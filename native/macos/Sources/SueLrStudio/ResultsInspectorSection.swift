@@ -21,13 +21,10 @@ struct ResultsInspectorSection: View {
             HStack {
                 Text("执行与结果").font(.headline)
                 Spacer()
-                Button("运行至此", systemImage: "play.fill") {
+                StudioActionButton(title: "运行至此", symbol: "play.fill", isDark: model.isDarkAppearance,
+                                   variant: .primary, height: 24, disabled: !model.canRun(targetNodeId: node.id)) {
                     model.runWorkflow(targetNodeId: node.id)
                 }
-                .controlSize(.small)
-                .buttonStyle(.borderedProminent)
-                .tint(palette.accent)
-                .disabled(!model.canRunWorkflow)
                 .accessibilityLabel("运行至此节点")
             }
 
@@ -66,7 +63,7 @@ struct ResultsInspectorSection: View {
                         model.runWorkflow(targetNodeId: node.id)
                     }
                     .controlSize(.small)
-                    .disabled(!model.canRunWorkflow)
+                    .disabled(!model.canRun(targetNodeId: node.id))
                 }
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)

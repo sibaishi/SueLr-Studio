@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import type { getProviderAdapter } from '../../providers/index.ts';
 import type { EndpointCategory } from '../project-models.ts';
 import {
@@ -23,6 +24,32 @@ import {
 } from './normalization.ts';
 import { type buildSeedreamBody, buildSeedreamRequest } from './seedream.ts';
 import type { LooseRecord, ProgressCallback } from './shared.ts';
+
+export async function toMultipartEditMask(blob: Blob): Promise<Blob> {
+  const input = Buffer.from(await blob.arrayBuffer());
+  const image = sharp(input, { limitInputPixels: 34_000_000 });
+  const { data, info } = await image.ensureAlpha().toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
+  for (let offset = 0; offset < data.length; offset += 4) {
+    const value = data[offset];
+    if (
+      data[offset + 3] !== 255 ||
+      (value !== 0 && value !== 255) ||
+      data[offset + 1] !== value ||
+      data[offset + 2] !== value
+    ) {
+      return blob;
+    }
+  }
+  for (let offset = 0; offset < data.length; offset += 4) {
+    data[offset + 3] = 255 - data[offset];
+  }
+  const mask = await sharp(data, {
+    raw: { width: info.width, height: info.height, channels: 4 },
+  })
+    .png()
+    .toBuffer();
+  return new Blob([new Uint8Array(mask)], { type: 'image/png' });
+}
 
 export function isChatCompletionsEndpoint(endpoint: unknown): boolean {
   return String(endpoint || '')
@@ -154,7 +181,9 @@ export async function executeImageGenerationAttempt(ctx: ImageAttemptDispatchCon
           imageBlobs.push({ blob, extension });
         }
       }
-      const maskBlob = requestBody.mask ? await dalleImageSourceToBlob(requestBody.mask) : null;
+      const sourceMask = requestBody.mask ? await dalleImageSourceToBlob(requestBody.mask) : null;
+      if (requestBody.mask && !sourceMask) throw new Error('蒙版转换失败，请重新选择图片。');
+      const maskBlob = sourceMask ? await toMultipartEditMask(sourceMask) : null;
       const hasCustomBackground = Boolean(requestBody.background && requestBody.background !== 'auto');
 
       const sendEditRequest = (includeBackground: boolean) => {

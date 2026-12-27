@@ -4,6 +4,12 @@ import SwiftUI
 
 // MARK: - SwiftUI Bridge for AppKit Image Studio Stage
 
+struct ImageStudioShapeDraft: Equatable {
+    let kind: ImageStudioShapeKind
+    let start: CGPoint
+    let end: CGPoint
+}
+
 struct ImageStudioCanvasView: NSViewRepresentable {
     let displayImage: CGImage
     let beforeImage: CGImage?
@@ -27,6 +33,7 @@ struct ImageStudioCanvasView: NSViewRepresentable {
     let shapeFilled: Bool
     let shapeFillColor: ImageStudioColor
     let shapeSides: Int
+    let shapeDraft: ImageStudioShapeDraft?
     let selectionShape: ImageStudioSelectionShape
     let wbPickerActive: Bool
     let cropRect: ImageStudioCropRect?
@@ -115,6 +122,7 @@ struct ImageStudioCanvasView: NSViewRepresentable {
         nsView.shapeFilled = shapeFilled
         nsView.shapeFillColor = shapeFillColor
         nsView.shapeSides = shapeSides
+        nsView.shapeDraft = shapeDraft
         nsView.selectionShape = selectionShape
         nsView.wbPickerActive = wbPickerActive
         nsView.cropRect = cropRect
@@ -169,6 +177,7 @@ final class ImageStudioStageNSView: NSView {
     var shapeFilled: Bool = false
     var shapeFillColor: ImageStudioColor = ImageStudioColor(hex: "#ffffff")
     var shapeSides: Int = 5
+    var shapeDraft: ImageStudioShapeDraft?
     var selectionShape: ImageStudioSelectionShape = .rectangle
     var wbPickerActive: Bool = false
     var cropRect: ImageStudioCropRect?
@@ -193,7 +202,7 @@ final class ImageStudioStageNSView: NSView {
         case pan(startView: CGPoint, startPan: CGPoint)
         case splitSlider
         case stroke(isEraser: Bool)
-        case shape(startCanvas: CGPoint, currentCanvas: CGPoint)
+        case shape(anchor: CGPoint, current: CGPoint, movingStart: Bool)
         case recognizeFreehand
         case selectionRect(startCanvas: CGPoint, currentCanvas: CGPoint)
         case selectionLasso
@@ -208,8 +217,14 @@ final class ImageStudioStageNSView: NSView {
     }
 
     private enum TransformHandle {
-        case move, topLeft, topRight, bottomRight, bottomLeft, rotate
+        case move, rotate
+        case resize(x: CGFloat, y: CGFloat)
     }
+
+    private static let transformHandleDirections: [CGPoint] = [
+        .init(x: -1, y: -1), .init(x: 1, y: -1), .init(x: -1, y: 1), .init(x: 1, y: 1),
+        .init(x: 0, y: -1), .init(x: 1, y: 0), .init(x: 0, y: 1), .init(x: -1, y: 0),
+    ]
 
     private enum OutpaintEdge {
         case top, right, bottom, left
@@ -490,7 +505,15 @@ final class ImageStudioStageNSView: NSView {
         case .gradient:
             activeDrag = .gradient(startCanvas: cp, currentCanvas: cp)
         case .shape:
-            activeDrag = .shape(startCanvas: cp, currentCanvas: cp)
+            if let draft = shapeDraft {
+                if hypot(vp.x - canvasToView(draft.start).x, vp.y - canvasToView(draft.start).y) <= 12 {
+                    activeDrag = .shape(anchor: draft.end, current: draft.start, movingStart: true)
+                } else if hypot(vp.x - canvasToView(draft.end).x, vp.y - canvasToView(draft.end).y) <= 12 {
+                    activeDrag = .shape(anchor: draft.start, current: draft.end, movingStart: false)
+                }
+            } else {
+                activeDrag = .shape(anchor: cp, current: cp, movingStart: false)
+            }
         case .recognize:
             liveFreehandPoints = [cp]
             activeDrag = .recognizeFreehand
@@ -538,7 +561,7 @@ final class ImageStudioStageNSView: NSView {
             } else {
                 liveStrokePoints.append(ImageStudioStrokePoint(x: cp.x, y: cp.y, radius: rawRadius))
             }
-        case .shape(let start, _):
+        case .shape(let start, _, let movingStart):
             var end = cp
             if event.modifierFlags.contains(.shift) {
                 let dx = end.x - start.x
@@ -546,7 +569,7 @@ final class ImageStudioStageNSView: NSView {
                 let side = max(abs(dx), abs(dy))
                 end = CGPoint(x: start.x + (dx >= 0 ? side : -side), y: start.y + (dy >= 0 ? side : -side))
             }
-            activeDrag = .shape(startCanvas: start, currentCanvas: end)
+            activeDrag = .shape(anchor: start, current: end, movingStart: movingStart)
         case .recognizeFreehand, .selectionLasso:
             if let last = liveFreehandPoints.last, hypot(cp.x - last.x, cp.y - last.y) >= 2.0 {
                 liveFreehandPoints.append(cp)
@@ -567,18 +590,20 @@ final class ImageStudioStageNSView: NSView {
             cropRect = updated
             onUpdateCropRect?(updated)
         case .transformHandle(let handle, let start, let initial):
-            let updated = applyTransformDrag(initial: initial, handle: handle, start: start, current: cp)
+            let updated = applyTransformDrag(initial: initial, handle: handle, start: start, current: cp,
+                                             constrained: event.modifierFlags.contains(.shift))
             transformFrame = updated
             onUpdateTransformFrame?(updated)
         case .outpaintEdge(let edge, let start, let initial):
             let dx = Int((cp.x - start.x).rounded())
             let dy = Int((cp.y - start.y).rounded())
             var next = initial
+            let maxSide = ImageStudioCodec.maxImageSide
             switch edge {
-            case .top: next.top = max(0, min(2048, initial.top - dy))
-            case .bottom: next.bottom = max(0, min(2048, initial.bottom + dy))
-            case .left: next.left = max(0, min(2048, initial.left - dx))
-            case .right: next.right = max(0, min(2048, initial.right + dx))
+            case .top: next.top = max(0, min(maxSide, initial.top - dy))
+            case .bottom: next.bottom = max(0, min(maxSide, initial.bottom + dy))
+            case .left: next.left = max(0, min(maxSide, initial.left - dx))
+            case .right: next.right = max(0, min(maxSide, initial.right + dx))
             }
             outpaintExpand = next
             onUpdateOutpaintExpand?(next)
@@ -600,7 +625,9 @@ final class ImageStudioStageNSView: NSView {
             if !pts.isEmpty {
                 onCommitStroke?(pts, isEraser)
             }
-        case .shape(let start, let end):
+        case .shape(let anchor, let current, let movingStart):
+            let start = movingStart ? current : anchor
+            let end = movingStart ? anchor : current
             if hypot(end.x - start.x, end.y - start.y) >= 2 {
                 onCommitShape?(shapeKind, start, end)
             }
@@ -851,6 +878,13 @@ final class ImageStudioStageNSView: NSView {
 
     private func drawLiveToolPreview(in ctx: CGContext) {
         switch activeDrag {
+        case .shape: break
+        default:
+            if studioTab == .draw, let draft = shapeDraft {
+                drawShapePreview(draft, in: ctx, showHandles: true)
+            }
+        }
+        switch activeDrag {
         case .stroke(let isEraser):
             guard !liveStrokePoints.isEmpty else { return }
             ctx.saveGState()
@@ -867,25 +901,9 @@ final class ImageStudioStageNSView: NSView {
             }
             ctx.restoreGState()
 
-        case .shape(let start, let end):
-            let s = canvasToView(start)
-            let e = canvasToView(end)
-            let rect = CGRect(x: min(s.x, e.x), y: min(s.y, e.y), width: abs(e.x - s.x), height: abs(e.y - s.y))
-            ctx.saveGState()
-            ctx.setStrokeColor(paintColor.cgColor)
-            ctx.setLineWidth(max(1.5, shapeStrokeWidth * zoom))
-            ctx.setLineDash(phase: 0, lengths: [6, 4])
-            switch shapeKind {
-            case .line, .arrow:
-                ctx.move(to: s)
-                ctx.addLine(to: e)
-                ctx.strokePath()
-            case .ellipse:
-                ctx.strokeEllipse(in: rect)
-            default:
-                ctx.stroke(rect)
-            }
-            ctx.restoreGState()
+        case .shape(let anchor, let current, let movingStart):
+            drawShapePreview(.init(kind: shapeKind, start: movingStart ? current : anchor,
+                                   end: movingStart ? anchor : current), in: ctx, showHandles: shapeDraft != nil)
 
         case .recognizeFreehand, .selectionLasso:
             guard liveFreehandPoints.count >= 2 else { return }
@@ -938,6 +956,29 @@ final class ImageStudioStageNSView: NSView {
         default:
             break
         }
+    }
+
+    private func drawShapePreview(_ draft: ImageStudioShapeDraft, in ctx: CGContext, showHandles: Bool) {
+        ctx.saveGState()
+        ctx.translateBy(x: canvasScreenRect.minX, y: canvasScreenRect.minY)
+        ctx.scaleBy(x: zoom, y: zoom)
+        ctx.setStrokeColor(paintColor.cgColor)
+        ctx.setFillColor(shapeFillColor.cgColor)
+        ctx.setLineWidth(shapeStrokeWidth)
+        ctx.addPath(draft.kind.path(from: draft.start, to: draft.end, sides: shapeSides))
+        ctx.drawPath(using: shapeFilled && draft.kind != .line && draft.kind != .arrow ? .fillStroke : .stroke)
+        ctx.restoreGState()
+        guard showHandles else { return }
+        ctx.saveGState()
+        ctx.setFillColor(NSColor.white.cgColor)
+        ctx.setStrokeColor(NSColor.systemBlue.cgColor)
+        ctx.setLineWidth(2)
+        for point in [draft.start, draft.end].map(canvasToView) {
+            let knob = CGRect(x: point.x - 5, y: point.y - 5, width: 10, height: 10)
+            ctx.fillEllipse(in: knob)
+            ctx.strokeEllipse(in: knob)
+        }
+        ctx.restoreGState()
     }
 
     private func drawCropOverlay(crop: ImageStudioCropRect, baseRect: CGRect, in ctx: CGContext) {
@@ -1002,9 +1043,9 @@ final class ImageStudioStageNSView: NSView {
         ctx.fillEllipse(in: CGRect(x: -6, y: local.minY - 30, width: 12, height: 12))
         ctx.strokeEllipse(in: CGRect(x: -6, y: local.minY - 30, width: 12, height: 12))
 
-        for pt in [CGPoint(x: local.minX, y: local.minY), CGPoint(x: local.maxX, y: local.minY),
-                   CGPoint(x: local.minX, y: local.maxY), CGPoint(x: local.maxX, y: local.maxY)] {
-            let hr = CGRect(x: pt.x - 5, y: pt.y - 5, width: 10, height: 10)
+        for direction in Self.transformHandleDirections {
+            let hr = CGRect(x: direction.x * local.width / 2 - 5, y: direction.y * local.height / 2 - 5,
+                            width: 10, height: 10)
             ctx.fill(hr)
             ctx.stroke(hr)
         }
@@ -1143,16 +1184,20 @@ final class ImageStudioStageNSView: NSView {
 
     private func hitTestTransformHandle(viewPoint vp: CGPoint, frame: ImageStudioTransformFrame) -> TransformHandle {
         let vr = CGRect(x: canvasScreenRect.minX + frame.x * zoom, y: canvasScreenRect.minY + frame.y * zoom, width: frame.width * zoom, height: frame.height * zoom)
-        let rotHandle = CGPoint(x: vr.midX, y: vr.minY - 24)
-        if hypot(vp.x - rotHandle.x, vp.y - rotHandle.y) <= 14 { return .rotate }
-        if hypot(vp.x - vr.minX, vp.y - vr.minY) <= 14 { return .topLeft }
-        if hypot(vp.x - vr.maxX, vp.y - vr.minY) <= 14 { return .topRight }
-        if hypot(vp.x - vr.minX, vp.y - vr.maxY) <= 14 { return .bottomLeft }
-        if hypot(vp.x - vr.maxX, vp.y - vr.maxY) <= 14 { return .bottomRight }
+        let local = CGPoint(x: vp.x - vr.midX, y: vp.y - vr.midY)
+            .applying(CGAffineTransform(rotationAngle: -frame.rotationRadians))
+        if hypot(local.x, local.y + vr.height / 2 + 24) <= 12 { return .rotate }
+        if let handle = Self.transformHandleDirections.min(by: {
+            hypot(local.x - $0.x * vr.width / 2, local.y - $0.y * vr.height / 2) <
+                hypot(local.x - $1.x * vr.width / 2, local.y - $1.y * vr.height / 2)
+        }), hypot(local.x - handle.x * vr.width / 2, local.y - handle.y * vr.height / 2) <= 12 {
+            return .resize(x: handle.x, y: handle.y)
+        }
         return .move
     }
 
-    private func applyTransformDrag(initial: ImageStudioTransformFrame, handle: TransformHandle, start: CGPoint, current: CGPoint) -> ImageStudioTransformFrame {
+    private func applyTransformDrag(initial: ImageStudioTransformFrame, handle: TransformHandle, start: CGPoint,
+                                    current: CGPoint, constrained: Bool) -> ImageStudioTransformFrame {
         var next = initial
         let dx = current.x - start.x
         let dy = current.y - start.y
@@ -1166,22 +1211,30 @@ final class ImageStudioStageNSView: NSView {
             let a0 = atan2(start.y - cy, start.x - cx)
             let a1 = atan2(current.y - cy, current.x - cx)
             next.rotationRadians = initial.rotationRadians + (a1 - a0)
-        case .bottomRight:
-            next.width = max(16, initial.width + dx)
-            next.height = max(16, initial.height + dy)
-        case .topLeft:
-            next.x = initial.x + dx
-            next.y = initial.y + dy
-            next.width = max(16, initial.width - dx)
-            next.height = max(16, initial.height - dy)
-        case .topRight:
-            next.y = initial.y + dy
-            next.width = max(16, initial.width + dx)
-            next.height = max(16, initial.height - dy)
-        case .bottomLeft:
-            next.x = initial.x + dx
-            next.width = max(16, initial.width - dx)
-            next.height = max(16, initial.height + dy)
+            if constrained {
+                let snap = CGFloat.pi / 12
+                next.rotationRadians = (next.rotationRadians / snap).rounded() * snap
+            }
+        case .resize(let x, let y):
+            let delta = CGPoint(x: dx, y: dy).applying(CGAffineTransform(rotationAngle: -initial.rotationRadians))
+            let minWidth = min(16, initial.width)
+            let minHeight = min(16, initial.height)
+            next.width = max(minWidth, initial.width + x * delta.x)
+            next.height = max(minHeight, initial.height + y * delta.y)
+            if constrained {
+                let widthScale = next.width / initial.width
+                let heightScale = next.height / initial.height
+                let factor = abs(widthScale - 1) > abs(heightScale - 1) ? widthScale : heightScale
+                let scale = max(factor, minWidth / initial.width, minHeight / initial.height)
+                next.width = initial.width * scale
+                next.height = initial.height * scale
+            }
+            let dw = next.width - initial.width
+            let dh = next.height - initial.height
+            let shift = CGPoint(x: x * dw / 2, y: y * dh / 2)
+                .applying(CGAffineTransform(rotationAngle: initial.rotationRadians))
+            next.x = initial.x + shift.x - dw / 2
+            next.y = initial.y + shift.y - dh / 2
         }
         return next
     }

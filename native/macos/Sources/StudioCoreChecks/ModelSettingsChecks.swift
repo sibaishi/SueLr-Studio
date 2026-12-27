@@ -130,6 +130,25 @@ func checkModelSettings(node: URL, backend: URL) async throws {
     var rebound = body
     rebound["baseUrl"] = .string(config.base + "/changed")
     try expectEqual(try await post(client, "test-api", rebound), 400, "retargeting cannot use stored key")
+
+    let relocatedURL = root.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: relocatedURL) }
+    _ = try NativeLibraryTransfer.copyNative(layout, to: relocatedURL)
+    let relocatedLayout = try NativeLibraryTransfer.existingLayout(at: relocatedURL, active: layout)
+    let relocatedEngine = EngineProcess()
+    defer { relocatedEngine.stop() }
+    let relocatedConnection = try await relocatedEngine.startManaged(nodeExecutableURL: node, backendEntryURL: backend,
+                                                                     storageLayout: relocatedLayout)
+    let relocatedClient = StudioAPIClient(baseURL: relocatedConnection.baseURL, sessionToken: relocatedConnection.sessionToken)
+    let relocatedService = ModelSettingsService(client: relocatedClient, keys: keys)
+    let relocatedCatalog = try await relocatedService.isolateRelocatedKeys(in: relocatedService.load())
+    let relocatedKey = relocatedCatalog.runtime.configs.first { $0.id == config.id }?.nativeKeyId
+    try expect(relocatedKey != nil && relocatedKey != ref, "copy gets its own credential references")
+    try expectEqual(try await post(relocatedClient, "test-api", body), 200, "copy restores isolated credentials")
+    _ = try await relocatedService.delete(config.id, in: relocatedCatalog)
+    try expect(keys.read(ref) != nil, "deleting a connection from the copy preserves the original key")
+    try expectEqual(try await post(client, "test-api", body), 200, "original connection remains usable")
+
     config.enabled = false
     catalog = try await restored.save(config, key: "", in: catalog, makeActive: false)
     try expect(!catalog.ready.contains(config.id) && keys.read(ref) != nil, "disable without deleting key")

@@ -29,6 +29,7 @@ import { workflowsRepository } from '../workflows/workflows.repository.ts';
 import {
   collectExecutionOutputUrls,
   type ExecutionHistoryEntry,
+  type ExecutionNodeResult,
   listExecutionHistory,
   publicExecutionHistory,
   readExecutionHistory,
@@ -239,8 +240,13 @@ export class ExecutionService {
       const entry = readExecutionHistory(runId, options.scope);
       if (entry && isResourceVisibleForScope(entry, options.scope)) {
         return entry.status === 'running'
-          ? { ...publicExecutionHistory(entry), status: 'failed', error: '上次运行被后端重启中断。' }
-          : publicExecutionHistory(entry);
+          ? {
+              ...publicExecutionHistory(entry, true),
+              status: 'failed',
+              interrupted: true,
+              error: '上次运行被后端重启中断。',
+            }
+          : publicExecutionHistory(entry, true);
       }
       logger.warn('execution status fell back to idle', {
         runId,
@@ -403,6 +409,7 @@ export class ExecutionService {
           ].slice(0, 20),
         };
       });
+    const nodeResults: ExecutionNodeResult[] = [];
     const history: ExecutionHistoryEntry = {
       runId: snapshot.runId,
       workflowId: snapshot.workflowId,
@@ -442,6 +449,11 @@ export class ExecutionService {
         if (nodeId) {
           completedNodes.add(nodeId);
           activeNodes.delete(nodeId);
+          nodeResults.push({
+            nodeId,
+            outputs: asPlainObject(data.outputs),
+            duration: typeof data.duration === 'number' ? data.duration : undefined,
+          });
         }
         collectExecutionOutputUrls(data.outputs, outputs);
         const completedNodeId = cleanString(data.nodeId, 120);
@@ -503,8 +515,8 @@ export class ExecutionService {
           failCount: terminalStatus.failCount ?? failedNodes.size,
           totalSteps,
         };
-        Object.assign(terminalStatus, outcome);
-        persistHistory({ ...history, ...terminalStatus, outputs: [...outputs], videoRecoveries });
+        Object.assign(terminalStatus, outcome, { outputs: [...outputs], nodeResults, failures: history.failures });
+        persistHistory({ ...history, ...terminalStatus, outputs: [...outputs], nodeResults, videoRecoveries });
         data = { ...data, ...outcome };
       }
       if (res.writableEnded) return false;
@@ -530,6 +542,7 @@ export class ExecutionService {
       workflowVersion: snapshot.workflowVersion,
       snapshotVersion: snapshot.snapshotVersion,
       source: snapshot.source,
+      totalSteps,
     });
 
     try {
@@ -550,7 +563,7 @@ export class ExecutionService {
               if (exists || videoRecoveries.length >= 100) return;
               videoRecoveries.push({ ...task, id: randomUUID() });
               // 提交阶段即持久化 taskId，即使服务重启或超时也能从历史记录取回已扣费视频。
-              persistHistory({ ...history, outputs: [...outputs], videoRecoveries: [...videoRecoveries] });
+              persistHistory({ ...history, outputs: [...outputs], nodeResults, videoRecoveries: [...videoRecoveries] });
             },
           },
           sendSSE,

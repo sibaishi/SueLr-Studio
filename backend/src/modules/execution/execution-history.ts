@@ -7,6 +7,8 @@ import { readJsonFile, writeJsonFile } from '../../platform/storage/json-store.t
 
 export type VideoRecovery = VideoResultTask & { id: string; nodeId: string; model: string; configId?: string };
 
+export type ExecutionNodeResult = { nodeId: string; outputs: Record<string, unknown>; duration?: number };
+
 export type ExecutionHistoryEntry = {
   runId: string;
   workflowId: string;
@@ -23,12 +25,20 @@ export type ExecutionHistoryEntry = {
   nodeCount: number;
   failures: { nodeId: string; error: string }[];
   outputs: string[];
+  nodeResults?: ExecutionNodeResult[];
   inputs?: { nodeId: string; text: string; files: string[] }[];
   videoRecoveries?: VideoRecovery[];
 };
 
-export function publicExecutionHistory({ videoRecoveries, ...entry }: ExecutionHistoryEntry) {
-  return { ...entry, recoverableVideos: videoRecoveries?.map(({ id, nodeId }) => ({ id, nodeId })) ?? [] };
+export function publicExecutionHistory(
+  { videoRecoveries, nodeResults, ...entry }: ExecutionHistoryEntry,
+  includeResults = false,
+) {
+  return {
+    ...entry,
+    ...(includeResults && nodeResults ? { nodeResults } : {}),
+    recoverableVideos: videoRecoveries?.map(({ id, nodeId }) => ({ id, nodeId })) ?? [],
+  };
 }
 
 function directory(scope?: RequestScope) {

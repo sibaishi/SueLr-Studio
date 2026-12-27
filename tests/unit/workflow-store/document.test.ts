@@ -175,6 +175,28 @@ describe('workflow store document actions', () => {
     expect(saveLocalDraft).toHaveBeenCalled();
   });
 
+  it('keeps a newly opened tab active when startup restoration finishes late', async () => {
+    vi.mocked(api.fetchWorkflows).mockResolvedValue({
+      success: true,
+      data: [{ id: 'wf_first', name: 'First Workflow', nodeCount: 1, updatedAt: 10 }],
+    });
+    let finishLoading!: (value: Awaited<ReturnType<typeof api.fetchWorkflow>>) => void;
+    vi.mocked(api.fetchWorkflow).mockImplementation(() => new Promise(resolve => { finishLoading = resolve; }));
+
+    const harness = createWorkflowStoreHarness();
+    const actions = attachDocumentActions(harness);
+    const loading = actions.initializeWorkflowPersistence();
+    await vi.waitFor(() => expect(api.fetchWorkflow).toHaveBeenCalledWith('wf_first'));
+    harness.getState().newWorkflow();
+    const activeId = harness.getState().activeDocumentId;
+    finishLoading({ success: true, data: createPersistedWorkflow({ id: 'wf_first' }) });
+    await loading;
+
+    expect(harness.getState().activeDocumentId).toBe(activeId);
+    expect(harness.getState().nodes).toEqual([]);
+    expect(harness.getState().isHydratingWorkflow).toBe(false);
+  });
+
   it('imports workflow data, resets runtime state, and marks the draft dirty', async () => {
     vi.mocked(api.importWorkflowDraft).mockResolvedValue({
       success: true,

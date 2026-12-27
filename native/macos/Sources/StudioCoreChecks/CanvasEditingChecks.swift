@@ -58,6 +58,10 @@ func checkCanvasTopologyEditingAndUndo() throws {
 
     draft.setLocked([group.id], locked: false)
     try expect(draft.canEdit(ioIn.id), "unlocked child editable")
+    draft.move(ioIn.id, to: WorkflowPosition(x: -500, y: -500))
+    try expectEqual(draft.preview.document.nodes.first(where: { $0.id == ioIn.id })?.position,
+                    WorkflowPosition(x: 20, y: 44), "movement cannot hide a child under the group header")
+    draft.undo()
 
     // 4. Copy & paste group (copies group + children + internal edge!)
     let clipboard = draft.copyNodes([group.id])
@@ -100,6 +104,15 @@ func checkCanvasTopologyEditingAndUndo() throws {
     try expectEqual(reopened.preview.nodeCount, 3, "reopened 3 nodes")
     try expectEqual(reopened.preview.edgeCount, 1, "reopened 1 edge")
     try expectEqual(reopened.preview.document.name, "空白测试流程", "reopened workflow name")
+
+    let card = WorkflowStoryCard(id: "card-character", name: "小满", traits: "戴圆眼镜", forbidden: "棒球帽")
+    try draft.updateStoryBible(cards: [card], selected: [card.id], for: ai.id)
+    let storyPreview = try WorkflowInspector.inspectJSONData(draft.editedJSON().data)
+    try expectEqual(storyPreview.document.storyCards, [card], "story settings survive JSON export")
+    try expectEqual(storyPreview.document.nodes.first(where: { $0.id == ai.id })?.data["storyBibleContext"],
+                    .string(card.contextLine), "selected card context reaches the shared AI executor")
+    draft.undo()
+    try expect(draft.preview.document.storyCards.isEmpty, "undo restores both graph and project story metadata")
 
     // 7. True 2-node blank AI creation, wire-drop addNodeAndConnect, resize, disable, group collapse/color, auto-arrange & align
     let blankAI = try draft.addNode(type: "ai", position: WorkflowPosition(x: 40, y: 400))

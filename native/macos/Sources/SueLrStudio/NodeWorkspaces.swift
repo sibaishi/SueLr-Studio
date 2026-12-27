@@ -154,7 +154,7 @@ struct NodeImageWorkspaceSheet: View {
             Divider()
             bottomToolbar
         }
-        .frame(minWidth: 940, minHeight: 640)
+        .frame(minWidth: 720, idealWidth: 940, minHeight: 460, idealHeight: 610)
         .onAppear {
             activeIndex = min(max(0, context.initialIndex), max(0, gallery.count - 1))
             compareIndexA = activeIndex
@@ -184,9 +184,22 @@ struct NodeImageWorkspaceSheet: View {
                 }
             }
 
-            Spacer()
+            Spacer(minLength: 0)
+            ScrollView(.horizontal) {
+                headerTools
+            }
+            .defaultScrollAnchor(.trailing)
+            .scrollIndicators(.hidden)
+            Button("关闭", action: onDismiss)
+                .keyboardShortcut(.cancelAction)
+                .controlSize(.small)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+    }
 
-            // Zoom controls (up to 800%)
+    private var headerTools: some View {
+        HStack(spacing: 12) {
             HStack(spacing: 4) {
                 Button {
                     zoomScale = max(0.5, zoomScale / 1.25)
@@ -270,12 +283,8 @@ struct NodeImageWorkspaceSheet: View {
                 .controlSize(.small)
             }
 
-            Button("关闭", action: onDismiss)
-                .keyboardShortcut(.cancelAction)
-                .controlSize(.small)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
     @ViewBuilder
@@ -470,6 +479,12 @@ struct NodeImageWorkspaceSheet: View {
                 Menu {
                     Button("绘制与合成（多图层画板）", systemImage: "paintbrush.pointed") {
                         model.openImageStudio(for: context.nodeId, initialTab: .draw, initialImageIndex: activeIndex)
+                    }
+                    if gallery.count > 1 {
+                        Button("将全部图片打开为图层", systemImage: "square.stack") {
+                            model.openSingleNodeImageLayers(context.nodeId)
+                        }
+                        .disabled(gallery.contains { $0.data == nil })
                     }
                     Button("专业调色（曲线 / 色轮 / LUT）", systemImage: "slider.horizontal.3") {
                         model.openImageStudio(for: context.nodeId, initialTab: .color, initialImageIndex: activeIndex)
@@ -681,6 +696,7 @@ struct TextWorkspaceSheet: View {
     @State private var fontSize: CGFloat = 14
     @State private var optimizing = false
     @State private var notice: String?
+    @State private var contentWidth: CGFloat = 680
 
     private enum WorkspaceMode: String, CaseIterable {
         case edit = "编辑"
@@ -727,11 +743,12 @@ struct TextWorkspaceSheet: View {
                 }
                 workspaceContent
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { contentWidth = $0 }
             }
             Divider()
             footerStatsBar
         }
-        .frame(minWidth: 920, minHeight: 620)
+        .frame(minWidth: 680, idealWidth: 920, minHeight: 480, idealHeight: 620)
         .onAppear {
             textValue = loadInitialText()
             viewMode = context.readOnly ? .preview : .split
@@ -741,6 +758,7 @@ struct TextWorkspaceSheet: View {
     private var topBar: some View {
         HStack(spacing: 10) {
             Text(context.title).font(.headline).lineLimit(1)
+                .frame(minWidth: 100, alignment: .leading)
 
             Spacer()
 
@@ -809,6 +827,7 @@ struct TextWorkspaceSheet: View {
     }
 
     private var markdownFormatToolbar: some View {
+        ScrollView(.horizontal) {
         HStack(spacing: 6) {
             formatBtn("H1") { appendPrefix("# ") }
             formatBtn("H2") { appendPrefix("## ") }
@@ -844,6 +863,7 @@ struct TextWorkspaceSheet: View {
             .disabled(optimizing || textValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .padding(.horizontal, 16)
+        }
         .padding(.vertical, 6)
     }
 
@@ -908,27 +928,42 @@ struct TextWorkspaceSheet: View {
         case .edit:
             editorPane
         case .preview:
-            MarkdownTextResultView(text: textValue, isDark: model.isDarkAppearance)
+            StructuredTextPreview(text: textValue, isDark: model.isDarkAppearance)
                 .padding(12)
         case .split:
-            HSplitView {
-                editorPane
-                    .frame(minWidth: 320)
-                MarkdownTextResultView(text: textValue, isDark: model.isDarkAppearance)
-                    .padding(10)
-                    .frame(minWidth: 320)
+            if contentWidth < 625 {
+                VSplitView {
+                    editorPane.frame(minHeight: 110)
+                    StructuredTextPreview(text: textValue, isDark: model.isDarkAppearance)
+                        .padding(10)
+                        .frame(minHeight: 110)
+                }
+            } else {
+                HSplitView {
+                    editorPane.frame(minWidth: 280)
+                    StructuredTextPreview(text: textValue, isDark: model.isDarkAppearance)
+                        .padding(10)
+                        .frame(minWidth: 280)
+                }
             }
         }
     }
 
     private var editorPane: some View {
-        TextEditor(text: $textValue)
-            .font(.system(size: fontSize, design: .monospaced))
-            .padding(10)
-            .disabled(context.readOnly)
-            .onChange(of: textValue) { _, _ in
-                commitIfEditable()
+        Group {
+            if context.readOnly {
+                ScrollView([.vertical, .horizontal]) {
+                    Text(textValue)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                TextEditor(text: $textValue)
+                    .onChange(of: textValue) { _, _ in commitIfEditable() }
             }
+        }
+        .font(.system(size: fontSize, design: .monospaced))
+        .padding(10)
     }
 
     private var footerStatsBar: some View {

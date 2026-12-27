@@ -22,6 +22,10 @@ struct MainWorkspaceView: View {
 
     var body: some View {
         GeometryReader { geo in
+            let drawerWidth = min(344, max(280, geo.size.width * 0.28))
+            let assetWidth = min(440, max(336, geo.size.width * 0.35))
+            let drawerInset = model.showingAssetLibrary ? assetWidth + 28 : (model.showingResultsDrawer ? drawerWidth + 28 : 0)
+            let controlsWidth = geo.size.width - drawerInset
             ZStack {
                 // 1. Edge-to-edge infinite canvas
                 WorkflowCanvasView(
@@ -35,6 +39,7 @@ struct MainWorkspaceView: View {
                     nodeDurationsMs: model.nodeDurationsMs,
                     nodeWarnings: model.nodeWarnings.mapValues(\.message),
                     showMiniMap: model.showMiniMap,
+                    trailingOverlayWidth: drawerInset,
                     snapToGrid: model.snapToGrid,
                     edgeStyle: model.edgeStyle,
                     panMode: model.panMode,
@@ -69,6 +74,8 @@ struct MainWorkspaceView: View {
                     onDropWireOnBlank: { sourceId, pos in model.openCenteredNodePicker(at: pos, connectingFrom: sourceId) },
                     onDropReverseWireOnBlank: { targetId, pos in model.openCenteredNodePicker(at: pos, connectingTo: targetId) },
                     onDropFilesOnCanvas: { urls, pos, targetId in model.handleCanvasFileDrop(urls: urls, at: pos, targetNodeId: targetId) },
+                    canDropLibraryAssets: { token, target in model.canDropLibraryAssets(token, targetID: target) },
+                    onDropLibraryAssets: { token, position, target in model.dropLibraryAssets(token, at: position, targetID: target) },
                     onDropMediaItem: { payload, pos, targetId, reorderIdx, reorderSlotId in
                         model.handleDroppedMediaItem(
                             payload,
@@ -96,11 +103,13 @@ struct MainWorkspaceView: View {
                 .accessibilityLabel("工作流画布")
 
                 // 2. Floating Node Action Bar directly above selected node
-                if let node = model.selectedNode, let anchor = model.selectedNodeScreenRect {
-                    let barY = anchor.minY > 82 ? (anchor.minY - 26) : (anchor.maxY + 26)
-                    let clampedX = min(max(anchor.midX, 150), max(150, geo.size.width - (model.showingResultsDrawer ? 460 : 150)))
+                if let node = model.selectedNode, let anchor = model.selectedNodeScreenRect,
+                   anchor.intersects(CGRect(x: 64, y: 84, width: max(1, controlsWidth - 64),
+                                            height: max(1, geo.size.height - 168))) {
+                    let barY = anchor.minY > 120 ? anchor.minY - 26 : anchor.maxY + 26
+                    let clampedX = min(max(anchor.midX, 210), max(210, controlsWidth - 158))
                     SelectedNodeActionBar(model: model, node: node)
-                        .position(x: clampedX, y: min(max(barY, 56), max(56, geo.size.height - 230)))
+                        .position(x: clampedX, y: min(max(barY, 94), max(94, geo.size.height - 206)))
                 }
 
                 // 3. Top-left Identity Pill + Workflow Library FAB & Top-right Run Controls
@@ -111,14 +120,26 @@ struct MainWorkspaceView: View {
                             HStack(spacing: 10) {
                                 workflowIdentityPill
                                 workflowLibraryFAB
+                                Button {
+                                    model.showingAssetLibrary.toggle()
+                                } label: {
+                                    StudioFloatingSurface(isDark: model.isDarkAppearance, cornerRadius: 999, interactive: true) {
+                                        Image(systemName: "photo.on.rectangle.angled")
+                                            .font(.system(size: 14, weight: .semibold))
+                                            .frame(width: 40, height: 40)
+                                    }
+                                }
+                                .buttonStyle(StudioPressScaleStyle())
+                                .help("打开素材库")
+                                .accessibilityLabel("打开素材库")
                             }
                         }
-                        if let stage = model.loading {
+                        if let stage = model.loading ?? model.storageOperation {
                             loadingPill(stage: stage)
                         }
                         Spacer(minLength: 12)
                         runControlsPill
-                            .padding(.trailing, model.showingResultsDrawer ? 356 : 0)
+                            .padding(.trailing, model.showingAssetLibrary ? 0 : drawerInset)
                     }
                     .padding(.leading, 16)
                     .padding(.trailing, 16)
@@ -126,11 +147,28 @@ struct MainWorkspaceView: View {
 
                     if let recovered = model.recoverableDraft {
                         recoveryBanner(recovered)
+                            .disabled(model.storageOperation != nil)
                             .padding(.top, 10)
                     }
                     if let err = model.errorMessage {
                         errorToast(err)
                             .padding(.top, 8)
+                    }
+                    if let notice = model.storageNotice {
+                        FloatingPillSurface(isDark: model.isDarkAppearance, cornerRadius: 12) {
+                            HStack(spacing: 10) {
+                                Label(notice, systemImage: "checkmark.circle")
+                                    .font(.caption)
+                                Button("打开目录", action: model.openNativeDataFolder)
+                                    .controlSize(.small)
+                                Button("关闭提示", systemImage: "xmark", action: model.dismissStorageNotice)
+                                    .labelStyle(.iconOnly).buttonStyle(.plain)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                        }
+                        .frame(maxWidth: 560)
+                        .padding(.top, 8)
                     }
 
                     Spacer()
@@ -150,19 +188,23 @@ struct MainWorkspaceView: View {
                 // 4b. Bottom-left Liquid Glass MiniMap aligned cleanly at x = 16 above status bar
                 VStack {
                     Spacer()
-                    HStack {
-                        CanvasMiniMapOverlay(model: model)
-                            .padding(.leading, 16)
-                            .padding(.bottom, 60)
-                        Spacer()
+                    if model.selectedNodeIds.isEmpty || controlsWidth >= 1130 {
+                        HStack {
+                            CanvasMiniMapOverlay(model: model)
+                                .padding(.leading, 16)
+                                .padding(.bottom, 60)
+                            Spacer()
+                        }
                     }
                 }
 
                 // 5. Right-edge collapsible Results Drawer (hidden by default, mirrors ResultsPanel)
-                if model.showingResultsDrawer {
+                if model.resultsDrawerVisible {
                     HStack {
                         Spacer()
                         ResultsDrawerView(model: model)
+                            .buttonStyle(.borderless)
+                            .frame(width: drawerWidth)
                             .padding(.top, 36)
                             .padding(.bottom, 60)
                             .padding(.trailing, 16)
@@ -174,16 +216,33 @@ struct MainWorkspaceView: View {
                 VStack(spacing: 8) {
                     Spacer()
                     NodeQuickActionBar(model: model)
-                        .padding(.horizontal, 74)
-                        .padding(.trailing, model.showingResultsDrawer ? 344 : 0)
+                        .padding(.leading, 74)
+                        .padding(.trailing, max(28, drawerInset))
                         .animation(.easeOut(duration: 0.14), value: model.selectedNodeIds)
-                    BottomNodeStylePanel(model: model)
-                        .padding(.horizontal, 74)
-                        .padding(.trailing, model.showingResultsDrawer ? 344 : 0)
+                    BottomNodeStylePanel(
+                        model: model,
+                        floatingBounds: CGRect(x: 68, y: 82, width: max(1, controlsWidth - 96),
+                                               height: max(1, geo.size.height - 138))
+                    )
+                        .buttonStyle(.borderless)
+                        .padding(.leading, 74)
+                        .padding(.trailing, max(28, drawerInset))
                         .animation(.easeOut(duration: 0.16), value: model.selectedNodeIds)
                     bottomStatusBar
                 }
                 .padding(.bottom, 12)
+
+                if model.showingAssetLibrary {
+                    HStack {
+                        Spacer(minLength: 0)
+                        NativeAssetLibraryPanel(model: model)
+                            .frame(width: assetWidth)
+                            .padding(.top, 86)
+                            .padding(.bottom, 60)
+                            .padding(.trailing, 16)
+                    }
+                    .onDisappear { model.clearLibraryDrag() }
+                }
 
                 // 7. Centered Node Picker Overlay (double-click blank canvas or "+")
                 if let pickerPos = model.nodePickerCanvasPosition {
@@ -236,6 +295,7 @@ struct MainWorkspaceView: View {
                 }
             }
             .coordinateSpace(name: "workspaceRoot")
+            .foregroundStyle(palette.foreground)
         }
         .ignoresSafeArea()
         .disabled(model.imageStudioContext != nil)
@@ -465,10 +525,10 @@ struct MainWorkspaceView: View {
                     toolBtn(
                         symbol: "sidebar.right",
                         help: model.showingResultsDrawer ? "收起结果抽屉 ⌘P" : "展开结果抽屉 ⌘P",
-                        active: model.showingResultsDrawer
+                        active: model.resultsDrawerVisible
                     ) {
                         withAnimation(.easeInOut(duration: 0.18)) {
-                            model.showingResultsDrawer.toggle()
+                            model.toggleResultsDrawer()
                         }
                     }
                     if hasResultNotice && !model.showingResultsDrawer {
@@ -711,7 +771,8 @@ struct MainWorkspaceView: View {
             HStack(spacing: 10) {
                 Image(systemName: "arrow.counterclockwise.circle.fill")
                     .foregroundStyle(palette.warning)
-                Text("发现未恢复的自动草稿「\(recovered.metadata.name)」")
+                Text("待恢复草稿（\(model.recoverableDrafts.count)） · \(recovered.metadata.name)")
+                    .lineLimit(1)
                     .font(.caption.weight(.semibold))
                 Button("恢复草稿", action: model.restoreRecoveredDraft)
                     .buttonStyle(.borderedProminent)

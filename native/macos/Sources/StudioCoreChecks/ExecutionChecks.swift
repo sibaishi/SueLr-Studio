@@ -21,6 +21,16 @@ func checkExecutionPayloadAndSSEParsing() throws {
     let (subNodes, subEdges) = ExecutionPayloadBuilder.selectSubgraph(document: doc, targetNodeId: "ai_1")
     try expectEqual(Set(subNodes.map(\.id)), Set(["io_a", "io_img", "ai_1"]), "run-to-node includes upstream only")
     try expectEqual(Set(subEdges.map(\.id)), Set(["e1", "e2"]), "run-to-node edges")
+    var disabled = doc
+    disabled.nodes[2].data["disabled"] = .bool(true)
+    let passthrough = ExecutionPayloadBuilder.selectSubgraph(document: disabled, targetNodeId: "io_out")
+    try expectEqual(Set(passthrough.nodes.map(\.id)), ["io_a", "io_img", "io_out"], "disabled AI is skipped")
+    try expectEqual(Set(passthrough.edges.map(\.source)), ["io_a", "io_img"], "disabled AI passes primary inputs to downstream IO")
+    try expect(passthrough.edges.allSatisfy { $0.target == "io_out" }, "passthrough keeps downstream target")
+    let disabledPreview = WorkflowUpstreamResolver.resolveUpstream(for: "io_out", in: disabled, results: .init())
+    try expectEqual(disabledPreview.images.map(\.value), ["/api/files/local-cat.png"], "preview follows disabled-node bypass")
+    let staleModel = ExecutionPayloadBuilder.preflightValidate(document: doc, targetNodeId: "ai_1", catalog: ModelCatalog())
+    try expect(staleModel.contains { $0.nodeId == "ai_1" }, "an empty catalog rejects the stale model")
 
     // 2. Payload builder remaps asset URLs and synthesizes _rawContent + _rawImageIds for standalone IO nodes
     let payload = ExecutionPayloadBuilder.buildPayload(
@@ -168,7 +178,21 @@ func checkLiveEngineWorkflowExecutionAndCancel(node: URL, backend: URL) async th
     if let runId = outcome.runId {
         let status = try await execService.fetchRunStatus(runId: runId)
         try expectEqual(status.status, "completed", "run status verified via API")
+        try expectEqual(Set(status.nodeResults.map(\.nodeId)), Set([ioIn.id, ioOut.id]), "status can replay missed node results")
+        try expect(status.nodeResults.contains { $0.nodeId == ioOut.id && !$0.outputs.isEmpty }, "status includes downstream output")
     }
+
+    let library = try await client.listLibraryAssets(search: "exec-test", type: "image", category: "", favorites: false, page: 1)
+    guard let asset = library["items"]?.arrayValue?.first,
+          let assetId = asset["id"]?.stringValue, let assetURL = asset["url"]?.stringValue else {
+        throw CheckFailure(description: "uploaded runtime image missing from the asset library")
+    }
+    let downloaded = try await client.fetchMediaData(relativeAPIPath: assetURL)
+    try expectEqual(downloaded, png, "library selection can retrieve the original asset bytes")
+    try await client.favoriteLibraryAsset(id: assetId, favorite: true)
+    try await client.organizeLibraryAssets(ids: [assetId], patch: ["category": .string("测试"), "appendTags": .array([.string("参考")])])
+    let organized = try await client.listLibraryAssets(search: "参考", type: "image", category: "测试", favorites: true, page: 1)
+    try expectEqual(organized["items"]?.arrayValue?.first?["id"]?.stringValue, assetId, "category, tag and favorite filters round-trip")
 }
 
 private final class TrialMemoryKeys: ProviderKeyStore, @unchecked Sendable {

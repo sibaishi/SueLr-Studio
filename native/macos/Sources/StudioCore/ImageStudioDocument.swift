@@ -1,6 +1,7 @@
 import CoreGraphics
 import CoreImage
 import CoreText
+import Darwin
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -193,6 +194,52 @@ public enum ImageStudioShapeKind: String, CaseIterable, Codable, Sendable, Ident
         case .polygon: return "pentagon"
         }
     }
+
+    public func path(from start: CGPoint, to end: CGPoint, sides: Int = 5, cornerRadius: CGFloat = 14) -> CGPath {
+        let rect = CGRect(
+            x: min(start.x, end.x),
+            y: min(start.y, end.y),
+            width: max(1, abs(end.x - start.x)),
+            height: max(1, abs(end.y - start.y))
+        )
+
+        let path = CGMutablePath()
+        switch self {
+        case .line:
+            path.move(to: start)
+            path.addLine(to: end)
+        case .arrow:
+            path.move(to: start)
+            path.addLine(to: end)
+            let angle = atan2(end.y - start.y, end.x - start.x)
+            let headLen = max(12, min(48, hypot(end.x - start.x, end.y - start.y) * 0.24))
+            let a1 = angle + .pi * 0.82
+            let a2 = angle - .pi * 0.82
+            path.move(to: CGPoint(x: end.x + cos(a1) * headLen, y: end.y + sin(a1) * headLen))
+            path.addLine(to: end)
+            path.addLine(to: CGPoint(x: end.x + cos(a2) * headLen, y: end.y + sin(a2) * headLen))
+        case .rectangle:
+            path.addRect(rect)
+        case .rounded:
+            let cr = min(cornerRadius, rect.width / 2, rect.height / 2)
+            path.addRoundedRect(in: rect, cornerWidth: cr, cornerHeight: cr)
+        case .ellipse:
+            path.addEllipse(in: rect)
+        case .polygon:
+            let n = max(3, min(12, sides))
+            let cx = rect.midX
+            let cy = rect.midY
+            let rx = rect.width / 2
+            let ry = rect.height / 2
+            for i in 0..<n {
+                let theta = (2.0 * .pi * CGFloat(i)) / CGFloat(n) - .pi / 2
+                let pt = CGPoint(x: cx + cos(theta) * rx, y: cy + sin(theta) * ry)
+                if i == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
+            }
+            path.closeSubpath()
+        }
+        return path
+    }
 }
 
 public enum ImageStudioSelectionShape: String, CaseIterable, Codable, Sendable, Identifiable {
@@ -263,6 +310,20 @@ public enum ImageStudioAnchor: String, CaseIterable, Sendable {
     case topLeft, topCenter, topRight
     case middleLeft, center, middleRight
     case bottomLeft, bottomCenter, bottomRight
+
+    public var title: String {
+        switch self {
+        case .topLeft: "左上"
+        case .topCenter: "上方居中"
+        case .topRight: "右上"
+        case .middleLeft: "左侧居中"
+        case .center: "居中"
+        case .middleRight: "右侧居中"
+        case .bottomLeft: "左下"
+        case .bottomCenter: "下方居中"
+        case .bottomRight: "右下"
+        }
+    }
 }
 
 public struct ImageStudioColor: Codable, Equatable, Sendable {
@@ -587,6 +648,7 @@ public enum ImageStudioError: Error, LocalizedError {
     case exceedsSizeLimit(width: Int, height: Int)
     case missingLayer
     case layerLocked
+    case emptyLayer
     case emptyMask
     case invalidProjectArchive(String)
     case encodingFailed
@@ -601,6 +663,8 @@ public enum ImageStudioError: Error, LocalizedError {
             return "未找到目标图层。"
         case .layerLocked:
             return "当前图层已锁定，请先解锁再编辑。"
+        case .emptyLayer:
+            return "当前图层在画布内没有可裁切的像素。"
         case .emptyMask:
             return "请先用画笔涂抹需要重绘或消除的区域。"
         case .invalidProjectArchive(let msg):
@@ -623,6 +687,11 @@ public struct DecodedStudioImage: Sendable {
 public enum ImageStudioCodec {
     public static let maxImageSide = 8192
     public static let maxInteractiveCanvasPixels = 34_000_000 // Supports full 8K (7680x4320 = 33.18M px)
+
+    public static func supportsCanvas(width: Int, height: Int) -> Bool {
+        width > 0 && height > 0 && width <= maxImageSide && height <= maxImageSide
+            && width * height <= maxInteractiveCanvasPixels
+    }
 
     public static let sharedCIContext: CIContext = {
         CIContext(options: [
@@ -666,6 +735,12 @@ public enum ImageStudioCodec {
         }
         let props = (CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]) ?? [:]
         let rawOrientation = (props[kCGImagePropertyOrientation] as? Int) ?? 1
+        let width = (props[kCGImagePropertyPixelWidth] as? Int) ?? 0
+        let height = (props[kCGImagePropertyPixelHeight] as? Int) ?? 0
+        guard width > 0, height > 0 else { throw ImageStudioError.invalidImageData }
+        guard supportsCanvas(width: width, height: height) else {
+            throw ImageStudioError.exceedsSizeLimit(width: width, height: height)
+        }
 
         guard let rawCG = CGImageSourceCreateImageAtIndex(source, 0, [
             kCGImageSourceShouldCacheImmediately: true,
@@ -716,9 +791,7 @@ public enum ImageStudioCodec {
         case 6: // 90° CW (EXIF RightTop: raw width becomes height; in CG bottom-left coords rotate -90° around origin then shift up)
             transform = CGAffineTransform(translationX: 0, y: CGFloat(outH)).rotated(by: -.pi / 2)
         case 7: // Transverse
-            transform = CGAffineTransform(translationX: CGFloat(outW), y: 0)
-                .rotated(by: .pi / 2)
-                .scaledBy(x: 1, y: -1)
+            transform = CGAffineTransform(rotationAngle: .pi / 2).scaledBy(x: 1, y: -1)
         case 8: // 270° CW / 90° CCW (EXIF LeftBottom)
             transform = CGAffineTransform(translationX: CGFloat(outW), y: 0).rotated(by: .pi / 2)
         default:
@@ -876,9 +949,26 @@ public struct ImageStudioLayer: Identifiable, @unchecked Sendable {
     public var height: Int { pixels.height }
 }
 
+public struct ImageStudioFinishingState: Equatable, Sendable {
+    public var grading: ImageStudioColorGradingParams
+    public var lut: CubeLutState?
+    public var reference: ReferenceColorTransfer?
+    public var outpaint: ImageStudioOutpaintExpand
+
+    public init(grading: ImageStudioColorGradingParams = .default, lut: CubeLutState? = nil,
+                reference: ReferenceColorTransfer? = nil, outpaint: ImageStudioOutpaintExpand = .zero) {
+        self.grading = grading
+        self.lut = lut
+        self.reference = reference
+        self.outpaint = outpaint
+    }
+}
+
 public struct ImageStudioSnapshot: @unchecked Sendable {
     public var width: Int
     public var height: Int
+    fileprivate var revision = UUID()
+    fileprivate var finishing = ImageStudioFinishingState()
     public var layers: [ImageStudioLayer]
     public var activeLayerId: String
     public var isSketch: Bool
@@ -1014,11 +1104,28 @@ public final class ImageStudioDocument: @unchecked Sendable {
     public private(set) var historyIndex: Int
     public var selection: ImageStudioSelectionMask?
     public var activeTransform: (layerId: String, source: CGImage, frame: ImageStudioTransformFrame)?
-    public var colorGrading: ImageStudioColorGradingParams = .default
-    public var outpaintExpand: ImageStudioOutpaintExpand = .zero
+    private var lastCoalescedEdit: (key: String, at: ContinuousClock.Instant)?
+    public var finishing: ImageStudioFinishingState { snapshot.finishing }
+    public var colorGrading: ImageStudioColorGradingParams {
+        get { finishing.grading }
+        set { snapshot.finishing.grading = newValue; history[historyIndex] = snapshot }
+    }
+    public var outpaintExpand: ImageStudioOutpaintExpand {
+        get { finishing.outpaint }
+        set { snapshot.finishing.outpaint = newValue; history[historyIndex] = snapshot }
+    }
+    public var cubeLut: CubeLutState? {
+        get { finishing.lut }
+        set { snapshot.finishing.lut = newValue; history[historyIndex] = snapshot }
+    }
+    public var refTransfer: ReferenceColorTransfer? {
+        get { finishing.reference }
+        set { snapshot.finishing.reference = newValue; history[historyIndex] = snapshot }
+    }
     public let originalSourceData: Data?
     public let sourceEXIFOrientation: Int
 
+    public var revision: UUID { snapshot.revision }
     public var canUndo: Bool { historyIndex > 0 }
     public var canRedo: Bool { historyIndex + 1 < history.count }
     public var width: Int { snapshot.width }
@@ -1046,9 +1153,6 @@ public final class ImageStudioDocument: @unchecked Sendable {
     /// Creates a document from a single image Data, preserving EXIF orientation, alpha, and ICC color profile.
     public static func fromImageData(_ data: Data, layerName: String = "底图") throws -> ImageStudioDocument {
         let decoded = try ImageStudioCodec.decodeImage(from: data)
-        if decoded.width > ImageStudioCodec.maxImageSide || decoded.height > ImageStudioCodec.maxImageSide {
-            throw ImageStudioError.exceedsSizeLimit(width: decoded.width, height: decoded.height)
-        }
         let baseLayer = ImageStudioLayer(name: layerName, pixels: decoded.cgImage)
         let paintLayer = ImageStudioLayer(
             name: "图层 1",
@@ -1075,6 +1179,9 @@ public final class ImageStudioDocument: @unchecked Sendable {
         }
         let canvasW = min(ImageStudioCodec.maxImageSide, decodedItems.map(\.img.width).max() ?? 1024)
         let canvasH = min(ImageStudioCodec.maxImageSide, decodedItems.map(\.img.height).max() ?? 1024)
+        guard ImageStudioCodec.supportsCanvas(width: canvasW, height: canvasH) else {
+            throw ImageStudioError.exceedsSizeLimit(width: canvasW, height: canvasH)
+        }
         let profile = decodedItems.first?.img.colorProfileName ?? "sRGB"
 
         var layers: [ImageStudioLayer] = []
@@ -1101,7 +1208,22 @@ public final class ImageStudioDocument: @unchecked Sendable {
 
     // MARK: - History Management
 
-    public func commitSnapshot(_ next: ImageStudioSnapshot) {
+    public func commitSnapshot(_ proposed: ImageStudioSnapshot) {
+        commitSnapshot(proposed, coalescing: nil)
+    }
+
+    private func commitSnapshot(_ proposed: ImageStudioSnapshot, coalescing key: String?) {
+        var next = proposed
+        next.revision = UUID()
+        let now = ContinuousClock.now
+        let canCoalesce = key != nil && key == lastCoalescedEdit?.key &&
+            lastCoalescedEdit.map { $0.at.duration(to: now) < .milliseconds(350) } == true
+        lastCoalescedEdit = key.map { ($0, now) }
+        if canCoalesce && historyIndex == history.count - 1 {
+            history[historyIndex] = next
+            snapshot = next
+            return
+        }
         if historyIndex + 1 < history.count {
             history.removeSubrange((historyIndex + 1)..<history.count)
         }
@@ -1118,6 +1240,7 @@ public final class ImageStudioDocument: @unchecked Sendable {
     @discardableResult
     public func undo() -> Bool {
         guard canUndo else { return false }
+        lastCoalescedEdit = nil
         activeTransform = nil
         historyIndex -= 1
         snapshot = history[historyIndex]
@@ -1130,6 +1253,7 @@ public final class ImageStudioDocument: @unchecked Sendable {
     @discardableResult
     public func redo() -> Bool {
         guard canRedo else { return false }
+        lastCoalescedEdit = nil
         activeTransform = nil
         historyIndex += 1
         snapshot = history[historyIndex]
@@ -1180,12 +1304,14 @@ public final class ImageStudioDocument: @unchecked Sendable {
         }
 
         let base = ctx.makeImage() ?? ImageStudioCodec.makeEmptyImage(width: w, height: h, colorSpace: space)
-        if applyGrading && (!colorGrading.isIdentity || cubeLut != nil || refTransfer != nil) {
+        let effectiveLut = cubeLut ?? self.cubeLut
+        let effectiveReference = refTransfer ?? self.refTransfer
+        if applyGrading && (!colorGrading.isIdentity || effectiveLut != nil || effectiveReference != nil) {
             return ImageStudioColorEngine.applyGrading(
                 to: base,
                 params: colorGrading,
-                cubeLut: cubeLut,
-                refTransfer: refTransfer
+                cubeLut: effectiveLut,
+                refTransfer: effectiveReference
             )
         }
         return base
@@ -1228,7 +1354,12 @@ public final class ImageStudioDocument: @unchecked Sendable {
             history[historyIndex] = next
             return existing
         }
-        return addEmptyLayer(name: Self.maskLayerName, isMask: true)
+        let pixels = ImageStudioCodec.makeEmptyImage(width: width, height: height, colorSpace: colorSpace)
+        let layer = ImageStudioLayer(name: Self.maskLayerName, pixels: pixels, opacity: 0.58, isMaskLayer: true)
+        snapshot.layers.append(layer)
+        snapshot.activeLayerId = layer.id
+        history[historyIndex] = snapshot
+        return layer
     }
 
     public func clearMaskLayer() {
@@ -1238,9 +1369,17 @@ public final class ImageStudioDocument: @unchecked Sendable {
         commitSnapshot(next)
     }
 
+    public func maskOverlay() -> CGImage? {
+        snapshot.layers.first(where: { $0.isMaskLayer || $0.name == Self.maskLayerName })
+            .map { normalizedFullCanvasPixels(for: $0) }
+    }
+
     public func hasMaskPaintPixels() -> Bool {
-        guard let maskLayer = snapshot.layers.first(where: { $0.isMaskLayer || $0.name == Self.maskLayerName }) else { return false }
-        let bytes = ImageStudioCodec.extractRGBABytes(from: maskLayer.pixels)
+        guard let mask = maskOverlay() else { return false }
+        return Self.containsMaskPaint(ImageStudioCodec.extractRGBABytes(from: mask))
+    }
+
+    private static func containsMaskPaint(_ bytes: [UInt8]) -> Bool {
         for i in stride(from: 3, to: bytes.count, by: 4) {
             if bytes[i] > 8 { return true }
         }
@@ -1280,7 +1419,8 @@ public final class ImageStudioDocument: @unchecked Sendable {
         guard let idx = snapshot.layers.firstIndex(where: { $0.id == id }) else { return }
         var next = snapshot
         next.layers[idx].opacity = max(0, min(1, opacity))
-        if commit { commitSnapshot(next) } else { snapshot = next }
+        guard next.layers[idx].opacity != snapshot.layers[idx].opacity else { return }
+        if commit { commitSnapshot(next, coalescing: "opacity:\(id)") } else { snapshot = next }
     }
 
     public func setLayerBlendMode(_ id: String, blendMode: ImageStudioBlendMode) {
@@ -1323,10 +1463,75 @@ public final class ImageStudioDocument: @unchecked Sendable {
     public func moveLayer(_ id: String, byDelta delta: Int) {
         guard let idx = snapshot.layers.firstIndex(where: { $0.id == id }) else { return }
         let target = idx + delta
-        guard target >= 0 && target < snapshot.layers.count else { return }
+        guard target != idx, target >= 0 && target < snapshot.layers.count else { return }
         var next = snapshot
         let item = next.layers.remove(at: idx)
         next.layers.insert(item, at: target)
+        commitSnapshot(next)
+    }
+
+    public func moveLayer(_ id: String, toPositionOf targetId: String) {
+        guard let source = snapshot.layers.firstIndex(where: { $0.id == id }),
+              let target = snapshot.layers.firstIndex(where: { $0.id == targetId }) else { return }
+        moveLayer(id, byDelta: target - source)
+    }
+
+    public func updateFinishing(_ finishing: ImageStudioFinishingState) {
+        guard self.finishing != finishing else { return }
+        var next = snapshot
+        let key = self.finishing.outpaint == finishing.outpaint ? "grading" : "outpaint"
+        next.finishing = finishing
+        commitSnapshot(next, coalescing: key)
+    }
+
+    public func applyGrading(toMergedCanvas: Bool) throws {
+        let settings = finishing
+        guard !settings.grading.isIdentity || settings.lut != nil || settings.reference != nil else { return }
+        var next = snapshot
+        if toMergedCanvas {
+            let pixels = renderComposite(applyGrading: true, cubeLut: settings.lut, refTransfer: settings.reference)
+            let layer = ImageStudioLayer(name: "合并调色", pixels: pixels)
+            next.layers = [layer] + next.layers.filter(\.isMaskLayer)
+            next.activeLayerId = layer.id
+        } else {
+            let idx = try ensureEditableActiveLayerIndex()
+            guard !next.layers[idx].isMaskLayer else { throw ImageStudioError.missingLayer }
+            next.layers[idx].pixels = ImageStudioColorEngine.applyGrading(to: next.layers[idx].pixels,
+                params: settings.grading, cubeLut: settings.lut, refTransfer: settings.reference)
+        }
+        next.finishing = ImageStudioFinishingState(outpaint: settings.outpaint)
+        commitSnapshot(next)
+    }
+
+    public func transformCanvas(exifOrientation: Int) {
+        guard [2, 4, 6, 8].contains(exifOrientation) else { return }
+        let w = width
+        let h = height
+        var next = snapshot
+        if exifOrientation == 6 || exifOrientation == 8 {
+            next.width = h
+            next.height = w
+            next.finishing.outpaint = .zero
+        }
+        next.layers = next.layers.map { layer in
+            var transformed = layer
+            switch exifOrientation {
+            case 2: transformed.x = w - layer.x - layer.width
+            case 4: transformed.y = h - layer.y - layer.height
+            case 6:
+                transformed.x = h - layer.y - layer.height
+                transformed.y = layer.x
+            case 8:
+                transformed.x = layer.y
+                transformed.y = w - layer.x - layer.width
+            default: break
+            }
+            transformed.pixels = ImageStudioCodec.bakeOrientation(layer.pixels, exifOrientation: exifOrientation,
+                                                                   colorSpace: colorSpace)
+            return transformed
+        }
+        activeTransform = nil
+        selection = nil
         commitSnapshot(next)
     }
 
@@ -1340,7 +1545,8 @@ public final class ImageStudioDocument: @unchecked Sendable {
         let maxY = max(lower.y + lower.height, upper.y + upper.height)
         let bw = max(1, maxX - minX)
         let bh = max(1, maxY - minY)
-        guard let ctx = ImageStudioCodec.makeRGBAContext(width: bw, height: bh, colorSpace: colorSpace) else { return }
+        guard ImageStudioCodec.supportsCanvas(width: bw, height: bh),
+              let ctx = ImageStudioCodec.makeRGBAContext(width: bw, height: bh, colorSpace: colorSpace) else { return }
 
         if lower.visible && lower.opacity > 0 {
             ctx.saveGState()
@@ -1469,7 +1675,7 @@ public final class ImageStudioDocument: @unchecked Sendable {
         guard let outCtx = ImageStudioCodec.makeRGBAContext(width: w, height: h, colorSpace: colorSpace) else { return }
         outCtx.draw(baseImg, in: CGRect(x: 0, y: 0, width: w, height: h))
 
-        if let sel = selection, sel.hasSelection, let maskImg = sel.makeCGMaskImage() {
+        if !layer.isMaskLayer, let sel = selection, sel.hasSelection, let maskImg = sel.makeCGMaskImage() {
             outCtx.clip(to: CGRect(x: 0, y: 0, width: w, height: h), mask: maskImg)
         }
         outCtx.setAlpha(CGFloat(max(0.01, min(1.0, opacity))))
@@ -1513,50 +1719,7 @@ public final class ImageStudioDocument: @unchecked Sendable {
         outCtx.setLineCap(.round)
         outCtx.setLineJoin(.round)
 
-        let rect = CGRect(
-            x: min(start.x, end.x),
-            y: min(start.y, end.y),
-            width: max(1, abs(end.x - start.x)),
-            height: max(1, abs(end.y - start.y))
-        )
-
-        let path = CGMutablePath()
-        switch kind {
-        case .line:
-            path.move(to: start)
-            path.addLine(to: end)
-        case .arrow:
-            path.move(to: start)
-            path.addLine(to: end)
-            let angle = atan2(end.y - start.y, end.x - start.x)
-            let headLen = max(12, min(48, hypot(end.x - start.x, end.y - start.y) * 0.24))
-            let a1 = angle + .pi * 0.82
-            let a2 = angle - .pi * 0.82
-            path.move(to: CGPoint(x: end.x + cos(a1) * headLen, y: end.y + sin(a1) * headLen))
-            path.addLine(to: end)
-            path.addLine(to: CGPoint(x: end.x + cos(a2) * headLen, y: end.y + sin(a2) * headLen))
-        case .rectangle:
-            path.addRect(rect)
-        case .rounded:
-            let cr = min(cornerRadius, rect.width / 2, rect.height / 2)
-            path.addRoundedRect(in: rect, cornerWidth: cr, cornerHeight: cr)
-        case .ellipse:
-            path.addEllipse(in: rect)
-        case .polygon:
-            let n = max(3, min(12, sides))
-            let cx = rect.midX
-            let cy = rect.midY
-            let rx = rect.width / 2
-            let ry = rect.height / 2
-            for i in 0..<n {
-                let theta = (2.0 * .pi * CGFloat(i)) / CGFloat(n) - .pi / 2
-                let pt = CGPoint(x: cx + cos(theta) * rx, y: cy + sin(theta) * ry)
-                if i == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
-            }
-            path.closeSubpath()
-        }
-
-        outCtx.addPath(path)
+        outCtx.addPath(kind.path(from: start, to: end, sides: sides, cornerRadius: cornerRadius))
         if filled && kind != .line && kind != .arrow {
             outCtx.drawPath(using: .fillStroke)
         } else {
@@ -1942,7 +2105,7 @@ public final class ImageStudioDocument: @unchecked Sendable {
     public func resizeCanvas(width newW: Int, height newH: Int, anchor: ImageStudioAnchor = .center) throws {
         let w = max(16, newW)
         let h = max(16, newH)
-        if w > ImageStudioCodec.maxImageSide || h > ImageStudioCodec.maxImageSide {
+        if !ImageStudioCodec.supportsCanvas(width: w, height: h) {
             throw ImageStudioError.exceedsSizeLimit(width: w, height: h)
         }
         let dx: Int
@@ -1974,7 +2137,7 @@ public final class ImageStudioDocument: @unchecked Sendable {
     public func resizeImage(width newW: Int, height newH: Int) throws {
         let w = max(16, newW)
         let h = max(16, newH)
-        if w > ImageStudioCodec.maxImageSide || h > ImageStudioCodec.maxImageSide {
+        if !ImageStudioCodec.supportsCanvas(width: w, height: h) {
             throw ImageStudioError.exceedsSizeLimit(width: w, height: h)
         }
         let sx = Double(w) / Double(max(1, snapshot.width))
@@ -1982,10 +2145,13 @@ public final class ImageStudioDocument: @unchecked Sendable {
         var next = snapshot
         next.width = w
         next.height = h
-        next.layers = snapshot.layers.map { layer in
+        next.layers = try snapshot.layers.map { layer in
             var copy = layer
             let lw = max(1, Int((Double(layer.width) * sx).rounded()))
             let lh = max(1, Int((Double(layer.height) * sy).rounded()))
+            guard ImageStudioCodec.supportsCanvas(width: lw, height: lh) else {
+                throw ImageStudioError.exceedsSizeLimit(width: lw, height: lh)
+            }
             copy.pixels = ImageStudioCodec.resizeImage(layer.pixels, toWidth: lw, height: lh)
             copy.x = Int((Double(layer.x) * sx).rounded())
             copy.y = Int((Double(layer.y) * sy).rounded())
@@ -1997,8 +2163,11 @@ public final class ImageStudioDocument: @unchecked Sendable {
 
     public func resizeActiveLayer(width newW: Int, height newH: Int) throws {
         let idx = try ensureEditableActiveLayerIndex()
-        let w = max(1, min(ImageStudioCodec.maxImageSide, newW))
-        let h = max(1, min(ImageStudioCodec.maxImageSide, newH))
+        let w = max(1, newW)
+        let h = max(1, newH)
+        guard ImageStudioCodec.supportsCanvas(width: w, height: h) else {
+            throw ImageStudioError.exceedsSizeLimit(width: w, height: h)
+        }
         var next = snapshot
         next.layers[idx].pixels = ImageStudioCodec.resizeImage(next.layers[idx].pixels, toWidth: w, height: h)
         commitSnapshot(next)
@@ -2012,7 +2181,9 @@ public final class ImageStudioDocument: @unchecked Sendable {
         cubeLut: CubeLutState? = nil,
         refTransfer: ReferenceColorTransfer? = nil
     ) throws -> (basePNG: Data, maskPNG: Data, width: Int, height: Int) {
-        guard hasMaskPaintPixels() else { throw ImageStudioError.emptyMask }
+        guard let mask = maskOverlay() else { throw ImageStudioError.emptyMask }
+        let maskBytes = ImageStudioCodec.extractRGBABytes(from: mask)
+        guard Self.containsMaskPaint(maskBytes) else { throw ImageStudioError.emptyMask }
         let baseImg = renderComposite(
             includeMaskOverlay: false,
             excludeMaskLayer: true,
@@ -2022,9 +2193,6 @@ public final class ImageStudioDocument: @unchecked Sendable {
         )
         let w = snapshot.width
         let h = snapshot.height
-        let maskLayer = snapshot.layers.first(where: { $0.isMaskLayer || $0.name == Self.maskLayerName })!
-        let normalizedMask = normalizedFullCanvasPixels(for: maskLayer)
-        let maskBytes = ImageStudioCodec.extractRGBABytes(from: normalizedMask)
         var bwBytes = [UInt8](repeating: 255, count: w * h * 4)
         for p in 0..<(w * h) {
             let off = p * 4
@@ -2055,7 +2223,7 @@ public final class ImageStudioDocument: @unchecked Sendable {
     ) throws -> (paddedPNG: Data, maskPNG: Data, width: Int, height: Int) {
         let exp = expand ?? outpaintExpand
         let dims = exp.outputDimensions(forWidth: snapshot.width, height: snapshot.height)
-        if dims.width > ImageStudioCodec.maxImageSide || dims.height > ImageStudioCodec.maxImageSide {
+        if !ImageStudioCodec.supportsCanvas(width: dims.width, height: dims.height) {
             throw ImageStudioError.exceedsSizeLimit(width: dims.width, height: dims.height)
         }
         let baseImg = renderComposite(
@@ -2111,6 +2279,38 @@ public final class ImageStudioDocument: @unchecked Sendable {
         guard let layer = snapshot.activeLayer else { throw ImageStudioError.missingLayer }
         return try ImageStudioCodec.encodePNG(layer.pixels)
     }
+
+    public func exportPlacedLayerPNG(trimmed: Bool) throws -> Data {
+        guard let layer = snapshot.activeLayer, !layer.isMaskLayer else { throw ImageStudioError.missingLayer }
+        var outputBounds = CGRect(x: 0, y: 0, width: snapshot.width, height: snapshot.height)
+        if trimmed {
+            let bytes = ImageStudioCodec.extractRGBABytes(from: layer.pixels)
+            let xRange = max(0, -layer.x)..<max(max(0, -layer.x), min(layer.width, snapshot.width - layer.x))
+            let yRange = max(0, -layer.y)..<max(max(0, -layer.y), min(layer.height, snapshot.height - layer.y))
+            var minX = layer.width, minY = layer.height, maxX = -1, maxY = -1
+            for y in yRange {
+                for x in xRange where bytes[(y * layer.width + x) * 4 + 3] != 0 {
+                    minX = min(minX, x)
+                    minY = min(minY, y)
+                    maxX = max(maxX, x)
+                    maxY = max(maxY, y)
+                }
+            }
+            guard maxX >= minX, maxY >= minY, layer.opacity > 0 else {
+                throw ImageStudioError.emptyLayer
+            }
+            outputBounds = CGRect(x: layer.x + minX, y: layer.y + minY, width: maxX - minX + 1, height: maxY - minY + 1)
+        }
+        guard let ctx = ImageStudioCodec.makeRGBAContext(width: Int(outputBounds.width), height: Int(outputBounds.height), colorSpace: colorSpace) else {
+            throw ImageStudioError.encodingFailed
+        }
+        ctx.setAlpha(CGFloat(layer.opacity))
+        ctx.draw(layer.pixels, in: CGRect(x: CGFloat(layer.x) - outputBounds.minX,
+                                         y: outputBounds.maxY - CGFloat(layer.y + layer.height),
+                                         width: CGFloat(layer.width), height: CGFloat(layer.height)))
+        guard let image = ctx.makeImage() else { throw ImageStudioError.encodingFailed }
+        return try ImageStudioCodec.encodePNG(image)
+    }
 }
 
 // MARK: - Non-Destructive .sstudio Project Persistence (ZIP Archive with Layers + Grading)
@@ -2138,10 +2338,13 @@ public struct ImageStudioProjectManifest: Codable, Sendable {
     public let layers: [LayerRecord]
     public let colorGrading: ImageStudioColorGradingParams
     public let outpaintExpand: ImageStudioOutpaintExpand
+    public let cubeLut: CubeLutState?
+    public let refTransfer: ReferenceColorTransfer?
+    public let selectionFile: String?
 }
 
 public enum ImageStudioProjectCodec {
-    public static let currentFormatVersion = 1
+    public static let currentFormatVersion = 2
 
     public static func saveProject(_ document: ImageStudioDocument, to url: URL) throws {
         var entries: [String: ZipArchiveEntry] = [:]
@@ -2165,6 +2368,11 @@ public enum ImageStudioProjectCodec {
             ))
         }
 
+        let selectionFile = document.selection.map { _ in "selection.alpha" }
+        if let selectionFile, let selection = document.selection {
+            let alpha = Data(selection.alpha)
+            entries[selectionFile] = ZipArchiveEntry(name: selectionFile, uncompressedSize: UInt32(alpha.count), data: alpha)
+        }
         let manifest = ImageStudioProjectManifest(
             formatVersion: currentFormatVersion,
             width: document.snapshot.width,
@@ -2174,7 +2382,10 @@ public enum ImageStudioProjectCodec {
             activeLayerId: document.snapshot.activeLayerId,
             layers: records,
             colorGrading: document.colorGrading,
-            outpaintExpand: document.outpaintExpand
+            outpaintExpand: document.outpaintExpand,
+            cubeLut: document.cubeLut,
+            refTransfer: document.refTransfer,
+            selectionFile: selectionFile
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -2189,10 +2400,10 @@ public enum ImageStudioProjectCodec {
             let fh = try FileHandle(forWritingTo: tempURL)
             defer { try? fh.close() }
             try ZipCopyWriter.write(entries, workflow: Data(), to: fh)
-            if FileManager.default.fileExists(atPath: url.path) {
-                try FileManager.default.removeItem(at: url)
+            try fh.close()
+            guard rename(tempURL.path, url.path) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }
-            try FileManager.default.moveItem(at: tempURL, to: url)
         } catch {
             try? FileManager.default.removeItem(at: tempURL)
             throw error
@@ -2214,12 +2425,29 @@ public enum ImageStudioProjectCodec {
         guard manifest.formatVersion <= currentFormatVersion else {
             throw ImageStudioError.invalidProjectArchive("工程版本 v\(manifest.formatVersion) 高于当前客户端支持版本。")
         }
+        guard ImageStudioCodec.supportsCanvas(width: manifest.width, height: manifest.height) else {
+            throw ImageStudioError.exceedsSizeLimit(width: manifest.width, height: manifest.height)
+        }
+        if let lut = manifest.cubeLut?.lut,
+           !(2...65).contains(lut.size) || lut.domainMin.count != 3 || lut.domainMax.count != 3 ||
+            lut.table.count != lut.size * lut.size * lut.size * 3 {
+            throw ImageStudioError.invalidProjectArchive("工程中的 LUT 数据无效。")
+        }
+        let edges = manifest.outpaintExpand
+        guard [edges.top, edges.right, edges.bottom, edges.left].allSatisfy({ (0...ImageStudioCodec.maxImageSide).contains($0) }) else {
+            throw ImageStudioError.invalidProjectArchive("工程中的扩图边距无效。")
+        }
         guard !manifest.layers.isEmpty else {
             throw ImageStudioError.invalidProjectArchive("工程中没有任何图层。")
         }
 
         var layers: [ImageStudioLayer] = []
         for rec in manifest.layers {
+            let positionLimit = ImageStudioCodec.maxImageSide * 64
+            guard (-positionLimit...positionLimit).contains(rec.x), (-positionLimit...positionLimit).contains(rec.y),
+                  (0...1).contains(rec.opacity) else {
+                throw ImageStudioError.invalidProjectArchive("图层位置或透明度无效：\(rec.name)")
+            }
             guard let entry = entries[rec.file] else {
                 throw ImageStudioError.invalidProjectArchive("缺失图层数据：\(rec.name)")
             }
@@ -2249,6 +2477,14 @@ public enum ImageStudioProjectCodec {
         let doc = ImageStudioDocument(snapshot: snap)
         doc.colorGrading = manifest.colorGrading
         doc.outpaintExpand = manifest.outpaintExpand
+        doc.cubeLut = manifest.cubeLut
+        doc.refTransfer = manifest.refTransfer
+        if let file = manifest.selectionFile {
+            guard let alpha = entries[file]?.data, alpha.count == manifest.width * manifest.height else {
+                throw ImageStudioError.invalidProjectArchive("工程中的选区数据无效。")
+            }
+            doc.selection = ImageStudioSelectionMask(width: manifest.width, height: manifest.height, alpha: Array(alpha))
+        }
         return doc
     }
 }

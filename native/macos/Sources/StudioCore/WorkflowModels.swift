@@ -407,6 +407,14 @@ public enum WorkflowInspector {
 
     /// Projects legacy group-port edges (`group-port:...`) into direct node-to-node connections.
     public static func projectDirectEdges(document: WorkflowDocument) -> [ProjectedDirectEdge] {
+        projectedWorkflowEdges(document: document).compactMap { edge in
+            guard let sourceHandle = edge.sourceHandle, let targetHandle = edge.targetHandle else { return nil }
+            return ProjectedDirectEdge(source: edge.source, sourceHandle: sourceHandle,
+                                       target: edge.target, targetHandle: targetHandle)
+        }
+    }
+
+    static func projectedWorkflowEdges(document: WorkflowDocument) -> [WorkflowEdge] {
         let nodeMap = Dictionary(document.nodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
         func parseGroupHandle(_ handleId: String?) -> (side: String, role: String?, portId: String)? {
@@ -445,11 +453,12 @@ public enum WorkflowInspector {
             expectSide: String,
             visited: inout Set<String>
         ) -> [(String, String)] {
-            guard let handleId, let node = nodeMap[nodeId] else { return [] }
+            guard let node = nodeMap[nodeId] else { return [] }
             if node.normalizedType != "group" {
-                return [(nodeId, handleId)]
+                let fallback = expectSide == "output" ? "result" : "input"
+                return [(nodeId, handleId ?? fallback)]
             }
-            guard let descriptor = parseGroupHandle(handleId),
+            guard let handleId, let descriptor = parseGroupHandle(handleId),
                   descriptor.side == expectSide,
                   descriptor.role == nil || descriptor.role == "external" else {
                 return []
@@ -470,7 +479,9 @@ public enum WorkflowInspector {
         }
 
         var seen = Set<String>()
-        var result: [ProjectedDirectEdge] = []
+        var usedIds = Set<String>()
+        let canvasIds = Set(document.edges.map(\.id))
+        var result: [WorkflowEdge] = []
         for edge in document.edges {
             var srcVisited = Set<String>()
             var dstVisited = Set<String>()
@@ -479,14 +490,21 @@ public enum WorkflowInspector {
             for (srcId, srcHandle) in sources {
                 for (dstId, dstHandle) in targets {
                     let dedupeKey = "\(srcId):\(srcHandle)->\(dstId):\(dstHandle)"
-                    if seen.insert(dedupeKey).inserted {
-                        result.append(ProjectedDirectEdge(
-                            source: srcId,
-                            sourceHandle: srcHandle,
-                            target: dstId,
-                            targetHandle: dstHandle
-                        ))
+                    guard seen.insert(dedupeKey).inserted else { continue }
+                    var projected = edge
+                    var suffix = 2
+                    if usedIds.contains(projected.id) {
+                        repeat {
+                            projected.id = "\(edge.id):route:\(suffix)"
+                            suffix += 1
+                        } while usedIds.contains(projected.id) || canvasIds.contains(projected.id)
                     }
+                    usedIds.insert(projected.id)
+                    projected.source = srcId
+                    projected.sourceHandle = srcHandle
+                    projected.target = dstId
+                    projected.targetHandle = dstHandle
+                    result.append(projected)
                 }
             }
         }

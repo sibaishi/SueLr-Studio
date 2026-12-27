@@ -79,22 +79,26 @@ public enum WorkflowUpstreamResolver {
     public static func resolveUpstream(
         for targetNodeId: String,
         in document: WorkflowDocument,
-        results: WorkflowResultsStore,
-        visited: Set<String> = []
+        results: WorkflowResultsStore
+    ) -> ResolvedNodeMediaBundle {
+        let structural = WorkflowInspector.projectedWorkflowEdges(document: document)
+        let effective = ExecutionPayloadBuilder.selectSubgraph(document: document, targetNodeId: nil).edges
+        return resolveUpstream(for: targetNodeId, in: document, results: results, visited: [],
+                               incoming: Dictionary(grouping: effective, by: \.target),
+                               linked: Set(structural.map(\.target)))
+    }
+
+    private static func resolveUpstream(
+        for targetNodeId: String, in document: WorkflowDocument, results: WorkflowResultsStore,
+        visited: Set<String>, incoming: [String: [WorkflowEdge]], linked: Set<String>
     ) -> ResolvedNodeMediaBundle {
         guard !visited.contains(targetNodeId),
               let targetNode = document.nodes.first(where: { $0.id == targetNodeId }) else {
             return ResolvedNodeMediaBundle(hasUpstream: false, slots: [])
         }
 
-        let directIncoming = document.edges.filter { $0.target == targetNodeId }
-        var incoming: [(edgeId: String, sourceId: String)] = directIncoming.map { ($0.id, $0.source) }
-        let directSources = Set(directIncoming.map(\.source))
-        for pe in WorkflowInspector.projectDirectEdges(document: document) where pe.target == targetNodeId && !directSources.contains(pe.source) {
-            incoming.append((edgeId: "proj_\(pe.source)_\(pe.target)", sourceId: pe.source))
-        }
-        guard !incoming.isEmpty else {
-            return ResolvedNodeMediaBundle(hasUpstream: false, slots: [])
+        guard let edges = incoming[targetNodeId] else {
+            return ResolvedNodeMediaBundle(hasUpstream: linked.contains(targetNodeId), slots: [])
         }
 
         var nextVisited = visited
@@ -102,18 +106,19 @@ public enum WorkflowUpstreamResolver {
 
         var rawItems: [(edgeId: String, sourceId: String, sourceLabel: String, sourceType: String, kind: IONodeKind, value: String, name: String, fileId: String?, subKey: String)] = []
 
-        for edge in incoming {
+        for route in edges {
+            let edge = (edgeId: route.id, sourceId: route.source)
             guard let src = document.nodes.first(where: { $0.id == edge.sourceId }) else { continue }
             if src.data["disabled"]?.boolValue == true { continue }
 
             if src.normalizedType == "io" {
-                let srcHasUpstream = document.edges.contains(where: { $0.target == src.id })
-                    || WorkflowInspector.projectDirectEdges(document: document).contains(where: { $0.target == src.id })
+                let srcHasUpstream = linked.contains(src.id)
                 if srcHasUpstream {
                     if let active = results.activeVersion(for: src.id), !active.items.isEmpty {
                         appendGeneratedItems(active.items, edgeId: edge.edgeId, source: src, into: &rawItems)
                     } else {
-                        let nested = resolveUpstream(for: src.id, in: document, results: results, visited: nextVisited)
+                        let nested = resolveUpstream(for: src.id, in: document, results: results, visited: nextVisited,
+                                                     incoming: incoming, linked: linked)
                         for (idx, nestedSlot) in nested.slots.enumerated() {
                             rawItems.append((
                                 edgeId: edge.edgeId,
@@ -216,15 +221,14 @@ public enum WorkflowUpstreamResolver {
             let priority = orderKeys(for: kind)
             let sortedGroup: [(offset: Int, element: (edgeId: String, sourceId: String, sourceLabel: String, sourceType: String, kind: IONodeKind, value: String, name: String, fileId: String?, subKey: String))]
             if !priority.isEmpty {
+                func rank(edgeId: String, sourceId: String, subKey: String) -> Int {
+                    let legacy = "proj_\(sourceId)_\(targetNodeId)"
+                    return priority.firstIndex(of: "\(edgeId)/\(subKey)") ?? priority.firstIndex(of: "\(legacy)/\(subKey)")
+                        ?? priority.firstIndex(of: edgeId) ?? priority.firstIndex(of: legacy) ?? Int.max
+                }
                 sortedGroup = group.sorted { a, b in
-                    let slotIdA = "\(a.element.edgeId)/\(a.element.subKey)"
-                    let slotIdB = "\(b.element.edgeId)/\(b.element.subKey)"
-                    let rankA = priority.firstIndex(of: slotIdA)
-                        ?? priority.firstIndex(of: a.element.edgeId)
-                        ?? Int.max
-                    let rankB = priority.firstIndex(of: slotIdB)
-                        ?? priority.firstIndex(of: b.element.edgeId)
-                        ?? Int.max
+                    let rankA = rank(edgeId: a.element.edgeId, sourceId: a.element.sourceId, subKey: a.element.subKey)
+                    let rankB = rank(edgeId: b.element.edgeId, sourceId: b.element.sourceId, subKey: b.element.subKey)
                     if rankA != rankB { return rankA < rankB }
                     return a.offset < b.offset
                 }

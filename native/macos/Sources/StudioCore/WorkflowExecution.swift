@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 public enum NodeExecutionStatus: String, Sendable, Equatable, Codable {
@@ -137,6 +138,11 @@ public struct ExecutionLogEntry: Sendable, Identifiable, Equatable {
     }
 }
 
+public struct ExecutionVideoRecovery: Decodable, Sendable, Identifiable, Equatable {
+    public let id: String
+    public let nodeId: String
+}
+
 public struct ExecutionRunRecord: Sendable, Identifiable, Equatable {
     public let id: String
     public let runId: String
@@ -146,6 +152,7 @@ public struct ExecutionRunRecord: Sendable, Identifiable, Equatable {
     public let successCount: Int
     public let failCount: Int
     public let summary: String
+    public let recoverableVideos: [ExecutionVideoRecovery]
 
     public init(
         id: String = UUID().uuidString.lowercased(),
@@ -155,7 +162,8 @@ public struct ExecutionRunRecord: Sendable, Identifiable, Equatable {
         status: String,
         successCount: Int,
         failCount: Int,
-        summary: String
+        summary: String,
+        recoverableVideos: [ExecutionVideoRecovery] = []
     ) {
         self.id = id
         self.runId = runId
@@ -165,6 +173,7 @@ public struct ExecutionRunRecord: Sendable, Identifiable, Equatable {
         self.successCount = successCount
         self.failCount = failCount
         self.summary = summary
+        self.recoverableVideos = recoverableVideos
     }
 }
 
@@ -188,10 +197,36 @@ public struct RunStatusSnapshot: Sendable, Equatable {
     public let status: String
     public let workflowId: String?
     public let error: String?
+    public let interrupted: Bool
     public let successCount: Int?
     public let failCount: Int?
     public let totalSteps: Int?
     public let outputs: [String]
+    public let nodeResults: [RecoveredExecutionResult]
+    public let failures: [RecoveredExecutionFailure]
+    public let durationMs: Int?
+
+    public var terminalEvent: WorkflowExecutionEvent? {
+        guard !interrupted else { return nil }
+        return switch status {
+        case "completed":
+            .runCompleted(successCount: successCount ?? 0, failCount: failCount ?? 0, totalDurationMs: durationMs)
+        case "failed": .runFailed(error: error ?? "任务执行失败。")
+        case "cancelled": .runCancelled(message: error ?? "任务已取消。")
+        default: nil
+        }
+    }
+}
+
+public struct RecoveredExecutionResult: Decodable, Sendable, Equatable {
+    public let nodeId: String
+    public let outputs: [String: JSONValue]
+    public let duration: Int?
+}
+
+public struct RecoveredExecutionFailure: Decodable, Sendable, Equatable {
+    public let nodeId: String
+    public let error: String
 }
 
 public enum WorkflowExecutionEvent: Sendable, Equatable {
@@ -220,31 +255,53 @@ public enum ExecutionPayloadBuilder {
         document: WorkflowDocument,
         targetNodeId: String?
     ) -> (nodes: [WorkflowNode], edges: [WorkflowEdge]) {
-        guard let targetNodeId else {
-            return (document.nodes, document.edges)
-        }
-        let projected = WorkflowInspector.projectDirectEdges(document: document)
-        var incomingByTarget: [String: [String]] = [:]
-        for edge in document.edges {
-            incomingByTarget[edge.target, default: []].append(edge.source)
-        }
-        for edge in projected {
-            incomingByTarget[edge.target, default: []].append(edge.source)
+        let nodes = document.nodes.filter { $0.normalizedType != "group" }
+        let disabled = nodes.filter { $0.data["disabled"]?.boolValue == true }
+        let disabledIds = Set(disabled.map(\.id))
+        let executableNodes = nodes.filter { !disabledIds.contains($0.id) }
+        let unifiedNodes = Set(nodes.filter { ["ai", "io"].contains($0.normalizedType) }.map(\.id))
+        var edges = WorkflowInspector.projectedWorkflowEdges(document: document).map { edge in
+            var canonical = edge
+            if unifiedNodes.contains(edge.source), edge.sourceHandle == "out" { canonical.sourceHandle = "result" }
+            if unifiedNodes.contains(edge.target), edge.targetHandle == "in" { canonical.targetHandle = "input" }
+            return canonical
         }
 
-        var required = Set<String>()
-        var queue = [targetNodeId]
-        while !queue.isEmpty {
-            let current = queue.removeFirst()
-            guard required.insert(current).inserted else { continue }
-            for upstream in incomingByTarget[current] ?? [] {
-                queue.append(upstream)
+        for node in disabled {
+            let incoming = edges.filter { $0.target == node.id && ["input", "in"].contains($0.targetHandle ?? "") }
+            let outgoing = edges.filter { $0.source == node.id && ["result", "out"].contains($0.sourceHandle ?? "") }
+            edges.removeAll { $0.source == node.id || $0.target == node.id }
+            guard node.normalizedType == "ai" || node.normalizedType == "io" else { continue }
+            for source in incoming {
+                for target in outgoing {
+                    var projected = target
+                    projected.id = "\(source.id):disabled:\(node.id):\(target.id)"
+                    projected.source = source.source
+                    projected.sourceHandle = source.sourceHandle
+                    edges.append(projected)
+                }
             }
         }
-        // Include parent groups of required nodes only if needed? Backend skips group nodes anyway.
-        let filteredNodes = document.nodes.filter { required.contains($0.id) }
-        let filteredEdges = document.edges.filter { required.contains($0.source) && required.contains($0.target) }
-        return (filteredNodes, filteredEdges)
+
+        guard let targetNodeId else { return (executableNodes, edges) }
+        guard executableNodes.contains(where: { $0.id == targetNodeId }) else { return ([], []) }
+        let incoming = Dictionary(grouping: edges, by: \.target)
+        var required = Set<String>()
+        var queue = [targetNodeId]
+        while let current = queue.popLast() {
+            guard required.insert(current).inserted else { continue }
+            queue.append(contentsOf: (incoming[current] ?? []).map(\.source))
+        }
+        return (executableNodes.filter { required.contains($0.id) },
+                edges.filter { required.contains($0.source) && required.contains($0.target) })
+    }
+
+    public static func executionPreview(draft: WorkflowDraft, targetNodeId: String?) -> WorkflowImportPreview {
+        var document = draft.preview.document
+        let graph = selectSubgraph(document: document, targetNodeId: targetNodeId)
+        document.nodes = graph.nodes
+        document.edges = graph.edges
+        return WorkflowInspector.buildPreview(document: document, resolvedAssetURLs: Set(draft.assetsByURL.keys))
     }
 
     public static func remapURLs(in value: JSONValue, urlMap: [String: String]) -> JSONValue {
@@ -290,7 +347,7 @@ public enum ExecutionPayloadBuilder {
                 if let obj = rawOrder.objectValue {
                     for key in typeKeys {
                         for entry in obj[key]?.arrayValue ?? [] {
-                            if let eid = entry.stringValue, seen.insert(eid).inserted {
+                            if let eid = entry.stringValue?.components(separatedBy: "/").first, seen.insert(eid).inserted {
                                 orderedEdgeIds.append(eid)
                             }
                         }
@@ -323,7 +380,32 @@ public enum ExecutionPayloadBuilder {
         urlMap: [String: String] = [:],
         cachedNodeOutputs: [String: [String: JSONValue]]? = nil
     ) -> [String: JSONValue] {
-        let (rawNodes, unsortedEdges) = selectSubgraph(document: document, targetNodeId: targetNodeId)
+        let graph = selectSubgraph(document: document, targetNodeId: targetNodeId)
+        let unsortedEdges = graph.edges
+        let edgesByTarget = Dictionary(grouping: unsortedEdges, by: \.target)
+        let rawNodes = graph.nodes.map { original in
+            var node = original
+            guard let order = node.data["inputOrder"], let incoming = edgesByTarget[node.id] else { return node }
+            let ids = Set(incoming.map(\.id))
+            let aliases = Dictionary(incoming.map { ("proj_\($0.source)_\($0.target)", $0.id) },
+                                     uniquingKeysWith: { first, _ in first })
+            func remapOrder(_ entries: [JSONValue]) -> [JSONValue] {
+                entries.map { entry in
+                    guard let key = entry.stringValue else { return entry }
+                    let parts = key.split(separator: "/", maxSplits: 1).map(String.init)
+                    guard let id = parts.first, !ids.contains(id), let replacement = aliases[id] else { return entry }
+                    return .string(([replacement] + parts.dropFirst()).joined(separator: "/"))
+                }
+            }
+            if let entries = order.arrayValue {
+                node.data["inputOrder"] = .array(remapOrder(entries))
+            } else if let groups = order.objectValue {
+                node.data["inputOrder"] = .object(groups.mapValues { value in
+                    value.arrayValue.map { .array(remapOrder($0)) } ?? value
+                })
+            }
+            return node
+        }
         let rawEdges = sortEdgesByInputOrder(nodes: rawNodes, edges: unsortedEdges)
         let upstreamTargets = Set(rawEdges.map(\.target))
 
@@ -556,7 +638,7 @@ public enum ExecutionPayloadBuilder {
                             : "尚未选择\(node.aiPrimaryMode.title)模型。",
                         needsModelSettings: available.isEmpty
                     ))
-                } else if !available.isEmpty && !available.contains(where: { $0.id == selectedModel }) {
+                } else if !available.contains(where: { $0.id == selectedModel }) {
                     warnings.append(PreflightWarning(
                         nodeId: node.id,
                         nodeLabel: node.label,
@@ -582,7 +664,8 @@ public enum ExecutionPayloadBuilder {
     /// so unchanged upstream nodes can reuse `cachedNodeOutputs` without re-running billed AI calls.
     public static func computeNodeFingerprints(document: WorkflowDocument) -> [String: String] {
         let byId = Dictionary(document.nodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let sortedEdges = sortEdgesByInputOrder(nodes: document.nodes, edges: document.edges)
+        let graph = selectSubgraph(document: document, targetNodeId: nil)
+        let sortedEdges = sortEdgesByInputOrder(nodes: graph.nodes, edges: graph.edges)
         var incoming: [String: [WorkflowEdge]] = [:]
         for edge in sortedEdges {
             incoming[edge.target, default: []].append(edge)
@@ -612,16 +695,17 @@ public enum ExecutionPayloadBuilder {
 
 public actor WorkflowExecutionService {
     private let client: StudioAPIClient
-    private var uploadedURLCache: [String: String] = [:]
+    private var uploadedURLCache: [String: (digest: SHA256.Digest, url: String)] = [:]
 
     public init(client: StudioAPIClient) {
         self.client = client
     }
 
     public func uploadAsset(_ asset: InspectedArchiveAsset) async throws -> String {
-        let cacheKey = "\(asset.url)#\(asset.data.count)#\(asset.fileName)"
-        if let cached = uploadedURLCache[cacheKey] {
-            return cached
+        let cacheKey = asset.url
+        let digest = SHA256.hash(data: asset.data)
+        if let cached = uploadedURLCache[cacheKey], cached.digest == digest {
+            return cached.url
         }
         let boundary = "SueLrBoundary-\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
         var body = Data()
@@ -649,21 +733,12 @@ public actor WorkflowExecutionService {
               let uploadedURL = parsed["data"]?["url"]?.stringValue, !uploadedURL.isEmpty else {
             throw StudioAPIError.httpStatus(http.statusCode, "上传响应缺少 url")
         }
-        uploadedURLCache[cacheKey] = uploadedURL
+        uploadedURLCache[cacheKey] = (digest, uploadedURL)
         return uploadedURL
     }
 
     public func syncDraftAssets(_ draft: WorkflowDraft, targetNodeId: String? = nil) async throws -> [String: String] {
-        let (subNodes, _) = ExecutionPayloadBuilder.selectSubgraph(document: draft.preview.document, targetNodeId: targetNodeId)
-        var subDoc = draft.preview.document
-        subDoc.nodes = subNodes
-        let neededRefs: [String]
-        if let encoded = try? JSONEncoder().encode(subDoc),
-           let json = try? JSONDecoder().decode(JSONValue.self, from: encoded) {
-            neededRefs = WorkflowInspector.extractOrderedAssetReferences(from: json)
-        } else {
-            neededRefs = []
-        }
+        let neededRefs = ExecutionPayloadBuilder.executionPreview(draft: draft, targetNodeId: targetNodeId).orderedAssetReferences
 
         var urlMap: [String: String] = [:]
         for ref in neededRefs {
@@ -681,8 +756,9 @@ public actor WorkflowExecutionService {
         cachedNodeOutputs: [String: [String: JSONValue]]? = nil,
         onEvent: @Sendable (WorkflowExecutionEvent) async -> Void
     ) async -> WorkflowExecutionOutcome {
-        guard draft.preview.unsupportedNodeIds.isEmpty else {
-            let msg = "工作流包含不支持的节点类型，已阻止运行。"
+        let execution = ExecutionPayloadBuilder.executionPreview(draft: draft, targetNodeId: targetNodeId)
+        guard !execution.document.nodes.isEmpty, execution.canExecuteSafely else {
+            let msg = execution.document.nodes.isEmpty ? "所选范围没有可执行节点。" : "执行范围包含不支持的节点或缺失素材。"
             await onEvent(.validationFailed(error: msg))
             return WorkflowExecutionOutcome(phase: .failed, runId: nil, message: msg, needsStatusVerification: false)
         }
@@ -782,19 +858,7 @@ public actor WorkflowExecutionService {
                 }
             }
         } catch {
-            // Stream dropped or cancelled locally: NEVER auto-resend! Check status read-only if we have runId.
-            if let runId = activeRunId, let verified = try? await fetchRunStatus(runId: runId) {
-                switch verified.status {
-                case "completed":
-                    return WorkflowExecutionOutcome(phase: .completed, runId: runId, message: "任务已在引擎端完成。", needsStatusVerification: false)
-                case "cancelled":
-                    return WorkflowExecutionOutcome(phase: .cancelled, runId: runId, message: verified.error ?? "任务已取消。", needsStatusVerification: false)
-                case "failed":
-                    return WorkflowExecutionOutcome(phase: .failed, runId: runId, message: verified.error ?? "任务执行失败。", needsStatusVerification: false)
-                default:
-                    break
-                }
-            }
+            // A transport failure does not establish whether the provider ran the request.
             let detail = activeRunId.map {
                 "连接中断，任务（\($0)）结果尚未确认。为避免重复扣费已停止自动重试，请核对任务状态后再决定是否手动重试。"
             } ?? "执行连接中断：\(error.localizedDescription)。请核对后再决定是否手动重试。"
@@ -803,19 +867,6 @@ public actor WorkflowExecutionService {
 
         if let terminalOutcome { return terminalOutcome }
 
-        // Stream closed cleanly without terminal SSE event -> verify status once, never resend!
-        if let runId = activeRunId, let verified = try? await fetchRunStatus(runId: runId) {
-            switch verified.status {
-            case "completed":
-                return WorkflowExecutionOutcome(phase: .completed, runId: runId, message: "执行已完成。", needsStatusVerification: false)
-            case "cancelled":
-                return WorkflowExecutionOutcome(phase: .cancelled, runId: runId, message: verified.error ?? "已取消执行。", needsStatusVerification: false)
-            case "failed":
-                return WorkflowExecutionOutcome(phase: .failed, runId: runId, message: verified.error ?? "执行失败。", needsStatusVerification: false)
-            default:
-                break
-            }
-        }
         return WorkflowExecutionOutcome(
             phase: .uncertain,
             runId: activeRunId,
@@ -849,11 +900,47 @@ public actor WorkflowExecutionService {
             status: payload["status"]?.stringValue ?? "idle",
             workflowId: payload["workflowId"]?.stringValue,
             error: payload["error"]?.stringValue,
+            interrupted: payload["interrupted"]?.boolValue == true,
             successCount: payload["successCount"]?.intValue,
             failCount: payload["failCount"]?.intValue,
             totalSteps: payload["totalSteps"]?.intValue,
-            outputs: (payload["outputs"]?.arrayValue ?? []).compactMap(\.stringValue)
+            outputs: (payload["outputs"]?.arrayValue ?? []).compactMap(\.stringValue),
+            nodeResults: decodeStatusEntries(payload["nodeResults"]),
+            failures: decodeStatusEntries(payload["failures"]),
+            durationMs: payload["totalDuration"]?.intValue
         )
+    }
+
+    private func decodeStatusEntries<T: Decodable>(_ value: JSONValue?) -> [T] {
+        guard let value, let data = try? JSONEncoder().encode(value) else { return [] }
+        return (try? JSONDecoder().decode([T].self, from: data)) ?? []
+    }
+
+    public func fetchRunHistory(workflowId: String) async throws -> [ExecutionRunRecord] {
+        let request = try client.makeRequest(path: "/api/execute/\(sanitizeWorkflowId(workflowId))/history", method: "GET")
+        let (data, response) = try await client.session.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw StudioAPIError.httpStatus((response as? HTTPURLResponse)?.statusCode ?? 0, "无法读取运行历史。")
+        }
+        let payload = try JSONDecoder().decode(JSONValue.self, from: data)
+        return (payload["data"]?.arrayValue ?? []).compactMap { entry in
+            guard let runId = entry["runId"]?.stringValue,
+                  let startedAt = entry["startedAt"]?.intValue else { return nil }
+            let successes = entry["successCount"]?.intValue ?? 0
+            let failures = entry["failCount"]?.intValue ?? 0
+            let status = switch entry["status"]?.stringValue {
+            case "completed": failures > 0 ? "部分失败" : "已完成"
+            case "cancelled": "已取消"
+            case "running": "运行中"
+            case "interrupted": "已中断"
+            default: "失败"
+            }
+            return ExecutionRunRecord(id: runId, runId: runId, startedAt: Int64(startedAt),
+                                      durationMs: entry["totalDuration"]?.intValue, status: status,
+                                      successCount: successes, failCount: failures,
+                                      summary: entry["error"]?.stringValue ?? "成功 \(successes) 步，失败 \(failures) 步",
+                                      recoverableVideos: decodeStatusEntries(entry["recoverableVideos"]))
+        }
     }
 
     private func sanitizeWorkflowId(_ raw: String) -> String {
